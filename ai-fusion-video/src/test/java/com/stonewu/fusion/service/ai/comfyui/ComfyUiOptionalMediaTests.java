@@ -146,7 +146,11 @@ class ComfyUiOptionalMediaTests {
                 .put("valueType", "uploaded_audio").put("index", 0).put("optional", true);
         audios.addObject().put("nodeId", "1").put("inputName", "ref_audios.ref_audio_1")
                 .put("valueType", "uploaded_audio").put("index", 1).put("optional", true);
+        graph.putObject("99").put("class_type", "SaveVideo").putObject("inputs").putArray("video").add("1").add(0);
         return ComfyUiWorkflowVersion.builder().apiWorkflowJson(graph.toString())
-                .inputBindingsJson(bindings.toString()).build();
+                .inputBindingsJson(bindings.toString())
+                .outputBindingsJson("""
+                        [{"nodeId":"99","mediaType":"video","role":"primary"}]
+                        """).build();
     }
 }

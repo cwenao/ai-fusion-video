@@ -146,7 +146,7 @@ export function GenerationAdvancedPanel({
 
       <OverlayScrollArea className="min-h-0 flex-1">
         <div className="space-y-3 p-3">
-          <section className="rounded-[18px] border border-border/45 bg-background/48 p-3.5">
+          <section className="rounded-[18px] border border-input bg-background/48 p-3.5">
             <div className="flex items-center gap-2.5">
               <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground">
                 <Cpu className="h-3.5 w-3.5" />
@@ -189,7 +189,7 @@ export function GenerationAdvancedPanel({
             )}
           </section>
 
-          <section className="overflow-hidden rounded-[18px] border border-border/45 bg-background/48 shadow-[0_14px_45px_-38px_rgba(15,23,42,.55)] transition-colors duration-150 focus-within:border-primary/25 motion-reduce:transition-none">
+          <section className="overflow-hidden rounded-[18px] border border-border/45 bg-background/48 shadow-[0_14px_45px_-38px_rgba(15,23,42,.55)] transition-colors duration-150 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 motion-reduce:transition-none">
             <div className="flex items-center justify-between gap-3 px-3.5 pt-3.5">
               <div>
                 <h4 className="text-xs font-semibold">创作提示词</h4>
@@ -202,6 +202,7 @@ export function GenerationAdvancedPanel({
                 {promptLimit ? `/${promptLimit}` : " 字"}
               </span>
             </div>
+            {/* 输入区与面板共用底色，局部覆盖全局表单底色令牌。 */}
             <Textarea
               value={form.prompt}
               onChange={(event) => onFormChange({ prompt: event.target.value })}
@@ -223,7 +224,7 @@ export function GenerationAdvancedPanel({
                   ? "例如：雨夜霓虹街头的人像，湿润路面反光，电影感侧光，保留自然肤质与浅景深…"
                   : "例如：人物穿过雨夜街道，镜头缓慢跟随，霓虹倒影掠过画面，节奏克制…"
               }
-              className="mt-1 min-h-36 resize-none rounded-none border-0 bg-transparent px-3.5 py-3 text-[14px] leading-6 shadow-none focus-visible:ring-0"
+              className="mt-1 min-h-36 max-h-[min(18rem,30dvh)] scroll-m-1 overflow-y-auto overscroll-contain rounded-none border-0 bg-transparent [--field-background:transparent] px-3.5 py-3 text-sm leading-6 shadow-none focus-visible:ring-0"
             />
             <div className="flex flex-wrap items-center gap-1.5 border-t border-border/30 bg-muted/18 px-3 py-2.5">
               <span className="mr-0.5 text-[10px] text-muted-foreground">
@@ -245,7 +246,12 @@ export function GenerationAdvancedPanel({
           {(hasReferenceFields || existingReferences) && (
             <section className="rounded-[18px] border border-border/45 bg-background/38 p-3.5">
               <div className="flex items-center justify-between gap-3">
-                <h4 className="text-xs font-semibold">参考素材</h4>
+                <div>
+                  <h4 className="text-xs font-semibold">参考素材</h4>
+                  <p className="mt-0.5 text-[10px] text-muted-foreground">
+                    上传素材或添加链接
+                  </p>
+                </div>
                 <span className="rounded-md bg-muted px-2 py-1 text-[10px] text-muted-foreground">
                   {imageInputCount} 个图片输入
                 </span>

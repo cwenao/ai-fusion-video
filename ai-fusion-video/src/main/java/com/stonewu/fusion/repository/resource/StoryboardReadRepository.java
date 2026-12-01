@@ -3,6 +3,7 @@ package com.stonewu.fusion.repository.resource;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.stonewu.fusion.mapper.resource.ResourceReadMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.resource.StoryboardFields;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +18,7 @@ import static com.stonewu.fusion.service.canvas.model.CanvasValueType.*;
 @RequiredArgsConstructor
 public class StoryboardReadRepository {
     private final ResourceReadMapper records;
+    private final ResourceReadRepository resourceRows;
 
     public Optional<Long> forProject(long project) {
         return Optional.ofNullable(records.currentStoryboard(project));
@@ -31,6 +33,11 @@ public class StoryboardReadRepository {
         requireRelation(type, parentType);
         var query = new Page<Long>(page, size);
         return query.setRecords(records.storyboardChildren(type, parentType, parent, query));
+    }
+
+    public List<ObjectNode> childrenData(CanvasValueType type, CanvasValueType parentType, long parent) {
+        requireRelation(type, parentType);
+        return resourceRows.rows(records.storyboardChildData(type, parentType, parent));
     }
 
     private void requireRelation(CanvasValueType type, CanvasValueType parentType) {
@@ -48,5 +55,9 @@ public class StoryboardReadRepository {
     public long count(CanvasValueType type, long board) {
         ResourceTables.of(type);
         return records.countStoryboardChildren(type, board);
+    }
+
+    public List<ResourceReadMapper.ShotCount> shotCounts(long board) {
+        return records.storyboardShotCounts(board);
     }
 }

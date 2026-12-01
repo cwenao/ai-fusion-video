@@ -16,6 +16,7 @@ import com.stonewu.fusion.service.ai.ChatModelFactory;
 import com.stonewu.fusion.service.ai.ModelPresetService;
 import com.stonewu.fusion.service.ai.catalog.MetasoModelDiscovery;
 import com.stonewu.fusion.service.ai.catalog.PresetModelDiscovery;
+import com.stonewu.fusion.service.ai.catalog.ApixoModelDiscovery;
 import com.stonewu.fusion.service.ai.catalog.ProviderCatalogService;
 import com.stonewu.fusion.service.ai.catalog.ProviderDiscoveryService;
 import com.stonewu.fusion.service.ai.catalog.ProviderModelCandidate;
@@ -57,6 +58,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -117,12 +119,11 @@ class ProviderSetupFlowIT {
         context.registerBean(CacheManager.class, () -> new ConcurrentMapCacheManager());
         context.registerBean(ChatModelFactory.class, () -> mock(ChatModelFactory.class));
         context.registerBean(ComfyUiWorkflowService.class, () -> mock(ComfyUiWorkflowService.class));
-        context.registerBean(GenerationModelCapabilityService.class,
-                () -> new GenerationModelCapabilityService(context.getBean(AiModelMetadataResolver.class),
-                        context.getBean(ModelPresetService.class)));
+        context.registerBean(GenerationModelCapabilityService.class, () -> new GenerationModelCapabilityService(
+                context.getBean(AiModelMetadataResolver.class), context.getBean(ModelPresetService.class)));
         MybatisTestSupport.register(context, source, ApiConfigMapper.class, AiModelMapper.class);
         context.register(ProviderCatalogService.class, ModelPresetService.class, ApiConfigService.class,
-                AiModelMetadataResolver.class, AiModelService.class, MetasoModelDiscovery.class, PresetModelDiscovery.class,
+                AiModelMetadataResolver.class, AiModelService.class, MetasoModelDiscovery.class, ApixoModelDiscovery.class, PresetModelDiscovery.class,
                 ProviderDiscoveryService.class, ProviderSetupWriter.class, ProviderSetupService.class,
                 ProviderCatalogController.class);
         context.refresh();
@@ -130,6 +131,14 @@ class ProviderSetupFlowIT {
         server.createContext("/api/minimax/v2/credits/balance", exchange -> {
             REQUESTS.incrementAndGet();
             byte[] body = "{\"balance\":20}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/api/v1/apikeys/current-balance", exchange -> {
+            REQUESTS.incrementAndGet();
+            byte[] body = "{\"code\":200,\"data\":0}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);
@@ -266,9 +275,9 @@ class ProviderSetupFlowIT {
         var config = discovery.resolveConfiguration(request(List.of("MiniMax-H3")).configuration());
         long beforeConfigs = configs.selectCount(null);
         long beforeModels = models.selectCount(null);
-        var valid = new ProviderModelCandidate("MiniMax-H3", "H3", 3, "metaso_video", "metaso:MiniMax-H3", "{}", null);
+        var valid = new ProviderModelCandidate("MiniMax-H3", "H3", 3, "metaso_video", "metaso:MiniMax-H3", "{}", null, null);
         var second = new ProviderModelCandidate("seedance-2.0-mini", "Seedance Mini", 3, "metaso_video",
-                "metaso:seedance-2.0-mini", "{}", null);
+                "metaso:seedance-2.0-mini", "{}", null, null);
         doThrow(new DataAccessResourceFailureException("simulated database write failure"))
                 .when(models).insert(argThat((AiModel model) -> "seedance-2.0-mini".equals(model.getCode())));
         try {
@@ -279,6 +288,27 @@ class ProviderSetupFlowIT {
         }
         assertThat(configs.selectCount(null)).isEqualTo(beforeConfigs);
         assertThat(models.selectCount(null)).isEqualTo(beforeModels);
+    }
+
+    @Test
+    void discoveredTextCapabilitiesAreSavedWithoutAnOfficialModelPreset() {
+        var request = new ApiConfigSaveReqVO();
+        request.setProviderId("erchun");
+        request.setName("贰春测试配置");
+        request.setApiKey("test-youkou-key");
+        var config = discovery.resolveConfiguration(request);
+        var text = new ProviderModelCandidate.TextCapabilities(List.of(), Map.of(),
+                1_000_000, true, List.of("none", "low", "high", "max"));
+        var candidate = new ProviderModelCandidate("DeepSeek V4 Pro", "DeepSeek V4 Pro", 1,
+                "openai_compatible", null, "{\"sendIncludeReasoning\":false}", null, text);
+        var result = context.getBean(ProviderSetupWriter.class).save(config, List.of(candidate),
+                UUID.randomUUID().toString(), "youkou-capabilities");
+        var saved = models.selectOne(new LambdaQueryWrapper<AiModel>().eq(AiModel::getApiConfigId, result.apiConfigId()));
+        assertThat(saved.getContextWindow()).isEqualTo(1_000_000);
+        assertThat(saved.getSupportReasoning()).isTrue();
+        assertThat(saved.getReasoningEffortLevels()).containsExactly("none", "low", "high", "max");
+        assertThat(saved.getSupportVision()).isFalse();
+        assertThat(saved.getCapabilityPresetCode()).isNull();
     }
 
     @Test
@@ -293,6 +323,35 @@ class ProviderSetupFlowIT {
         assertThatThrownBy(() -> transaction.execute(status -> setup.apply(request)))
                 .isInstanceOf(IllegalTransactionStateException.class);
         assertThat(REQUESTS.get()).isZero();
+    }
+
+    /** 一次快速配置保存三类模型，Responses 协议及 APIXO 参数不能被同名官方预设覆盖。 */
+    @Test
+    void apixoSetupKeepsTextImageAndVideoProtocolsWithIdempotentReplay() {
+        var config = new ApiConfigSaveReqVO();
+        config.setName("APIXO 本地配置测试");
+        config.setProviderId("apixo");
+        config.setApiKey("local-apixo-key");
+        config.setApiUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        var request = new ProviderSetupReqVO(config, UUID.randomUUID().toString(),
+                List.of("gpt-5.6-sol", "seedream-5-5", "seedance-2-5"));
+        var result = setup.apply(request);
+        assertThat(result.createdModels()).isEqualTo(3);
+        var saved = models.selectList(new LambdaQueryWrapper<AiModel>().eq(AiModel::getApiConfigId, result.apiConfigId()));
+        assertThat(saved).filteredOn(model -> model.getCode().equals("gpt-5.6-sol"))
+                .singleElement().satisfies(model -> assertThat(model.getModelProtocol()).isEqualTo("openai_responses"));
+        assertThat(saved).filteredOn(model -> model.getCode().equals("seedream-5-5"))
+                .singleElement().satisfies(model -> {
+                    assertThat(model.getCapabilityPresetCode()).isEqualTo("apixo:seedream-5-5");
+                    assertThat(model.getConfig()).contains("1.5k", "image-to-image");
+                });
+        assertThat(saved).filteredOn(model -> model.getCode().equals("seedance-2-5"))
+                .singleElement().satisfies(model -> assertThat(model.getConfig()).contains("omni_reference", "audio_urls"));
+        int requests = REQUESTS.get();
+        assertThat(setup.apply(request).apiConfigId()).isEqualTo(result.apiConfigId());
+        assertThat(REQUESTS.get()).isEqualTo(requests);
+        assertThat(models.selectCount(new LambdaQueryWrapper<AiModel>().eq(AiModel::getApiConfigId, result.apiConfigId())))
+                .isEqualTo(3);
     }
 
     private ProviderSetupReqVO request(List<String> ids) {

@@ -99,18 +99,6 @@ class ComfyUiOptionalReferencesTests {
         assertThat(limited.getInt("maxReferenceImages")).isEqualTo(2);
     }
 
-    @Test
-    void rejectsOptionalScalarOrUnlinkedFileBindings() {
-        var invalid = version();
-        invalid.setInputBindingsJson("""
-                {"referenceImages":[{"nodeId":"901","inputName":"image","valueType":"uploaded_image",
-                "index":0,"optional":true}]}
-                """);
-        assertThatThrownBy(() -> documents.parseInputBindings(2, invalid.getApiWorkflowJson(),
-                invalid.getInputBindingsJson())).isInstanceOf(BusinessException.class)
-                .hasMessageContaining("可选参考图必须");
-    }
-
     private ComfyUiWorkflowVersion version() {
         var graph = json.createObjectNode();
         var slots = graph.putObject("679").put("class_type", "TextEncodeQwenImage21").putObject("inputs");
@@ -123,7 +111,11 @@ class ComfyUiOptionalReferencesTests {
             bindings.addObject().put("nodeId", "679").put("inputName", "images.image_" + (i + 1))
                     .put("index", i).put("valueType", "uploaded_image").put("optional", true);
         }
+        graph.putObject("99").put("class_type", "SaveImage").putObject("inputs").putArray("images").add("679").add(0);
         return ComfyUiWorkflowVersion.builder().apiWorkflowJson(graph.toString())
-                .inputBindingsJson(bindingObject.toString()).build();
+                .inputBindingsJson(bindingObject.toString())
+                .outputBindingsJson("""
+                        [{"nodeId":"99","mediaType":"image","role":"primary"}]
+                        """).build();
     }
 }

@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.ai.provider;
 
 import cn.hutool.core.util.StrUtil;
+import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.controller.ai.vo.RemoteModelVO;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.ai.ApiConfig;
@@ -34,7 +35,7 @@ public class OpenAiCompatibleAiProvider extends AbstractAiProvider {
     private static final String MINIMAX_FLASH = "MiniMax-M3.1-Flash";
     private static final Set<String> MINIMAX_EFFORT_LEVELS = Set.of("low", "medium", "high", "xhigh", "max");
     private static final Set<String> SUPPORTED_PLATFORMS = Set.of(
-            "openai_compatible", "openai", "deepseek", "zhipu", "moonshot", "volcengine", "siliconflow",
+            "openai_compatible", "openai_responses", "openai", "deepseek", "zhipu", "moonshot", "volcengine", "siliconflow",
             "newapi", MINIMAX_CHAT);
 
     @Override
@@ -44,6 +45,9 @@ public class OpenAiCompatibleAiProvider extends AbstractAiProvider {
 
     @Override
     public ChatModel createChatModel(AiProviderContext context) {
+        if ("openai_responses".equalsIgnoreCase(context.getPlatform())) {
+            throw new BusinessException("此模型请使用支持 OpenAI Responses 协议的对话接口");
+        }
         String platform = context.getPlatform();
         String apiKey = context.getApiKey();
         String baseUrl = resolveRootBaseUrl(platform, context.getBaseUrl());
@@ -183,13 +187,16 @@ public class OpenAiCompatibleAiProvider extends AbstractAiProvider {
             hasOptions = true;
         }
 
-        Boolean includeReasoning = getConfigBoolean(context.getConfig(), "includeReasoning", "include_reasoning");
-        if (includeReasoning == null && isReasoningEnabled(context)) {
-            includeReasoning = true;
-        }
-        if (includeReasoning != null) {
-            builder.additionalBodyParam("include_reasoning", includeReasoning);
-            hasOptions = true;
+        // 部分兼容接口只接受 reasoning_effort，配置可明确关闭未公布的扩展字段。
+        if (!Boolean.FALSE.equals(getConfigBoolean(context.getConfig(), "sendIncludeReasoning"))) {
+            Boolean includeReasoning = getConfigBoolean(context.getConfig(), "includeReasoning", "include_reasoning");
+            if (includeReasoning == null && isReasoningEnabled(context)) {
+                includeReasoning = true;
+            }
+            if (includeReasoning != null) {
+                builder.additionalBodyParam("include_reasoning", includeReasoning);
+                hasOptions = true;
+            }
         }
 
         return hasOptions ? builder.build() : null;
@@ -236,6 +243,9 @@ public class OpenAiCompatibleAiProvider extends AbstractAiProvider {
     boolean shouldUseResponsesApi(AiProviderContext context) {
         if (MINIMAX_CHAT.equals(context.getPlatform())) {
             return false;
+        }
+        if ("openai_responses".equalsIgnoreCase(context.getPlatform())) {
+            return true;
         }
         Boolean useResponsesApi = getConfigBoolean(context.getConfig(),
                 "useResponsesApi", "useResponses", "responseApi", "responsesApi");

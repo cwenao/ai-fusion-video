@@ -15,12 +15,15 @@ public enum ComfyUiUploadMediaKind {
             "image/tiff", "tiff")),
     VIDEO("参考视频", "video/", "video/*", 200 * 1024 * 1024, Map.of(
             "video/mp4", "mp4", "video/webm", "webm", "video/quicktime", "mov",
-            "video/x-matroska", "mkv", "video/x-msvideo", "avi", "video/x-m4v", "m4v")),
-    AUDIO("参考音频", "audio/", "audio/*", 50 * 1024 * 1024, Map.of(
-            "audio/wav", "wav", "audio/x-wav", "wav", "audio/wave", "wav",
-            "audio/mpeg", "mp3", "audio/flac", "flac", "audio/x-flac", "flac",
-            "audio/mp4", "m4a", "audio/x-m4a", "m4a", "audio/ogg", "ogg",
-            "audio/aac", "aac"));
+            "video/x-matroska", "mkv", "video/x-msvideo", "avi", "video/x-m4v", "m4v",
+            "video/ogg", "ogg", "video/mpeg", "mpeg")),
+    AUDIO("参考音频", "audio/", "audio/*", 50 * 1024 * 1024, Map.ofEntries(
+            Map.entry("audio/wav", "wav"), Map.entry("audio/x-wav", "wav"), Map.entry("audio/wave", "wav"),
+            Map.entry("audio/mpeg", "mp3"), Map.entry("audio/mp3", "mp3"),
+            Map.entry("audio/flac", "flac"), Map.entry("audio/x-flac", "flac"),
+            Map.entry("audio/mp4", "m4a"), Map.entry("audio/x-m4a", "m4a"), Map.entry("audio/ogg", "ogg"),
+            Map.entry("audio/aac", "aac"), Map.entry("audio/opus", "opus"),
+            Map.entry("audio/webm", "webm"), Map.entry("audio/x-matroska", "mkv")));
 
     private final String label;
     private final String typePrefix;

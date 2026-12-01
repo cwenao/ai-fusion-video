@@ -11,6 +11,7 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
 import com.stonewu.fusion.service.generation.ReferenceImageTransportService;
 import com.stonewu.fusion.service.media.MediaInputTransport;
+import com.stonewu.fusion.service.media.MediaIntakeService;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import lombok.RequiredArgsConstructor;
@@ -137,6 +138,12 @@ public class GenerationProviderInputs {
             long limit = kind == MediaKind.VIDEO ? ComfyUiUploadMediaKind.VIDEO.maxBytes()
                     : ComfyUiUploadMediaKind.AUDIO.maxBytes();
             return media.dataUri(value, submission.context().actor(), kind, limit);
+        }
+        var config = capabilities.getMergedModelConfig(submission.model());
+        var formats = config.getJSONArray(kind == MediaKind.VIDEO
+                ? "referenceVideoInputFormats" : "referenceAudioInputFormats");
+        if (formats != null && formats.contains("data_uri")) {
+            return media.dataUri(value, submission.context().actor(), kind, MediaIntakeService.MAX_UPLOAD_BYTES);
         }
         return media.generationUrl(value, submission.context().actor(), kind, claim);
     }

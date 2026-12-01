@@ -1,3 +1,6 @@
+import { applyModelRetry } from "@/lib/store/model-retry-timeline";
+import { replaceMessageSnapshot } from "@/lib/store/message-snapshot-timeline";
+import { messagesToTimeline } from "@/components/dashboard/notification-panel/history";
 import type { AiChatStreamEvent } from "@/lib/api/ai-pipeline";
 import type {
   AgentPipelineState,
@@ -31,10 +34,11 @@ export function createPendingPipelineState(): AgentPipelineState {
 function appendReasoningToSubTimeline(
   children: SubTimelineItem[],
   reasoningContent: string,
-  startedAtMs?: number
+  startedAtMs?: number,
+  replyId?: string
 ): SubTimelineItem[] {
   const last = children[children.length - 1];
-  if (last && last.type === "reasoning") {
+  if (last && last.type === "reasoning" && last.replyId === replyId) {
     return [
       ...children.slice(0, -1),
       {
@@ -50,6 +54,7 @@ function appendReasoningToSubTimeline(
     {
       type: "reasoning",
       text: reasoningContent,
+      replyId,
       ...(startedAtMs !== undefined ? { startedAtMs } : {}),
     },
   ];
@@ -76,10 +81,11 @@ function updateLastSubTimelineReasoningDuration(
 function appendReasoningToTimeline(
   timeline: TimelineItem[],
   reasoningContent: string,
-  startedAtMs?: number
+  startedAtMs?: number,
+  replyId?: string
 ): TimelineItem[] {
   const last = timeline[timeline.length - 1];
-  if (last && last.type === "reasoning") {
+  if (last && last.type === "reasoning" && last.replyId === replyId) {
     return [
       ...timeline.slice(0, -1),
       {
@@ -95,6 +101,7 @@ function appendReasoningToTimeline(
     {
       type: "reasoning",
       text: reasoningContent,
+      replyId,
       ...(startedAtMs !== undefined ? { startedAtMs } : {}),
     },
   ];
@@ -125,7 +132,7 @@ function updateToolStatus(
 ): TimelineItem[] {
   return timeline.map((item) =>
     item.type === "tool" && item.id === toolCallId
-      ? { ...item, status }
+      ? { ...item, status, awaitingChildResult: item.awaitingChildResult || item.status === "calling" || item.status === "approved" }
       : item
   );
 }
@@ -281,12 +288,12 @@ function finishToolCall(
   if (
     matches.length !== 1
     || matches[0].type !== "tool"
-    || !validPreviousStatus(matches[0].status)
+    || (!validPreviousStatus(matches[0].status) && !matches[0].awaitingChildResult)
   ) {
     throw new Error(`Finished tool has no valid in-progress call: ${toolCallId}`);
   }
   return timeline.map((item) => item.type === "tool" && item.id === toolCallId
-    ? { ...item, status, result }
+    ? { ...item, status, result, awaitingChildResult: false }
     : item);
 }
 
@@ -304,33 +311,35 @@ function appendToToolChildren(
 
 function appendContentToSubTimeline(
   children: SubTimelineItem[],
-  content: string
+  content: string,
+  replyId?: string
 ): SubTimelineItem[] {
   const updated = [...children];
   const last = updated[updated.length - 1];
-  if (last && last.type === "content") {
+  if (last && last.type === "content" && last.replyId === replyId) {
     return [
       ...updated.slice(0, -1),
       { ...last, text: last.text + content },
     ];
   }
 
-  return [...updated, { type: "content", text: content }];
+  return [...updated, { type: "content", text: content, replyId }];
 }
 
 function appendContentToTimeline(
   timeline: TimelineItem[],
-  content: string
+  content: string,
+  replyId?: string
 ): TimelineItem[] {
   const last = timeline[timeline.length - 1];
-  if (last && last.type === "content") {
+  if (last && last.type === "content" && last.replyId === replyId) {
     return [
       ...timeline.slice(0, -1),
       { ...last, text: last.text + content },
     ];
   }
 
-  return [...timeline, { type: "content", text: content }];
+  return [...timeline, { type: "content", text: content, replyId }];
 }
 
 function validTimestamp(value: unknown): number | undefined {
@@ -351,6 +360,28 @@ export function reducePipelineEvent(
 ): AgentPipelineState {
   if (prev.runId && prev.runId !== event.runId) {
     throw new Error("Pipeline event belongs to a different run");
+  }
+  if (event.outputType === "HISTORY") {
+    if (!event.historyMessages || !event.pendingEvents || !event.runStatus) {
+      throw new Error("会话历史快照不完整");
+    }
+    let restored: AgentPipelineState = {
+      ...createInitialPipelineState(),
+      status: "running",
+      runId: event.runId,
+      conversationId: event.conversationId,
+      timeline: messagesToTimeline(event.historyMessages),
+    };
+    for (const [index, pending] of event.pendingEvents.entries()) {
+      restored = reducePipelineEvent(restored, {
+        ...pending, schemaVersion: 2, runId: event.runId, sequence: index + 1,
+      });
+    }
+    return {
+      ...restored,
+      lastSequence: event.sequence,
+      status: event.runStatus === "CANCEL_REQUESTED" ? "cancelling" : restored.status,
+    };
   }
   if (event.sequence <= prev.lastSequence) {
     return prev;
@@ -391,6 +422,15 @@ export function reducePipelineEvent(
   }
 
   switch (event.outputType) {
+    case "MODEL_RETRY":
+      next.timeline = applyModelRetry(next.timeline, event);
+      if (!isSubAgent) {
+        next.reasoningText = "";
+        next.reasoningStartTime = undefined;
+        next.reasoningDurationMs = undefined;
+      }
+      return next;
+
     case "REASONING":
       if (event.reasoningContent) {
         const reasoningStartTime = validTimestamp(event.reasoningStartTime);
@@ -402,7 +442,8 @@ export function reducePipelineEvent(
               appendReasoningToSubTimeline(
                 children,
                 event.reasoningContent!,
-                reasoningStartTime
+                reasoningStartTime,
+                event.replyId
               )
           );
         } else {
@@ -419,7 +460,8 @@ export function reducePipelineEvent(
           next.timeline = appendReasoningToTimeline(
             next.timeline,
             event.reasoningContent,
-            reasoningStartTime
+            reasoningStartTime,
+            event.replyId
           );
         }
       }
@@ -427,6 +469,10 @@ export function reducePipelineEvent(
 
     case "CONTENT":
       next.status = prev.status === "cancelling" ? "cancelling" : "running";
+      if (event.contentMode === "replace") {
+        next.timeline = replaceMessageSnapshot(next.timeline, event);
+        return next;
+      }
       if (event.content) {
         if (isSubAgent) {
           next.timeline = appendToToolChildren(
@@ -435,11 +481,12 @@ export function reducePipelineEvent(
             (children) =>
               appendContentToSubTimeline(
                 children,
-                event.content!
+                event.content!,
+                event.replyId
               )
           );
         } else {
-          next.timeline = appendContentToTimeline(next.timeline, event.content);
+          next.timeline = appendContentToTimeline(next.timeline, event.content, event.replyId);
         }
       }
       return next;
@@ -591,7 +638,7 @@ export function reducePipelineEvent(
       {
         const existing = prev.pendingConfirmation;
         if (existing && (
-          existing.runId !== event.runId
+          existing.runId !== (event.controlRunId ?? event.runId)
           || existing.replyId !== event.replyId
           || existing.parentToolCallId !== event.parentToolCallId
           || existing.expiresAt !== event.expiresAt
@@ -638,7 +685,7 @@ export function reducePipelineEvent(
               toolCalls: [...existing.toolCalls, ...appendedToolCalls],
             }
           : {
-              runId: event.runId,
+              runId: event.controlRunId ?? event.runId,
               replyId: event.replyId,
               ...(event.parentToolCallId
                 ? { parentToolCallId: event.parentToolCallId }
@@ -676,11 +723,17 @@ export function reducePipelineEvent(
       return next;
 
     case "DONE":
-      if (event.parentToolCallId || event.agentName) return next;
+      if (event.parentToolCallId) {
+        next.timeline = updateToolStatus(next.timeline, event.parentToolCallId, "done");
+        return next;
+      }
+      if (event.agentName) {
+        return next;
+      }
       next.status = "done";
       next.pendingConfirmation = undefined;
       if (event.content) {
-        next.timeline = appendContentToTimeline(next.timeline, event.content);
+        next.timeline = appendContentToTimeline(next.timeline, event.content, event.replyId);
       }
       return next;
 
@@ -710,6 +763,12 @@ export function reducePipelineEvent(
       return next;
 
     case "CANCELLED":
+      if (isSubAgent) {
+        next.timeline = next.timeline.map((item) => item.type === "tool" && item.id === event.parentToolCallId
+          ? { ...item, status: "cancelled", children: cancelCallingTimelineTools(item.children ?? []),
+              awaitingChildResult: item.awaitingChildResult || item.status === "calling" || item.status === "approved" }
+          : item);
+      }
       if (!event.parentToolCallId && !event.agentName) {
         next.status = "cancelled";
         if (
@@ -734,7 +793,7 @@ export function reducePipelineEvent(
         }
         next.pendingConfirmation = undefined;
         if (event.content) {
-          next.timeline = appendContentToTimeline(next.timeline, event.content);
+          next.timeline = appendContentToTimeline(next.timeline, event.content, event.replyId);
         }
       }
       return next;

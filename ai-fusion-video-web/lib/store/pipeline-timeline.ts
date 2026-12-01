@@ -19,10 +19,12 @@ export type SubTimelineItem =
       status: ToolTimelineStatus;
       result?: string | null;
     }
-  | { type: "content"; text: string }
+  | { type: "content"; text: string; replyId?: string }
+  | { type: "retry"; text: string }
   | {
       type: "reasoning";
       text: string;
+      replyId?: string;
       startedAtMs?: number;
       durationMs?: number;
     };
@@ -37,15 +39,19 @@ export type TimelineItem =
       status: ToolTimelineStatus;
       result?: string | null;
       agentName?: string;
+      /** 子运行已结束，父运行尚未收到该次委派的工具返回。 */
+      awaitingChildResult?: boolean;
       children?: SubTimelineItem[];
     }
   | {
       type: "reasoning";
       text: string;
+      replyId?: string;
       startedAtMs?: number;
       durationMs?: number;
     }
-  | { type: "content"; text: string };
+  | { type: "content"; text: string; replyId?: string }
+  | { type: "retry"; text: string };
 
 function isInProgressToolStatus(status: ToolTimelineStatus): boolean {
   return status === "preparing"

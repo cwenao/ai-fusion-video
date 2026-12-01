@@ -1,6 +1,5 @@
 package com.stonewu.fusion.service.ai.run;
 
-import com.stonewu.fusion.service.generation.ProjectMediaPipeline;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -39,7 +38,7 @@ import java.util.function.Supplier;
 @Service
 public final class DurableAgentWaitingStateService implements AgentWaitingStatePort {
 
-    private static final int MAX_JSON_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_JSON_BYTES = 20_000_000;
     private static final String CANDIDATE_SOURCE = "platform/waiting-candidate";
     private static final String WAITING_SOURCE = "platform/waiting";
 
@@ -292,9 +291,9 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
             return false;
         }
         requireCheckpoint(run, checkpoint);
-        boolean durable = durableWait(run, pending);
+        boolean durable = durableWait(pending);
         LocalDateTime expiresAt = durable
-                ? canvasWaitExpiry(pending.expiresAt(), run, now) : clampedExpiry(pending.expiresAt(), run, now);
+                ? toolWaitExpiry(pending.expiresAt(), run, now) : clampedExpiry(pending.expiresAt(), run, now);
         PendingExternalExecution normalized = new PendingExternalExecution(
                 pending.toolCallId(),
                 pending.toolName(),
@@ -342,7 +341,7 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
         return true;
     }
 
-    private LocalDateTime canvasWaitExpiry(Instant requested, AgentRun run, LocalDateTime now) {
+    private LocalDateTime toolWaitExpiry(Instant requested, AgentRun run, LocalDateTime now) {
         if (runTimeout.isZero()) {
             return LocalDateTime.ofInstant(requested, ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
         }
@@ -407,7 +406,7 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
         AgentRun run = requireAuthorizedRun(runId, currentUserId);
         LocalDateTime now = runMapper.selectDatabaseNow();
         var pending = requirePendingExternal(run, toolCallId, now);
-        if (!durableWait(run, pending)) {
+        if (!durableWait(pending)) {
             throw conflict("仅持久化等待可记录部分外部结果");
         }
         long firstSequence = nextSequence(run);
@@ -529,7 +528,7 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
                 null,
                 payload,
                 now);
-        boolean durable = durableWait(run, pending);
+        boolean durable = durableWait(pending);
         long next = increment(sequence);
         if (durable) {
             next = appendExternalToolResults(run, pending, payload.path("result"), next, now, true);
@@ -565,9 +564,8 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
                 deadline);
     }
 
-    private boolean durableWait(AgentRun run, PendingExternalExecution pending) {
-        return "await_canvas_run".equals(pending.toolName()) && (run.getCanvasScopeJson() != null
-                || ProjectMediaPipeline.waitsDurably(run.getAgentType(), run.getProjectId()));
+    private boolean durableWait(PendingExternalExecution pending) {
+        return "await_canvas_run".equals(pending.toolName());
     }
 
     private long appendExternalToolResults(AgentRun run, PendingExternalExecution pending, JsonNode result,
@@ -795,6 +793,9 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
             JsonNode payload,
             LocalDateTime now) {
         boolean publishRequired = outputType != null;
+        String payloadJson = writeJson(payload);
+        // 等待恢复时读取的是整个事件，写入前要把嵌套 JSON 的转义和事件字段一起计入大小。
+        requireJsonSize(payloadJson);
         AgentEvent event = AgentEvent.builder()
                 .runId(run.getRunId())
                 .sequenceNo(sequence)
@@ -808,7 +809,7 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
                 .parentToolCallId(run.getParentToolCallId())
                 .agentName(run.getAgentName())
                 .outputType(outputType)
-                .payloadJson(writeJson(payload))
+                .payloadJson(payloadJson)
                 .eventCreatedAt(now)
                 .publishRequired(publishRequired)
                 .publishStatus(publishRequired ? "PENDING" : "NOT_REQUIRED")
@@ -841,7 +842,8 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
                 ownerInstanceId,
                 ownerEpoch,
                 toInstant(leaseUntil),
-                toInstant(deadline), run.getCanvasScopeJson() != null);
+                toInstant(deadline), run.getCanvasScopeJson() != null
+                        || "WAITING_EXTERNAL".equals(run.getStatus()) && "await_canvas_run".equals(run.getWaitingToolName()));
     }
 
     private long nextSequence(AgentRun run) {
@@ -906,7 +908,7 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
     }
 
     private JsonNode parseJson(String value, String field) {
-        requireJsonSize(value, field);
+        requireJsonSize(value);
         try {
             JsonNode parsed = objectMapper.readTree(value);
             if (parsed == null) {
@@ -934,9 +936,9 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
         return (ArrayNode) parsed;
     }
 
-    private void requireJsonSize(String value, String field) {
+    private void requireJsonSize(String value) {
         if (value.getBytes(StandardCharsets.UTF_8).length > MAX_JSON_BYTES) {
-            throw new IllegalArgumentException(field + " exceeds 8 MiB");
+            throw new IllegalArgumentException("工具调用数据超过 20 MB，请减少单次调用的参数或返回内容");
         }
     }
 

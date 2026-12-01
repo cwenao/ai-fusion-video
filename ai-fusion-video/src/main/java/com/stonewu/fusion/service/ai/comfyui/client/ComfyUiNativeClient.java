@@ -105,11 +105,24 @@ public class ComfyUiNativeClient {
         if (bytes == null || bytes.length == 0) {
             throw new BusinessException(400, "上传到 ComfyUI 的" + kind.label() + "不能为空");
         }
+        return uploadInput(apiConfig, RequestBody.create(bytes, MediaType.get(normalizeContentType(contentType, kind))),
+                fileName, subfolder);
+    }
+
+    public ComfyUiUploadResult uploadFile(ApiConfig apiConfig, Path file, String fileName,
+                                          String contentType, String subfolder) throws IOException {
+        if (!Files.isRegularFile(file) || Files.size(file) == 0) {
+            throw new BusinessException(400, "上传到 ComfyUI 的媒体文件不能为空");
+        }
+        return uploadInput(apiConfig, RequestBody.create(file.toFile(), MediaType.get(normalizeUploadType(contentType))),
+                fileName, subfolder);
+    }
+
+    private ComfyUiUploadResult uploadInput(ApiConfig apiConfig, RequestBody content, String fileName, String subfolder) {
         String safeFileName = safeFileName(fileName);
         MultipartBody.Builder body = new MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
-                .addFormDataPart("image", safeFileName,
-                        RequestBody.create(bytes, MediaType.get(normalizeContentType(contentType, kind))))
+                .addFormDataPart("image", safeFileName, content)
                 .addFormDataPart("type", "input")
                 .addFormDataPart("overwrite", "false");
         if (StrUtil.isNotBlank(subfolder)) {
@@ -118,7 +131,7 @@ public class ComfyUiNativeClient {
         Request request = request(apiConfig, "/upload/image")
                 .post(body.build())
                 .build();
-        JsonNode response = executeJson(apiConfig, request, "上传输入" + kind.label(), 200);
+        JsonNode response = executeJson(apiConfig, request, "上传输入媒体", 200);
         String name = requiredText(response, "name", "ComfyUI 上传响应缺少 name");
         String returnedSubfolder = requiredString(
                 response, "subfolder", "ComfyUI 上传响应缺少 subfolder");
@@ -425,6 +438,17 @@ public class ComfyUiNativeClient {
             throw new BusinessException(400, "ComfyUI 上传子目录不安全");
         }
         return subfolder;
+    }
+
+    private String normalizeUploadType(String value) {
+        if (StrUtil.isBlank(value)) {
+            throw new BusinessException(400, "ComfyUI 上传媒体缺少 Content-Type");
+        }
+        String type = value.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        if (!type.startsWith("image/") && !type.startsWith("audio/") && !type.startsWith("video/")) {
+            throw new BusinessException(400, "ComfyUI 上传文件必须是图片、音频或视频");
+        }
+        return type;
     }
 
     private String normalizeContentType(String value, ComfyUiUploadMediaKind kind) {

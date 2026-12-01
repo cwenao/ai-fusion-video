@@ -43,6 +43,7 @@ public class ScriptEpisodeDetailQueryToolExecutor implements ToolExecutor {
                 - full：返回分集剧本原文 rawContent、剧情概述 synopsis 和完整场次及对白
                 - scenes_only：仅返回 scriptSceneItemIds 指定场次的完整对白，适合按需查看前后衔接
                 返回值中包含 episode_version，调用 save_script_scene_items 时必须传入。
+                各种详细程度均通过 contentReads 提供分集原文入口，使用 read_script_content 分段读取。
                 """;
     }
 

@@ -6,7 +6,7 @@ import type {
 } from "./generation-types";
 import type { GenerationCapabilities } from "@/lib/generation-capabilities";
 import { automaticVideoDuration } from "@/lib/video-model-rules";
-import { resolutionChoices } from "@/lib/image-output-sizes";
+import { imageOutputDefaults, ratioLabel } from "@/lib/image-output-sizes";
 
 export function generationFormForModel(
   current: GenerationFormState,
@@ -15,13 +15,7 @@ export function generationFormForModel(
   let ratio = capabilities.defaultAspectRatio ?? capabilities.supportedAspectRatios[0] ?? "";
   let resolution = capabilities.defaultResolution ?? capabilities.supportedResolutions[0] ?? "";
   if (capabilities.imageSizes) {
-    if (!capabilities.supportedAspectRatios.includes(ratio)) {
-      ratio = capabilities.supportedAspectRatios[0] ?? "";
-    }
-    const choices = resolutionChoices(capabilities, ratio);
-    if (!choices.includes(resolution)) {
-      resolution = choices[0] ?? "";
-    }
+    ({ ratio, resolution } = imageOutputDefaults(capabilities));
   }
   return {
     ...current,
@@ -173,7 +167,7 @@ export function getGenerationParameterItems(
   const resolution = normalizedParameter(task.resolution);
 
   if (ratio) {
-    parameters.push({ label: "比例", value: ratio });
+    parameters.push({ label: "比例", value: ratioLabel(ratio) });
   }
   if (resolution) {
     parameters.push({ label: "分辨率", value: resolution });
@@ -182,7 +176,7 @@ export function getGenerationParameterItems(
   if ("aspectRatio" in task) {
     const aspectRatio = normalizedParameter(task.aspectRatio);
     if (aspectRatio && aspectRatio !== ratio) {
-      parameters.push({ label: "宽高比", value: aspectRatio });
+      parameters.push({ label: "宽高比", value: ratioLabel(aspectRatio) });
     }
 
     const firstImage = items.find((item) => "imageUrl" in item);
@@ -210,7 +204,9 @@ export function getGenerationParameterItems(
   }
 
   const modeLabel =
-    task.generateMode === "image2video"
+    task.referenceVideoUrls && task.referenceVideoUrls !== "[]"
+      ? "参考视频生成"
+      : task.generateMode === "image2video"
       ? "图生视频"
       : task.generateMode === "text2video"
         ? "文生视频"

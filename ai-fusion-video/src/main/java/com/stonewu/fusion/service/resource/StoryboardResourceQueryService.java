@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.resource;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.stonewu.fusion.mapper.resource.ResourceReadMapper.ShotCount;
 import com.stonewu.fusion.repository.resource.StoryboardReadRepository;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.CanvasJson;
@@ -37,9 +38,8 @@ public class StoryboardResourceQueryService {
     }
 
     public List<ObjectNode> children(CanvasValueType type, CanvasValueType parentType, long parent, CanvasActor actor) {
-        resources.get(parentType, parent, actor);
-        return boards.children(type, parentType, parent).stream().map(id -> resources.get(type, id, actor).data())
-                .toList();
+        resources.authorizedHeader(parentType, parent, actor);
+        return boards.childrenData(type, parentType, parent);
     }
 
     public StoryboardStatistics statistics(long board, CanvasActor actor) {
@@ -55,6 +55,11 @@ public class StoryboardResourceQueryService {
         var shot = resources.get(SHOT, shotId, actor);
         return List.of(json.read(history.shotPromptHistory(shotId, field, shot.header().version()),
                 StoryboardPromptVersion[].class));
+    }
+
+    public List<ShotCount> shotCounts(long board, CanvasActor actor) {
+        resources.get(STORYBOARD, board, actor);
+        return boards.shotCounts(board);
     }
 
     public ObjectNode tree(CanvasValueType type, long id, int depth, CanvasActor actor) {

@@ -96,7 +96,10 @@ public class ComfyUiTestInputs {
             if (input == null) {
                 continue;
             }
-            fields.put(binding.businessField(), input);
+            var previous = fields.putIfAbsent(binding.businessField(), input);
+            if (previous != null && previous.kind() != input.kind()) {
+                throw MediaException.invalid("同一工作流输入不能绑定多种媒体类型");
+            }
         }
         return fields;
     }

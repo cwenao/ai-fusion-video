@@ -1,11 +1,13 @@
 "use client";
 
+import { AuthInput } from "@/components/auth/auth-input";
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
-import { AuthLayout } from "@/components/ui/auth-layout";
+import { AuthPageLayout } from "@/components/auth/auth-page-layout";
 import { useAuthStore } from "@/lib/store/auth-store";
 import { getInitStatus } from "@/lib/api/system-init";
 import { getApiErrorMessage } from "@/lib/api/api-error";
@@ -108,7 +110,7 @@ export default function RegisterPage() {
 
   if (!allowRegister) {
     return (
-      <AuthLayout>
+      <AuthPageLayout>
         <div className="space-y-4">
           <h1 className="text-[2rem] font-bold leading-[1.1] tracking-tight text-white">
             当前未开放注册
@@ -124,12 +126,12 @@ export default function RegisterPage() {
             返回登录
           </Link>
         </div>
-      </AuthLayout>
+      </AuthPageLayout>
     );
   }
 
   return (
-    <AuthLayout
+    <AuthPageLayout
       showSuccess={showSuccess}
       successTitle="注册成功"
       successSubtitle="正在进入控制面板"
@@ -143,7 +145,7 @@ export default function RegisterPage() {
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-3">
-        <input
+        <AuthInput
           type="text"
           placeholder="用户名"
           value={username}
@@ -151,24 +153,22 @@ export default function RegisterPage() {
             setUsername(e.target.value);
             setError("");
           }}
-          className="w-full backdrop-blur-[1px] text-white border border-white/10 rounded-full py-3 px-5 focus:outline-none focus:border-white/30 bg-transparent placeholder:text-white/30 transition-colors"
           required
           autoComplete="username"
           disabled={loading}
           minLength={3}
         />
 
-        <input
+        <AuthInput
           type="text"
           placeholder="昵称（选填）"
           value={nickname}
           onChange={(e) => setNickname(e.target.value)}
-          className="w-full backdrop-blur-[1px] text-white border border-white/10 rounded-full py-3 px-5 focus:outline-none focus:border-white/30 bg-transparent placeholder:text-white/30 transition-colors"
           autoComplete="nickname"
           disabled={loading}
         />
 
-        <input
+        <AuthInput
           type="password"
           placeholder="密码（至少6位）"
           value={password}
@@ -176,14 +176,13 @@ export default function RegisterPage() {
             setPassword(e.target.value);
             setError("");
           }}
-          className="w-full backdrop-blur-[1px] text-white border border-white/10 rounded-full py-3 px-5 focus:outline-none focus:border-white/30 bg-transparent placeholder:text-white/30 transition-colors"
           required
           autoComplete="new-password"
           minLength={6}
           disabled={loading}
         />
 
-        <input
+        <AuthInput
           type="password"
           placeholder="确认密码"
           value={confirmPassword}
@@ -191,7 +190,6 @@ export default function RegisterPage() {
             setConfirmPassword(e.target.value);
             setError("");
           }}
-          className="w-full backdrop-blur-[1px] text-white border border-white/10 rounded-full py-3 px-5 focus:outline-none focus:border-white/30 bg-transparent placeholder:text-white/30 transition-colors"
           required
           autoComplete="new-password"
           minLength={6}
@@ -259,6 +257,6 @@ export default function RegisterPage() {
       </p>
 
       <p className="text-xs text-white/30 pt-4">融光 · 公开注册</p>
-    </AuthLayout>
+    </AuthPageLayout>
   );
 }

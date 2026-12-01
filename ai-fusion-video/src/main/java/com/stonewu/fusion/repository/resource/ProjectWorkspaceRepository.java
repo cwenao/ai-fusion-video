@@ -142,7 +142,7 @@ public class ProjectWorkspaceRepository {
         result.put("project", Map.of("id", projectId, "name", resources.data(project).path("name").asText(),
                 "version", project.version()));
         result.put("script",
-                scriptId == null ? null : resources.data(resources.require(CanvasValueType.SCRIPT, scriptId, false)));
+                scriptId == null ? null : resources.scriptSummary(scriptId));
         result.put("scriptEpisodeCount", scriptId == null ? 0 : episodes.selectCount(
                 new LambdaQueryWrapper<ScriptEpisode>().eq(ScriptEpisode::getScriptId, scriptId)));
         result.put("scriptSceneCount", scriptId == null ? 0 : scenes.selectCount(

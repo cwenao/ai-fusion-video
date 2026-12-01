@@ -3,8 +3,8 @@ import type {
   VideoGenerationSubmitReq,
 } from "@/lib/api/generation";
 import type { GenerationFormState, WorkbenchMode } from "./generation-types";
-import { imageRequestResolution } from "@/lib/image-output-sizes";
 import type { GenerationCapabilities } from "@/lib/generation-capabilities";
+import { imageOutputRequest } from "@/lib/image-output-sizes";
 
 export type GenerationInput = Omit<
   ImageGenerationSubmitReq | VideoGenerationSubmitReq,
@@ -34,7 +34,7 @@ export function generationSubmitRequest(
   if (mode === "image") {
     const input: Omit<ImageGenerationSubmitReq, "requestId" | "scope"> = {
       ...common,
-      resolution: imageRequestResolution(capabilities, form.resolution, form.ratio),
+      ...(capabilities ? imageOutputRequest(capabilities, form) : {}),
       refImageUrls: referenceImages.length
         ? JSON.stringify(referenceImages)
         : undefined,

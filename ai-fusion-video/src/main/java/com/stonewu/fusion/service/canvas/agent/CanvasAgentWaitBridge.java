@@ -8,6 +8,7 @@ import com.stonewu.fusion.config.AgentScopeV2Properties;
 import com.stonewu.fusion.entity.ai.AgentRun;
 import com.stonewu.fusion.service.ai.AiModelService;
 import com.stonewu.fusion.service.ai.ToolExecutorRegistry;
+import com.stonewu.fusion.service.ai.ToolExecutionContext;
 import com.stonewu.fusion.service.ai.agentscope.kernel.AgentKernelSpecFactory;
 import com.stonewu.fusion.service.ai.agentscope.permission.ToolExecutionMode;
 import com.stonewu.fusion.service.ai.run.*;
@@ -20,6 +21,7 @@ import com.stonewu.fusion.service.canvas.agent.node.CanvasAgentNodeTypes;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.generation.ProjectMediaCompletion;
 import com.stonewu.fusion.service.generation.ProjectMediaPipeline;
+import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import io.agentscope.core.message.Msg;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -84,10 +86,10 @@ public class CanvasAgentWaitBridge {
                 action.run();
             } catch (BusinessException failure) {
                 if (failure.getCode() != 409) {
-                    log.warn("画布助手恢复暂未完成 [{}]: {}", key, failure.getMessage());
+                    log.warn("智能体恢复暂未完成 [{}]: {}", key, failure.getMessage());
                 }
             } catch (RuntimeException failure) {
-                log.warn("画布助手恢复步骤失败 [{}]", key, failure);
+                log.warn("智能体恢复步骤失败 [{}]", key, failure);
             } finally {
                 active.remove(key);
                 slots.release();
@@ -136,7 +138,15 @@ public class CanvasAgentWaitBridge {
                 if (projectGeneration) {
                     output = projectMedia.poll(agent, toolId, json.object(call.path("input")));
                 } else if (executor instanceof CanvasExternalTool external) {
-                    output = external.poll(json.object(call.path("input")), scope, actor, model);
+                    // 等待时 owner 已释放；后台只读查询携带原运行范围，不伪造智能体写入租约。
+                    var context = ToolExecutionContext.forInvocation(actor.userId(), actor.teamId() == null ? 1 : 2,
+                            actor.teamId() == null ? actor.userId() : actor.teamId(),
+                            new ResourceCommandContext(actor, "system", scope == null ? null : scope.canvasId(),
+                                    id, toolId, null, null));
+                    context.setCanvasScope(scope);
+                    context.setModel(model);
+                    context.setAgentSessionId(agent.getAgentStateSessionId());
+                    output = external.poll(json.object(call.path("input")), context);
                 } else {
                     output = children.poll(agent, toolId, name, scope, actor);
                 }

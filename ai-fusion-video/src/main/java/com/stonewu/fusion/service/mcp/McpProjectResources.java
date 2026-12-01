@@ -134,7 +134,8 @@ class McpProjectResources {
     public ObjectNode assets(ProjectGrant grant, String type, String keyword, PageRequest page) {
         long projectId = grant.projectId();
         var allowed = List.of(projectId);
-        var ids = assets.ids(grant.actor(), allowed, projectId, type, keyword, page.number(), page.size());
+        var ids = assets.summaries(grant.actor(), allowed, projectId, type, keyword, page.number(), page.size())
+                .stream().map(asset -> asset.path("id").asLong()).toList();
         return page(grant, ASSET, ids, assets.count(grant.actor(), allowed, projectId, type, keyword), page, false);
     }
 

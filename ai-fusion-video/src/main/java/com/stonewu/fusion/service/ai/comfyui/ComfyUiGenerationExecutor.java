@@ -131,24 +131,24 @@ public class ComfyUiGenerationExecutor {
                 context.version().getInputBindingsJson());
         Map<String, ComfyUiUploadMediaKind> mediaFields = new LinkedHashMap<>();
         for (ComfyUiInputBinding binding : bindings) {
-            ComfyUiUploadMediaKind kind = switch (binding.valueType()) {
-                case "uploaded_image" -> ComfyUiUploadMediaKind.IMAGE;
-                case "uploaded_video" -> ComfyUiUploadMediaKind.VIDEO;
-                case "uploaded_audio" -> ComfyUiUploadMediaKind.AUDIO;
-                default -> null;
-            };
-            if (kind != null) {
-                mediaFields.put(binding.businessField(), kind);
+            if (binding.valueType().startsWith("uploaded_")) {
+                var kind = ComfyUiUploadMediaKind.valueOf(
+                        binding.valueType().substring("uploaded_".length()).toUpperCase(Locale.ROOT));
+                var previous = mediaFields.putIfAbsent(binding.businessField(), kind);
+                if (previous != null && !previous.equals(kind)) {
+                    throw new BusinessException(400, "同一工作流输入不能绑定不同媒体类型: " + binding.businessField());
+                }
             }
         }
-        for (Map.Entry<String, ComfyUiUploadMediaKind> field : mediaFields.entrySet()) {
-            Object raw = values.get(field.getKey());
+        for (var entry : mediaFields.entrySet()) {
+            String field = entry.getKey();
+            Object raw = values.get(field);
             if (raw == null) {
                 continue;
             }
-            List<String> sources = toStringList(raw, field.getKey());
-            values.put(field.getKey(), inputResourceService.uploadMedia(
-                    context.apiConfig(), taskKey, field.getKey(), sources, field.getValue()));
+            List<String> sources = toStringList(raw, field);
+            values.put(field, inputResourceService.uploadMedia(
+                    context.apiConfig(), taskKey, field, sources, entry.getValue()));
         }
     }
 

@@ -1,121 +1,37 @@
 "use client";
+import { Film, GripVertical, Plus, Trash2, Video, X } from "lucide-react";
 import { StoryboardVideoToolLink } from "./storyboard-video-tool-link";
-import { CopyMediaLinksButton } from "@/components/media/copy-media-links-button";
-import { ManagedVideo } from "@/components/media/managed-video";
-import { Button } from "@/components/ui/button";
-
-
-import { Film, GripVertical, Plus, Trash2, Video, Play, ZoomIn, X } from "lucide-react";
 import { VideoPreviewDialog } from "@/components/dashboard/video-preview-dialog";
 import { cn } from "@/lib/utils";
 import { resolveMediaUrl } from "@/lib/api/client";
+import { Button } from "@/components/ui/button";
 import type { StoryboardFrameType, StoryboardItem, StoryboardItemFields } from "@/lib/api/storyboard";
-import { EditableCell } from "./editable-cell";
-import { useState, useRef, useCallback, useEffect } from "react";
-import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
+import { useStoryboardVirtualRows } from "./use-storyboard-virtual-rows";
+import {
+  StoryboardTableCell,
+  TABLE_TOOLTIP_CLASS,
+} from "./storyboard-table-cell";
+import {
+  useState,
+  useRef,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+} from "react";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
+import { FixedTooltipContent as TooltipContent } from "@/components/shared/fixed-tooltip-content";
 import { SafeImage } from "@/components/media/managed-image";
-import { storyboardVideoSource } from "../storyboard-data";
-
-const TOOLTIP_CONTENT_CLASS = "flex flex-col gap-0.5 items-start text-left max-w-[220px] px-2.5 py-1.5 rounded-lg text-[11px] bg-white/85 dark:bg-zinc-900/85 backdrop-blur-md border border-zinc-200/50 dark:border-zinc-800/50 text-zinc-900 dark:text-zinc-50 shadow-lg [&_.bg-foreground]:bg-white/85 [&_.fill-foreground]:fill-white/85 dark:[&_.bg-foreground]:bg-zinc-900/85 dark:[&_.fill-foreground]:fill-zinc-900/85";
-
-
-/** 安全解析 ID 数组 */
-function parseIds(raw: number[] | null | undefined): number[] {
-  return raw ?? [];
-}
-
-/** 格式化资产显示名称：子变体名 (主资产名) */
-function getAssetDisplayName(subItemName: string | null | undefined, parentAssetName: string) {
-  const subName = subItemName?.trim();
-  const parentName = parentAssetName.trim();
-  if (!subName || subName === "默认" || subName === "默认变体" || subName === "初始" || subName === parentName) {
-    return parentName;
-  }
-  return `${subName} (${parentName})`;
-}
-
-/** 列定义 */
-type StoryboardTableField =
-  | "shotNumber"
-  | "imageUrl"
-  | "frameReferences"
-  | "generatedVideoUrl"
-  | "videoPrompt"
-  | "shotType"
-  | "duration"
-  | "cameraAngle"
-  | "cameraMovement"
-  | "content"
-  | "dialogue"
-  | "sound"
-  | "remark"
-  | "assets";
-
-interface ColumnDef {
-  label: string;
-  field: StoryboardTableField;
-  initW: number;
-  minW: number;
-  isImage?: boolean;
-  isVideo?: boolean;
-  multiline?: boolean;
-}
-
-const COLUMNS: ColumnDef[] = [
-  { label: "镜号", field: "shotNumber", initW: 48, minW: 40 },
-  { label: "画面", field: "imageUrl", initW: 80, minW: 60, isImage: true },
-  { label: "首尾帧", field: "frameReferences", initW: 92, minW: 82 },
-  { label: "视频", field: "generatedVideoUrl", initW: 80, minW: 60, isVideo: true },
-  { label: "视频提示词", field: "videoPrompt", initW: 200, minW: 80, multiline: true },
-  { label: "关联资产", field: "assets", initW: 160, minW: 100 },
-  { label: "景别", field: "shotType", initW: 64, minW: 50 },
-  { label: "时长", field: "duration", initW: 48, minW: 40 },
-  { label: "摄像机角度", field: "cameraAngle", initW: 90, minW: 60 },
-  { label: "运镜", field: "cameraMovement", initW: 80, minW: 50 },
-  {
-    label: "画面内容",
-    field: "content",
-    initW: 240,
-    minW: 100,
-    multiline: true,
-  },
-  { label: "对白", field: "dialogue", initW: 200, minW: 80, multiline: true },
-  { label: "声音", field: "sound", initW: 100, minW: 60 },
-  { label: "备注", field: "remark", initW: 100, minW: 60 },
-];
-
+import { attachStoryboardHorizontalScroll } from "./storyboard-horizontal-scroll";
+import {
+  STORYBOARD_TABLE_COLUMNS as COLUMNS,
+  loadSavedColWidths,
+  saveColWidths,
+} from "./storyboard-table-columns";
+const TOOLTIP_CONTENT_CLASS = TABLE_TOOLTIP_CLASS;
 /** 固定列宽 */
 const DRAG_COL_W = 28;
-const ACTION_COL_W = 104;
-
-/** localStorage key for persisting column widths */
-const COL_WIDTHS_STORAGE_KEY = "fusion-storyboard-col-widths";
-
-/** 从 localStorage 读取保存的列宽（列数变化时自动 fallback） */
-function loadSavedColWidths(): number[] {
-  try {
-    const raw = localStorage.getItem(COL_WIDTHS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length === COLUMNS.length) {
-        return parsed;
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return COLUMNS.map((c) => c.initW);
-}
-
-/** 保存列宽到 localStorage */
-function saveColWidths(widths: number[]) {
-  try {
-    localStorage.setItem(COL_WIDTHS_STORAGE_KEY, JSON.stringify(widths));
-  } catch {
-    // ignore
-  }
-}
-
+const ACTION_COL_W = 96;
 export function StoryboardTableView({
   projectId,
   items,
@@ -134,12 +50,19 @@ export function StoryboardTableView({
   items: StoryboardItem[];
   selectedItemId: number | null;
   onSelectItem: (id: number | null) => void;
-  onUpdateItemField: (item: StoryboardItem, field: keyof StoryboardItemFields, value: string | number | null) => Promise<void>;
+  onUpdateItemField: (
+    item: StoryboardItem,
+    field: keyof StoryboardItemFields,
+    value: string | number | null,
+  ) => Promise<void>;
   onAddItem: () => void;
   onDeleteItem: (id: number) => void;
   onReorderItems?: (reorderedItems: StoryboardItem[]) => void;
   onVideoGen?: (itemId: number) => void;
-  onOpenFrameDialog?: (item: StoryboardItem, frameType: StoryboardFrameType) => void;
+  onOpenFrameDialog?: (
+    item: StoryboardItem,
+    frameType: StoryboardFrameType,
+  ) => void;
   assetLookup?: Record<
     number,
     {
@@ -153,12 +76,10 @@ export function StoryboardTableView({
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [previewImageTitle, setPreviewImageTitle] = useState<string>("");
-
   // ========== 行拖拽排序 ==========
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [overIdx, setOverIdx] = useState<number | null>(null);
   const dragNodeRef = useRef<HTMLDivElement | null>(null);
-
   const handleDragStart = useCallback(
     (e: React.DragEvent<HTMLDivElement>, idx: number) => {
       setDragIdx(idx);
@@ -170,9 +91,8 @@ export function StoryboardTableView({
         }
       });
     },
-    []
+    [],
   );
-
   const handleDragEnd = useCallback(() => {
     if (dragNodeRef.current) {
       dragNodeRef.current.style.opacity = "1";
@@ -187,7 +107,6 @@ export function StoryboardTableView({
     setOverIdx(null);
     dragNodeRef.current = null;
   }, [dragIdx, overIdx, items, onReorderItems]);
-
   const handleDragOver = useCallback(
     (e: React.DragEvent<HTMLDivElement>, idx: number) => {
       e.preventDefault();
@@ -196,9 +115,8 @@ export function StoryboardTableView({
         setOverIdx(idx);
       }
     },
-    [dragIdx, overIdx]
+    [dragIdx, overIdx],
   );
-
   // ========== 列宽拖拽（直接 DOM 操作避免重渲染） ==========
   const [resizingCol, setResizingCol] = useState<number | null>(null);
   const tableRootRef = useRef<HTMLDivElement>(null);
@@ -206,75 +124,113 @@ export function StoryboardTableView({
   const bodyScrollRef = useRef<HTMLDivElement>(null);
   const headerContentRef = useRef<HTMLDivElement>(null);
   const bodyContentRef = useRef<HTMLDivElement>(null);
-  const isSyncingHorizontalScrollRef = useRef(false);
   const colWidthsRef = useRef(colWidths);
-
+  const hasItems = items.length > 0;
+  const [focusedItemId, setFocusedItemId] = useState<number | null>(null);
+  const [editingCells, setEditingCells] = useState<Map<string, number>>(
+    () => new Map(),
+  );
+  const handleEditingChange = useCallback(
+    (itemId: number, field: string, editing: boolean) => {
+      const key = `${itemId}:${field}`;
+      setEditingCells((previous) => {
+        if (previous.has(key) === editing) {
+          return previous;
+        }
+        const next = new Map(previous);
+        if (editing) {
+          next.set(key, itemId);
+        } else {
+          next.delete(key);
+        }
+        return next;
+      });
+    },
+    [],
+  );
+  const itemIndexes = useMemo(
+    () => new Map(items.map((item, index) => [item.id, index])),
+    [items],
+  );
+  const itemKey = useCallback((index: number) => items[index].id, [items]);
+  const { virtualizer, setContentRef } = useStoryboardVirtualRows({
+    count: items.length,
+    getItemKey: itemKey,
+    estimateSize: () => 128,
+    pinnedIndexes: [
+      dragIdx ?? -1,
+      focusedItemId === null ? -1 : (itemIndexes.get(focusedItemId) ?? -1),
+      ...Array.from(
+        editingCells.values(),
+        (itemId) => itemIndexes.get(itemId) ?? -1,
+      ),
+    ],
+  });
+  const setBodyContentRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      bodyContentRef.current = node;
+      setContentRef(node);
+    },
+    [setContentRef],
+  );
+  useLayoutEffect(() => {
+    const header = headerScrollRef.current;
+    const content = headerContentRef.current;
+    const body = bodyScrollRef.current;
+    if (!header || !content || !body) {
+      return;
+    }
+    return attachStoryboardHorizontalScroll(header, content, body);
+  }, [hasItems]);
   useEffect(() => {
     colWidthsRef.current = colWidths;
   }, [colWidths]);
-
   /** 构建 grid-template-columns 字符串 */
   const buildGridTemplate = useCallback(
     (widths: number[]) =>
       `${DRAG_COL_W}px ${widths.map((w) => `${w}px`).join(" ")} ${ACTION_COL_W}px`,
-    []
+    [],
   );
-
   /** 根据列宽数组直接更新所有 grid 行的 gridTemplateColumns */
   const applyGridTemplate = useCallback(
     (widths: number[]) => {
-      if (!tableRootRef.current) return;
+      if (!tableRootRef.current) {
+        return;
+      }
       const tpl = buildGridTemplate(widths);
-      const totalW = DRAG_COL_W + widths.reduce((s, w) => s + w, 0) + ACTION_COL_W;
-
+      const totalW =
+        DRAG_COL_W + widths.reduce((s, w) => s + w, 0) + ACTION_COL_W;
       // 同步表头和表体的内容宽度
       [headerContentRef.current, bodyContentRef.current].forEach((content) => {
-        if (!content) return;
+        if (!content) {
+          return;
+        }
         content.style.width = `${totalW}px`;
         content.style.minWidth = `${totalW}px`;
       });
-
       // 更新所有 grid 行
-      const gridRows = tableRootRef.current.querySelectorAll<HTMLElement>("[data-grid-row]");
+      const gridRows =
+        tableRootRef.current.querySelectorAll<HTMLElement>("[data-grid-row]");
       gridRows.forEach((row) => {
         row.style.gridTemplateColumns = tpl;
       });
     },
-    [buildGridTemplate]
+    [buildGridTemplate],
   );
-
-  /** 同步表头和表体的横向滚动位置 */
-  const handleHorizontalScroll = useCallback((source: "header" | "body") => {
-    if (isSyncingHorizontalScrollRef.current) return;
-
-    const sourceEl = source === "header" ? headerScrollRef.current : bodyScrollRef.current;
-    const targetEl = source === "header" ? bodyScrollRef.current : headerScrollRef.current;
-    if (!sourceEl || !targetEl) return;
-
-    isSyncingHorizontalScrollRef.current = true;
-    targetEl.scrollLeft = sourceEl.scrollLeft;
-    requestAnimationFrame(() => {
-      isSyncingHorizontalScrollRef.current = false;
-    });
-  }, []);
-
   const handleResizeStart = useCallback(
     (colIdx: number, e: React.MouseEvent) => {
       e.preventDefault();
       e.stopPropagation();
       setResizingCol(colIdx);
-
       const startX = e.clientX;
       const startW = colWidthsRef.current[colIdx];
       const minW = COLUMNS[colIdx].minW;
       const liveWidths = [...colWidthsRef.current];
-
       const onMove = (ev: MouseEvent) => {
         const delta = ev.clientX - startX;
         liveWidths[colIdx] = Math.max(minW, startW + delta);
         applyGridTemplate(liveWidths);
       };
-
       const onUp = () => {
         document.removeEventListener("mousemove", onMove);
         document.removeEventListener("mouseup", onUp);
@@ -286,20 +242,17 @@ export function StoryboardTableView({
         setColWidths(finalWidths);
         saveColWidths(finalWidths);
       };
-
       document.addEventListener("mousemove", onMove);
       document.addEventListener("mouseup", onUp);
       document.body.style.cursor = "col-resize";
       document.body.style.userSelect = "none";
     },
-    [applyGridTemplate]
+    [applyGridTemplate],
   );
-
   // CSS Grid 模板
   const gridTemplate = buildGridTemplate(colWidths);
   const totalWidth =
     DRAG_COL_W + colWidths.reduce((s, w) => s + w, 0) + ACTION_COL_W;
-
   // ========== 空状态 ==========
   if (items.length === 0) {
     return (
@@ -308,37 +261,43 @@ export function StoryboardTableView({
         className={cn(
           "rounded-2xl border-2 border-dashed border-primary/20 p-16",
           "flex flex-col items-center justify-center text-center",
-          "bg-linear-to-br from-primary/5 to-transparent hover:border-primary/40 hover:from-primary/10 transition-all duration-300 cursor-pointer shadow-sm"
+          "bg-linear-to-br from-primary/5 to-transparent hover:border-primary/40 hover:from-primary/10 transition-all duration-300 cursor-pointer shadow-sm",
         )}
       >
         <div className="h-14 w-14 rounded-full bg-primary/10 flex items-center justify-center mb-4 text-primary transition-transform group-hover:scale-110">
           <Film className="h-6 w-6" />
         </div>
         <h3 className="text-sm font-semibold text-foreground mb-1">暂无镜头</h3>
-        <p className="text-xs text-muted-foreground/80">点击添加该场次的第一个镜头</p>
+        <p className="text-xs text-muted-foreground/80">
+          点击添加该场次的第一个镜头
+        </p>
       </div>
     );
   }
-
   return (
     <div className="space-y-3">
       {/* 表格容器：表头独立吸顶，表体负责横向滚动 */}
-      <div ref={tableRootRef} className="rounded-xl border border-border/20 bg-card/30 backdrop-blur-sm">
-        <div className="sticky -top-5 z-20 rounded-t-xl bg-background/95 shadow-sm backdrop-blur-sm">
+      <div
+        ref={tableRootRef}
+        data-storyboard-table
+        className="rounded-xl border border-border/20 bg-card/30"
+      >
+        <div className="sticky -top-5 z-20 rounded-t-xl bg-background shadow-sm">
           <div
             ref={headerScrollRef}
-            onScroll={() => handleHorizontalScroll("header")}
-            className="overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            data-storyboard-header
+            className="overflow-hidden"
           >
             <div
               ref={headerContentRef}
+              className="will-change-transform"
               style={{ width: totalWidth, minWidth: totalWidth }}
             >
               {/* ===== 表头 ===== */}
               <div
                 className={cn(
                   "grid border-b border-border/30",
-                  "bg-background/95"
+                  "bg-background/95",
                 )}
                 data-grid-row
                 style={{ gridTemplateColumns: gridTemplate }}
@@ -358,7 +317,7 @@ export function StoryboardTableView({
                       onMouseDown={(e) => handleResizeStart(i, e)}
                       className={cn(
                         "absolute top-0 -right-[3px] w-[6px] h-full cursor-col-resize z-10",
-                        "group/resize"
+                        "group/resize",
                       )}
                     >
                       <div
@@ -366,7 +325,7 @@ export function StoryboardTableView({
                           "absolute inset-y-1.5 left-1/2 -translate-x-1/2 w-[2px] rounded-full transition-colors",
                           resizingCol === i
                             ? "bg-primary/70"
-                            : "bg-border/40 group-hover/resize:bg-primary/50"
+                            : "bg-border/40 group-hover/resize:bg-primary/50",
                         )}
                       />
                     </div>
@@ -382,411 +341,107 @@ export function StoryboardTableView({
 
         <div
           ref={bodyScrollRef}
-          onScroll={() => handleHorizontalScroll("body")}
+          data-storyboard-body
           className="overflow-x-auto"
         >
           <div
-            ref={bodyContentRef}
+            ref={setBodyContentRef}
+            className="relative"
             style={{ width: totalWidth, minWidth: totalWidth }}
           >
             {/* ===== 数据行 ===== */}
-            {items.map((item, idx) => {
-            const videoSource = storyboardVideoSource(item);
-            const isDragging = dragIdx === idx;
-            const isOver =
-              overIdx === idx && dragIdx !== null && dragIdx !== idx;
-            const showTopLine = isOver && dragIdx !== null && dragIdx > idx;
-            const showBottomLine = isOver && dragIdx !== null && dragIdx < idx;
-
-            return (
-              <div
-                key={item.id}
-                draggable
-                onDragStart={(e) => handleDragStart(e, idx)}
-                onDragEnd={handleDragEnd}
-                onDragOver={(e) => handleDragOver(e, idx)}
-                onClick={() => onSelectItem(item.id)}
-                className={cn(
-                  "grid border-b border-border/10 last:border-b-0",
-                  "transition-colors group cursor-pointer",
-                  selectedItemId === item.id
-                    ? "bg-primary/5 hover:bg-primary/8"
-                    : "hover:bg-primary/3",
-                  isDragging && "opacity-40"
-                )}
-                data-grid-row
-                style={{
-                  gridTemplateColumns: gridTemplate,
-                  boxShadow: showTopLine
-                    ? "0 -2px 0 0 hsl(var(--primary) / 0.6)"
-                    : showBottomLine
-                    ? "0 2px 0 0 hsl(var(--primary) / 0.6)"
-                    : undefined,
-                }}
-              >
-                {/* 行拖拽手柄 */}
-                <div className="px-1 py-2 flex items-center justify-center">
-                  <GripVertical className="h-3.5 w-3.5 text-muted-foreground/60 group-hover:text-muted-foreground/90 cursor-grab active:cursor-grabbing" />
-                </div>
-
-                {/* 数据列 */}
-                {COLUMNS.map((col) => {
-                  const { field } = col;
-                  const framePreviewUrl = item.firstFrameImageUrl || item.generatedImageUrl || item.imageUrl || item.referenceImageUrl;
-                  return (
-                    <div
-                      key={field}
-                      className="px-2 py-2 flex items-center justify-center min-w-0 break-all"
-                    >
-                      {col.isImage ? (
-                      <div
-                        onClick={(e) => {
-                          if (framePreviewUrl) {
-                            e.stopPropagation();
-                            setPreviewImageUrl(framePreviewUrl);
-                            setPreviewImageTitle(`镜头 #${item.shotNumber || item.autoShotNumber || ""} 画面`);
-                          }
-                        }}
-                        className={cn(
-                          "flex items-center justify-center h-11 w-16 rounded-md bg-muted/20 border border-border/10 overflow-hidden shrink-0 relative group/img",
-                          framePreviewUrl && "cursor-zoom-in hover:border-primary/40 transition-colors"
-                        )}
-                      >
-                        <SafeImage
-                          src={resolveMediaUrl(framePreviewUrl)}
-                          alt="画面"
-                          fallbackType="image"
-                          className="w-full h-full object-cover transition-transform group-hover/img:scale-105"
-                        />
-                        {framePreviewUrl && (
-                          <div className="absolute inset-0 bg-black/0 group-hover/img:bg-black/25 flex items-center justify-center opacity-0 group-hover/img:opacity-100 transition-all pointer-events-none">
-                            <ZoomIn className="h-3.5 w-3.5 text-white/90" />
-                          </div>
-                        )}
-                      </div>
-                    ) : field === "frameReferences" ? (
-                      <div className="flex items-center justify-center gap-1">
-                        {(["first", "last"] as StoryboardFrameType[]).map((frameType) => {
-                          const label = frameType === "first" ? "首" : "尾";
-                          const title = frameType === "first" ? "首帧参考图" : "尾帧参考图";
-                          const hasFrame =
-                            frameType === "first"
-                              ? !!item.firstFrameImageUrl
-                              : !!item.lastFrameImageUrl;
-                          return (
-                            <Tooltip key={frameType}>
-                              <TooltipTrigger
-                                render={
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onSelectItem(item.id);
-                                      onOpenFrameDialog?.(item, frameType);
-                                    }}
-                                    disabled={!onOpenFrameDialog}
-                                    className={cn(
-                                      "h-7 w-8 rounded-md border text-[10px] font-semibold transition-all",
-                                      "flex items-center justify-center disabled:opacity-45 disabled:cursor-not-allowed",
-                                      hasFrame
-                                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                                        : "border-border/30 bg-muted/20 text-muted-foreground hover:border-primary/40 hover:text-primary hover:bg-primary/5"
-                                    )}
-                                  >
-                                    {label}
-                                  </button>
-                                }
-                              />
-                              <TooltipContent className={TOOLTIP_CONTENT_CLASS}>
-                                {title}：{hasFrame ? "已设置" : "未设置"}
-                              </TooltipContent>
-                            </Tooltip>
-                          );
-                        })}
-                      </div>
-                    ) : col.isVideo ? (
-                      <div className="flex items-center justify-center h-11 w-16 rounded-md bg-muted/20 border border-border/10 overflow-hidden shrink-0 relative group/video">
-                        {videoSource ? (
-                          <>
-                            <ManagedVideo
-                              src={videoSource}
-                              className="w-full h-full object-cover"
-                              muted
-                              preload="metadata"
-                              playsInline
-                            />
-                            <Tooltip>
-                              <TooltipTrigger
-                                render={
-                                  <button
-                                    type="button"
-                                    aria-label="预览镜头视频"
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      onSelectItem(item.id);
-                                      setPreviewVideoUrl(videoSource);
-                                    }}
-                                    className="absolute inset-0 flex items-center justify-start bg-black/20 pl-2 transition-colors group-hover/video:bg-black/40"
-                                  >
-                                    <Play className="h-3.5 w-3.5 text-white/90 fill-white/90" />
-                                  </button>
-                                }
-                              />
-                              <TooltipContent className={TOOLTIP_CONTENT_CLASS}>
-                                预览视频
-                              </TooltipContent>
-                            </Tooltip>
-                            <div className="absolute right-1.5 top-1/2 -translate-y-1/2">
-                              <CopyMediaLinksButton sources={[videoSource]} label="复制视频链接" variant="secondary" />
-                            </div>
-                          </>
-                        ) : (
-                          <Video className="h-3.5 w-3.5 text-muted-foreground/30" />
-                        )}
-                      </div>
-                    ) : field === "assets" ? (
-                      <div
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectItem(item.id);
-                          onEditAssets?.(item);
-                        }}
-                        className="group/cell w-full h-full min-h-11 flex items-center justify-center px-1.5 py-1.5 rounded-lg border border-transparent hover:border-primary/20 hover:bg-primary/5 transition-all duration-200 cursor-pointer"
-                      >
-                        {(() => {
-                          const charIds = parseIds(item.characterIds);
-                          const sceneId = item.sceneAssetItemId;
-                          const propIds = parseIds(item.propIds);
-
-                          const charItems = charIds.map((id) => assetLookup[id]).filter(Boolean);
-                          const sceneItem = sceneId ? assetLookup[sceneId] : null;
-                          const propItems = propIds.map((id) => assetLookup[id]).filter(Boolean);
-
-                          const hasAssets = charItems.length > 0 || !!sceneItem || propItems.length > 0;
-
-                          if (!hasAssets) {
-                            return (
-                              <span className="text-[10px] text-muted-foreground/35 group-hover/cell:text-primary transition-colors flex items-center gap-1 font-medium select-none">
-                                + 关联资产
-                              </span>
-                            );
-                          }
-
-                          return (
-                            <div className="flex items-center justify-center w-full py-1">
-                              <div className="flex items-center justify-start gap-2.5 max-w-full overflow-x-auto flex-nowrap [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-muted-foreground/20 [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-muted-foreground/35 pb-1.5 -mb-0.5 px-1.5">
-                                {/* 角色 */}
-                                {charItems.map((ci, idx) => (
-                                  <Tooltip key={`char-${idx}`}>
-                                    <TooltipTrigger
-                                      render={
-                                        <div className="flex flex-col items-center gap-1 group/asset cursor-pointer select-none shrink-0">
-                                          <div className="relative">
-                                            <SafeImage
-                                              src={resolveMediaUrl(ci.item.imageUrl)}
-                                              alt="avatar"
-                                              fallbackType="avatar"
-                                              onClick={(e) => {
-                                                if (ci.item.imageUrl) {
-                                                  e.stopPropagation();
-                                                  setPreviewImageUrl(ci.item.imageUrl);
-                                                  setPreviewImageTitle(`角色: ${getAssetDisplayName(ci.item.name, ci.asset.name)}`);
-                                                }
-                                              }}
-                                              className="h-8 w-8 rounded-full object-cover cursor-zoom-in hover:scale-110 active:scale-95 hover:shadow-md transition-all duration-200 border border-border/40 shrink-0"
-                                            />
-                                          </div>
-                                          <span className="text-[10px] font-semibold text-blue-500 dark:text-blue-400 truncate max-w-[56px] leading-tight text-center mt-0.5">
-                                            {getAssetDisplayName(ci.item.name, ci.asset.name)}
-                                          </span>
-                                        </div>
-                                      }
-                                    />
-                                    <TooltipContent className={TOOLTIP_CONTENT_CLASS}>
-                                      <span className="font-semibold">角色: {getAssetDisplayName(ci.item.name, ci.asset.name)}</span>
-                                      {ci.asset.description && (
-                                        <span className="text-[10px] opacity-80 leading-normal break-words mt-0.5">
-                                          {ci.asset.description}
-                                        </span>
-                                      )}
-                                    </TooltipContent>
-                                  </Tooltip>
-                                ))}
-                                {/* 场景 */}
-                                {sceneItem && (
-                                  <Tooltip>
-                                    <TooltipTrigger
-                                      render={
-                                        <div className="flex flex-col items-center gap-1 group/asset cursor-pointer select-none shrink-0">
-                                          <div className="relative">
-                                            <SafeImage
-                                              src={resolveMediaUrl(sceneItem.item.imageUrl)}
-                                              alt="scene"
-                                              fallbackType="scene"
-                                              onClick={(e) => {
-                                                if (sceneItem.item.imageUrl) {
-                                                  e.stopPropagation();
-                                                  setPreviewImageUrl(sceneItem.item.imageUrl);
-                                                  setPreviewImageTitle(`场景: ${getAssetDisplayName(sceneItem.item.name, sceneItem.asset.name)}`);
-                                                }
-                                              }}
-                                              className="h-8 w-8 rounded-lg object-cover cursor-zoom-in hover:scale-110 active:scale-95 hover:shadow-md transition-all duration-200 border border-border/40 shrink-0"
-                                            />
-                                          </div>
-                                          <span className="text-[10px] font-semibold text-green-500 dark:text-green-400 truncate max-w-[56px] leading-tight text-center mt-0.5">
-                                            {getAssetDisplayName(sceneItem.item.name, sceneItem.asset.name)}
-                                          </span>
-                                        </div>
-                                      }
-                                    />
-                                    <TooltipContent className={TOOLTIP_CONTENT_CLASS}>
-                                      <span className="font-semibold">场景: {getAssetDisplayName(sceneItem.item.name, sceneItem.asset.name)}</span>
-                                      {sceneItem.asset.description && (
-                                        <span className="text-[10px] opacity-80 leading-normal break-words mt-0.5">
-                                          {sceneItem.asset.description}
-                                        </span>
-                                      )}
-                                    </TooltipContent>
-                                  </Tooltip>
-                                )}
-                                {/* 道具 */}
-                                {propItems.map((pi, idx) => (
-                                  <Tooltip key={`prop-${idx}`}>
-                                    <TooltipTrigger
-                                      render={
-                                        <div className="flex flex-col items-center gap-1 group/asset cursor-pointer select-none shrink-0">
-                                          <div className="relative">
-                                            <SafeImage
-                                              src={resolveMediaUrl(pi.item.imageUrl)}
-                                              alt="prop"
-                                              fallbackType="prop"
-                                              onClick={(e) => {
-                                                if (pi.item.imageUrl) {
-                                                  e.stopPropagation();
-                                                  setPreviewImageUrl(pi.item.imageUrl);
-                                                  setPreviewImageTitle(`道具: ${getAssetDisplayName(pi.item.name, pi.asset.name)}`);
-                                                }
-                                              }}
-                                              className="h-8 w-8 rounded-lg object-cover cursor-zoom-in hover:scale-110 active:scale-95 hover:shadow-md transition-all duration-200 border border-border/40 shrink-0"
-                                            />
-                                          </div>
-                                          <span className="text-[10px] font-semibold text-amber-500 dark:text-amber-400 truncate max-w-[56px] leading-tight text-center mt-0.5">
-                                            {getAssetDisplayName(pi.item.name, pi.asset.name)}
-                                          </span>
-                                        </div>
-                                      }
-                                    />
-                                    <TooltipContent className={TOOLTIP_CONTENT_CLASS}>
-                                      <span className="font-semibold">道具: {getAssetDisplayName(pi.item.name, pi.asset.name)}</span>
-                                      {pi.asset.description && (
-                                        <span className="text-[10px] opacity-80 leading-normal break-words mt-0.5">
-                                          {pi.asset.description}
-                                        </span>
-                                      )}
-                                    </TooltipContent>
-                                  </Tooltip>
-                                ))}
- 
-                                {/* 右侧内联加号 */}
-                                <Tooltip>
-                                  <TooltipTrigger
-                                    render={
-                                      <div className="flex flex-col items-center gap-1 group/add cursor-pointer select-none opacity-40 group-hover/cell:opacity-100 transition-opacity duration-200 ml-1 shrink-0">
-                                        <div className="h-8 w-8 rounded-full border border-dashed border-muted-foreground/35 bg-muted/5 group-hover/add:bg-primary/5 group-hover/add:border-primary/50 group-hover/add:text-primary flex items-center justify-center text-muted-foreground/45 transition-all duration-200 shrink-0">
-                                          <Plus className="h-4 w-4" />
-                                        </div>
-                                        <span className="text-[10px] font-semibold text-muted-foreground/60 group-hover/add:text-primary transition-colors leading-tight text-center mt-0.5">
-                                          添加
-                                        </span>
-                                      </div>
-                                    }
-                                  />
-                                  <TooltipContent className={TOOLTIP_CONTENT_CLASS}>
-                                    添加或编辑关联资产
-                                  </TooltipContent>
-                                </Tooltip>
-                              </div>
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    ) : (
-                      <EditableCell
-                        value={
-                          field === "shotNumber"
-                            ? item.shotNumber || String(idx + 1)
-                            : field === "duration"
-                            ? item.duration
-                              ? String(item.duration)
-                              : ""
-                            : item[field] || ""
-                        }
-                        placeholder={
-                          field === "shotNumber" ? String(idx + 1) : ""
-                        }
-                        onSave={(val) =>
-                          onUpdateItemField(item, field, val)
-                        }
-                        onCellClick={() => onSelectItem(item.id)}
-                        className={cn(
-                          "text-[11px] w-full",
-                          field === "shotNumber"
-                            ? "font-mono text-muted-foreground text-center"
-                            : field === "content"
-                            ? ""
-                            : "text-muted-foreground text-center"
-                        )}
-                        multiline={col.multiline}
-                      />
-                      )}
-                    </div>
-                  );
-                })}
-
-                {/* 操作按钮 */}
-                <div className="p-1 flex items-center justify-center gap-2">
-                  <StoryboardVideoToolLink projectId={projectId} item={item} compact />
-                  {/* 生成视频 */}
-                  {onVideoGen && (
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button type="button" variant="ghost" size="icon-xs" aria-label="生成镜头视频"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onVideoGen(item.id);
-                            }}
-                          >
-                            <Video />
-                          </Button>
-                        }
-                      />
-                      <TooltipContent className={TOOLTIP_CONTENT_CLASS}>
-                        生成视频
-                      </TooltipContent>
-                    </Tooltip>
+            {virtualizer.getVirtualItems().map((row) => {
+              const idx = row.index;
+              const item = items[idx];
+              const isDragging = dragIdx === idx;
+              const isOver =
+                overIdx === idx && dragIdx !== null && dragIdx !== idx;
+              const showTopLine = isOver && dragIdx !== null && dragIdx > idx;
+              const showBottomLine =
+                isOver && dragIdx !== null && dragIdx < idx;
+              return (
+                <div
+                  key={row.key}
+                  ref={virtualizer.measureElement}
+                  data-index={idx}
+                  data-shot-id={item.id}
+                  onFocusCapture={() => setFocusedItemId(item.id)}
+                  onBlurCapture={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) {
+                      setFocusedItemId(null);
+                    }
+                  }}
+                  draggable
+                  onDragStart={(e) => handleDragStart(e, idx)}
+                  onDragEnd={handleDragEnd}
+                  onDragOver={(e) => handleDragOver(e, idx)}
+                  onClick={() => onSelectItem(item.id)}
+                  className={cn(
+                    "absolute left-0 top-0 grid w-full border-b border-border/10",
+                    "transition-colors group cursor-pointer",
+                    selectedItemId === item.id
+                      ? "bg-primary/5 hover:bg-primary/8"
+                      : "hover:bg-primary/3",
+                    isDragging && "opacity-40",
                   )}
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button type="button" size="icon-xs" variant="destructive-ghost" aria-label="删除镜头"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteItem(item.id);
-                          }}
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </Button>
-                      }
+                  data-grid-row
+                  style={{
+                    gridTemplateColumns: gridTemplate,
+                    boxShadow: showTopLine
+                      ? "0 -2px 0 0 hsl(var(--primary) / 0.6)"
+                      : showBottomLine
+                        ? "0 2px 0 0 hsl(var(--primary) / 0.6)"
+                        : undefined,
+                  }}
+                >
+                  {/* 行拖拽手柄 */}
+                  <div className="px-1 py-2 flex items-center justify-center">
+                    <GripVertical className="h-3.5 w-3.5 text-muted-foreground/60 group-hover:text-muted-foreground/90 cursor-grab active:cursor-grabbing" />
+                  </div>
+
+                  {/* 数据列 */}
+                  {COLUMNS.map((col) => (
+                    <StoryboardTableCell
+                      key={col.field}
+                      item={item}
+                      idx={idx}
+                      col={col}
+                      assetLookup={assetLookup}
+                      onSelectItem={onSelectItem}
+                      onUpdateItemField={onUpdateItemField}
+                      onOpenFrameDialog={onOpenFrameDialog}
+                      onEditAssets={onEditAssets}
+                      onEditingChange={handleEditingChange}
+                      setPreviewImageUrl={setPreviewImageUrl}
+                      setPreviewImageTitle={setPreviewImageTitle}
+                      setPreviewVideoUrl={setPreviewVideoUrl}
                     />
-                    <TooltipContent className={TOOLTIP_CONTENT_CLASS}>
-                      删除镜头
-                    </TooltipContent>
-                  </Tooltip>
+                  ))}
+
+                  {/* 操作按钮 */}
+                  <div className="px-1 py-2 flex items-center justify-center gap-2">
+                    {/* 生成视频 */}
+                    <StoryboardVideoToolLink projectId={projectId} item={item} compact />
+                    {onVideoGen && (
+                      <Button type="button" variant="ghost" size="icon-xs" aria-label="生成镜头视频"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onVideoGen(item.id);
+                        }}>
+                        <Video />
+                      </Button>
+                    )}
+                    <Button type="button" variant="destructive-ghost" size="icon-xs" aria-label="删除镜头"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onDeleteItem(item.id);
+                      }}>
+                      <Trash2 />
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
           </div>
         </div>
       </div>
@@ -798,7 +453,7 @@ export function StoryboardTableView({
           "w-full flex items-center justify-center gap-2 py-3 rounded-xl",
           "border-2 border-dashed border-border/30 hover:border-primary/30",
           "text-muted-foreground hover:text-primary transition-all",
-          "text-xs font-medium"
+          "text-xs font-medium",
         )}
       >
         <Plus className="h-3.5 w-3.5" />
@@ -814,11 +469,14 @@ export function StoryboardTableView({
 
       {/* 图片大图预览灯箱 */}
       {previewImageUrl && (
-        <div 
+        <div
           className="modal-overlay fixed inset-0 z-[9999] flex items-center justify-center p-4 animate-in fade-in duration-200"
           onClick={() => setPreviewImageUrl(null)}
         >
-          <div className="relative max-w-[90vw] max-h-[90vh] flex flex-col items-center gap-3" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="relative max-w-[90vw] max-h-[90vh] flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
               onClick={() => setPreviewImageUrl(null)}
               className="absolute -top-12 right-0 rounded-full border border-border/40 bg-background/80 p-1.5 text-foreground shadow-xl backdrop-blur-xl transition-colors hover:bg-background"

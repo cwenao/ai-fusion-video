@@ -20,6 +20,7 @@ import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
 import com.stonewu.fusion.service.generation.ProjectMediaCompletion;
 import com.stonewu.fusion.service.generation.ProjectImageOptions;
+import com.stonewu.fusion.service.generation.StoryboardFrameInputs;
 import com.stonewu.fusion.service.generation.job.GenerationSubmissionService;
 import com.stonewu.fusion.service.generation.review.GenerationReviewAdmission;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
@@ -159,7 +160,7 @@ class ProjectImageToolTests {
 
     private GenerateImageToolExecutor generate() {
         return new GenerateImageToolExecutor(models, submissions, capabilities, json, canvas,
-                mock(GenerationReviewAdmission.class), completion, projectImageOptions);
+                mock(GenerationReviewAdmission.class), completion, projectImageOptions, mock(StoryboardFrameInputs.class));
     }
 
     private AiModel selection(String agent, String prefix, int status) {

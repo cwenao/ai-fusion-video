@@ -378,6 +378,14 @@ public class GenerationModelCapabilityService {
                 .set("defaultHeight", getInteger(config, "defaultHeight"))
                 .set("comfyuiResolutionSelector", copyJsonObject(config, "comfyuiResolutionSelector"))
                 .set("comfyuiResolutionTiers", copyJsonObject(config, "comfyuiResolutionTiers"))
+                .set("supportCustomSize", config.getBool("supportCustomSize"))
+                .set("sizeMultiple", getInteger(config, "sizeMultiple"))
+                .set("minPixels", getInteger(config, "minPixels"))
+                .set("maxPixels", getInteger(config, "maxPixels"))
+                .set("maxEdge", getInteger(config, "maxEdge"))
+                .set("maxAspectRatio", config.getDouble("maxAspectRatio"))
+                .set("gptImage", GptImageModel.presetCode(model.getCode()) != null
+                        && "openai".equalsIgnoreCase(metadata.modelProtocol()))
                 .set(ComfyUiWorkflowCapabilities.VERSION_KEY, config.get(ComfyUiWorkflowCapabilities.VERSION_KEY))
                 .set(ComfyUiWorkflowCapabilities.INPUTS_KEY, config.get(ComfyUiWorkflowCapabilities.INPUTS_KEY))
                 .set("summary", describeImageCapability(model, capability));
@@ -439,6 +447,8 @@ public class GenerationModelCapabilityService {
                 .set("supportsReferenceImages", capability.supportsReferenceImages())
                 .set("supportsReferenceVideos", capability.supportsReferenceVideos())
                 .set("supportsReferenceAudios", capability.supportsReferenceAudios())
+                .set("referenceVideoInputFormats", getStringList(config, "referenceVideoInputFormats"))
+                .set("referenceAudioInputFormats", getStringList(config, "referenceAudioInputFormats"))
                 .set("referenceImageInputFormats", capability.referenceImageInputFormats())
                 .set("supportsReferenceImageUrlInput", capability.supportsReferenceImageUrlInput())
                 .set("supportsReferenceImageBase64Input", capability.supportsReferenceImageBase64Input())

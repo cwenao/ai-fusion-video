@@ -15,6 +15,13 @@ import {
   type ComfyUiTestField,
 } from "@/lib/comfyui-test-media";
 
+const uploadSettings = {
+  image: { label: "图片", accept: "image/*", maxMb: 20 },
+  video: { label: "视频", accept: "video/*", maxMb: 100 },
+  audio: { label: "音频", accept: "audio/*", maxMb: 100 },
+} as const;
+type UploadKind = keyof typeof uploadSettings;
+
 export function ComfyUiTestFields({
   fields,
   values,

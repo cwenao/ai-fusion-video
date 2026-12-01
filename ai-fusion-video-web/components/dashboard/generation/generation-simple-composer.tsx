@@ -13,7 +13,7 @@ import {
 import type { AiModel } from "@/lib/api/ai-model";
 import type { GenerationCapabilities } from "@/lib/generation-capabilities";
 import { videoInputState, videoPromptReady } from "@/lib/video-model-rules";
-import { uploadMedia } from "@/lib/api/media";
+import { uploadGenerationReference } from "./generation-reference-upload";
 import { getApiErrorMessage } from "@/lib/api/api-error";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -32,11 +32,11 @@ import { GenerationReferenceStrip } from "./generation-reference-strip";
 
 const MEDIA_UPLOAD_CONFIG: Record<
   SimpleAttachmentMediaType,
-  { accept: string; folder: string }
+  { accept: string }
 > = {
-  image: { accept: "image/*", folder: "generation-references" },
-  video: { accept: "video/*", folder: "generation-video-references" },
-  audio: { accept: "audio/*", folder: "generation-audio-references" },
+  image: { accept: "image/*" },
+  video: { accept: "video/*" },
+  audio: { accept: "audio/*" },
 };
 
 interface GenerationSimpleComposerProps {
@@ -147,10 +147,7 @@ export function GenerationSimpleComposer({
     setError("");
     try {
       const urls = await Promise.all(
-        selected.map(async (file) => {
-          const media = await uploadMedia(file, { requestId: crypto.randomUUID() });
-          return `media://${media.id}`;
-        }),
+        selected.map((file) => uploadGenerationReference(file, mediaType)),
       );
       onAddAttachments(urls, option?.kind);
     } catch (error) {
@@ -215,7 +212,7 @@ export function GenerationSimpleComposer({
           "relative isolate overflow-hidden rounded-[28px] border bg-card/76 shadow-[0_6px_20px_-12px_rgba(15,23,42,.4)] backdrop-blur-2xl backdrop-saturate-150 transition-[border-color,box-shadow] duration-150 supports-[backdrop-filter]:bg-card/70 motion-reduce:transition-none",
           dragging
             ? "border-primary/45 ring-4 ring-primary/8"
-            : "border-border/55 focus-within:border-primary/30 focus-within:shadow-[0_8px_24px_-14px_rgba(15,23,42,.46)]",
+            : "border-input focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 focus-within:shadow-[0_8px_24px_-14px_rgba(15,23,42,.46)]",
         )}
       >
         <Button
@@ -246,6 +243,7 @@ export function GenerationSimpleComposer({
           </div>
         )}
 
+        {/* 输入区与面板共用底色，局部覆盖全局表单底色令牌。 */}
         <Textarea
           value={prompt}
           onChange={(event) => onFormChange({ prompt: event.target.value })}
@@ -266,10 +264,10 @@ export function GenerationSimpleComposer({
           placeholder={
             mode === "image"
               ? "描述你想生成的画面，也可以直接粘贴参考图片…"
-              : "描述画面、动作与镜头，也可以粘贴首帧或参考图片…"
+              : "描述画面、动作与镜头…"
           }
           className={cn(
-            "min-h-32 resize-none rounded-none border-0 bg-transparent px-5 pb-4 pr-32 text-[15px] leading-7 shadow-none focus-visible:ring-0",
+            "min-h-32 max-h-[min(16rem,30dvh)] scroll-m-1 overflow-y-auto overscroll-contain rounded-none border-0 bg-transparent [--field-background:transparent] px-5 pb-4 pr-32 text-[15px] leading-7 shadow-none focus-visible:ring-0",
             attachmentDisabledReason || attachments.length > 0
               ? "pt-3"
               : "pt-5",
@@ -279,7 +277,7 @@ export function GenerationSimpleComposer({
         <div className="mx-4 mb-2">{reviewControl}</div>
 
         <div className="mx-2 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/15 bg-background/42 p-1.5 shadow-sm backdrop-blur-xl dark:border-white/6">
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <GenerationAttachmentUploadMenu
               options={attachmentOptions}
               uploading={uploading}
@@ -309,7 +307,7 @@ export function GenerationSimpleComposer({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 pl-1">
+          <div className="flex items-center gap-2 pl-1">
             {error && (
               <span
                 className="max-w-72 truncate text-[10px] text-destructive"
@@ -337,7 +335,7 @@ export function GenerationSimpleComposer({
                       : "生成视频"
               }
               aria-label={mode === "image" ? "生成图片" : "生成视频"}
-              className="min-w-[76px] rounded-xl px-4"
+              className="min-w-20"
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

@@ -15,12 +15,12 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DialogContent } from "@/components/shared/dialog-content";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -273,7 +273,7 @@ export function SkillImportDialog({
         <div className="min-h-0 overflow-y-auto px-1 py-1">
           <div className="space-y-4">
             <div
-              className="rounded-lg border-2 border-dashed border-border/40 bg-background/70 p-5 text-center"
+              className="rounded-lg border border-dashed border-input bg-background/70 p-5 text-center"
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => {
                 event.preventDefault();

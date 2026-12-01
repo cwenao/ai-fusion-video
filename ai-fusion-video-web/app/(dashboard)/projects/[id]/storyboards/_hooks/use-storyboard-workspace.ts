@@ -1,6 +1,7 @@
 "use client";
 
 import { useCommandRequestKey } from "@/hooks/use-command-request-key";
+import { useResourceInvalidation } from "@/hooks/use-resource-invalidation";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { usePipelineStore } from "@/lib/store/pipeline-store";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -12,8 +13,9 @@ import { assetApi } from "@/lib/api/asset";
 import { useProject } from "../../project-context";
 import { useStoryboardGeneration } from "./use-storyboard-generation";
 import { useStoryboardInvalidation } from "./use-storyboard-invalidation";
+import type { ShotAssets } from "../_components/edit-assets-dialog";
 import { reconcileStoryboardGroups } from "../storyboard-data";
-import { SIDEBAR_COLLAPSED_STORAGE_KEY, type ViewMode, type SidebarSelection, type SceneWithItems } from "../storyboard-types";
+import { DETAILS_COLLAPSED_STORAGE_KEY, SIDEBAR_COLLAPSED_STORAGE_KEY, type ViewMode, type SidebarSelection, type SceneWithItems } from "../storyboard-types";
 
 export function useStoryboardWorkspace(projectId: number) {
   const composeRequests = useCommandRequestKey();
@@ -34,6 +36,7 @@ export function useStoryboardWorkspace(projectId: number) {
   const [assetLookup, setAssetLookup] = useState<Record<number, { item: import("@/lib/api/asset").AssetItem; asset: import("@/lib/api/asset").Asset }>>({});
   const [editAssetsOpen, setEditAssetsOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<StoryboardItem | null>(null);
+  const [addingItem, setAddingItem] = useState<{ scene: StoryboardScene; shotNumber: string } | null>(null);
 
   const loadProjectAssets = useCallback(async () => {
     try {
@@ -58,10 +61,12 @@ export function useStoryboardWorkspace(projectId: number) {
   useEffect(() => {
     loadProjectAssets();
   }, [loadProjectAssets]);
+  useResourceInvalidation("assets", loadProjectAssets);
 
   // 视图状态
   const [viewMode, setViewMode] = useState<ViewMode>("table");
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isDetailsCollapsed, setIsDetailsCollapsed] = useState(false);
 
   // 加载本地用户偏好
   useEffect(() => {
@@ -71,6 +76,9 @@ export function useStoryboardWorkspace(projectId: number) {
     }
     setIsSidebarCollapsed(
       localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true"
+    );
+    setIsDetailsCollapsed(
+      localStorage.getItem(DETAILS_COLLAPSED_STORAGE_KEY) === "true"
     );
   }, []);
 
@@ -84,6 +92,10 @@ export function useStoryboardWorkspace(projectId: number) {
       SIDEBAR_COLLAPSED_STORAGE_KEY,
       collapsed ? "true" : "false"
     );
+  }, []);
+  const handleSetDetailsCollapsed = useCallback((collapsed: boolean) => {
+    setIsDetailsCollapsed(collapsed);
+    localStorage.setItem(DETAILS_COLLAPSED_STORAGE_KEY, String(collapsed));
   }, []);
   const [selectedItemId, setSelectedItemId] = useState<number | null>(null);
   const [frameDialogItemId, setFrameDialogItemId] = useState<number | null>(null);
@@ -164,6 +176,8 @@ export function useStoryboardWorkspace(projectId: number) {
   const [activeSceneId, setActiveSceneId] = useState<number | null>(null);
   // 标记是否由用户点击触发的滚动（此时不要通过 observer 覆盖）
   const isUserScrollRef = useRef(false);
+  const sceneScrollFrameRef = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(sceneScrollFrameRef.current), []);
 
   // ========== 派生数据 ==========
 
@@ -197,7 +211,6 @@ export function useStoryboardWorkspace(projectId: number) {
     const requestedSelection = sidebarSelectionRef.current;
 
     try {
-      void loadProjectAssets();
       void refreshCurrentEpisode();
 
       const loadedStoryboard = await storyboardApi.getByProject(projectId);
@@ -243,7 +256,7 @@ export function useStoryboardWorkspace(projectId: number) {
     } finally {
       if (request === sceneRequestRef.current) setLoadingScenes(false);
     }
-  }, [projectId, loadProjectAssets, refreshCurrentEpisode]);
+  }, [projectId, refreshCurrentEpisode]);
 
   // 加载分镜
   const loadStoryboard = useCallback(async () => {
@@ -280,11 +293,11 @@ export function useStoryboardWorkspace(projectId: number) {
   const handleManualRefreshStoryboard = useCallback(async () => {
     setIsRefreshingStoryboard(true);
     try {
-      await refreshStoryboardData();
+      await Promise.all([refreshStoryboardData(), loadProjectAssets()]);
     } finally {
       setIsRefreshingStoryboard(false);
     }
-  }, [refreshStoryboardData]);
+  }, [refreshStoryboardData, loadProjectAssets]);
 
   const handleBindScriptEpisode = useCallback(async (
     episode: StoryboardEpisode,
@@ -346,7 +359,13 @@ export function useStoryboardWorkspace(projectId: number) {
 
   // 当侧边栏选择变化时加载数据
   useEffect(() => {
-    if (!storyboardId) return;
+    cancelAnimationFrame(sceneScrollFrameRef.current);
+    isUserScrollRef.current = false;
+    if (!storyboardId) {
+      return;
+    }
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
 
     if (sidebarSelection.type === "all") {
       setActiveSceneId(null);
@@ -369,33 +388,54 @@ export function useStoryboardWorkspace(projectId: number) {
         loadedEpisodeIdRef.current === sidebarSelection.episodeId &&
         sceneExists
       ) {
-        setTimeout(() => {
+        timer = setTimeout(() => {
           scrollToScene(sidebarSelection.sceneId!);
         }, 50);
       } else if (sidebarSelection.episodeId) {
         // 不同集 / 首次加载 / 新添加的场次：重新加载数据再滚动
         loadedEpisodeIdRef.current = sidebarSelection.episodeId;
         loadSceneGroups(sidebarSelection.episodeId).then(() => {
-          setTimeout(() => {
+          if (!active) {
+            return;
+          }
+          timer = setTimeout(() => {
             scrollToScene(sidebarSelection.sceneId!);
           }, 100);
         });
       }
     }
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      cancelAnimationFrame(sceneScrollFrameRef.current);
+      isUserScrollRef.current = false;
+    };
   }, [sidebarSelection, storyboardId, loadSceneGroups]);
 
-  // 滚动到指定场次
+  // 场次高度会随虚拟行测量变化，每帧使用当前目标位置，避免原生平滑滚动被尺寸修正打断。
   const scrollToScene = (sceneId: number) => {
+    const element = sceneRefs.current[sceneId];
+    const viewport = scrollContainerRef.current;
+    if (!element || !viewport) {
+      return;
+    }
+    cancelAnimationFrame(sceneScrollFrameRef.current);
     isUserScrollRef.current = true;
     setActiveSceneId(sceneId);
-    const el = sceneRefs.current[sceneId];
-    if (el && scrollContainerRef.current) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-    // 滚动动画完成后恢复 observer
-    setTimeout(() => {
-      isUserScrollRef.current = false;
-    }, 600);
+    const startOffset = viewport.scrollTop;
+    const started = performance.now();
+    const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 240;
+    const step = (now: number) => {
+      const progress = duration === 0 ? 1 : Math.min((now - started) / duration, 1);
+      const target = viewport.scrollTop + element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 16;
+      viewport.scrollTop = startOffset + (target - startOffset) * (1 - (1 - progress) ** 3);
+      if (progress < 1) {
+        sceneScrollFrameRef.current = requestAnimationFrame(step);
+      } else {
+        isUserScrollRef.current = false;
+      }
+    };
+    sceneScrollFrameRef.current = requestAnimationFrame(step);
   };
 
   // ========== 滚动监听：更新当前可视场次 ==========
@@ -476,26 +516,28 @@ export function useStoryboardWorkspace(projectId: number) {
 
   // ========== 操作 ==========
 
-  const handleAddItem = async (sceneId: number) => {
-    if (!storyboard) return;
+  const handleAddItem = (sceneId: number) => {
     const group = sceneGroups.find((g) => g.scene.id === sceneId);
-    if (!group) return;
-    const currentItems = group.items;
-    try {
-      const payload = {
-        storyboardSceneId: sceneId,
-        parentVersion: group.scene.version,
-        sortOrder: currentItems.length,
-        shotNumber: String(currentItems.length + 1),
-      };
-      const newItem = await storyboardApi.createItem(payload, requests.forPayload(payload));
-      requests.clear();
-      await refreshStoryboardData();
-      setSelectedItemId(newItem.id);
-    } catch (err) {
-      console.error("添加新分镜条目失败:", err);
-      toastApiError(err, "添加新分镜条目失败");
+    if (group) {
+      setAddingItem({ scene: group.scene, shotNumber: String(group.items.length + 1) });
     }
+  };
+
+  const handleConfirmAddItem = async (assets: ShotAssets) => {
+    if (!addingItem) {
+      return;
+    }
+    const payload = {
+      storyboardSceneId: addingItem.scene.id,
+      parentVersion: addingItem.scene.version,
+      shotNumber: addingItem.shotNumber,
+      ...assets,
+    };
+    const newItem = await storyboardApi.createItem(payload, requests.forPayload(payload));
+    requests.clear();
+    setAddingItem(null);
+    await refreshStoryboardData();
+    setSelectedItemId(newItem.id);
   };
 
   const handleDeleteEpisode = async (episode: StoryboardEpisode) => {
@@ -755,8 +797,10 @@ export function useStoryboardWorkspace(projectId: number) {
     setEditingItem,
     viewMode,
     isSidebarCollapsed,
+    isDetailsCollapsed,
     handleSetViewMode,
     handleSetSidebarCollapsed,
+    handleSetDetailsCollapsed,
     selectedItemId,
     frameDialogItemId,
     frameDialogInitialType,
@@ -777,6 +821,7 @@ export function useStoryboardWorkspace(projectId: number) {
     submittingComposeEpisodeIds,
     sceneRefs,
     scrollContainerRef,
+    isUserScrollRef,
     activeSceneId,
     setActiveSceneId,
     allItems,
@@ -788,6 +833,9 @@ export function useStoryboardWorkspace(projectId: number) {
     handleBindScriptEpisode,
     handleSidebarInitialLoad,
     handleAddItem,
+    addingItem,
+    setAddingItem,
+    handleConfirmAddItem,
     handleDeleteEpisode,
     handleDeleteScene,
     handleReorderScenes,

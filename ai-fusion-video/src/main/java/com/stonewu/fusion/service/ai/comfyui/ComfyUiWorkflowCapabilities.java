@@ -74,17 +74,21 @@ public class ComfyUiWorkflowCapabilities {
         for (String field : fields) {
             var matching = bindings.stream().filter(binding -> field.equals(binding.businessField())).toList();
             var indices = new TreeSet<Integer>();
+            var requiredIndices = new TreeSet<Integer>();
             boolean wholeList = false;
             for (var binding : matching) {
                 if (binding.index() == null && "string_list".equals(binding.valueType())) {
                     wholeList = true;
                 } else {
-                    indices.add(binding.index() == null ? 0 : binding.index());
+                    int index = binding.index() == null ? 0 : binding.index();
+                    indices.add(index);
+                    if (!binding.optional()) {
+                        requiredIndices.add(index);
+                    }
                 }
             }
             int workflowMaximum = indices.isEmpty() ? 0 : indices.last() + 1;
-            int minimumWhenProvided = matching.stream().filter(binding -> !binding.optional() && !"string_list".equals(binding.valueType()))
-                    .mapToInt(binding -> binding.index() == null ? 1 : binding.index() + 1).max().orElse(0);
+            int minimumWhenProvided = requiredIndices.isEmpty() ? 0 : requiredIndices.last() + 1;
             if (List.of("firstFrame", "lastFrame").contains(field) && workflowMaximum > 1) {
                 throw invalid(inputLabel(field) + " 只接收一张图片，不能绑定多个索引");
             }
@@ -141,6 +145,10 @@ public class ComfyUiWorkflowCapabilities {
         boolean anyImages = result.getBool("supportReferenceImages") || result.getBool("supportFirstFrame")
                 || result.getBool("supportLastFrame");
         result.set("referenceImageInputFormats", anyImages ? List.of("url", "data_uri") : List.of());
+        result.set("referenceVideoInputFormats", result.getBool("supportReferenceVideos")
+                ? List.of("url", "data_uri") : List.of());
+        result.set("referenceAudioInputFormats", result.getBool("supportReferenceAudios")
+                ? List.of("url", "data_uri") : List.of());
         result.set("supportDataUriInput", anyImages);
         Integer imageMaximum = sumMaximum(inputs, "firstFrame", "lastFrame", "referenceImages");
         if (totalLimit != null) {

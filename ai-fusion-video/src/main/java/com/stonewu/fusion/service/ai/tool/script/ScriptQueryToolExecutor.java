@@ -34,7 +34,8 @@ public class ScriptQueryToolExecutor implements ToolExecutor {
 
     @Override
     public String getToolDescription() {
-        return "查询剧本的基本信息（不含分集详情，如需分集请使用 get_script_structure）。";
+        return "查询剧本的基本信息（分集详情请使用 get_script_structure）。"
+                + "仅返回剧本梗概和元数据；原文按集保存，使用 get_script_episode 选择目标分集。";
     }
 
     @Override

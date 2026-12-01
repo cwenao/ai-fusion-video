@@ -34,68 +34,41 @@ public class ComfyUiWorkflowRenderer {
         ObjectNode workflow = documentService.parseApiWorkflow(version.getApiWorkflowJson()).deepCopy();
         List<ComfyUiInputBinding> bindings = documentService.parseInputBindings(
                 modelType, version.getApiWorkflowJson(), version.getInputBindingsJson());
-        values = dimensionValues(workflow, bindings, values);
-        validateRequiredMedia(bindings, values);
+        var normalized = dimensionValues(workflow, bindings, values);
+        validateRequiredMedia(bindings, normalized);
+        List<ComfyUiInputBinding> omitted = bindings.stream()
+                .filter(binding -> binding.optional() && ComfyUiOptionalInputs.isMissing(binding, normalized)).toList();
+        if (!omitted.isEmpty()) {
+            ObjectNode original = workflow.deepCopy();
+            var plan = ComfyUiOptionalInputs.plan(original, omitted);
+            ComfyUiOptionalInputs.apply(workflow, plan, documentService.parseOutputBindings(
+                    modelType, version.getApiWorkflowJson(), version.getOutputBindingsJson()));
+            ComfyUiOptionalInputs.requirePreservedBindings(workflow, plan, bindings, omitted);
+        }
         Map<String, JsonNode> writtenInputs = new HashMap<>();
-        Set<String> detachedLoaders = new HashSet<>();
         for (ComfyUiInputBinding binding : bindings) {
-            Object supplied = values == null ? null : values.get(binding.businessField());
-            if (binding.optional() && (supplied == null
-                    || supplied instanceof List<?> items && binding.index() >= items.size())) {
-                ObjectNode slotInputs = (ObjectNode) workflow.path(binding.nodeId()).path("inputs");
-                detachedLoaders.add(slotInputs.get(binding.inputName()).get(0).asText());
-                slotInputs.remove(binding.inputName());
+            if (omitted.contains(binding)) {
                 continue;
             }
-            if (values == null || !values.containsKey(binding.businessField())) {
+            if (!normalized.containsKey(binding.businessField())) {
                 continue;
             }
-            Object rawValue = values.get(binding.businessField());
+            Object rawValue = normalized.get(binding.businessField());
             if (rawValue == null) {
                 continue;
             }
             Object selectedValue = selectIndexedValue(rawValue, binding);
             JsonNode renderedValue = convertValue(selectedValue, binding);
-            String targetNodeId = binding.nodeId();
-            String targetInputName = binding.inputName();
+            var target = ComfyUiOptionalInputs.uploadTarget(workflow, binding);
+            String targetNodeId = target.nodeId();
+            String targetInputName = target.inputName();
             ObjectNode nodeInputs = (ObjectNode) workflow.path(targetNodeId).path("inputs");
-            JsonNode current = nodeInputs.get(binding.inputName());
-            if (isUploadedMedia(binding.valueType()) && isLink(current)) {
-                JsonNode sourceNode = workflow.path(current.get(0).asText());
-                // 上传媒体连线只支持对应加载节点的槽位 0；其他链路必须明确绑定加载节点的文件字段。
-                String fileInput = loaderFileInput(binding.valueType(),
-                        sourceNode.path("class_type").asText());
-                if (fileInput == null || current.get(1).asInt() != 0
-                        || !sourceNode.path("inputs").path(fileInput).isTextual()) {
-                    throw new BusinessException(400,
-                            "上传媒体请直接绑定加载节点的文件输入；连线仅支持 LoadImage/VHS_LoadVideo/"
-                                    + "VHS_LoadAudioUpload 的槽位 0 输出: "
-                                    + binding.nodeId() + "." + binding.inputName());
-                }
-                targetNodeId = current.get(0).asText();
-                targetInputName = fileInput;
-                nodeInputs = (ObjectNode) sourceNode.get("inputs");
-            }
             String targetKey = targetNodeId + "." + targetInputName;
             JsonNode previous = writtenInputs.putIfAbsent(targetKey, renderedValue);
             if (previous != null && !previous.equals(renderedValue)) {
                 throw new BusinessException(400, "多个媒体绑定不能覆盖同一个加载输入: " + targetKey);
             }
             nodeInputs.set(targetInputName, renderedValue);
-        }
-        // Remove only detached loaders without another consumer; never leave placeholder images in the prompt.
-        for (String loader : detachedLoaders) {
-            boolean referenced = false;
-            for (JsonNode node : workflow) {
-                for (JsonNode input : node.path("inputs")) {
-                    if (isLink(input) && loader.equals(input.get(0).asText())) {
-                        referenced = true;
-                    }
-                }
-            }
-            if (!referenced) {
-                workflow.remove(loader);
-            }
         }
         return workflow;
     }
@@ -166,7 +139,7 @@ public class ComfyUiWorkflowRenderer {
         for (var binding : bindings) {
             if (("width".equals(binding.businessField()) || "height".equals(binding.businessField()))
                     && values.get(binding.businessField()) != null
-                    && isLink(workflow.path(binding.nodeId()).path("inputs").path(binding.inputName()))) {
+                    && ComfyUiOptionalInputs.isLink(workflow.path(binding.nodeId()).path("inputs").path(binding.inputName()))) {
                 throw new BusinessException(400, "图片宽高绑定不能覆盖工作流连线，请绑定选择器的比例和百万像素参数: "
                         + binding.nodeId() + "." + binding.inputName());
             }
@@ -178,30 +151,6 @@ public class ComfyUiWorkflowRenderer {
         return "uploaded_image".equals(valueType)
                 || "uploaded_video".equals(valueType)
                 || "uploaded_audio".equals(valueType);
-    }
-
-    /**
-     * 每种上传类型允许重定向的加载节点与文件输入；其他加载器必须直接绑定文件字段。
-     */
-    private static String loaderFileInput(String valueType, String classType) {
-        if ("uploaded_image".equals(valueType) && "LoadImage".equals(classType)) {
-            return "image";
-        }
-        if ("uploaded_video".equals(valueType) && "VHS_LoadVideo".equals(classType)) {
-            return "video";
-        }
-        if ("uploaded_audio".equals(valueType) && "VHS_LoadAudioUpload".equals(classType)) {
-            return "audio";
-        }
-        return null;
-    }
-
-    /**
-     * ComfyUI 连线格式：["源节点ID", 槽位索引]。
-     */
-    private static boolean isLink(JsonNode value) {
-        return value != null && value.isArray() && value.size() == 2
-                && value.get(0).isTextual() && value.get(1).isInt();
     }
 
     private Object selectIndexedValue(Object rawValue, ComfyUiInputBinding binding) {

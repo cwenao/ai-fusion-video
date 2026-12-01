@@ -1,4 +1,5 @@
 "use client";
+import { useMemo } from "react";
 import { Camera, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { CopyMediaLinksButton } from "@/components/media/copy-media-links-button";
@@ -9,8 +10,12 @@ import { StoryboardCardView } from "./storyboard-card-view";
 import { StoryboardPromptEditor } from "./prompt-editor/storyboard-prompt-editor";
 import { VideoGenDialog } from "./video-gen-dialog";
 import type { useStoryboardWorkspace } from "../_hooks/use-storyboard-workspace";
-
-export function StoryboardSceneList({ workspace }: { workspace: ReturnType<typeof useStoryboardWorkspace> }) {
+import { StoryboardScrollContext } from "./use-storyboard-virtual-rows";
+export function StoryboardSceneList({
+  workspace,
+}: {
+  workspace: ReturnType<typeof useStoryboardWorkspace>;
+}) {
   const {
     projectId,
     project,
@@ -23,6 +28,7 @@ export function StoryboardSceneList({ workspace }: { workspace: ReturnType<typeo
     loadingScenes,
     sceneRefs,
     scrollContainerRef,
+    isUserScrollRef,
     activeSceneId,
     setActiveSceneId,
     handleSelectItem,
@@ -39,12 +45,17 @@ export function StoryboardSceneList({ workspace }: { workspace: ReturnType<typeo
   const promptGroup = promptItemId === null ? undefined
     : sceneGroups.find(({ items }) => items.some((item) => item.id === promptItemId));
   const promptItem = promptGroup?.items.find((item) => item.id === promptItemId);
+  const scrollContext = useMemo(
+    () => ({ scrollRef: scrollContainerRef, navigatingRef: isUserScrollRef }),
+    [scrollContainerRef, isUserScrollRef],
+  );
   return (
-    <>
-        <div
-          ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto px-6 py-5 space-y-8"
-        >
+    <StoryboardScrollContext.Provider value={scrollContext}>
+      <div
+        ref={scrollContainerRef}
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-5 [overflow-anchor:none]"
+      >
+        <div data-storyboard-list-content className="space-y-8">
           {loadingScenes ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -68,7 +79,7 @@ export function StoryboardSceneList({ workspace }: { workspace: ReturnType<typeo
                   "scroll-mt-4 p-5 rounded-xl border transition-colors duration-200 motion-reduce:transition-none",
                   activeSceneId === scene.id
                     ? "bg-primary/5 border-primary/30"
-                    : "border-transparent bg-transparent"
+                    : "border-transparent bg-transparent",
                 )}
                 onClick={() => setActiveSceneId(scene.id)}
               >
@@ -117,9 +128,7 @@ export function StoryboardSceneList({ workspace }: { workspace: ReturnType<typeo
                     selectedItemId={selectedItemId}
                     onSelectItem={handleSelectItem}
                     onUpdateItemField={handleUpdateItemField}
-                    onAddItem={() =>
-                      handleAddItem(scene.id)
-                    }
+                    onAddItem={() => handleAddItem(scene.id)}
                     onDeleteItem={handleDeleteItem}
                     onReorderItems={(reordered) =>
                       handleReorderItems(scene.id, reordered)
@@ -138,9 +147,7 @@ export function StoryboardSceneList({ workspace }: { workspace: ReturnType<typeo
                     items={items}
                     selectedItemId={selectedItemId}
                     onSelectItem={handleSelectItem}
-                    onAddItem={() =>
-                      handleAddItem(scene.id)
-                    }
+                    onAddItem={() => handleAddItem(scene.id)}
                     onDeleteItem={handleDeleteItem}
                     onReorderItems={(reordered) =>
                       handleReorderItems(scene.id, reordered)
@@ -154,6 +161,7 @@ export function StoryboardSceneList({ workspace }: { workspace: ReturnType<typeo
             ))
           )}
         </div>
+      </div>
       {videoItem && (
         <VideoGenDialog
           key={videoItem.id}
@@ -168,6 +176,6 @@ export function StoryboardSceneList({ workspace }: { workspace: ReturnType<typeo
           scene={promptGroup?.scene} initialField="videoPrompt" onSave={handleUpdateItemField}
           onClose={() => setPromptItemId(null)} />
       )}
-    </>
+    </StoryboardScrollContext.Provider>
   );
 }

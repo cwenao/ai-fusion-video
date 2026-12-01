@@ -246,7 +246,8 @@ class ComfyUiTestMediaInputsTests {
                   "20":{"class_type":"LoadImage","inputs":{"image":"placeholder.png"}},
                   "30":{"class_type":"VHS_LoadVideo","inputs":{"video":"placeholder-a.mp4"}},
                   "31":{"class_type":"VHS_LoadVideo","inputs":{"video":"placeholder-b.mp4"}},
-                  "40":{"class_type":"VHS_LoadAudioUpload","inputs":{"audio":"placeholder.wav"}}
+                  "40":{"class_type":"VHS_LoadAudioUpload","inputs":{"audio":"placeholder.wav"}},
+                  "99":{"class_type":"SaveVideo","inputs":{"video":["1",0]}}
                 }
                 """).inputBindingsJson("""
                 {
@@ -260,6 +261,8 @@ class ComfyUiTestMediaInputsTests {
                   "referenceAudios":[{"nodeId":"1","inputName":"ref_audios.ref_audio_0",
                     "valueType":"uploaded_audio","index":0,"optional":true}]
                 }
+                """).outputBindingsJson("""
+                [{"nodeId":"99","mediaType":"video","role":"primary"}]
                 """).build();
     }
 }

@@ -14,6 +14,7 @@ import { resolveMediaUrl } from "@/lib/api/client";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
+import { buildDefaultFramePrompt } from "@/lib/storyboard/frame-prompts";
 import type { Project } from "@/lib/api/project";
 import type { StoryboardFrameType, StoryboardItem } from "@/lib/api/storyboard";
 
@@ -25,46 +26,6 @@ type FrameUpdateHandler = (
 
 function getFrameLabel(frameType: StoryboardFrameType) {
   return frameType === "first" ? "首帧" : "尾帧";
-}
-
-function buildDefaultFramePrompt(
-  item: StoryboardItem,
-  project: Project | null | undefined,
-  frameType: StoryboardFrameType
-) {
-  const style =
-    [
-      project?.artStyleDescription,
-      project?.artStyleImagePrompt,
-      project?.artStyle,
-    ].find((text) => text && text.trim()) || "高质量精细画面";
-  const shotLabel = item.shotNumber || item.autoShotNumber || String(item.id);
-  const parts = [
-    `项目画风：${style}`,
-    `镜头：${shotLabel}`,
-    item.shotType ? `景别：${item.shotType}` : null,
-    item.content ? `画面内容：${item.content}` : null,
-    item.sceneExpectation ? `画面期望：${item.sceneExpectation}` : null,
-    item.dialogue ? `对白/旁白：${item.dialogue}` : null,
-    item.cameraMovement ? `运镜：${item.cameraMovement}` : null,
-    item.cameraAngle ? `机位角度：${item.cameraAngle}` : null,
-  ].filter(Boolean);
-
-  const frameInstruction =
-    frameType === "first"
-      ? "生成该镜头视频的首帧定格图，表现动作开始前或刚开始的关键瞬间，画面要能自然作为视频开场。"
-      : "生成该镜头视频的尾帧定格图，表现动作完成后的结尾状态，画面要能自然作为视频结束帧。";
-
-  return `${frameInstruction}\n${parts.join("\n")}`;
-}
-
-export function buildDefaultBatchFramePrompt(frameType: StoryboardFrameType) {
-  const frameInstruction =
-    frameType === "first"
-      ? "生成每个分镜镜头视频的首帧定格图，表现动作开始前或刚开始的关键瞬间，画面要能自然作为视频开场。"
-      : "生成每个分镜镜头视频的尾帧定格图，表现动作完成后的结尾状态，画面要能自然作为视频结束帧。";
-
-  return `${frameInstruction}\n请结合每个镜头自身的画面内容、画面期望、对白/旁白、景别、运镜、机位角度、角色、道具、场景和项目画风补足构图、主体关系、环境氛围与细节。保持同一分镜集内角色、道具、场景和画面风格一致。`;
 }
 
 export function FrameReferenceSection({
@@ -99,7 +60,9 @@ export function FrameReferenceSection({
   const { confirm } = useConfirm();
 
   const confirmOverwrite = useCallback(async () => {
-    if (!imageUrl) return true;
+    if (!imageUrl) {
+      return true;
+    }
     return await confirm({
       title: "覆盖参考图",
       description: `${label}参考图已存在，确认覆盖吗？`,
@@ -109,7 +72,9 @@ export function FrameReferenceSection({
   }, [confirm, imageUrl, label]);
 
   const handleChange = async (nextValue: string) => {
-    if (!onUpdateFrame) return;
+    if (!onUpdateFrame) {
+      return;
+    }
     const nextUrl = nextValue.trim() || null;
     const currentUrl = imageUrl?.trim() || null;
     if (
@@ -133,9 +98,10 @@ export function FrameReferenceSection({
     }
   };
 
-  const handleOpenPrompt = async () => {
-    if (!onGenerateFrame) return;
-    if (!(await confirmOverwrite())) return;
+  const handleOpenPrompt = () => {
+    if (!onGenerateFrame) {
+      return;
+    }
     setPromptOpen(true);
   };
 
@@ -199,8 +165,8 @@ export function FrameReferenceSection({
           onChange={(nextUrl) => {
             void handleChange(nextUrl);
           }}
-          previewHeight="h-96"
-          previewContainerClassName="mx-auto w-[360px] max-w-full bg-muted/20"
+          previewHeight="aspect-[3/2] w-full"
+          previewContainerClassName="bg-background"
           previewImageClassName="object-contain"
           onPreviewClick={
             imageUrl && onPreviewImage
@@ -233,6 +199,7 @@ export function FrameReferenceSection({
         open={promptOpen}
         title={`AI生成${label}`}
         defaultPrompt={defaultPrompt}
+        replaceExisting={!!imageUrl}
         submitting={submitting}
         onClose={() => setPromptOpen(false)}
         onConfirm={handleConfirmPrompt}
@@ -268,7 +235,9 @@ export function StoryboardFrameReferenceDialog({
     setPreviewImageTitle(title);
   }, []);
 
-  if (!open || !item) return null;
+  if (!open || !item) {
+    return null;
+  }
 
   const shotLabel = item.shotNumber || item.autoShotNumber || String(item.id);
   const activeImageUrl =

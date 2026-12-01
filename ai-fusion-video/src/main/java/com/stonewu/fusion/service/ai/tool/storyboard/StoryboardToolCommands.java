@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
+import java.util.List;
 import java.util.Set;
 
 import static com.stonewu.fusion.service.canvas.model.CanvasValueType.*;
@@ -132,6 +133,10 @@ public class StoryboardToolCommands {
         long board = StoryboardFields.id(fields.remove("storyboardId"), "storyboardId");
         long episode = StoryboardFields.id(fields.remove("storyboardEpisodeId"), "storyboardEpisodeId");
         int expected = version(fields.remove("expectedParentVersion"), "expectedParentVersion");
+        JsonNode replace = fields.remove("replaceEpisodeContent");
+        if (replace != null && !replace.isBoolean()) {
+            throw StoryboardFields.invalid("replaceEpisodeContent 必须为布尔值");
+        }
         if (resources.get(STORYBOARD_EPISODE, episode, actor.actor()).data().path("storyboardId")
                 .longValue() != board) {
             throw StoryboardFields.invalid("分镜集不属于指定分镜");
@@ -147,6 +152,10 @@ public class StoryboardToolCommands {
             requireText(item.get("content"), "镜头 content");
             item.put("aiGenerated", true);
         }
+        if (replace != null && replace.booleanValue()) {
+            return new StoryboardChildrenCommand(request, STORYBOARD_EPISODE, episode, expected,
+                    StoryboardChildrenCommand.Mode.REPLACE, List.of(fields), List.of());
+        }
         fields.put("episodeId", episode).put("parentVersion", expected);
         return new ResourceCreateCommand(request, STORYBOARD_SCENE, null, fields);
     }
@@ -159,11 +168,17 @@ public class StoryboardToolCommands {
         if (!Set.of("first", "last").contains(type)) {
             throw StoryboardFields.invalid("frameType 仅支持 first 或 last");
         }
-        requireText(fields.get("imageUrl"), "imageUrl");
         ObjectNode patch = fields.objectNode();
-        patch.set(type + "FrameImageUrl", fields.get("imageUrl"));
+        if (fields.has("imageUrl")) {
+            requireText(fields.get("imageUrl"), "imageUrl");
+            patch.set(type + "FrameImageUrl", fields.get("imageUrl"));
+        }
         if (fields.has("framePrompt")) {
+            requireText(fields.get("framePrompt"), "framePrompt");
             patch.set(type + "FramePrompt", fields.get("framePrompt"));
+        }
+        if (patch.isEmpty()) {
+            throw StoryboardFields.invalid("请提供首尾帧图片或提示词");
         }
         return new ResourcePatchCommand(request, SHOT, id, expected, patch);
     }

@@ -11,6 +11,8 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -23,10 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Loads platform media references and uploads them through ComfyUI /upload/image.
- * 支持图片、参考视频、参考音频三类输入，各自校验类型与大小。
- */
+/** 将图片、音频和视频输入上传到 ComfyUI 的通用文件上传接口。 */
 @Service
 public class ComfyUiInputResourceService {
 
@@ -41,6 +40,7 @@ public class ComfyUiInputResourceService {
         this.nativeClient = nativeClient;
     }
 
+    @Transactional(propagation = Propagation.NEVER)
     public List<String> uploadImages(ApiConfig apiConfig,
                                      String taskKey,
                                      String field,
@@ -48,6 +48,7 @@ public class ComfyUiInputResourceService {
         return uploadMedia(apiConfig, taskKey, field, sources, ComfyUiUploadMediaKind.IMAGE);
     }
 
+    @Transactional(propagation = Propagation.NEVER)
     public List<String> uploadMedia(ApiConfig apiConfig,
                                     String taskKey,
                                     String field,
@@ -55,6 +56,9 @@ public class ComfyUiInputResourceService {
                                     ComfyUiUploadMediaKind mediaKind) {
         if (sources == null || sources.isEmpty()) {
             return List.of();
+        }
+        if (mediaKind != ComfyUiUploadMediaKind.IMAGE) {
+            return uploadFiles(apiConfig, taskKey, field, sources, mediaKind);
         }
         List<String> uploaded = new ArrayList<>();
         for (int index = 0; index < sources.size(); index++) {
@@ -66,6 +70,23 @@ public class ComfyUiInputResourceService {
                     apiConfig, media.bytes(), fileName, media.contentType(), "ai-fusion-video",
                     mediaKind);
             uploaded.add(result.workflowValue());
+        }
+        return List.copyOf(uploaded);
+    }
+
+    private List<String> uploadFiles(ApiConfig apiConfig, String taskKey, String field, List<String> sources,
+                                     ComfyUiUploadMediaKind kind) {
+        List<String> uploaded = new ArrayList<>();
+        for (int index = 0; index < sources.size(); index++) {
+            try (var media = ComfyUiMediaInputFile.load(apiConfig, sources.get(index), kind, baseClient)) {
+                String fileName = sanitizePart(taskKey) + "-" + sanitizePart(field) + "-" + index + "." + media.extension();
+                uploaded.add(nativeClient.uploadFile(apiConfig, media.path(), fileName, media.contentType(),
+                        "ai-fusion-video").workflowValue());
+            } catch (IOException failure) {
+                var error = new BusinessException(502, "ComfyUI 输入媒体传输失败，请重试");
+                error.initCause(failure);
+                throw error;
+            }
         }
         return List.copyOf(uploaded);
     }

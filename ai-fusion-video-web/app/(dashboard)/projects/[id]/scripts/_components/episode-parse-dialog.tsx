@@ -15,7 +15,7 @@ interface EpisodeParseDialogProps {
   episodeId: number;
   editHref: string;
   onClose: () => void;
-  onStartParse: (episode: ScriptEpisode) => void;
+  onStartParse: (episode: ScriptEpisode, replaceExisting: boolean) => void;
 }
 
 export function EpisodeParseDialog({ episodeId, editHref, onClose, onStartParse }: EpisodeParseDialogProps) {
@@ -45,7 +45,7 @@ export function EpisodeParseDialog({ episodeId, editHref, onClose, onStartParse 
   }, [episodeId, loadAttempt]);
 
   async function startParse() {
-    if (!episode || !hasSource || starting || (hasScenes && !confirmed)) {
+    if (!episode || !hasSource || starting) {
       return;
     }
     setStarting(true);
@@ -58,7 +58,7 @@ export function EpisodeParseDialog({ episodeId, editHref, onClose, onStartParse 
         setError("该分集已更新，请核对最新原文和场次数后再解析。");
         return;
       }
-      onStartParse(current);
+      onStartParse(current, hasScenes && confirmed);
       onClose();
     } catch (failure) {
       setError(getApiErrorMessage(failure));
@@ -84,7 +84,7 @@ export function EpisodeParseDialog({ episodeId, editHref, onClose, onStartParse 
             <>
               {hasScenes && hasSource && (
                 <div className="flex flex-col gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
-                  <p className="text-sm">解析将覆盖本集已有的 {episode.totalScenes} 个场次及其对白。</p>
+                  <p className="text-sm">默认保留本集已有的 {episode.totalScenes} 个场次。勾选后会重新解析并替换这些场次。</p>
                   <label className="flex items-center gap-2 text-sm">
                     <Checkbox checked={confirmed} onCheckedChange={setConfirmed} disabled={starting} />
                     确认覆盖已有场次和对白
@@ -109,7 +109,7 @@ export function EpisodeParseDialog({ episodeId, editHref, onClose, onStartParse 
           <Button variant="outline" onClick={onClose} disabled={starting}>取消</Button>
           {episode ? (
             hasSource ? (
-              <Button variant="ai" onClick={startParse} disabled={starting || (hasScenes && !confirmed)}>
+              <Button variant="ai" onClick={startParse} disabled={starting}>
                 {starting ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <Sparkles />}
                 {starting ? "核对原文中" : "开始解析"}
               </Button>

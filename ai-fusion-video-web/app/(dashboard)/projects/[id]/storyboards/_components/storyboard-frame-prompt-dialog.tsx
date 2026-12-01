@@ -11,11 +11,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { FrameModelFields, useFrameImageOptions, type FrameImageOptions } from "./storyboard-frame-model-fields";
 
 export function FramePromptDialog({
-  open, title, defaultPrompt, submitting, onClose, onConfirm,
+  open, title, defaultPrompt, replaceExisting, submitting, onClose, onConfirm,
 }: {
   open: boolean;
   title: string;
   defaultPrompt: string;
+  replaceExisting: boolean;
   submitting: boolean;
   onClose: () => void;
   onConfirm: (prompt: string, image: FrameImageOptions, reviewModelId?: number) => Promise<void> | void;
@@ -39,7 +40,7 @@ export function FramePromptDialog({
         showCloseButton={!submitting}>
         <DialogHeader className="shrink-0 border-b border-border/20 px-5 py-4 pr-14">
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>编辑提示词后提交生成</DialogDescription>
+          <DialogDescription>{replaceExisting ? "生成成功后会替换现有参考图" : "编辑提示词后提交生成"}</DialogDescription>
         </DialogHeader>
         <DialogScrollBody className="flex flex-col gap-4 p-5">
           <div className="flex min-w-0 flex-col gap-2">

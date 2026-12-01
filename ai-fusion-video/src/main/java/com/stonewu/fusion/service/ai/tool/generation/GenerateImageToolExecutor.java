@@ -3,6 +3,7 @@ package com.stonewu.fusion.service.ai.tool.generation;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.generation.ImageTask;
 import com.stonewu.fusion.service.ai.AiModelService;
@@ -15,10 +16,12 @@ import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.generation.ProjectMediaCompletion;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
 import com.stonewu.fusion.service.generation.ProjectImageOptions;
+import com.stonewu.fusion.service.generation.StoryboardFrameInputs;
+import com.stonewu.fusion.service.generation.job.GenerationJobException;
 import com.stonewu.fusion.service.generation.job.GenerationSubmissionService;
 import com.stonewu.fusion.service.generation.review.GenerationReviewAdmission;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.resource.AssetFields;
+import com.stonewu.fusion.service.resource.StoryboardFields;
 import com.stonewu.fusion.service.resource.ResourceToolRequests;
 import io.agentscope.core.tool.ToolSuspendException;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.ArrayList;
 
 /**
  * 提交可恢复生成任务；返回真实任务引用，不阻塞工具线程。
@@ -49,6 +53,7 @@ public class GenerateImageToolExecutor implements ToolExecutor {
     private final GenerationReviewAdmission reviews;
     private final ProjectMediaCompletion projectMedia;
     private final ProjectImageOptions projectImageOptions;
+    private final StoryboardFrameInputs frameInputs;
 
     @Override
     public String getToolName() {
@@ -75,6 +80,11 @@ public class GenerateImageToolExecutor implements ToolExecutor {
                 - 提示词要详细具体，包含画面的主体、风格、视角等信息
                 - 可以使用中文提示词，系统会自动处理
                 - 如果你打算传 imageUrls，或不确定当前默认模型是否支持参考图，请先调用 get_generation_model_capabilities
+                - media:// 托管素材与系统画风图地址由后端读取并转换，不能仅凭地址形式判断图片不可用
+                - 同一资产图片执行任务重试必须保留首次 imageUrls 的全部地址及顺序；审核拒绝、余额不足、网络错误都不授权移除参考图
+                - 分镜首尾帧执行器必须提供 reviewTargetId、frameType、expectedVersion、expectedSceneAssetVersion。
+                  系统自动携带镜头关联的场景、角色、道具图片；缺少场景或所需图片时先准备资产，不改用纯文生图。
+                  首尾帧 prompt 用资产名称，不写图片编号；系统编排编号后在回执的 framePrompt 返回最终提示词。
                 
                 项目资产保存的 properties.imagePrompt 由系统直接用作生图正文。
                 项目首尾帧、项目资产和画布专业节点使用用户选择的模型。项目首尾帧和项目资产的输出参数由系统应用，实际限制请查询能力工具。
@@ -90,13 +100,15 @@ public class GenerateImageToolExecutor implements ToolExecutor {
                 .set("properties", JSONUtil.createObj()
                         .set("prompt", JSONUtil.createObj()
                                 .set("type", "string")
-                                .set("description", "图片生成提示词（英文效果更佳）"))
+                                .set("description", "图片生成提示词，明确主体、静态时刻、构图与环境"))
                         .set("reviewTargetId", JSONUtil.createObj().set("type", "integer")
                                 .set("description", "项目生成时填写本次生成对应的子资产 ID 或分镜镜头 ID"))
                         .set("expectedVersion", JSONUtil.createObj().set("type", "integer")
                                 .set("description", "项目回填必填，填写实际读取的镜头或子资产版本"))
-                        .set("frameType", JSONUtil.createObj().set("type", "string")
-                                .set("description", "分镜帧回填必填，first 或 last，须与本次请求一致"))
+                        .set("frameType", JSONUtil.createObj().set("type", "string").set("enum", List.of("first", "last"))
+                                .set("description", "分镜首尾帧执行时必填"))
+                        .set("expectedSceneAssetVersion", JSONUtil.createObj().set("type", "integer").set("minimum", 0)
+                                .set("description", "分镜首尾帧执行时必填：已读取的 sceneRef.version"))
                         .set("assetId", JSONUtil.createObj().set("type", "integer")
                                 .set("description", "子资产回填必填，填写主资产 ID"))
                         .set("expectedParentVersion", JSONUtil.createObj().set("type", "integer")
@@ -165,6 +177,32 @@ public class GenerateImageToolExecutor implements ToolExecutor {
                 }
             }
 
+            StoryboardFrameInputs.Prepared frame = null;
+            if (frameInputs.appliesTo(context)) {
+                String type = params.getStr("frameType");
+                if (!"first".equals(type) && !"last".equals(type)) {
+                    throw StoryboardFields.invalid("请选择首帧或尾帧");
+                }
+                if (prompt.matches("(?s).*图片\\s*[0-9]+.*")) {
+                    throw StoryboardFields.invalid("请在提示词中使用资产名称，参考图编号由系统编排");
+                }
+                frame = frameInputs.prepare(StoryboardFields.id(input.get("reviewTargetId"), "reviewTargetId"),
+                        StoryboardFields.integer(input.get("expectedVersion"), 0, Integer.MAX_VALUE, "expectedVersion"),
+                        StoryboardFields.integer(input.get("expectedSceneAssetVersion"), 0, Integer.MAX_VALUE, "expectedSceneAssetVersion"),
+                        type, mutation.actor());
+                var references = new ArrayList<>(frame.references());
+                if (params.containsKey("imageUrls")) {
+                    for (String image : params.getJSONArray("imageUrls").toList(String.class)) {
+                        if (references.stream().noneMatch(reference -> reference.imageUrl().equals(image))) {
+                            references.add(new StoryboardFrameInputs.Reference("补充参考", "按正文指定用途参考", image));
+                        }
+                    }
+                }
+                frame = new StoryboardFrameInputs.Prepared(List.copyOf(references), frame.shotVersion(), frame.sceneAssetVersion());
+                prompt = frame.prompt(prompt);
+                refImageUrls = JSONUtil.toJsonStr(frame.references().stream().map(StoryboardFrameInputs.Reference::imageUrl).toList());
+            }
+
             AiModel model;
             if (selection != null) {
                 model = selection.model();
@@ -198,18 +236,26 @@ public class GenerateImageToolExecutor implements ToolExecutor {
             if (target != null && context.getCanvasScope() == null) {
                 throw new ToolSuspendException("图片已受理，生成完成后自动回填。");
             }
-            return JSONUtil.createObj()
+            var result = JSONUtil.createObj()
                     .set("status", "pending")
                     .set("submissionId", accepted.id())
                     .set("taskId", accepted.publicTaskId())
                     .set("recordId", accepted.taskId())
                     .set("state", accepted.state())
+                    .set("waitTool", "await_generation_task")
                     .set("message",
-                            "生成已可靠受理。通过 get_generation_task 读取实际结果；尚未完成时不要将其报告为生成成功。")
-                    .toString();
+                            "生成已受理。调用 await_generation_task 等待此 submissionId 完成后再写回；排队或 SUBMITTING 不代表失败，不得重复提交。");
+            if (frame != null) {
+                result.set("framePrompt", prompt).set("expectedVersion", frame.shotVersion())
+                        .set("references", frame.references());
+            }
+            return result.toString();
 
         } catch (ToolSuspendException pending) {
             throw pending;
+        } catch (GenerationJobException e) {
+            return JSONUtil.createObj().set("status", "error").set("errorCode", e.getErrorCode())
+                    .set("message", e.getMessage()).toString();
         } catch (Exception e) {
             log.error("[generate_image] 生成图片失败", e);
             return errorResult("生成失败: " + e.getMessage());

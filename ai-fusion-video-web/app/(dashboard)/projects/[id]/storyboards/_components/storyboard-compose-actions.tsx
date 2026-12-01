@@ -4,7 +4,8 @@ import { useState } from "react";
 import { Clapperboard, Loader2, PlayCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Dialog, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { DialogContent } from "@/components/shared/dialog-content";
 import type { StoryboardEpisode } from "@/lib/api/storyboard";
 import { mediaJobsApi, mediaJobRunning } from "@/lib/api/media-jobs";
 import { useMediaJob } from "@/hooks/use-media-job";
@@ -46,7 +47,7 @@ export function StoryboardComposeActions({ episode, submitting, running, onCompo
     }
   };
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2">
+    <div className="flex max-w-full flex-wrap items-center gap-2">
       {episode.composedVideoUrl && (
         <Button variant="outline" size="sm" onClick={() => onPreview(episode.composedVideoUrl!)} title="预览最近一次写回的成片">
           <PlayCircle />预览

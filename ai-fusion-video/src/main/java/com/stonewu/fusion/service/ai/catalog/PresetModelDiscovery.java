@@ -24,7 +24,7 @@ public class PresetModelDiscovery implements ProviderModelDiscovery {
                 throw new IllegalStateException("提供商引用的模型预设不存在: " + code);
             }
             return new ProviderModelCandidate(preset.getStr("modelCode", code), preset.getStr("name"),
-                    preset.getInt("modelType"), preset.getStr("modelProtocol"), code, "{}", null);
+                    preset.getInt("modelType"), preset.getStr("modelProtocol"), code, "{}", null, null);
         }).toList();
         return new ProviderDiscoveryResult(provider.id(), false, "以下为官方模型预设，调用权限以当前 API Key 为准。", models);
     }
