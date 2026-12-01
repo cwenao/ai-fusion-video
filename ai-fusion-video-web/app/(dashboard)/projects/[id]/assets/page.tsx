@@ -457,8 +457,7 @@ export default function ProjectAssetsPage() {
                 />
                 <AssetItemTabs
                   disabled={saving || itemUploading}
-                  items={selectedAsset.items}
-                  assetType={selectedAsset.type}
+                  asset={selectedAsset}
                   selectedItemId={selectedItemId}
                   creating={creatingItem}
                   onSelect={(id) => {

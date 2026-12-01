@@ -288,22 +288,32 @@ export const CardItemUI = memo(
               </div>
             )}
 
-            {/* 生成视频按钮 - 右下角悬浮（只在图片模式或没有切换 tab 时显示） */}
-            {onVideoGen && !hasBoth && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onVideoGen(item.id);
-                }}
-                className={cn(
-                  "absolute bottom-2 right-2 p-1.5 rounded-md bg-black/40 backdrop-blur-sm",
-                  "opacity-0 group-hover:opacity-100 transition-all z-20",
-                  "hover:bg-purple-500/60 text-white/90",
+            {!isOverlay && (hasVideo || (onVideoGen && !hasBoth)) && (
+              <div className="absolute bottom-2 right-2 z-20 flex items-center gap-2">
+                {hasVideo && (
+                  <CopyMediaLinksButton
+                    sources={[hasVideo]}
+                    label="复制视频链接"
+                    size="icon-sm"
+                    variant="secondary"
+                  />
                 )}
-                title="生成视频"
-              >
-                <Video className="h-3.5 w-3.5" />
-              </button>
+                {onVideoGen && !hasBoth && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="icon-sm"
+                    aria-label="生成视频"
+                    title="生成视频"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onVideoGen(item.id);
+                    }}
+                  >
+                    <Video />
+                  </Button>
+                )}
+              </div>
             )}
           </div>
 

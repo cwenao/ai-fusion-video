@@ -3,17 +3,18 @@
 import { useCallback, useEffect, useRef } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ImageIcon, Images, Plus } from "lucide-react";
-import type { AssetItem } from "@/lib/api/asset";
+import type { AssetWithItems } from "@/lib/api/asset";
 import { resolveMediaUrl } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
+import { CopyMediaLinksButton } from "@/components/media/copy-media-links-button";
 import { SafeImage } from "@/components/media/managed-image";
 import { cn } from "@/lib/utils";
 import { assetItemVariantLabel } from "@/lib/asset-item-variant";
+import { assetReferences } from "@/lib/asset-references";
 import { getAppearance, getAssetType } from "./asset-types";
 
 interface AssetItemTabsProps {
-  items: AssetItem[];
-  assetType: string;
+  asset: AssetWithItems;
   selectedItemId: number | null;
   creating: boolean;
   disabled: boolean;
@@ -23,8 +24,7 @@ interface AssetItemTabsProps {
 }
 
 export function AssetItemTabs({
-  items,
-  assetType,
+  asset,
   selectedItemId,
   creating,
   disabled,
@@ -32,12 +32,23 @@ export function AssetItemTabs({
   onCreate,
   onGenerate,
 }: AssetItemTabsProps) {
-  const itemRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const itemRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const scrollRef = useRef<HTMLDivElement>(null);
   const createRef = useRef<HTMLButtonElement>(null);
   const reduceMotion = useReducedMotion();
-  const type = getAssetType(assetType);
+  const { items } = asset;
+  const type = getAssetType(asset.type);
   const TypeIcon = type.icon;
+  const sourcesByItem = new Map<number, string[]>();
+  for (const { itemId, reference } of assetReferences(asset)) {
+    if (itemId === null) {
+      continue;
+    }
+    const sources = sourcesByItem.get(itemId) ?? [];
+    sources.push(reference);
+    sourcesByItem.set(itemId, sources);
+  }
+  const allSources = [...sourcesByItem.values()].flat();
 
   const scrollToSelection = useCallback(() => {
     const viewport = scrollRef.current;
@@ -67,17 +78,25 @@ export function AssetItemTabs({
             {items.length}
           </span>
         </div>
-        <Button
-          variant="secondary"
-          size="default"
-          onClick={onGenerate}
-          disabled={disabled || !items.length}
-          title="批量生成当前主资产下的全部子资产图片"
-          className="shrink-0"
-        >
-          <Images className="h-4 w-4" />
-          批量子资产生图
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <CopyMediaLinksButton
+            sources={allSources}
+            label="复制全部链接"
+            size="default"
+            variant="outline"
+          >
+            复制全部链接
+          </CopyMediaLinksButton>
+          <Button
+            variant="secondary"
+            onClick={onGenerate}
+            disabled={disabled || !items.length}
+            title="批量生成当前主资产下的全部子资产图片"
+          >
+            <Images />
+            批量子资产生图
+          </Button>
+        </div>
       </div>
 
       <div
@@ -89,17 +108,15 @@ export function AssetItemTabs({
             const selected = !creating && selectedItemId === item.id;
             const appearance = getAppearance(item);
             const variant = assetItemVariantLabel(item.properties);
+            const sources = sourcesByItem.get(item.id);
 
             return (
-              <motion.button
+              <motion.div
                 key={item.id}
                 ref={(node) => {
                   itemRefs.current[item.id] = node;
                 }}
-                type="button"
-                disabled={disabled}
-                onClick={() => onSelect(item.id)}
-                aria-pressed={selected}
+                className="relative w-52 shrink-0 snap-center"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{
@@ -113,51 +130,68 @@ export function AssetItemTabs({
                   duration: reduceMotion ? 0 : 0.2,
                   ease: [0.25, 0.46, 0.45, 0.94],
                 }}
-                className={cn(
-                  "flex h-16 min-w-48 snap-center items-center gap-3 rounded-lg border p-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none",
-                  selected
-                    ? "border-primary/30 bg-primary/10"
-                    : "border-border/20 bg-background/70 hover:border-border/50 hover:bg-muted/50",
-                )}
               >
-                <div
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onSelect(item.id)}
+                  aria-pressed={selected}
                   className={cn(
-                    "grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl",
-                    type.bg,
+                    "flex h-16 w-full items-center gap-3 rounded-lg border p-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none",
+                    sources && "pr-12",
+                    selected
+                      ? "border-primary/30 bg-primary/10"
+                      : "border-border/20 bg-background/70 hover:border-border/50 hover:bg-muted/50",
                   )}
                 >
-                  {item.imageUrl ? (
-                    <SafeImage
-                      src={resolveMediaUrl(item.imageUrl) || undefined}
-                      alt={item.name || "子资产"}
-                      className="h-full w-full object-cover"
-                      fallbackType="image"
-                    />
-                  ) : (
-                    <TypeIcon className={cn("h-5 w-5", type.color)} />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-semibold">
-                    {item.name || "未命名"}
-                  </p>
-                  {variant && <p title={variant} className="truncate text-[10px] text-muted-foreground">{variant}</p>}
-                  <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
-                    <span className="inline-flex items-center gap-1">
-                      <span
-                        className={cn(
-                          "h-1.5 w-1.5 rounded-full",
-                          item.imageUrl ? "bg-emerald-500" : "bg-amber-400",
-                        )}
+                  <div
+                    className={cn(
+                      "grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl",
+                      type.bg,
+                    )}
+                  >
+                    {item.imageUrl ? (
+                      <SafeImage
+                        src={resolveMediaUrl(item.imageUrl) || undefined}
+                        alt={item.name || "子资产"}
+                        className="h-full w-full object-cover"
+                        fallbackType="image"
                       />
-                      {item.imageUrl ? "有图片" : "待补图"}
-                    </span>
-                    <span className="truncate">
-                      {appearance ? "已写外观" : "待写外观"}
-                    </span>
+                    ) : (
+                      <TypeIcon className={cn("h-5 w-5", type.color)} />
+                    )}
                   </div>
-                </div>
-              </motion.button>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold">
+                      {item.name || "未命名"}
+                    </p>
+                    {variant && <p title={variant} className="truncate text-[10px] text-muted-foreground">{variant}</p>}
+                    <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-1">
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 rounded-full",
+                            item.imageUrl ? "bg-emerald-500" : "bg-amber-400",
+                          )}
+                        />
+                        {item.imageUrl ? "有图片" : "待补图"}
+                      </span>
+                      <span className="truncate">
+                        {appearance ? "已写外观" : "待写外观"}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+                {sources && (
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2">
+                    <CopyMediaLinksButton
+                      sources={sources}
+                      label={`复制${item.name ? `“${item.name}”` : "子资产"}的链接`}
+                      size="icon-sm"
+                    />
+                  </div>
+                )}
+              </motion.div>
             );
           })}
         </AnimatePresence>
