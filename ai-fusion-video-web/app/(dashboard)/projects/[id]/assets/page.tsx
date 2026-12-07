@@ -64,7 +64,7 @@ export default function ProjectAssetsPage() {
   const [creatingAsset, setCreatingAsset] = useState(false);
   const [editingAsset, setEditingAsset] = useState(false);
   const [creatingItem, setCreatingItem] = useState(false);
-  const [editingItem, setEditingItem] = useState<"details" | "image" | null>(
+  const [editingItem, setEditingItem] = useState<"details" | "image" | "prompt" | null>(
     null,
   );
   const [search, setSearch] = useState("");
@@ -476,6 +476,7 @@ export default function ProjectAssetsPage() {
                       disabled={saving || itemUploading}
                       onEdit={() => setEditingItem("details")}
                       onEditImage={() => setEditingItem("image")}
+                      onEditPrompt={() => setEditingItem("prompt")}
                       onDelete={() =>
                         void deleteItem(selectedItem).catch((cause) =>
                           toast.error(getApiErrorMessage(cause)),
@@ -502,7 +503,7 @@ export default function ProjectAssetsPage() {
             <AssetItemWorkspace
               key={creatingItem ? `create-${selectedAsset.id}` : selectedItem?.id}
               mode={creatingItem ? "create" : "edit"}
-              initialSection={editingItem === "image" ? "image" : "details"}
+              initialSection={editingItem ?? "details"}
               projectId={projectId}
               asset={selectedAsset}
               navigationBlockedReason={editingAsset ? "请先关闭主资产编辑器" : undefined}

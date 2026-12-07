@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { ArrowUpRight, Sparkles } from "lucide-react";
 import { ScriptSourcePreview } from "@/components/dashboard/script-source-preview";
 import { DialogScrollBody } from "@/components/shared/dialog-scroll-body";
@@ -18,10 +18,10 @@ interface AssetImagePromptFieldProps {
   asset: Asset;
   itemName: string;
   itemType: string;
-  appearance: string;
   variant: AssetItemVariant;
   value: string;
   disabled: boolean;
+  sourceRef: RefObject<HTMLTextAreaElement | null>;
   onChange: (value: string) => void;
   imageTool?: {
     needsSave: boolean;
@@ -31,10 +31,9 @@ interface AssetImagePromptFieldProps {
 }
 
 export function AssetImagePromptField({
-  projectId, asset, itemName, itemType, appearance, variant, value, disabled, onChange, imageTool,
+  projectId, asset, itemName, itemType, variant, value, disabled, sourceRef, onChange, imageTool,
 }: AssetImagePromptFieldProps) {
   const field = useId();
-  const sourceRef = useRef<HTMLTextAreaElement>(null);
   const aiRef = useRef<HTMLButtonElement>(null);
   const returnToSource = useRef(false);
   const [preview, setPreview] = useState(false);
@@ -71,7 +70,7 @@ export function AssetImagePromptField({
         </div>
       </div>
       <p id={`${field}-help`} className="text-xs text-muted-foreground">
-        支持 Markdown。保存后用于生成当前子资产的图片。
+        支持 Markdown。单次和批量生图均使用已保存的提示词。
       </p>
       {preview ? (
         <div role="region" aria-labelledby={`${field}-label`} tabIndex={0}
@@ -79,11 +78,11 @@ export function AssetImagePromptField({
           <ScriptSourcePreview content={value} />
         </div>
       ) : (
-        <Textarea ref={sourceRef} id={field} value={value} rows={5} disabled={disabled}
+        <Textarea ref={sourceRef} id={field} value={value} rows={6} disabled={disabled}
           aria-describedby={`${field}-help${overflow ? ` ${field}-error` : ""}`}
           aria-invalid={overflow || undefined}
           placeholder="描述主体、构图、光线和画风"
-          className="field-sizing-fixed"
+          className="field-sizing-fixed resize-y"
           onChange={(event) => onChange(event.target.value)} />
       )}
       {overflow && (
@@ -101,7 +100,7 @@ export function AssetImagePromptField({
               <AssetImagePromptAiEditor
                 projectId={projectId}
                 asset={asset}
-                item={{ name: itemName, type: itemType, appearance, variant }}
+                item={{ name: itemName, type: itemType, variant }}
                 draft={value}
                 templateId={templateId}
                 onSelect={setTemplateId}

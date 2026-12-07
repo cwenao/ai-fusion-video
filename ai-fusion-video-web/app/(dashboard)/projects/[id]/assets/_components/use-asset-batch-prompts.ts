@@ -11,7 +11,6 @@ import { usePipelineStore } from "@/lib/store/pipeline-store";
 import { userFacingError } from "@/lib/user-facing-error";
 import { assetImagePromptContext, ASSET_IMAGE_PROMPT_INSTRUCTION } from "./asset-image-prompt-context";
 import { getAssetItemVariant } from "@/lib/asset-item-variant";
-import { getAppearance } from "./asset-types";
 import type { AssetImagePromptTemplate } from "./asset-image-prompt-templates";
 
 export interface BatchPromptTarget {
@@ -55,7 +54,6 @@ export function useAssetBatchPrompts(project: Project | null, onSaved: () => voi
       context: assetImagePromptContext(project, asset, {
         name,
         type: item.itemType ?? "",
-        appearance: getAppearance(item),
         variant: getAssetItemVariant(item.properties),
       }, template),
       draft: next.savedText,

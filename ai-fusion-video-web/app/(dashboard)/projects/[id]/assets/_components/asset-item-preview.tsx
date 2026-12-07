@@ -4,7 +4,9 @@ import { Edit3, Images, Trash2 } from "lucide-react";
 import type { AssetItem } from "@/lib/api/asset";
 import { SafeImage } from "@/components/media/managed-image";
 import { Button } from "@/components/ui/button";
+import { ScriptSourcePreview } from "@/components/dashboard/script-source-preview";
 import { resolveMediaUrl } from "@/lib/api/client";
+import { getAssetImagePrompt } from "@/lib/asset-image-prompt-source";
 import { getAppearance } from "./asset-types";
 
 export function AssetItemPreview({
@@ -12,6 +14,7 @@ export function AssetItemPreview({
   disabled,
   onEdit,
   onEditImage,
+  onEditPrompt,
   onDelete,
   onGenerate,
 }: {
@@ -19,10 +22,12 @@ export function AssetItemPreview({
   disabled: boolean;
   onEdit: () => void;
   onEditImage: () => void;
+  onEditPrompt: () => void;
   onDelete: () => void;
   onGenerate: () => void;
 }) {
   const appearance = getAppearance(item);
+  const imagePrompt = getAssetImagePrompt(item);
   return (
     <section
       aria-label="子资产详情"
@@ -92,6 +97,22 @@ export function AssetItemPreview({
           </p>
         </div>
       </div>
+      <section aria-label="生图提示词" className="flex min-w-0 flex-col gap-3 border-t border-border/20 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-sm font-medium">生图提示词</h4>
+          <Button variant="outline" onClick={onEditPrompt} disabled={disabled}>
+            <Edit3 />
+            编辑提示词
+          </Button>
+        </div>
+        {imagePrompt.trim() ? (
+          <div className="min-w-0 rounded-lg border border-border/20 bg-background/70 p-3">
+            <ScriptSourcePreview content={imagePrompt} />
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">尚未保存生图提示词。</p>
+        )}
+      </section>
     </section>
   );
 }

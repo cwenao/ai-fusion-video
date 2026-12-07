@@ -32,7 +32,7 @@ import { getAssetItemVariant } from "@/lib/asset-item-variant";
 interface AssetItemWorkspaceProps {
   projectId: number;
   mode: "create" | "edit";
-  initialSection: "details" | "image";
+  initialSection: "details" | "image" | "prompt";
   item: AssetItem | null;
   asset: AssetWithItems;
   assetType: string;
@@ -89,6 +89,7 @@ export function AssetItemWorkspace({
   const [nameTouched, setNameTouched] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const uploadButtonRef = useRef<HTMLButtonElement>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
   const [generationOpen, setGenerationOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const appearanceHints = useMemo(
@@ -234,6 +235,16 @@ export function AssetItemWorkspace({
     }
   };
 
+  const focusPrompt = () => {
+    promptRef.current?.scrollIntoView({ block: "nearest" });
+    return promptRef.current;
+  };
+  const initialFocus = {
+    details: nameRef,
+    image: uploadButtonRef,
+    prompt: focusPrompt,
+  }[initialSection];
+
   return (
     <>
       <Dialog
@@ -250,7 +261,7 @@ export function AssetItemWorkspace({
         }}
       >
         <DialogContent
-          initialFocus={initialSection === "image" ? uploadButtonRef : nameRef}
+          initialFocus={initialFocus}
           showCloseButton={!saving && !uploading}
           style={{ backgroundColor: "var(--background)" }}
           className="flex w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl p-0 duration-200 data-closed:duration-150 motion-reduce:animate-none sm:max-w-5xl"
@@ -322,10 +333,10 @@ export function AssetItemWorkspace({
                   asset={asset}
                   itemName={name.trim()}
                   itemType={base?.itemType ?? "variant"}
-                  appearance={appearance}
                   variant={variant}
                   value={imagePrompt}
                   disabled={saving || uploading}
+                  sourceRef={promptRef}
                   onChange={setImagePrompt}
                   imageTool={base ? {
                     needsSave: dirty,
