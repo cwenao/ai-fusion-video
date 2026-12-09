@@ -6,12 +6,18 @@ import com.stonewu.fusion.entity.ai.AgentConversation;
 import com.stonewu.fusion.entity.ai.AgentMessage;
 import com.stonewu.fusion.entity.ai.AgentRun;
 import com.stonewu.fusion.enums.ai.AgentRunStatus;
+import com.stonewu.fusion.mapper.system.UserMapper;
 import com.stonewu.fusion.repository.ai.AgentRunRepository;
+import com.stonewu.fusion.service.ai.AgentConversationService;
 import com.stonewu.fusion.service.ai.agentscope.runtime.AgentRuntimeSchedulers;
 import com.stonewu.fusion.service.ai.agentscope.state.AgentStateCleanupPolicyService;
 import com.stonewu.fusion.service.ai.run.kernel.AgentKernelSnapshot;
 import com.stonewu.fusion.service.ai.run.model.*;
+import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
+import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.agent.CanvasAgentScopeService;
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.generation.ProjectGenerationScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -27,6 +33,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Owns the only root and platform-child run admission transactions.
@@ -46,12 +53,47 @@ public class AgentRunCoordinator {
     private final List<AgentChildAdmissionPolicy> childPolicies;
     private final AgentScopeV2Properties properties;
     private final CanvasAgentScopeService canvasScopes;
+    private final AgentConversationService conversations;
+    private final UserMapper users;
+    private final CanvasAccessPolicy access;
+    private final CanvasJson json;
 
     public Mono<StartedAgentRun> start(StartAgentRunCommand command) {
         Objects.requireNonNull(command, "command must not be null");
         return Mono.fromCallable(() -> requireTransactionResult(
                         transactionTemplate.execute(ignored -> startTransaction(command))))
                 .subscribeOn(schedulers.journal());
+    }
+
+    public Mono<StartedAgentRun> startProjectGeneration(StartAgentRunCommand command, String title,
+                                                       ProjectGenerationScope scope) {
+        return Mono.fromCallable(() -> requireTransactionResult(transactionTemplate.execute(
+                        ignored -> startProjectGenerationTransaction(command, title, scope))))
+                .subscribeOn(schedulers.journal())
+                .flatMap(Mono::justOrEmpty);
+    }
+
+    private Optional<StartedAgentRun> startProjectGenerationTransaction(StartAgentRunCommand command, String title,
+                                                                         ProjectGenerationScope scope) {
+        // 按用户串行化受理。会话、运行和首条消息一起提交。
+        if (users.lockEnabled(command.userId()) == null) {
+            throw new BusinessException(403, "当前用户不可用");
+        }
+        access.requireProjectEditor(scope.projectId(), new CanvasActor(command.userId(), command.actorTeamId()));
+        var existing = runRepository.findRun(command.runId());
+        if (existing != null) {
+            if (!Objects.equals(existing.getUserId(), command.userId())
+                    || !Objects.equals(existing.getActorTeamId(), command.actorTeamId())
+                    || !Objects.equals(existing.getProjectId(), scope.projectId())
+                    || existing.getParentRunId() != null) {
+                throw new BusinessException(403, "无权访问此生成运行");
+            }
+            ProjectGenerationScope.fromRun(existing, json).requireSameRequest(scope.requestHash());
+            return Optional.empty();
+        }
+        conversations.createOrUpdate(command.conversationId(), command.userId(), command.projectId(),
+                "project", command.projectId(), command.agentType(), title, "pipeline");
+        return Optional.of(startTransaction(command));
     }
 
     /**

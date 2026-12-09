@@ -21,6 +21,8 @@ import com.stonewu.fusion.service.ai.run.kernel.AgentKernelSnapshotPayload;
 import com.stonewu.fusion.service.ai.run.kernel.ToolManifestSnapshot;
 import com.stonewu.fusion.service.canvas.agent.CanvasAgentToolNames;
 import com.stonewu.fusion.service.canvas.agent.node.CanvasAgentNodeTypes;
+import com.stonewu.fusion.service.generation.ProjectGenerationScope;
+import com.stonewu.fusion.service.generation.ProjectGenerationToolScope;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -90,7 +92,12 @@ public final class AgentKernelSpecFactory {
             AiModel model,
             String systemPrompt,
             Long ownerUserId) {
-        return createRoot(request, model, systemPrompt, ownerUserId, false);
+        return createRoot(request, model, systemPrompt, ownerUserId, false, null);
+    }
+
+    public AgentKernelSpec createProjectGeneration(AiChatReqVO request, AiModel model, String systemPrompt,
+                                                   long ownerUserId, ProjectGenerationScope scope) {
+        return createRoot(request, model, systemPrompt, ownerUserId, false, scope);
     }
 
     /**
@@ -100,15 +107,19 @@ public final class AgentKernelSpecFactory {
         if (!CanvasAgentNodeTypes.TYPES.contains(request.getAgentType()) || request.getCanvasContext() == null) {
             throw new IllegalArgumentException("专业节点缺少可信的智能体类型或画布上下文");
         }
-        return createRoot(request, model, systemPrompt, ownerUserId, true);
+        return createRoot(request, model, systemPrompt, ownerUserId, true, null);
     }
 
     private AgentKernelSpec createRoot(AiChatReqVO request, AiModel model, String systemPrompt, Long ownerUserId,
-                                       boolean canvasNode) {
+                                       boolean canvasNode, ProjectGenerationScope generationScope) {
         Objects.requireNonNull(request, "request must not be null");
         String requestedType = normalize(request.getAgentType());
         String definitionKey = requestedType == null ? DEFAULT_AGENT_KEY : requestedType;
         Map<String, String> promptVariables = new LinkedHashMap<>(AgentPromptVariables.fromRequest(request));
+        promptVariables.remove(ProjectGenerationScope.VARIABLE);
+        if (generationScope != null) {
+            promptVariables.put(ProjectGenerationScope.VARIABLE, objectMapper.valueToTree(generationScope).toString());
+        }
         String configuration = request.getAgentConfigurationSnapshot() == null
                 ? agentService.snapshot(requestedType, ownerUserId) : request.getAgentConfigurationSnapshot();
         promptVariables.put(AgentDefinitionConfiguration.SNAPSHOT_VARIABLE, configuration);
@@ -157,9 +168,11 @@ public final class AgentKernelSpecFactory {
                 ToolExecutionMode.parse(request.getToolExecutionMode()).name());
         if (ownerUserId != null) {
             promptVariables.put(OWNER_USER_ID_VARIABLE, String.valueOf(ownerUserId));
-            String mcpFingerprint = mcpRegistry.userConfigurationFingerprint(ownerUserId);
-            if (mcpFingerprint != null && !mcpFingerprint.isBlank()) {
-                promptVariables.put(MCP_CONFIG_FINGERPRINT_VARIABLE, mcpFingerprint);
+            if (generationScope == null) {
+                String mcpFingerprint = mcpRegistry.userConfigurationFingerprint(ownerUserId);
+                if (mcpFingerprint != null && !mcpFingerprint.isBlank()) {
+                    promptVariables.put(MCP_CONFIG_FINGERPRINT_VARIABLE, mcpFingerprint);
+                }
             }
         }
         return create(
@@ -195,6 +208,10 @@ public final class AgentKernelSpecFactory {
         }
         Map<String, String> variables = new LinkedHashMap<>(AgentPromptVariables.forChild(
                 parent.promptVariables(), project, input));
+        variables.remove(ProjectGenerationScope.VARIABLE);
+        if (parent.promptVariables().containsKey(ProjectGenerationScope.VARIABLE)) {
+            variables.put(ProjectGenerationScope.VARIABLE, parent.promptVariables().get(ProjectGenerationScope.VARIABLE));
+        }
         if (framePromptOnly(childType, parent.promptVariables())) {
             variables.put("promptOnly", "true");
         }
@@ -303,7 +320,10 @@ public final class AgentKernelSpecFactory {
             ToolSelection tools,
             String modelFingerprint,
             Integer maxIters) {
-        tools = withContentReaders(withGenerationWaiter(tools));
+        if (!promptVariables.containsKey(ProjectGenerationScope.VARIABLE)) {
+            tools = withGenerationWaiter(tools);
+        }
+        tools = withContentReaders(tools);
         String safePrompt = requireText(systemPrompt, "systemPrompt");
         if (!tools.whitelist().isEmpty()) {
             safePrompt += "\n\n" + AgentContentTools.INSTRUCTION;
@@ -422,6 +442,12 @@ public final class AgentKernelSpecFactory {
             unavailable.removeAll(whitelist);
             throw new IllegalArgumentException(
                     "Requested AgentScope tools are unavailable: " + unavailable);
+        }
+        if (variables.containsKey(ProjectGenerationScope.VARIABLE)) {
+            return new ToolSelection(
+                    manifest.stream().filter(tool -> ProjectGenerationToolScope.permitted(tool.toolName())).toList(),
+                    whitelist.stream().filter(ProjectGenerationToolScope::permitted)
+                            .collect(Collectors.toCollection(LinkedHashSet::new)));
         }
         String definitionKey = agentType == null ? DEFAULT_AGENT_KEY : agentType;
         List<AgentKernelToolManifest> availableMcpTools = ownerUserId == null

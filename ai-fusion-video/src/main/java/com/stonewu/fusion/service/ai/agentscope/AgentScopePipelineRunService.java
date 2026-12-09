@@ -9,6 +9,7 @@ import com.stonewu.fusion.config.AgentScopeV2Properties;
 import com.stonewu.fusion.config.ai.AiAgentDefinition;
 import com.stonewu.fusion.controller.ai.vo.AiChatReqVO;
 import com.stonewu.fusion.service.generation.ProjectImageOptions;
+import com.stonewu.fusion.service.generation.ProjectGenerationScope;
 import com.stonewu.fusion.service.generation.review.GenerationReviewAdmission;
 import com.stonewu.fusion.controller.ai.vo.AiChatStreamRespVO;
 import com.stonewu.fusion.controller.ai.vo.AiMultimodalInputVO;
@@ -163,9 +164,18 @@ public final class AgentScopePipelineRunService {
         }
         AiChatReqVO safeRequest = Objects.requireNonNull(request, "request must not be null");
         Long actorTeamId = SecurityUtils.getCurrentTeamId();
-        return Mono.fromCallable(() -> prepare(safeRequest, userId, actorTeamId))
+        return Mono.fromCallable(() -> prepare(safeRequest, userId, actorTeamId, IdUtil.fastSimpleUUID(), null))
                 .subscribeOn(schedulers.journal())
                 .flatMap(this::launch);
+    }
+
+    public Mono<Void> startProjectGeneration(AiChatReqVO request, CanvasActor actor, String runId,
+                                             ProjectGenerationScope scope) {
+        return Mono.fromCallable(() -> prepare(request, actor.userId(), actor.teamId(), runId, scope))
+                .subscribeOn(schedulers.journal())
+                .flatMap(prepared -> coordinator.startProjectGeneration(prepared.admission(), prepared.title(), scope)
+                        .flatMap(started -> launch(prepared, started)))
+                .then();
     }
 
     public Mono<StartedAgentRun> startContinuation(
@@ -204,19 +214,22 @@ public final class AgentScopePipelineRunService {
 
     private Mono<StartedAgentRun> launch(PreparedRun prepared) {
         return coordinator.start(prepared.admission())
-                .flatMap(started -> runtimeContexts.forRoot(
+                .flatMap(started -> launch(prepared, started));
+    }
+
+    private Mono<StartedAgentRun> launch(PreparedRun prepared, StartedAgentRun started) {
+        return runtimeContexts.forRoot(
+                        started,
+                        prepared.spec().agentDefinitionStableKey(),
+                        prepared.project(),
+                        prepared.toolExecutionMode())
+                .flatMap(runtime -> supervisor.start(new StartAgentExecutionCommand(
                                 started,
-                                prepared.spec().agentDefinitionStableKey(),
-                                prepared.project(),
-                                prepared.toolExecutionMode())
-                        .flatMap(runtime -> supervisor.start(
-                                        new StartAgentExecutionCommand(
-                                                started,
-                                                executionMessages(prepared, started),
-                                                prepared.snapshot(),
-                                                prepared.spec(),
-                                                runtime))
-                                .thenReturn(started)));
+                                executionMessages(prepared, started),
+                                prepared.snapshot(),
+                                prepared.spec(),
+                                runtime))
+                        .thenReturn(started));
     }
 
     private List<Msg> executionMessages(PreparedRun prepared, StartedAgentRun started) {
@@ -228,7 +241,8 @@ public final class AgentScopePipelineRunService {
         return messages.toRecoveredMessages(prepared.recoveryHistory(), prepared.executionMessages());
     }
 
-    private PreparedRun prepare(AiChatReqVO request, long userId, Long actorTeamId) {
+    private PreparedRun prepare(AiChatReqVO request, long userId, Long actorTeamId, String runId,
+                                ProjectGenerationScope generationScope) {
         CanvasActor actor = new CanvasActor(userId, actorTeamId);
         if (request.getProjectId() != null && request.getCanvasContext() == null) {
             ProjectImageOptions.validateRequest(modelService, request.getAgentType(), request.getContext());
@@ -243,7 +257,8 @@ public final class AgentScopePipelineRunService {
             conversationId = IdUtil.fastSimpleUUID();
             request.setConversationId(conversationId);
         }
-        request.setAgentConfigurationSnapshot(agentService.snapshot(normalize(request.getAgentType()), userId));
+        request.setAgentConfigurationSnapshot(agentService.snapshot(normalize(request.getAgentType()),
+                generationScope == null ? userId : null));
         AiAgentDefinition definition = definition(request);
         Map<String, String> promptVariables = AgentPromptVariables.fromRequest(request);
         String visibleUserContent = userContent(request, definition, promptVariables);
@@ -257,21 +272,23 @@ public final class AgentScopePipelineRunService {
         AiModelMultimodalCapabilities.validateInputs(model, request.getMultimodalInputs());
         ToolExecutionMode toolExecutionMode = toolExecutionMode(request);
         request.setToolExecutionMode(toolExecutionMode.name());
-        AgentKernelSpec spec = specFactory.createRoot(request, model, systemPrompt, userId);
+        AgentKernelSpec spec = generationScope == null ? specFactory.createRoot(request, model, systemPrompt, userId)
+                : specFactory.createProjectGeneration(request, model, systemPrompt, userId, generationScope);
         AgentKernelSnapshot snapshot = snapshots.build(spec);
         Instant deadline = AgentExecutionLimits.deadlineFrom(Instant.now(), properties.getExecution().getRunTimeout());
         String title = title(request, definition, visibleUserContent);
-        conversations.createOrUpdate(
-                conversationId,
-                userId,
-                request.getProjectId(),
-                request.getProjectId() == null ? null : "project",
-                request.getProjectId(),
-                request.getAgentType(),
-                title,
-                request.getCategory());
+        if (generationScope == null) {
+            conversations.createOrUpdate(
+                    conversationId,
+                    userId,
+                    request.getProjectId(),
+                    request.getProjectId() == null ? null : "project",
+                    request.getProjectId(),
+                    request.getAgentType(),
+                    title,
+                    request.getCategory());
+        }
 
-        String runId = IdUtil.fastSimpleUUID();
         StartAgentRunCommand admission = new StartAgentRunCommand(
                 runId,
                 conversationId,
@@ -287,7 +304,7 @@ public final class AgentScopePipelineRunService {
                 instanceIdentity.value(),
                 properties.getExecution().getOwnerLease(),
                 deadline,
-                visibleUserContent,
+                generationScope == null ? visibleUserContent : input,
                 normalize(request.getReferencesJson()),
                 actorTeamId,
                 canvasScopes.encode(canvasScope),
@@ -303,9 +320,9 @@ public final class AgentScopePipelineRunService {
                 snapshot,
                 admission,
                 messages.toUserMessages(input, multimodalInputs),
-                persistedMessages.listRootHistory(conversationId),
+                generationScope == null ? persistedMessages.listRootHistory(conversationId) : List.of(),
                 project,
-                toolExecutionMode);
+                toolExecutionMode, title);
     }
 
     private PreparedRun prepareContinuation(
@@ -362,7 +379,7 @@ public final class AgentScopePipelineRunService {
                 persistedMessages.listRootHistory(previous.getConversationId()),
                 project,
                 ToolExecutionMode.parse(snapshot.payload().promptVariables().get(
-                        AgentKernelSpecFactory.TOOL_EXECUTION_MODE_VARIABLE)));
+                        AgentKernelSpecFactory.TOOL_EXECUTION_MODE_VARIABLE)), null);
     }
 
     private void requireContinuableRoot(AgentRun previous, long userId) {
@@ -592,7 +609,8 @@ public final class AgentScopePipelineRunService {
             List<Msg> executionMessages,
             List<AgentMessage> recoveryHistory,
             ProjectContext project,
-            ToolExecutionMode toolExecutionMode) {
+            ToolExecutionMode toolExecutionMode,
+            String title) {
         private PreparedRun {
             Objects.requireNonNull(spec, "spec must not be null");
             Objects.requireNonNull(snapshot, "snapshot must not be null");

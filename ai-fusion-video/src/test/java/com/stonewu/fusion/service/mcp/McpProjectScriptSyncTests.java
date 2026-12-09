@@ -57,7 +57,8 @@ class McpProjectScriptSyncTests {
     private final McpProjectCredentials credentials = new McpProjectCredentials(mock(McpProjectCredentialMapper.class),
             mock(CanvasAccessPolicy.class));
     private final ResourceCommandService commands = mock(ResourceCommandService.class);
-    private final McpProjectTools tools = new McpProjectTools(credentials, schemas, resources, media, commands, json);
+    private final McpProjectTools tools = new McpProjectTools(credentials, schemas, resources, media,
+            mock(McpProjectGeneration.class), mock(McpProjectVideos.class), commands, json);
 
     @Test
     void syncsEachEpisodesSourceWithItsPageAndCanOmitItForDirectoryReads() {

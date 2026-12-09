@@ -187,6 +187,24 @@ https://github.com/user-attachments/assets/acd181a0-541c-4163-a000-fa9ed72a5106
 
 已有主资产可用 `fusion_asset_list`（`kind: "assetItem"`，`parentId` 为主资产 ID）分页读取全部子资产及其时间线和表现状态。新增子资产用 `fusion_asset_create` 的 `kind: "assetItem"`，更新用 `fusion_asset_update` 的 `patch.propertyChanges`，并传入当前父版本；更新还需要子资产自身版本。字段省略时保留原值，传 `null` 可清空。每个子资产按 ID 单独绑定媒体和引用。
 
+#### 生成项目素材与读取分镜视频
+
+以下工具均需要字符串 `projectId`。生成需要 `read_write` 权限和业务 `requestId`，读取使用 `read` 或 `read_write`。获取子资产和镜头 ID 可分别使用 `fusion_asset_list` 和 `fusion_storyboard_list`。
+
+| 操作 | 工具 | 参数 |
+| --- | --- | --- |
+| 生成子资产图片 | `fusion_asset_image_generate`、`fusion_asset_image_batch_generate` | 单项传 `assetItemId`，批量传 `assetItemIds`。需要配置中的 `imageModelId`，可选 `aspectRatio`、`resolution`。每个子资产使用已保存的 `properties.imagePrompt` |
+| 生成场次镜头视频 | `fusion_storyboard_video_generate`、`fusion_storyboard_video_batch_generate` | 传分镜场次 `sceneId`，单项传 `shotId`，批量传同一场次的 `shotIds`。使用系统默认视频模型和镜头现有素材 |
+| 查询生成状态 | `fusion_generation_get` | 传生成工具返回的 `runId` |
+| 获取一个镜头的视频 URL | `fusion_storyboard_video_get` | 传 `sceneId` 和 `shotId` |
+| 批量获取场次视频 URL | `fusion_storyboard_video_batch_get` | 传 `sceneId` 和 `shotIds`，按指定顺序返回。省略 `shotIds` 时按分镜顺序分页，可传 `page`、`pageSize`，按 `hasMore` 继续读取 |
+
+批量指定 ID 时一次可传 1 至 20 个不同的目标。生成可选 `orchestrationModelId` 和 `reviewModelId`。默认跳过已有成品的目标，传 `regenerate: true` 允许将新成品回填到原目标。生成受理后返回 `data.runId` 和后台运行状态。网络重试使用相同参数和 `requestId`，会取回原运行。流水线结束后按目标读取回填结果。
+
+视频读取优先返回镜头生成的成片，其次返回镜头已绑定的视频。结果包含 `shotId`、`sceneId`、`state`（`ready`、`not_generated`、`pending` 或 `unavailable`）及 `videoUrl`；没有可用链接时 URL 为 `null`。当 `requiresAuthorization: true` 时，将 `videoUrl` 相对于 MCP 服务的源地址解析，用项目凭证作为 Bearer 令牌请求。批量结果在 `data.items`。
+
+#### 批量管理项目内容
+
 批量工具每次处理同一项目中 1 至 20 个同类对象。各条目的字段沿用单条工具，结果按输入顺序返回。查询 ID 可先用对应的 `list` 工具。批量详情遇到不存在或越权的目标时整批报错。
 
 `fusion_asset_batch_get` 的 `kind: "asset"` 返回每条主资产及 `data.items[].items` 中的全部子资产详情。子资产按排序号和 ID 升序排列，包含自身版本、父资产版本、设定与媒体绑定状态。没有子资产时返回空数组。项目全量同步可先分页列出主资产 ID，再按每批最多 20 个 ID 读取主资产及其子资产。

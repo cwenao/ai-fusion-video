@@ -16,6 +16,7 @@ import com.stonewu.fusion.service.ai.agentscope.runtime.AgentRuntimeSchedulers;
 import com.stonewu.fusion.service.ai.agentscope.tool.AgentScopeToolSchema;
 import com.stonewu.fusion.service.ai.agentscope.tool.PlatformSubAgentRunPort;
 import com.stonewu.fusion.service.ai.run.RunLeaseGuard;
+import com.stonewu.fusion.service.generation.ProjectGenerationToolScope;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultBlock;
@@ -53,7 +54,8 @@ class PlatformAgentKernelToolRegistryTests {
         ObjectProvider<PlatformSubAgentRunPort> children = mock(ObjectProvider.class);
         var registry = new PlatformAgentKernelToolRegistry(mock(ToolExecutorRegistry.class), mock(AiToolConfigService.class),
                 AgentConfigurationTestSupport.agents(catalog), mock(AgentKernelSpecFactory.class), children,
-                mock(AgentRuntimeSchedulers.class), mock(RunLeaseGuard.class), json, mcp, List.of());
+                mock(AgentRuntimeSchedulers.class), mock(RunLeaseGuard.class), json, mcp, List.of(),
+                mock(ProjectGenerationToolScope.class));
         var checked = new ArrayList<String>();
         for (var definition : catalog.getAll()) {
             if (definition.getSubAgentTools() == null || definition.getSubAgentTools().isEmpty()) {
@@ -115,7 +117,8 @@ class PlatformAgentKernelToolRegistryTests {
                 });
         ObjectProvider<PlatformSubAgentRunPort> children = mock(ObjectProvider.class);
         var registry = new PlatformAgentKernelToolRegistry(mock(ToolExecutorRegistry.class), mock(AiToolConfigService.class),
-                AgentConfigurationTestSupport.agents(new AiAgentRegistry()), mock(AgentKernelSpecFactory.class), children, schedulers, leases, json, mcp, List.of());
+                AgentConfigurationTestSupport.agents(new AiAgentRegistry()), mock(AgentKernelSpecFactory.class),
+                children, schedulers, leases, json, mcp, List.of(), mock(ProjectGenerationToolScope.class));
         var toolkit = new Toolkit();
         registry.register(spec, toolkit);
         assertThat(toolkit.getTool(delegate.getName())).isInstanceOf(GuardedMcpAgentTool.class);

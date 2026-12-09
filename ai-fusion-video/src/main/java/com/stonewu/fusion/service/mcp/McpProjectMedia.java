@@ -17,6 +17,7 @@ import com.stonewu.fusion.service.media.model.MediaException;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.media.model.MediaResource;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
+import com.stonewu.fusion.service.system.SystemConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -26,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -55,6 +57,7 @@ public class McpProjectMedia {
     private final MediaIntakeService intake;
     private final McpProjectCredentials credentials;
     private final CanvasJson json;
+    private final SystemConfigService configuration;
 
     public ObjectNode upload(Grant grant, long projectId, String requestId, List<MultipartFile> files) throws IOException {
         credentials.requireProject(grant, projectId, true);
@@ -95,6 +98,63 @@ public class McpProjectMedia {
 
     ObjectNode get(ProjectGrant grant, String mediaId) {
         return describe(scoped(grant, mediaId, false).resource(), grant.projectId());
+    }
+
+    void readVideoUrl(ProjectGrant grant, String reference, ObjectNode result) {
+        if (!MediaReference.managed(reference)) {
+            var url = publicVideoUrl(reference);
+            if (url != null) {
+                result.put("state", "ready").put("videoUrl", url).put("requiresAuthorization", false);
+            } else {
+                result.put("state", "unavailable");
+            }
+            return;
+        }
+        try {
+            String mediaId = MediaReference.id(reference);
+            var resource = scoped(grant, mediaId, false).resource();
+            if (resource.content().kind() != MediaKind.VIDEO) {
+                result.put("state", "unavailable");
+                return;
+            }
+            switch (resource.state()) {
+                case "READY" -> result.put("state", "ready").put("videoUrl", contentPath(grant.projectId(), mediaId))
+                        .put("mediaResourceId", mediaId).put("requiresAuthorization", true);
+                case "STAGING" -> result.put("state", "pending");
+                default -> result.put("state", "unavailable");
+            }
+        } catch (McpProjectFailure failure) {
+            if (failure.getCode() != 404) {
+                throw failure;
+            }
+            result.put("state", "unavailable");
+        } catch (MediaException failure) {
+            if (failure.getCode() != 400) {
+                throw failure;
+            }
+            result.put("state", "unavailable");
+        }
+    }
+
+    private String publicVideoUrl(String reference) {
+        try {
+            var source = URI.create(reference);
+            if (source.isAbsolute()) {
+                return isHttp(source) ? reference : null;
+            }
+            if (reference.startsWith("//")) {
+                return source.getHost() != null && source.getUserInfo() == null ? reference : null;
+            }
+            String url = configuration.resolvePublicUrl(reference);
+            return url != null && isHttp(URI.create(url)) ? url : null;
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    private static boolean isHttp(URI uri) {
+        return ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+                && uri.getHost() != null && uri.getUserInfo() == null;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -199,13 +259,17 @@ public class McpProjectMedia {
                 "byteSize", content.byteSize(), "sha256", content.contentHash(),
                 "state", resource.state(), "version", resource.version()));
         if ("READY".equals(resource.state())) {
-            output.put("downloadUrl", path(projectId) + "/" + resource.id() + "/content");
+            output.put("downloadUrl", contentPath(projectId, resource.id()));
         }
         return output;
     }
 
     private static String path(long projectId) {
         return ROOT.replace("{projectId}", Long.toString(projectId));
+    }
+
+    private static String contentPath(long projectId, String mediaId) {
+        return path(projectId) + "/" + mediaId + "/content";
     }
 
     private static McpProjectFailure notReady(MediaResource resource) {
