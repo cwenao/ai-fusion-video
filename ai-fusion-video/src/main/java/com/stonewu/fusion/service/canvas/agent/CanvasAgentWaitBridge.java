@@ -59,21 +59,23 @@ public class CanvasAgentWaitBridge {
     private final ObjectMapper mapper;
     private final ProjectMediaCompletion projectMedia;
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
-    private final Semaphore slots = new Semaphore(4);
+    // 等待检查和结果恢复各自保留执行名额，高峰期两条路径都能推进。
+    private final Semaphore checkSlots = new Semaphore(2);
+    private final Semaphore resumeSlots = new Semaphore(2);
     private final Set<String> active = ConcurrentHashMap.newKeySet();
     private static final Duration STEP_TIMEOUT = Duration.ofSeconds(30);
 
     @Scheduled(fixedDelay = 1000)
     public void tick() {
         for (String id : queue.waiting()) {
-            submit("wait:" + id, () -> check(id));
+            submit(checkSlots, "wait:" + id, () -> check(id));
         }
         for (String id : queue.dispatching(identity.value())) {
-            submit("resume:" + id, () -> dispatch(id));
+            submit(resumeSlots, "resume:" + id, () -> dispatch(id));
         }
     }
 
-    private void submit(String key, Runnable action) {
+    private void submit(Semaphore slots, String key, Runnable action) {
         if (!slots.tryAcquire()) {
             return;
         }
