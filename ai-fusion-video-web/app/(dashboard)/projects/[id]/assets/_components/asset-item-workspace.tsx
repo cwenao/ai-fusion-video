@@ -6,7 +6,7 @@ import type { AssetItem, AssetWithItems } from "@/lib/api/asset";
 import { useRouter } from "next/navigation";
 import { assetImagePromptHref, getAssetImagePrompt } from "@/lib/asset-image-prompt-source";
 import { AssetImageGenerationDialog } from "@/components/assets/asset-image-generation-dialog";
-import type { ImageModelOptions } from "@/components/dashboard/generation/image-model-fields";
+import type { AssetImageGenerationOptions } from "@/lib/asset-image-generation";
 import { uploadFile } from "@/lib/api/storage";
 import { getApiErrorMessage } from "@/lib/api/api-error";
 import { toastApiError } from "@/lib/api/toast-api-error";
@@ -43,14 +43,14 @@ interface AssetItemWorkspaceProps {
   onCreate: (
     parentVersion: number,
     draft: AssetItemDraft,
-    image?: ImageModelOptions,
+    image?: AssetImageGenerationOptions,
   ) => Promise<void>;
   onSave: (
     item: AssetItem,
     draft: AssetItemDraft,
   ) => Promise<AssetItem>;
   onClose: () => void;
-  onGenerate: (image: ImageModelOptions) => void;
+  onGenerate: (image: AssetImageGenerationOptions) => void;
 }
 
 export function AssetItemWorkspace({
@@ -168,7 +168,7 @@ export function AssetItemWorkspace({
     return updated;
   };
 
-  const create = async (image?: ImageModelOptions) => {
+  const create = async (image?: AssetImageGenerationOptions) => {
     if (disabled) {
       return;
     }
@@ -180,7 +180,7 @@ export function AssetItemWorkspace({
     );
   };
 
-  const generate = async (image: ImageModelOptions) => {
+  const generate = async (image: AssetImageGenerationOptions) => {
     if (mode === "create") {
       await create(image);
       setOpen(false);

@@ -413,6 +413,9 @@ public final class AgentScopePipelineRunService {
         if (!Integer.valueOf(1).equals(model.getStatus())) {
             throw new BusinessException("AI 模型未启用: " + model.getId());
         }
+        if (!Integer.valueOf(1).equals(model.getModelType())) {
+            throw new BusinessException(400, "请选择已启用的文本模型");
+        }
         return model;
     }
 

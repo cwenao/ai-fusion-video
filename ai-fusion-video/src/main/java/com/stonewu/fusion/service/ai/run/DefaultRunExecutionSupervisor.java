@@ -14,6 +14,7 @@ import com.stonewu.fusion.service.ai.agentscope.context.AgentScopeRuntimeContext
 import com.stonewu.fusion.service.ai.agentscope.context.ParentAgentRunContext;
 import com.stonewu.fusion.service.ai.agentscope.kernel.AgentKernelSpec;
 import com.stonewu.fusion.service.ai.agentscope.kernel.HarnessLeaseCache;
+import com.stonewu.fusion.service.ai.agentscope.message.AgentModelHttpFailure;
 import com.stonewu.fusion.service.ai.agentscope.state.StateStoreSlot;
 import com.stonewu.fusion.service.ai.run.kernel.AgentKernelSnapshot;
 import com.stonewu.fusion.service.ai.run.kernel.AgentKernelSnapshotBuilder;
@@ -425,11 +426,7 @@ public final class DefaultRunExecutionSupervisor implements RunExecutionSupervis
                     execution,
                     AgentRuntimeErrorCode.AGENT_EVENT_BACKPRESSURE_OVERFLOW,
                     "Agent event ingress exceeded its bounded capacity");
-            case SOURCE_FAILURE -> terminalFailure(
-                    execution,
-                    outcome.failure() instanceof AgentModelCallFailure || outcome.failure() instanceof AgentModelRetryExhausted
-                            ? AgentRuntimeErrorCode.MODEL_REQUEST_FAILED : AgentRuntimeErrorCode.AGENTSCOPE_INTERNAL_ERROR,
-                    outcome.failure().getMessage());
+            case SOURCE_FAILURE -> terminalSourceFailure(execution, outcome.failure());
             case JOURNAL_FAILURE -> outcome.failure() instanceof OwnerLostException
                     ? Mono.empty()
                     : terminalFailure(
@@ -443,6 +440,17 @@ public final class DefaultRunExecutionSupervisor implements RunExecutionSupervis
                     "Agent run deadline expired")
                     : Mono.empty();
         };
+    }
+
+    private Mono<Void> terminalSourceFailure(AgentExecution execution, Throwable failure) {
+        if (Integer.valueOf(402).equals(AgentModelHttpFailure.status(failure))) {
+            return terminalFailure(execution, AgentRuntimeErrorCode.MODEL_BALANCE_INSUFFICIENT,
+                    "文本模型余额不足（HTTP 402）。请为供应商账户充值后重试，或更换文本模型后重新提交。");
+        }
+        AgentRuntimeErrorCode code = failure instanceof AgentModelCallFailure || failure instanceof AgentModelRetryExhausted
+                ? AgentRuntimeErrorCode.MODEL_REQUEST_FAILED
+                : AgentRuntimeErrorCode.AGENTSCOPE_INTERNAL_ERROR;
+        return terminalFailure(execution, code, failure.getMessage());
     }
 
     private Mono<Void> enterWaitingConfirmation(

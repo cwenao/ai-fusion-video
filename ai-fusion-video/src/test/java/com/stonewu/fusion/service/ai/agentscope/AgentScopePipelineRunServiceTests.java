@@ -96,13 +96,18 @@ class AgentScopePipelineRunServiceTests {
         AiModel model = AiModel.builder()
                 .id(7L)
                 .code("model")
+                .modelType(1)
                 .status(1)
                 .supportReasoning(true)
                 .reasoningEffortLevels(List.of("high", "low"))
                 .build();
         AgentKernelSnapshot snapshot = snapshot();
 
-        when(models.getDefaultByType(1)).thenReturn(model);
+        if (generation.equals("initial")) {
+            when(models.getDefaultByType(1)).thenReturn(model);
+        } else {
+            when(models.getById(7L)).thenReturn(model);
+        }
         when(specs.createRoot(any(AiChatReqVO.class), any(AiModel.class), any(String.class), eq(42L)))
                 .thenReturn(spec);
         when(spec.agentDefinitionStableKey()).thenReturn("ai_assistant_agent");
@@ -161,6 +166,7 @@ class AgentScopePipelineRunServiceTests {
         AiChatReqVO request = new AiChatReqVO()
                 .setConversationId("conversation-1")
                 .setMessage("hello harness")
+                .setModelId(generation.equals("initial") ? null : 7L)
                 .setReasoningEffort("high")
                 .setToolExecutionMode(ToolExecutionMode.DEFAULT.name())
                 .setEnabledSkills(List.of("story-review"));
@@ -186,6 +192,7 @@ class AgentScopePipelineRunServiceTests {
         ArgumentCaptor<AiModel> effectiveModel = ArgumentCaptor.forClass(AiModel.class);
         verify(specs).createRoot(
                 any(AiChatReqVO.class), effectiveModel.capture(), systemPrompt.capture(), eq(42L));
+        assertThat(effectiveModel.getValue().getId()).isEqualTo(7L);
         assertThat(effectiveModel.getValue().getConfig()).contains("\"reasoningEffort\":\"high\"");
         assertThat(model.getConfig()).isNull();
         assertThat(request.getEnabledSkills()).containsExactly("story-review");

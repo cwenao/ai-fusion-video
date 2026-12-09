@@ -19,6 +19,7 @@ type UiNode = { type: unknown; props: Record<string, unknown> };
 // selected source identity, availability, original playback, and pipeline calls.
 function fixture() {
   const pushes: string[] = [];
+  const pipelines: { request: { modelId?: number; context: Record<string, unknown> } }[] = [];
   const state: unknown[] = [];
   const cache = new Map<string, { exports: Record<string, unknown> }>();
   let cursor = 0;
@@ -42,11 +43,23 @@ function fixture() {
     react: hooks,
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "next/navigation": { useRouter: () => ({ push: (href: string) => pushes.push(href) }) },
+    "framer-motion": {
+      AnimatePresence: "AnimatePresence",
+      motion: { div: "div", span: "span" },
+      useReducedMotion: () => true,
+    },
     "lucide-react": new Proxy({}, { get: (_, name) => String(name) }),
     "@/components/ui/button": { Button: "Button" },
     "@/components/ui/input": { Input: "Input" },
     "@/components/ui/textarea": { Textarea: "Textarea" },
-    "./asset-appearance-dialog": { AssetAppearanceDialog: "AssetAppearanceDialog" },
+    "@/components/ui/dialog": {
+      Dialog: "Dialog", DialogHeader: "DialogHeader", DialogTitle: "DialogTitle",
+      DialogDescription: "DialogDescription", DialogFooter: "DialogFooter",
+    },
+    "@/components/shared/dialog-content": { DialogContent: "DialogContent" },
+    "@/components/shared/dialog-scroll-body": { DialogScrollBody: "DialogScrollBody" },
+    "./asset-item-image": { AssetItemImage: "AssetItemImage" },
+    "./asset-item-variant-fields": { AssetItemVariantFields: "AssetItemVariantFields" },
     "./asset-image-prompt-field": { AssetImagePromptField: "AssetImagePromptField" },
     "@/components/assets/asset-image-generation-dialog": { AssetImageGenerationDialog: "AssetImageGenerationDialog" },
     "@/components/media/managed-image": { SafeImage: "SafeImage" },
@@ -55,7 +68,14 @@ function fixture() {
     "@/lib/api/storage": { uploadFile: async () => "media://uploaded" },
     "@/lib/api/api-error": { getApiErrorMessage: (error: Error) => error.message },
     "@/lib/api/toast-api-error": { toastApiError: () => {} },
-    "@/lib/store/pipeline-store": {},
+    "@/lib/store/pipeline-store": {
+      usePipelineStore: {
+        getState: () => ({
+          addPipeline: (pipeline: typeof pipelines[number]) => pipelines.push(pipeline),
+          setNotificationOpen: () => {},
+        }),
+      },
+    },
     "@/lib/utils": { cn: (...values: unknown[]) => values.filter(Boolean).join(" ") },
   };
   function load(relative: string): Record<string, unknown> {
@@ -85,6 +105,8 @@ function fixture() {
   }
   return {
     pushes,
+    pipelines,
+    enqueue: load("lib/asset-image-generation.ts").enqueueAssetImageGeneration as (request: object) => void,
     render(file: string, name: string, props: object): UiNode {
       cursor = 0;
       const component = load(file)[name] as (props: object) => UiNode;
@@ -126,6 +148,18 @@ function element(tree: UiNode, type: string, label?: string): UiNode {
 function click(node: UiNode) {
   assert.notEqual(node.props.disabled, true);
   (node.props.onClick as () => void)();
+}
+function submitWorkspace(tree: UiNode, label: string) {
+  const button = element(tree, "Button", label);
+  assert.notEqual(button.props.disabled, true);
+  assert.equal(button.props.type, "submit");
+  (element(tree, "form").props.onSubmit as (event: { preventDefault: () => void }) => void)({
+    preventDefault: () => {},
+  });
+}
+function promptHandoff(tree: UiNode) {
+  const prompt = element(tree, "AssetImagePromptField");
+  return prompt.props.imageTool as { needsSave: boolean; blockedReason?: string; onOpen: () => Promise<void> };
 }
 function item(patch: Partial<AssetItem> = {}): AssetItem {
   return {
@@ -216,62 +250,83 @@ function workspaceProps(selected: AssetItem) {
   return {
     projectId: 19, mode: "edit", item: selected, asset: asset([selected]), assetType: "scene", parentVersion: 7,
     saving: false, onCreate: async () => {}, onSave: async () => selected,
-    onDelete: () => {}, onCancelCreate: () => {}, onGenerate: () => {},
+    onClose: () => {}, onUploadingChange: () => {}, onGenerate: () => {},
   };
 }
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
-const imageOptions = { modelId: 7 };
+const imageOptions = { modelId: 7, orchestrationModelId: 11 };
+
+test("资产批量生图把编排模型和图片模型分别提交", () => {
+  const f = fixture();
+  f.enqueue({
+    projectId: 21,
+    assetIds: [41],
+    itemIds: [51, 52],
+    image: imageOptions,
+    label: "批量生图",
+  });
+  assert.equal(f.pipelines.length, 1);
+  const { request } = f.pipelines[0];
+  assert.equal(request.modelId, 11);
+  assert.equal(request.context.assetImageModelId, 7);
+  assert.deepEqual(request.context.selectedAssetItemIds, [51, 52]);
+});
 
 function confirmGeneration(f: ReturnType<typeof fixture>, tree: UiNode, props: object) {
-  (element(tree, "AssetItemMedia").props.onGenerate as () => void)();
+  const image = element(tree, "AssetItemImage");
+  assert.equal(image.props.generationDisabled, false);
+  (image.props.onGenerate as () => void)();
   const dialog = element(f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props),
     "AssetImageGenerationDialog");
   return (dialog.props.onConfirm as (image: typeof imageOptions) => Promise<void>)(imageOptions);
 }
 
-test("dirty item handoff stays blocked and existing save-then-generate pipeline is preserved", async () => {
+test("编辑提示词后先保存原文再提交生图", async () => {
   const f = fixture();
   const calls: string[] = [];
-  const selected = item({ properties: { imagePrompt: "白昼站台" } });
+  const selected = item({ properties: { imagePrompt: "白昼站台", appearanceDescription: "红色铁门" } });
+  const prompt = "## 构图\n\n- 低机位拍摄空站台。\n";
   const props = { ...workspaceProps(selected), onSave: async (_item: AssetItem, draft: AssetItemDraft) => {
     calls.push("save");
-    return { ...selected, name: draft.name, version: 4 };
+    assert.equal(draft.imagePrompt, prompt);
+    assert.equal(draft.appearance, "红色铁门");
+    return { ...selected, properties: { ...selected.properties, imagePrompt: draft.imagePrompt }, version: 4 };
   }, onGenerate: () => calls.push("generate") };
   let tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
-  (element(tree, "Input").props.onChange as (event: { target: { value: string } }) => void)({ target: { value: "已编辑名称" } });
+  (element(tree, "AssetImagePromptField").props.onChange as (value: string) => void)(prompt);
   tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
-  const actionProps = element(tree, "AssetGenerationActions").props;
-  assert.match(String(actionProps.blockedReason), /先保存/);
-  const actions = f.render(actionsFile, "AssetGenerationActions", actionProps);
-  assert.equal(element(actions, "Button", "用于生图").props.disabled, true);
-  assert.equal(element(actions, "Button", "用于生视频").props.disabled, true);
+  assert.equal(promptHandoff(tree).needsSave, true);
+  assert.equal(f.pushes.length, 0);
   await confirmGeneration(f, tree, props);
   assert.deepEqual(calls, ["save", "generate"]);
 });
 
-test("failed saving never launches asset pipeline and keeps the draft error visible", async () => {
+test("提示词保存失败时显示错误并保留草稿", async () => {
   const f = fixture();
   const calls: string[] = [];
   const props = { ...workspaceProps(item({ properties: { imagePrompt: "写实站牌" } })), onSave: async () => {
     throw new Error("版本冲突");
   }, onGenerate: () => calls.push("generate") };
   let tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
-  (element(tree, "Input").props.onChange as (event: { target: { value: string } }) => void)({ target: { value: "未保存名称" } });
+  (element(tree, "AssetImagePromptField").props.onChange as (value: string) => void)("未保存的提示词");
   tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
-  click(element(tree, "Button", "保存"));
+  submitWorkspace(tree, "保存");
   await flush();
   tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
   assert.deepEqual(calls, []);
-  assert.equal(element(tree, "AssetItemMedia").props.error, "版本冲突");
+  const message = element(tree, "AssetItemMessage");
+  const alert = f.render(route + "/asset-item-feedback.tsx", "AssetItemMessage", message.props);
+  assert.equal(element(alert, "p", "版本冲突").props.role, "alert");
+  assert.equal(element(tree, "AssetImagePromptField").props.value, "未保存的提示词");
 });
 
-test("master editing and saving block both navigation actions", () => {
+test("主资产编辑中或子资产保存中禁止从编辑器跳转生图", async () => {
   for (const patch of [{ navigationBlockedReason: "请先保存或取消主资产编辑，再用于生成" }, { saving: true }]) {
     const f = fixture();
-    const tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", { ...workspaceProps(item()), ...patch });
-    const actions = f.render(actionsFile, "AssetGenerationActions", element(tree, "AssetGenerationActions").props);
-    assert.equal(element(actions, "Button", "用于生图").props.disabled, true);
-    assert.equal(element(actions, "Button", "用于生视频").props.disabled, true);
+    const selected = item({ properties: { imagePrompt: "雨中站台" } });
+    const tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", { ...workspaceProps(selected), ...patch });
+    await promptHandoff(tree).onOpen();
+    assert.deepEqual(f.pushes, []);
   }
 });
 
@@ -285,22 +340,28 @@ test("an image without an original cannot use its master cover or another item",
   assert.match(text(tree), /缺少原始素材/);
 });
 
-test("uploading blocks handoff until the newly uploaded image is saved", async () => {
+test("上传期间禁止带入生图工具，新图片保存后使用更新的版本", async () => {
   const f = fixture();
-  const props = workspaceProps(item());
+  const selected = item({ properties: { imagePrompt: "雨中站台" } });
+  const saves: string[] = [];
+  const props = { ...workspaceProps(selected), onSave: async (_item: AssetItem, draft: AssetItemDraft) => {
+    saves.push(draft.imageUrl);
+    return { ...selected, imageUrl: draft.imageUrl, version: selected.version + 1 };
+  } };
   let tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
-  const upload = element(tree, "AssetItemMedia").props.onUpload as (file: File) => Promise<void>;
-  const pending = upload(new File(["image"], "reference.png", { type: "image/png" }));
+  const upload = element(tree, "AssetItemImage").props.onUpload as (file: File) => void;
+  upload(new File(["image"], "reference.png", { type: "image/png" }));
   tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
-  let actionProps = element(tree, "AssetGenerationActions").props;
-  assert.match(String(actionProps.blockedReason), /上传中/);
-  const actions = f.render(actionsFile, "AssetGenerationActions", actionProps);
-  assert.equal(element(actions, "Button", "用于生图").props.disabled, true);
-  assert.equal(element(actions, "Button", "用于生视频").props.disabled, true);
-  await pending;
+  assert.equal(element(tree, "AssetImagePromptField").props.disabled, true);
+  await promptHandoff(tree).onOpen();
+  assert.deepEqual(f.pushes, []);
+  await flush();
   tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
-  actionProps = element(tree, "AssetGenerationActions").props;
-  assert.match(String(actionProps.blockedReason), /先保存/);
+  assert.equal(promptHandoff(tree).needsSave, true);
+  await promptHandoff(tree).onOpen();
+  assert.deepEqual(saves, ["media://uploaded"]);
+  assert.equal(f.pushes.length, 1);
+  assert.equal(new URL(f.pushes[0], "https://app.invalid").searchParams.get("assetPromptItemVersion"), "4");
 });
 
 test("新建子资产并生图时提交当前时间线和表现状态", async () => {
@@ -311,8 +372,8 @@ test("新建子资产并生图时提交当前时间线和表现状态", async ()
       calls.push(args);
     } };
   let tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
-  assert.ok(!nodes(tree).some((node) => typeof node.type === "function" && node.type.name === "AssetGenerationActions"));
-  (element(tree, "Input").props.onChange as (event: { target: { value: string } }) => void)({ target: { value: "新增素材" } });
+  assert.equal(element(tree, "AssetImagePromptField").props.imageTool, undefined);
+  (element(tree, "AssetItemFields").props.onName as (value: string) => void)("新增素材");
   (element(tree, "AssetItemVariantFields").props.onChange as (variant: AssetItemDraft["variant"]) => void)({
     timeline: "十年前", appearanceState: "雨夜",
   });
@@ -326,7 +387,7 @@ test("新建子资产并生图时提交当前时间线和表现状态", async ()
 });
 
 
-test("采用 AI 外观描写后由创建表单提交草稿", async () => {
+test("子资产编辑器提交前保留填写的外观描写", async () => {
   const f = fixture();
   const selected = item();
   const created: string[] = [];
@@ -335,17 +396,13 @@ test("采用 AI 外观描写后由创建表单提交草稿", async () => {
       created.push(draft.name, draft.appearance);
     } };
   let tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
-  assert.equal(element(tree, "Button", "AI 写外观").props.disabled, true);
-  (element(tree, "Input").props.onChange as (event: { target: { value: string } }) => void)({ target: { value: "雨夜站台" } });
-  tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
-  click(element(tree, "Button", "AI 写外观"));
-  tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
-  const dialog = element(tree, "AssetAppearanceDialog");
-  (dialog.props.onApply as (value: string) => void)("墨绿色铁制站牌，表面覆着雨珠。");
+  const fields = element(tree, "AssetItemFields");
+  (fields.props.onName as (value: string) => void)("雨夜站台");
+  (fields.props.onAppearance as (value: string) => void)("墨绿色铁制站牌，表面覆着雨珠。");
   assert.deepEqual(created, []);
   tree = f.render(route + "/asset-item-workspace.tsx", "AssetItemWorkspace", props);
-  assert.equal(element(tree, "Textarea").props.value, "墨绿色铁制站牌，表面覆着雨珠。");
-  click(element(tree, "Button", "创建"));
+  assert.equal(element(tree, "AssetItemFields").props.appearance, "墨绿色铁制站牌，表面覆着雨珠。");
+  submitWorkspace(tree, "创建");
   await flush();
   assert.deepEqual(created, ["雨夜站台", "墨绿色铁制站牌，表面覆着雨珠。"]);
 });

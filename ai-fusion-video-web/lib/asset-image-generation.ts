@@ -1,11 +1,15 @@
 import type { ImageModelOptions } from "@/components/dashboard/generation/image-model-fields";
 import { usePipelineStore } from "@/lib/store/pipeline-store";
 
+export interface AssetImageGenerationOptions extends ImageModelOptions {
+  orchestrationModelId: number;
+}
+
 interface AssetImageGenerationRequest {
   projectId: number;
   assetIds: number[];
   itemIds: number[];
-  image: ImageModelOptions;
+  image: AssetImageGenerationOptions;
   label: string;
   reviewModelId?: number;
   storyboardSceneId?: number;
@@ -28,6 +32,7 @@ export function enqueueAssetImageGeneration({
     projectId,
     request: {
       agentType: "asset_image_gen",
+      modelId: image.orchestrationModelId,
       toolExecutionMode: "FULL_ACCESS",
       projectId,
       generationReviewModelId: reviewModelId,

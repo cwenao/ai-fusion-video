@@ -29,6 +29,7 @@ import com.stonewu.fusion.service.ai.run.model.RunTerminalRequest;
 import com.stonewu.fusion.service.ai.run.model.StartAgentExecutionCommand;
 import com.stonewu.fusion.service.ai.run.model.StartedAgentRun;
 import com.stonewu.fusion.service.ai.run.model.WaitingCheckpoint;
+import com.stonewu.fusion.service.generation.transport.GenerationProviderFailure;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
@@ -139,6 +140,29 @@ class RunExecutionSupervisorTests {
                 eq(fixture.command.run().ownerEpoch()));
         assertThat(terminal.getValue().terminalStatus().name()).isEqualTo("COMPLETED");
         assertThat(closes).hasValue(1);
+    }
+
+    @Test
+    void textProviderBalanceRejectionEndsRunWithAnActionableError() {
+        Fixture fixture = fixture();
+        var rejection = GenerationProviderFailure.http(402,
+                "{\"error\":{\"message\":\"Insufficient Balance (request_id: fixture-402)\"}}");
+        when(fixture.executionFactory.start(
+                anyString(), anyString(), anyLong(), anyString(),
+                any(), any(), any(), any())).thenReturn(Mono.just(execution(
+                        fixture.command.run(), Flux.error(rejection),
+                        new AtomicReference<>(), new AtomicInteger())));
+
+        StepVerifier.create(fixture.supervisor.start(fixture.command)).verifyComplete();
+        StepVerifier.create(fixture.registry.awaitEmpty(Duration.ofSeconds(1))).verifyComplete();
+
+        var terminal = ArgumentCaptor.forClass(RunTerminalRequest.class);
+        verify(fixture.terminals).terminateOwned(terminal.capture(),
+                eq(fixture.command.run().ownerInstanceId()), eq(fixture.command.run().ownerEpoch()));
+        assertThat(terminal.getValue().terminalStatus()).isEqualTo(AgentRunStatus.FAILED);
+        assertThat(terminal.getValue().errorCode()).isEqualTo(AgentRuntimeErrorCode.MODEL_BALANCE_INSUFFICIENT);
+        assertThat(terminal.getValue().errorMessage())
+                .contains("文本模型余额不足", "更换文本模型");
     }
 
     @Test

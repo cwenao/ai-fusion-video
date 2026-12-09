@@ -3,6 +3,7 @@ package com.stonewu.fusion.enums.ai;
 public enum AgentRuntimeErrorCode {
 
     MODEL_AUTH_FAILED,
+    MODEL_BALANCE_INSUFFICIENT,
     MODEL_NOT_FOUND,
     MODEL_PROTOCOL_ERROR,
     MODEL_TIMEOUT,

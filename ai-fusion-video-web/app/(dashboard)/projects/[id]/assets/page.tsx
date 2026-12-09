@@ -15,8 +15,7 @@ import {
   type AssetWithItems,
 } from "@/lib/api/asset";
 import { AssetImageGenerationDialog } from "@/components/assets/asset-image-generation-dialog";
-import type { ImageModelOptions } from "@/components/dashboard/generation/image-model-fields";
-import { enqueueAssetImageGeneration } from "@/lib/asset-image-generation";
+import { enqueueAssetImageGeneration, type AssetImageGenerationOptions } from "@/lib/asset-image-generation";
 import { getAssetImagePrompt } from "@/lib/asset-image-prompt-source";
 import { Button } from "@/components/ui/button";
 import { OverlayScrollArea } from "@/components/dashboard/overlay-scroll-area";
@@ -290,7 +289,7 @@ export default function ProjectAssetsPage() {
   const createItem = async (
     expectedParentVersion: number,
     draft: AssetItemDraft,
-    image?: ImageModelOptions,
+    image?: AssetImageGenerationOptions,
   ) => {
     if (!selectedAsset || !draft.name.trim()) {
       return;
@@ -335,7 +334,7 @@ export default function ProjectAssetsPage() {
     });
   };
 
-  const generateSelectedItem = (image?: ImageModelOptions) => {
+  const generateSelectedItem = (image?: AssetImageGenerationOptions) => {
     if (!selectedAsset || !selectedItem) {
       return;
     }

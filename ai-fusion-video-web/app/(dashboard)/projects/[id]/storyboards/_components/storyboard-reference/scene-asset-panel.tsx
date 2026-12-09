@@ -3,8 +3,7 @@
 import type { AssetItem } from "@/lib/api/asset";
 import { assetApi } from "@/lib/api/asset";
 import { toastApiError } from "@/lib/api/toast-api-error";
-import type { ImageModelOptions } from "@/components/dashboard/generation/image-model-fields";
-import { enqueueAssetImageGeneration } from "@/lib/asset-image-generation";
+import { enqueueAssetImageGeneration, type AssetImageGenerationOptions } from "@/lib/asset-image-generation";
 import { cn } from "@/lib/utils";
 import { Camera, Loader2, Package, Sparkles, Video } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -158,7 +157,7 @@ function SceneAssetPanel({
     assetId: ai.assetId,
   }));
 
-  const handleBatchGenConfirm = (selectedItems: SelectedAssetItem[], image: ImageModelOptions, reviewModelId?: number) => {
+  const handleBatchGenConfirm = (selectedItems: SelectedAssetItem[], image: AssetImageGenerationOptions, reviewModelId?: number) => {
     enqueueAssetImageGeneration({
       label: `批量生图 (${selectedItems.length} 个子资产)`,
       projectId,
