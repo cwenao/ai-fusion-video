@@ -26,6 +26,10 @@ enum McpProjectTool {
     STORYBOARD_DELETE(true, "按版本删除镜头或删除场次及场次内镜头"),
     STORYBOARD_BATCH_DELETE(true, "按版本批量删除镜头或分镜场景，删除场景会同时删除其镜头"),
     STORYBOARD_APPEND_SHOTS(true, "在同一场景内原子追加一批镜头"),
+    STORYBOARD_VIDEO_GENERATE(true, "为指定分镜场次中的一个镜头提交视频生成。使用系统默认视频模型，完成后自动回填。返回 runId"),
+    STORYBOARD_VIDEO_BATCH_GENERATE(true, "为同一分镜场次中指定的多个镜头提交一次视频生成流水线，完成后自动回填。返回 runId"),
+    STORYBOARD_VIDEO_GET(false, "读取指定分镜场次中一个镜头当前的视频链接和可用状态"),
+    STORYBOARD_VIDEO_BATCH_GET(false, "读取同一分镜场次中指定镜头的视频链接，或分页读取全场镜头的视频链接和可用状态"),
     PROMPT_GET(false, "读取指定镜头或资产的提示词槽位和版本"),
     PROMPT_BATCH_GET(false, "批量读取同类镜头或资产的指定提示词槽位和版本"),
     PROMPT_SET(true, "按版本首次填写、修改或清空指定提示词槽位"),
@@ -38,6 +42,9 @@ enum McpProjectTool {
     ASSET_UPDATE(true, "按版本更新资产设定，或更新子资产的时间线、表现状态、外观和生图提示词"),
     ASSET_BATCH_UPDATE(true, "按版本批量更新主资产或子资产，整批提交。更新子资产时，统一填写顶层 expectedParentVersion 或逐项填写 targets[].expectedParentVersion"),
     ASSET_BATCH_DELETE(true, "按版本批量删除主资产及其子资产，或仅删除同一主资产下指定的子资产"),
+    ASSET_IMAGE_GENERATE(true, "使用子资产已保存的生图提示词提交单张图片生成，完成后自动回填。返回 runId"),
+    ASSET_IMAGE_BATCH_GENERATE(true, "为同一项目中指定的多个子资产提交一次生图流水线，完成后自动回填。返回 runId"),
+    GENERATION_GET(false, "按 runId 查询通过 MCP 提交的资产生图或分镜视频流水线的运行状态"),
     MEDIA_GET(false, "读取项目媒体原件元数据和下载路径"),
     MEDIA_BATCH_GET(false, "按媒体 ID 批量读取项目原件的元数据和下载路径"),
     MEDIA_BIND(true, "按版本绑定已上传的原件、替换或清空指定槽位"),
@@ -60,6 +67,7 @@ enum McpProjectTool {
             case SCRIPT_UPDATE, SCRIPT_BATCH_UPDATE, SCRIPT_DELETE, SCRIPT_BATCH_DELETE, SCRIPT_REORDER_SCENES,
                  STORYBOARD_UPDATE, STORYBOARD_BATCH_UPDATE, STORYBOARD_DELETE, STORYBOARD_BATCH_DELETE, STORYBOARD_REORDER,
                  PROMPT_SET, PROMPT_BATCH_SET, ASSET_UPDATE, ASSET_BATCH_UPDATE, ASSET_BATCH_DELETE,
+                 ASSET_IMAGE_GENERATE, ASSET_IMAGE_BATCH_GENERATE, STORYBOARD_VIDEO_GENERATE, STORYBOARD_VIDEO_BATCH_GENERATE,
                  MEDIA_BIND, MEDIA_BATCH_BIND -> true;
             default -> false;
         };

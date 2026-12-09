@@ -5,6 +5,7 @@ import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
+import com.stonewu.fusion.service.generation.job.GenerationJobException;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials.Grant;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials.ProjectGrant;
 import com.stonewu.fusion.service.mcp.McpProjectResources.PageRequest;
@@ -40,6 +41,8 @@ class McpProjectTools {
     private final McpProjectToolSchemas schemas;
     private final McpProjectResources resources;
     private final McpProjectMedia media;
+    private final McpProjectGeneration generation;
+    private final McpProjectVideos videos;
     private final ResourceCommandService commands;
     private final CanvasJson json;
 
@@ -64,9 +67,12 @@ class McpProjectTools {
             var outcome = execute(tool, target, args, key);
             var output = json.object(Map.of("ok", true, "data", outcome.data()));
             String commandId = null;
+            if (tool.write) {
+                output.put("requestId", requestId);
+            }
             if (outcome.receipt() != null) {
                 commandId = outcome.receipt().commandId();
-                output.put("requestId", requestId).put("commandId", commandId);
+                output.put("commandId", commandId);
                 var versions = output.putArray("versions");
                 for (ResourceChange change : outcome.receipt().changes()) {
                     versions.addObject().put("kind", change.resourceType().code())
@@ -115,6 +121,16 @@ class McpProjectTools {
             case STORYBOARD_BATCH_DELETE -> batchDelete(grant, McpProjectValues.storyboard(kind), args, key);
             case STORYBOARD_REORDER -> reorder(grant, McpProjectValues.storyboard(args.path("parentKind").asText()), args, key);
             case STORYBOARD_APPEND_SHOTS -> appendShots(grant, args, key);
+            case STORYBOARD_VIDEO_GET -> Outcome.read(videos.get(grant, id(args, "sceneId"), id(args, "shotId")));
+            case STORYBOARD_VIDEO_BATCH_GET -> {
+                long sceneId = id(args, "sceneId");
+                yield Outcome.read(args.has("shotIds")
+                        ? videos.batchGet(grant, sceneId, ids(args, "shotIds"), null)
+                        : videos.batchGet(grant, sceneId, List.of(), PageRequest.from(args)));
+            }
+            case ASSET_IMAGE_GENERATE, ASSET_IMAGE_BATCH_GENERATE, STORYBOARD_VIDEO_GENERATE,
+                 STORYBOARD_VIDEO_BATCH_GENERATE -> new Outcome(generation.start(grant, tool, args, key), null);
+            case GENERATION_GET -> Outcome.read(generation.status(grant, args.path("runId").textValue()));
             case PROMPT_GET -> prompt(grant, args, null);
             case PROMPT_SET -> prompt(grant, args, key);
             case PROMPT_BATCH_GET, PROMPT_BATCH_SET -> batchPrompt(grant, args, key);
@@ -476,6 +492,9 @@ class McpProjectTools {
         }
         if (failure instanceof MediaException mediaFailure && failure.getCode() != 400) {
             return new McpProjectFailure(failure.getCode(), mediaFailure.getErrorCode(), failure.getMessage(), Map.of());
+        }
+        if (failure instanceof GenerationJobException generationFailure) {
+            return new McpProjectFailure(failure.getCode(), generationFailure.getErrorCode(), failure.getMessage(), Map.of());
         }
         return McpProjectFailure.invalid("arguments", failure.getMessage());
     }

@@ -12,12 +12,16 @@ import com.stonewu.fusion.service.ai.agentscope.runtime.AgentRuntimeSchedulers;
 import com.stonewu.fusion.service.ai.agentscope.tool.AgentScopeToolSchema;
 import com.stonewu.fusion.service.ai.agentscope.tool.PlatformSubAgentRunPort;
 import com.stonewu.fusion.service.ai.run.RunLeaseGuard;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.generation.ProjectGenerationScope;
+import com.stonewu.fusion.service.generation.ProjectGenerationToolScope;
 import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolBase;
 import io.agentscope.core.tool.Toolkit;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +43,7 @@ public final class PlatformAgentKernelToolRegistry implements AgentKernelToolReg
     private final ObjectMapper objectMapper;
     private final AgentScopeMcpRegistry mcpRegistry;
     private final List<AgentToolInvocationPolicy> invocationPolicies;
+    private final ProjectGenerationToolScope projectGenerations;
 
     public PlatformAgentKernelToolRegistry(
             ToolExecutorRegistry executors,
@@ -50,7 +55,8 @@ public final class PlatformAgentKernelToolRegistry implements AgentKernelToolReg
             RunLeaseGuard leaseGuard,
             ObjectMapper objectMapper,
             AgentScopeMcpRegistry mcpRegistry,
-            List<AgentToolInvocationPolicy> invocationPolicies) {
+            List<AgentToolInvocationPolicy> invocationPolicies,
+            ProjectGenerationToolScope projectGenerations) {
         this.executors = Objects.requireNonNull(executors, "executors must not be null");
         this.toolConfigService = Objects.requireNonNull(
                 toolConfigService, "toolConfigService must not be null");
@@ -62,6 +68,7 @@ public final class PlatformAgentKernelToolRegistry implements AgentKernelToolReg
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.mcpRegistry = Objects.requireNonNull(mcpRegistry, "mcpRegistry must not be null");
         this.invocationPolicies = List.copyOf(invocationPolicies);
+        this.projectGenerations = Objects.requireNonNull(projectGenerations, "projectGenerations must not be null");
     }
 
     @Override
@@ -72,24 +79,31 @@ public final class PlatformAgentKernelToolRegistry implements AgentKernelToolReg
         Map<String, AiAgentDefinition.SubAgentToolDef> children =
                 subAgentTools(spec);
         Map<String, AgentKernelToolManifest> manifest = manifest(spec);
+        var scope = ProjectGenerationScope.read(spec.promptVariables(), new CanvasJson(objectMapper));
+        var policies = new ArrayList<>(invocationPolicies);
+        if (scope != null) {
+            policies.add((name, input, context) -> projectGenerations.check(scope, name, input, context));
+        }
         Long ownerUserId = AgentKernelSpecFactory.ownerUserId(spec);
         AgentKernelToolkitResources mcpResources = AgentKernelToolkitResources.none();
-        if (ownerUserId == null) {
-            mcpRegistry.register(
-                    spec.agentDefinitionStableKey(), spec.toolWhitelist(), toolkit);
-        } else {
-            mcpResources = mcpRegistry.register(
-                    spec.agentDefinitionStableKey(), ownerUserId, spec.toolWhitelist(), toolkit);
+        if (scope == null) {
+            if (ownerUserId == null) {
+                mcpRegistry.register(
+                        spec.agentDefinitionStableKey(), spec.toolWhitelist(), toolkit);
+            } else {
+                mcpResources = mcpRegistry.register(
+                        spec.agentDefinitionStableKey(), ownerUserId, spec.toolWhitelist(), toolkit);
+            }
         }
 
         try {
             for (String toolName : spec.toolWhitelist()) {
                 ToolExecutor executor = direct.get(toolName);
                 AiAgentDefinition.SubAgentToolDef child = children.get(toolName);
-                boolean mcpTool = ownerUserId == null
+                boolean mcpTool = scope == null && (ownerUserId == null
                         ? mcpRegistry.isMcpTool(toolName, spec.agentDefinitionStableKey())
                         : mcpRegistry.isMcpTool(
-                        toolName, spec.agentDefinitionStableKey(), ownerUserId);
+                        toolName, spec.agentDefinitionStableKey(), ownerUserId));
                 int matches = (executor == null ? 0 : 1)
                         + (child == null ? 0 : 1)
                         + (mcpTool ? 1 : 0);
@@ -106,7 +120,7 @@ public final class PlatformAgentKernelToolRegistry implements AgentKernelToolReg
                             expected, schema, executor.isReadOnly(), executor.isConcurrencySafe());
                     toolkit.registerAgentTool(new AgentScopeToolAdapter(
                             executor, schema, schedulers.toolBlocking(), leaseGuard, objectMapper, spec.model(),
-                            invocationPolicies));
+                            policies));
                 } else if (child != null) {
                     AgentScopeToolSchema.PreparedSchema schema =
                             AgentScopeToolSchema.prepareSubAgent(

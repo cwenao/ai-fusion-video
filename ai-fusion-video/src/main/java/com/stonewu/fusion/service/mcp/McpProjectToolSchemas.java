@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.canvas.run.mcp.CanvasMcpSchemas;
+import com.stonewu.fusion.service.generation.ProjectGenerationScope;
 import com.networknt.schema.Schema;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -38,6 +39,8 @@ class McpProjectToolSchemas {
     private static final Map<String, Object> ORDER = integer(0, 1_000_000);
     private static final Map<String, Object> STATUS = integer(0, 1);
     private static final Map<String, Object> IMAGE_PROMPT_TEXT = Map.of("type", "string", "maxLength", 5_000, "pattern", "\\S");
+    private static final Map<String, Object> GENERATION_DIMENSION = Map.of("type", "string", "maxLength", 64,
+            "pattern", "\\S");
     private static final Map<String, Object> VARIANT_LABEL = Map.of("type", "string", "maxLength", MAX_VARIANT_LABEL_LENGTH,
             "pattern", "\\S");
     private static final Map<String, Object> SHOT_CUSTOM_DATA = Map.of("type", "object", "maxProperties", 200,
@@ -273,6 +276,23 @@ class McpProjectToolSchemas {
                 required(params, required, "expectedParentVersion", VERSION);
                 required(params, required, "shots", array(create.get(SHOT).definition(), 1, 20));
             }
+            case STORYBOARD_VIDEO_GENERATE, STORYBOARD_VIDEO_BATCH_GENERATE -> {
+                required(params, required, "sceneId", described(ID, "分镜场次 ID"));
+                generationTargets(params, required, tool == McpProjectTool.STORYBOARD_VIDEO_GENERATE, "shotId", "shotIds");
+            }
+            case STORYBOARD_VIDEO_GET -> {
+                required(params, required, "sceneId", described(ID, "分镜场次 ID"));
+                required(params, required, "shotId", ID);
+            }
+            case STORYBOARD_VIDEO_BATCH_GET -> {
+                required(params, required, "sceneId", described(ID, "分镜场次 ID"));
+                params.put("shotIds", described(batchIds(ID), "指定镜头时按输入顺序返回。省略时按场次顺序分页"));
+                params.putAll(properties("page", integer(1, Integer.MAX_VALUE), "pageSize", integer(1, 50)));
+                var schema = new LinkedHashMap<>(object(params, required.toArray(String[]::new)));
+                schema.put("if", Map.of("required", List.of("shotIds")));
+                schema.put("then", Map.of("properties", Map.of("page", false, "pageSize", false)));
+                return schema;
+            }
             case PROMPT_GET, PROMPT_SET -> {
                 target(params, required);
                 required(params, required, "slot", PROMPT);
@@ -320,6 +340,12 @@ class McpProjectToolSchemas {
                         "expectedParentVersion", described(VERSION, "删除子资产时填写主资产当前版本")));
                 return assetParentSchema(params, required);
             }
+            case ASSET_IMAGE_GENERATE, ASSET_IMAGE_BATCH_GENERATE -> {
+                generationTargets(params, required, tool == McpProjectTool.ASSET_IMAGE_GENERATE, "assetItemId", "assetItemIds");
+                required(params, required, "imageModelId", described(ID, "已启用的生图模型 ID"));
+                params.putAll(properties("aspectRatio", GENERATION_DIMENSION, "resolution", GENERATION_DIMENSION));
+            }
+            case GENERATION_GET -> required(params, required, "runId", pattern(ProjectGenerationScope.RUN_ID_PATTERN));
             case MEDIA_GET -> required(params, required, "mediaResourceId", MEDIA_ID);
             case MEDIA_BATCH_GET -> required(params, required, "mediaResourceIds", batchIds(MEDIA_ID));
             case MEDIA_BIND -> {
@@ -341,6 +367,14 @@ class McpProjectToolSchemas {
     private static void list(Map<String, Object> params, List<String> required, Map<String, Object> kind) {
         required(params, required, "kind", kind);
         params.putAll(properties("page", integer(1, Integer.MAX_VALUE), "pageSize", integer(1, 50)));
+    }
+
+    private static void generationTargets(Map<String, Object> params, List<String> required, boolean single,
+                                          String id, String ids) {
+        required(params, required, single ? id : ids, single ? ID : batchIds(ID));
+        params.putAll(properties("orchestrationModelId", described(ID, "编排模型 ID，省略时使用系统默认对话模型"),
+                "reviewModelId", described(ID, "生成后的 AI 审查模型 ID，按需提供"),
+                "regenerate", described(BOOLEAN, "允许替换已有成品，默认 false")));
     }
 
     private static Map<String, Object> described(Map<String, Object> schema, String description) {

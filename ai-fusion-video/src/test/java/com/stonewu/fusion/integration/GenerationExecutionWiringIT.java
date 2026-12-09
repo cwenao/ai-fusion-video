@@ -111,6 +111,8 @@ class GenerationExecutionWiringIT {
         p.add("spring.data.redis.password", () -> "");
         p.add("app.storage.local-base-path", FILES::toString);
         p.add("app.agent-workspace.local-base-path", () -> FILES.resolve("workspace").toString());
+        p.add("app.project-mcp.enabled", () -> true);
+        p.add("app.project-mcp.allowed-hosts", () -> "localhost,127.0.0.1");
     }
     @Autowired TestRestTemplate http;
     @Autowired TokenService tokens;
@@ -122,6 +124,129 @@ class GenerationExecutionWiringIT {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired Flyway flyway;
     @AfterAll static void stopProvider() { PROVIDER.stop(0); }
+
+    @Test
+    void mcpAssetGenerationReplaysConcurrentRequestsAndWritesTheSavedPromptResult() throws Exception {
+        var fixture = fixture("sync");
+        long project = mcpProject(fixture);
+        long model = IDS.incrementAndGet();
+        String modelCode = "project-image-" + model;
+        jdbc.update("""
+                INSERT INTO afv_ai_model(id, name, code, model_type, model_protocol, api_config_id, config,
+                    max_concurrency, multimodal_input_types, multimodal_input_transports, reasoning_effort_levels)
+                VALUES (?, 'MCP 生图编排桩', ?, 1, 'openai', ?, '', 2, JSON_ARRAY(), JSON_OBJECT(), JSON_ARRAY())
+                """, model, modelCode, fixture.id);
+        var asset = ok(http.postForEntity("/api/asset", new HttpEntity<>(Map.of("projectId", project,
+                "requestId", UUID.randomUUID().toString(), "fields", Map.of("name", "MCP 道具", "type", "prop",
+                        "items", List.of(Map.of("properties", Map.of("imagePrompt", fixture.prompt))))),
+                fixture.headers), JsonNode.class));
+        var item = asset.path("items").get(0);
+        long itemId = item.path("id").asLong();
+        IMAGE_PIPELINES.put(modelCode, new ImagePipeline("generate_asset_image", "asset", itemId,
+                item.path("version").asInt(), asset.path("id").asLong(), asset.path("version").asInt(), "错误的替代提示词"));
+        var write = mcpCredential(fixture, project, "read_write");
+        var args = Map.of("projectId", Long.toString(project), "requestId", "asset-image-1",
+                "assetItemId", Long.toString(itemId), "imageModelId", Long.toString(fixture.id),
+                "orchestrationModelId", Long.toString(model));
+        String tool = "fusion_asset_image_generate";
+        var racing = CompletableFuture.supplyAsync(() -> mcpCall(write, tool, args));
+        String runId = mcpCall(write, tool, args).path("runId").asText();
+        assertThat(racing.get(30, TimeUnit.SECONDS).path("runId").asText()).isEqualTo(runId);
+        awaitMcpRun(write, project, runId);
+        var written = ok(get("/api/asset/item/" + itemId, fixture.headers));
+        assertThat(written.path("imageUrl").asText()).startsWith("media://");
+        assertThat(written.path("aiPrompt").asText()).isEqualTo(fixture.prompt);
+        assertThat(fixture.remote.calls.get()).isEqualTo(1);
+    }
+
+    @Test
+    void mcpStoryboardBatchWritesVideosAndReturnsCredentialProtectedDownloads() throws Exception {
+        var fixture = fixture("sync");
+        long project = mcpProject(fixture);
+        VIDEO.set(sampleVideo());
+        STORYBOARD_SUBMISSIONS.set(0);
+        STORYBOARD_READY_SUBMISSIONS.set(Integer.MAX_VALUE);
+        jdbc.update("UPDATE afv_ai_model SET default_model=FALSE WHERE model_type=3");
+        jdbc.update("""
+                INSERT INTO afv_ai_model(id, name, code, model_type, model_protocol, api_config_id, config,
+                    max_concurrency, multimodal_input_types, multimodal_input_transports, reasoning_effort_levels, default_model)
+                VALUES (?, 'MCP 分镜视频生成桩', 'storyboard-multi-reference', 3, 'volcengine', ?, ?, 2,
+                    JSON_ARRAY(), JSON_OBJECT(), JSON_ARRAY(), TRUE)
+                """, IDS.incrementAndGet(), fixture.id, """
+                {"pollIntervalMillis":1000,"supportReferenceImages":true,"maxReferenceImages":6,
+                 "referenceImageInputFormats":["data_uri"]}
+                """);
+        long model = IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO afv_ai_model(id, name, code, model_type, model_protocol, api_config_id, config,
+                    max_concurrency, multimodal_input_types, multimodal_input_transports, reasoning_effort_levels)
+                VALUES (?, 'MCP 分镜编排桩', 'storyboard-acceptance', 1, 'openai', ?, '', 2,
+                    JSON_ARRAY(), JSON_OBJECT(), JSON_ARRAY())
+                """, model, fixture.id);
+        var board = ok(get("/api/storyboard/project/" + project, fixture.headers));
+        var episode = storyboardChild(fixture, "episode", board, Map.of("episodeNumber", 1));
+        var scene = storyboardChild(fixture, "scene", episode, Map.of("sceneNumber", "1"));
+        String sceneId = scene.path("id").asText();
+        String scenePath = "/api/storyboard/scene/" + sceneId;
+        var sceneAsset = videoAsset(fixture, project, "scene", "走廊", 0x0000ff);
+        var shotFields = Map.<String, Object>of("content", "灯光穿过走廊", "videoPrompt", SAVED_STORYBOARD_PROMPT,
+                "sceneAssetItemId", sceneAsset.itemId());
+        var first = storyboardChild(fixture, "item", scene, shotFields);
+        var second = storyboardChild(fixture, "item", ok(get(scenePath, fixture.headers)), shotFields);
+        STORYBOARD_SHOTS.set(List.of(first, second));
+        STORYBOARD_PROPOSED_REFERENCES.set(List.of());
+        var write = mcpCredential(fixture, project, "read_write");
+        var read = mcpCredential(fixture, project, "read");
+        var ids = List.of(second.path("id").asText(), first.path("id").asText());
+        var started = mcpCall(write, "fusion_storyboard_video_batch_generate", Map.of("projectId", Long.toString(project),
+                "requestId", "scene-videos-1", "sceneId", sceneId, "shotIds", ids, "orchestrationModelId",
+                Long.toString(model)));
+        awaitMcpRun(read, project, started.path("runId").asText());
+        var links = mcpCall(read, "fusion_storyboard_video_batch_get", Map.of("projectId", Long.toString(project),
+                "sceneId", sceneId, "shotIds", ids)).path("items");
+        assertThat(links.findValuesAsText("shotId")).containsExactlyElementsOf(ids);
+        assertThat(links.findValuesAsText("state")).containsExactly("ready", "ready");
+        String link = links.get(0).path("videoUrl").asText();
+        assertThat(http.exchange(link, HttpMethod.GET, new HttpEntity<>(read), byte[].class).getBody())
+                .isEqualTo(VIDEO.get());
+        assertThat(http.getForEntity(link, byte[].class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(STORYBOARD_SUBMISSIONS.get()).isEqualTo(2);
+    }
+
+    private long mcpProject(Fixture fixture) {
+        var project = ok(http.postForEntity("/api/project", new HttpEntity<>(Map.of("requestId", UUID.randomUUID().toString(),
+                "fields", Map.of("name", "MCP 生成验收")), fixture.headers), JsonNode.class));
+        long id = project.path("id").asLong();
+        ok(http.postForEntity("/api/project/" + id + "/workspace/initialize", new HttpEntity<>(Map.of(
+                "requestId", UUID.randomUUID().toString(), "version", project.path("version").asInt()),
+                fixture.headers), JsonNode.class));
+        return id;
+    }
+
+    private HttpHeaders mcpCredential(Fixture fixture, long project, String scope) {
+        var issued = ok(http.postForEntity("/api/project/" + project + "/mcp-credentials",
+                new HttpEntity<>(Map.of("label", "验收 " + scope, "scope", scope), fixture.headers), JsonNode.class));
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(issued.path("token").asText());
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setAccept(List.of(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM));
+        return headers;
+    }
+
+    private JsonNode mcpCall(HttpHeaders headers, String tool, Map<String, ?> arguments) {
+        var response = http.postForEntity("/api/mcp", new HttpEntity<>(Map.of("jsonrpc", "2.0", "id", 1,
+                "method", "tools/call", "params", Map.of("name", tool, "arguments", arguments)), headers), JsonNode.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var result = response.getBody().at("/result/structuredContent");
+        assertThat(result.path("ok").asBoolean()).withFailMessage(result.toString()).isTrue();
+        return result.path("data");
+    }
+
+    private void awaitMcpRun(HttpHeaders headers, long project, String runId) {
+        await().atMost(Duration.ofSeconds(40)).pollInterval(Duration.ofMillis(500)).untilAsserted(() ->
+                assertThat(mcpCall(headers, "fusion_generation_get", Map.of("projectId", Long.toString(project),
+                        "runId", runId)).path("status").asText()).isEqualTo("COMPLETED"));
+    }
 
     @Test
     void optedInOutputsAreReviewedSeparatelyWithoutBlockingGeneration() throws Exception {
@@ -1235,7 +1360,7 @@ class GenerationExecutionWiringIT {
         boolean lookupResult = !root && toolResult && lastCall.startsWith("shot-context-");
         var delta = JSON.createObjectNode().put("role", "assistant");
         var shots = STORYBOARD_SHOTS.get();
-        if (!root && toolResult && shots.size() == 2) {
+        if (!root && toolResult && shots.size() == 2 && tools.contains("update_storyboard_item_video")) {
             var firstShot = shots.getFirst();
             long id = firstShot.path("id").asLong();
             String content = last.path("content").asText();
