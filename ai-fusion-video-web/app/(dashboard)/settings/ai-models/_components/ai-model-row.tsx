@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getModelDisplayParts } from "@/lib/model-display";
+import { CODEX_LOCAL_PROVIDER } from "@/lib/api/local-agent";
 import {
   generationCapabilityError,
   resolvedGenerationConfig,
@@ -344,16 +345,18 @@ export function AiModelRow({
             {togglingStatus ? <Loader2 className="animate-spin" /> : <Power />}
           </Button>
 
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => onEditModel(model)}
-            aria-label={`编辑模型 ${modelDisplay.name}`}
-            title="编辑模型"
-          >
-            <Edit2 />
-          </Button>
+          {config.providerId !== CODEX_LOCAL_PROVIDER && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => onEditModel(model)}
+              aria-label={`编辑模型 ${modelDisplay.name}`}
+              title="编辑模型"
+            >
+              <Edit2 />
+            </Button>
+          )}
 
           <Button
             type="button"

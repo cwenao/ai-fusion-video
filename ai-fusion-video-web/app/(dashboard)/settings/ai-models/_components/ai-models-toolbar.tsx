@@ -9,6 +9,7 @@ import {
   List,
   Plus,
   Search,
+  Terminal,
   Upload,
   X,
 } from "lucide-react";
@@ -46,12 +47,14 @@ interface AiModelsToolbarProps {
   viewMode: AiModelViewMode;
   onViewModeChange: (mode: AiModelViewMode) => void;
   hasConfigs: boolean;
+  canExport: boolean;
   allCollapsed: boolean;
   onToggleCollapseAll: () => void;
   importInputRef: RefObject<HTMLInputElement | null>;
   onImportFile: (file: File) => void;
   onOpenExport: () => void;
   onOpenCreateConfig: () => void;
+  onDiscoverLocalAgent: () => void;
   totalConfigCount: number;
   visibleConfigCount: number;
   hasActiveFilters: boolean;
@@ -68,12 +71,14 @@ export function AiModelsToolbar({
   viewMode,
   onViewModeChange,
   hasConfigs,
+  canExport,
   allCollapsed,
   onToggleCollapseAll,
   importInputRef,
   onImportFile,
   onOpenExport,
   onOpenCreateConfig,
+  onDiscoverLocalAgent,
   totalConfigCount,
   visibleConfigCount,
   hasActiveFilters,
@@ -117,11 +122,16 @@ export function AiModelsToolbar({
           <Button
             type="button"
             variant="outline"
-            disabled={!hasConfigs}
+            disabled={!canExport}
             onClick={onOpenExport}
           >
             <Download />
             导出
+          </Button>
+
+          <Button type="button" variant="outline" onClick={onDiscoverLocalAgent}>
+            <Terminal />
+            发现本地 Agent
           </Button>
 
           <SegmentedControl

@@ -2,6 +2,7 @@ package com.stonewu.fusion.service.ai;
 
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.common.PageResult;
@@ -9,6 +10,7 @@ import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.mapper.ai.AiModelMapper;
 import com.stonewu.fusion.mapper.ai.ApiConfigMapper;
+import com.stonewu.fusion.service.ai.codex.CodexLocalAgent;
 import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
 import com.stonewu.fusion.service.ai.provider.VertexAiAuthentication;
 import com.stonewu.fusion.service.ai.catalog.ProviderCatalogService;
@@ -43,6 +45,7 @@ public class ApiConfigService {
         apiConfig.setVideoProtocol(normalizeProtocol(apiConfig.getVideoProtocol()));
         apiConfig.setApiUrl(normalizeApiUrl(apiConfig.getPlatform(), apiConfig.getApiUrl()));
         normalizeProxyConfig(apiConfig);
+        CodexLocalAgent.validateConfig(apiConfig);
         apiConfigMapper.insert(apiConfig);
         return apiConfig.getId();
     }
@@ -122,6 +125,7 @@ public class ApiConfigService {
         applyPlatformDefaults(config);
         normalizeProviderBinding(config);
         normalizeProxyConfig(config);
+        CodexLocalAgent.validateConfig(config);
         for (var model : aiModelMapper.selectList(new LambdaQueryWrapper<AiModel>().eq(AiModel::getApiConfigId, id))) {
             providerCatalog.validateProtocol(config, model.getModelProtocol());
         }
@@ -132,6 +136,10 @@ public class ApiConfigService {
     @CacheEvict(value = "episodeBgmConfig", allEntries = true)
     @Transactional
     public void deleteApiConfig(Long id) {
+        apiConfigMapper.update(null, new LambdaUpdateWrapper<ApiConfig>()
+                .eq(ApiConfig::getId, id)
+                .eq(ApiConfig::getProviderSetupKey, CodexLocalAgent.SETUP_KEY)
+                .set(ApiConfig::getProviderSetupKey, null));
         apiConfigMapper.deleteById(id);
         evictModelCaches();
     }

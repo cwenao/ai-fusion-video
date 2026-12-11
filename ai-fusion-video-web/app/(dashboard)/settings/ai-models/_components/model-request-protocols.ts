@@ -3,6 +3,7 @@ export const MODEL_PROTOCOL_LABELS: Record<string, string> = {
   minimax_h3_image: "MiniMax H3 图片协议",
   openai_compatible: "OpenAI 兼容文本协议",
   openai_responses: "OpenAI Responses 协议",
+  codex_cli: "Codex CLI",
   openai: "OpenAI 官方协议",
   deepseek: "OpenAI 兼容文本协议",
   anthropic: "Anthropic 协议",

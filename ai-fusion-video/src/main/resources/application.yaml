@@ -93,6 +93,10 @@ video:
       timeout-seconds: ${VIDEO_COMPOSE_BGM_TIMEOUT_SECONDS:900}
 
 fusion:
+  local-agent:
+    codex:
+      enabled: ${FUSION_CODEX_ENABLED:false}
+      executable: ${FUSION_CODEX_EXECUTABLE:}
   agentscope:
     v2:
       cache:

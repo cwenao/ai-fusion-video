@@ -10,6 +10,7 @@ import com.stonewu.fusion.common.PageResult;
 import com.stonewu.fusion.controller.ai.vo.AiModelConnectivityRespVO;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.mapper.ai.AiModelMapper;
+import com.stonewu.fusion.service.ai.codex.CodexLocalAgent;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiWorkflowService;
 import com.stonewu.fusion.service.ai.model.AiModelMetadataResolver;
 import com.stonewu.fusion.service.ai.google.GoogleModelFamily;
@@ -180,13 +181,14 @@ public class AiModelService {
     }
 
     public List<AiModel> getEnabledList() {
-        return aiModelMapper.selectList(new LambdaQueryWrapper<AiModel>().eq(AiModel::getStatus, 1));
+        return aiModelMapper.selectList(new LambdaQueryWrapper<AiModel>().eq(AiModel::getStatus, 1))
+                .stream().filter(this::availableInCatalog).toList();
     }
 
     public List<AiModel> getListByType(Integer modelType) {
         return aiModelMapper.selectList(new LambdaQueryWrapper<AiModel>()
                 .eq(AiModel::getStatus, 1)
-                .eq(AiModel::getModelType, modelType));
+                .eq(AiModel::getModelType, modelType)).stream().filter(this::availableInCatalog).toList();
     }
 
     public AiModel getDefaultByType(Integer modelType) {
@@ -194,7 +196,16 @@ public class AiModelService {
                 .eq(AiModel::getDefaultModel, true)
                 .eq(AiModel::getModelType, modelType)
                 .eq(AiModel::getStatus, 1)
-                .orderByAsc(AiModel::getSort)).getRecords().stream().findFirst().orElse(null);
+                .orderByAsc(AiModel::getSort)).getRecords().stream().filter(this::availableInCatalog)
+                .findFirst().orElse(null);
+    }
+
+    private boolean availableInCatalog(AiModel model) {
+        if (!CodexLocalAgent.PROVIDER_ID.equals(model.getModelProtocol())) {
+            return true;
+        }
+        var config = apiConfigService.getById(model.getApiConfigId());
+        return config != null && Integer.valueOf(1).equals(config.getStatus());
     }
 
     public AiModelConnectivityRespVO testTextModelConnectivity(Long id) {
@@ -324,6 +335,7 @@ public class AiModelService {
         }
         var metadata = aiModelMetadataResolver.resolve(model, apiConfig);
         apiConfigService.validateModelProtocol(apiConfig, metadata.modelProtocol());
+        CodexLocalAgent.validateModel(apiConfig, model, metadata.modelProtocol());
         if (model.getModelType() == 4 && GoogleModelFamily.googlePlatform(apiConfig.getPlatform())) {
             String protocol = "gemini".equals(apiConfig.getPlatform()) ? "gemini" : "vertex_ai";
             if (!protocol.equals(metadata.modelProtocol())) {
