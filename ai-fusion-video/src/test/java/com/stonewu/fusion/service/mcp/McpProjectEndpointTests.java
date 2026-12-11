@@ -1,0 +1,89 @@
+package com.stonewu.fusion.service.mcp;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stonewu.fusion.security.McpProjectSecurity;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.canvas.run.mcp.CanvasMcpSchemas;
+import com.stonewu.fusion.service.mcp.McpProjectCredentials.Grant;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+
+import java.nio.charset.StandardCharsets;
+import java.util.stream.StreamSupport;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+class McpProjectEndpointTests {
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final McpProjectEndpoint endpoint = new McpProjectEndpoint(mock(McpProjectTools.class),
+            new McpProjectToolSchemas(new CanvasMcpSchemas(), new CanvasJson(mapper)));
+
+    @AfterEach
+    void closeEndpoint() {
+        endpoint.close();
+    }
+
+    @Test
+    void rejectsUnsupportedDiscoveryVersionAndAllowsTheSupportedHandshake() throws Exception {
+        var discovery = request("""
+                {"jsonrpc":"2.0","id":"discover-1","method":"server/discover","params":{"_meta":{
+                    "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                    "io.modelcontextprotocol/clientInfo":{"name":"test-client","version":"1.0"},
+                    "io.modelcontextprotocol/clientCapabilities":{}
+                }}}
+                """);
+        discovery.addHeader("MCP-Protocol-Version", "2026-07-28");
+        discovery.addHeader("Mcp-Method", "server/discover");
+        var rejected = send(discovery);
+        assertThat(rejected.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST.value());
+        assertThat(rejected.getContentAsByteArray()).isEmpty();
+
+        var initialized = send(request("""
+                {"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+                    "protocolVersion":"2025-06-18","capabilities":{},
+                    "clientInfo":{"name":"test-client","version":"1.0"}
+                }}
+                """));
+        assertThat(initialized.getStatus()).isEqualTo(HttpStatus.OK.value());
+        assertThat(mapper.readTree(initialized.getContentAsByteArray()).at("/result/protocolVersion").asText())
+                .isEqualTo("2025-06-18");
+
+        var ready = request("""
+                {"jsonrpc":"2.0","method":"notifications/initialized"}
+                """);
+        ready.addHeader("MCP-Protocol-Version", "2025-06-18");
+        assertThat(send(ready).getStatus()).isEqualTo(HttpStatus.ACCEPTED.value());
+
+        var list = request("""
+                {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+                """);
+        list.addHeader("MCP-Protocol-Version", "2025-06-18");
+        var listed = send(list);
+        assertThat(listed.getStatus()).isEqualTo(HttpStatus.OK.value());
+        var tools = mapper.readTree(listed.getContentAsByteArray()).at("/result/tools");
+        assertThat(StreamSupport.stream(tools.spliterator(), false).map(tool -> tool.path("name").asText()))
+                .contains("fusion_workspace_get");
+    }
+
+    private MockHttpServletRequest request(String body) {
+        var request = new MockHttpServletRequest("POST", McpProjectSecurity.ENDPOINT);
+        request.setAttribute(McpProjectSecurity.class.getName() + ".grant",
+                new Grant("验收凭证", 11L, new CanvasActor(8L, null), McpProjectCredentials.READ));
+        request.addHeader(HttpHeaders.ACCEPT, "application/json, text/event-stream");
+        request.setContentType("application/json; charset=UTF-8");
+        request.setContent(body.getBytes(StandardCharsets.UTF_8));
+        return request;
+    }
+
+    private MockHttpServletResponse send(MockHttpServletRequest request) throws Exception {
+        var response = new MockHttpServletResponse();
+        endpoint.protocol(request, response);
+        return response;
+    }
+}
