@@ -5,23 +5,26 @@ import {
   type ApiConfig,
 } from "@/lib/api/ai-model";
 import type { ProviderDefinition } from "@/lib/api/provider-catalog";
+import { CODEX_LOCAL_PROVIDER } from "@/lib/api/local-agent";
 
 export function exportAiModelsConfigFile(
   configs: readonly ApiConfig[],
   models: readonly AiModel[],
   includeSecrets: boolean,
 ): void {
-  const exportedConfigs = configs.map((config) => ({
-    ...config,
-    ...(includeSecrets
-      ? {}
-      : { apiKey: undefined, appSecret: undefined, proxyPassword: undefined }),
-  }));
+  const exportedConfigs = configs
+    .filter((config) => config.providerId !== CODEX_LOCAL_PROVIDER)
+    .map((config) => ({
+      ...config,
+      ...(includeSecrets
+        ? {}
+        : { apiKey: undefined, appSecret: undefined, proxyPassword: undefined }),
+    }));
   const payload = {
     version: 1,
     exportedAt: new Date().toISOString(),
     apiConfigs: exportedConfigs,
-    models,
+    models: models.filter((model) => model.modelProtocol !== CODEX_LOCAL_PROVIDER),
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: "application/json",
@@ -44,6 +47,10 @@ export async function importAiModelsConfigFile(
   };
   if (!Array.isArray(parsed.apiConfigs) || !Array.isArray(parsed.models)) {
     throw new Error("配置文件结构不正确");
+  }
+  if (parsed.apiConfigs.some((config) => config.providerId === CODEX_LOCAL_PROVIDER)
+      || parsed.models.some((model) => model.modelProtocol === CODEX_LOCAL_PROVIDER)) {
+    throw new Error("请通过「发现本地 Agent」添加本地 Codex");
   }
 
   const configIdMap = new Map<number, number>();

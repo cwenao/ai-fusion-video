@@ -253,6 +253,10 @@ https://github.com/user-attachments/assets/acd181a0-541c-4163-a000-fa9ed72a5106
 
 模型和 API 接入信息统一在设置页管理，无需将密钥写入源码。对话与 Agent 支持 OpenAI 兼容接口、Anthropic、Gemini、DashScope 和 Ollama 等模型服务；图片与视频生成支持接入多种服务，并按能力在项目中选用相应模型。
 
+**后端本地 Codex**。在运行融光后端的环境中安装 Codex CLI，用后端运行账号执行 `codex -c 'cli_auth_credentials_store="file"' login`。为后端设置 `FUSION_CODEX_ENABLED=true` 后重启。Codex 可以从后端的 `PATH` 发现，也可以通过 `FUSION_CODEX_EXECUTABLE` 指定可执行文件的绝对路径。容器部署时，在后端容器中提供 Codex 和登录目录（`CODEX_HOME`）。
+
+管理员在「设置 → AI 模型 → 发现本地 Agent」添加 Codex，可检测连通性、设为默认文本模型，或在助手和其他文本模型设置中选择。生成请求使用后端 Codex 账号及其 CLI 默认模型。
+
 具体可用模型取决于服务商账号、接口地址和模型权限。
 
 ### 存储
