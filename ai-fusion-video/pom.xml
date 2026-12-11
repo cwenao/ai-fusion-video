@@ -41,7 +41,7 @@
 		<anthropic-java.version>2.26.0</anthropic-java.version>
 		<dashscope-sdk-java.version>2.22.16</dashscope-sdk-java.version>
 		<agentscope.version>2.0.4</agentscope.version>
-		<mcp-sdk.version>0.17.2</mcp-sdk.version>
+		<mcp-sdk.version>0.18.5</mcp-sdk.version>
 		<victools.version>4.38.0</victools.version>
 		<testcontainers.version>1.21.3</testcontainers.version>
 		<awaitility.version>4.3.0</awaitility.version>

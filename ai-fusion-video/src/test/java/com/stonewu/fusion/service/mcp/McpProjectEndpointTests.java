@@ -8,6 +8,8 @@ import com.stonewu.fusion.service.canvas.run.mcp.CanvasMcpSchemas;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials.Grant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -51,8 +53,9 @@ class McpProjectEndpointTests {
                 }}
                 """));
         assertThat(initialized.getStatus()).isEqualTo(HttpStatus.OK.value());
-        assertThat(mapper.readTree(initialized.getContentAsByteArray()).at("/result/protocolVersion").asText())
-                .isEqualTo("2025-06-18");
+        var initialization = mapper.readTree(initialized.getContentAsByteArray()).path("result");
+        assertThat(initialization.path("protocolVersion").asText()).isEqualTo("2025-06-18");
+        assertThat(initialization.path("capabilities").has("resources")).isFalse();
 
         var ready = request("""
                 {"jsonrpc":"2.0","method":"notifications/initialized"}
@@ -69,6 +72,22 @@ class McpProjectEndpointTests {
         var tools = mapper.readTree(listed.getContentAsByteArray()).at("/result/tools");
         assertThat(StreamSupport.stream(tools.spliterator(), false).map(tool -> tool.path("name").asText()))
                 .contains("fusion_workspace_get");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"resources/list", "resources/templates/list"})
+    void returnsMethodNotFoundForUnsupportedResourceDiscovery(String method) throws Exception {
+        var probe = request("""
+                {"jsonrpc":"2.0","id":"resource-probe","method":"%s","params":{}}
+                """.formatted(method));
+        probe.addHeader("MCP-Protocol-Version", "2025-06-18");
+        var response = send(probe);
+        assertThat(response.getStatus()).isEqualTo(HttpStatus.OK.value());
+        var body = mapper.readTree(response.getContentAsByteArray());
+        assertThat(body.path("jsonrpc").asText()).isEqualTo("2.0");
+        assertThat(body.path("id").asText()).isEqualTo("resource-probe");
+        assertThat(body.at("/error/code").asInt()).isEqualTo(-32601);
+        assertThat(body.has("result")).isFalse();
     }
 
     private MockHttpServletRequest request(String body) {

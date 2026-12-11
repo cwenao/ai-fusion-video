@@ -3,7 +3,7 @@ package com.stonewu.fusion.service.mcp;
 import com.stonewu.fusion.security.McpProjectSecurity;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials.Grant;
 import io.modelcontextprotocol.common.McpTransportContext;
-import io.modelcontextprotocol.json.McpJsonMapper;
+import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpStatelessSyncServer;
 import io.modelcontextprotocol.server.transport.HttpServletStatelessServerTransport;
@@ -34,7 +34,7 @@ class McpProjectEndpoint {
     private final McpStatelessSyncServer server;
 
     McpProjectEndpoint(McpProjectTools tools, McpProjectToolSchemas schemas) {
-        var mapper = McpJsonMapper.getDefault();
+        var mapper = McpJsonDefaults.getMapper();
         transport = HttpServletStatelessServerTransport.builder().jsonMapper(mapper)
                 .messageEndpoint(McpProjectSecurity.ENDPOINT)
                 .contextExtractor(request -> McpTransportContext.create(Map.of(GRANT_KEY, McpProjectSecurity.grant(request))))
