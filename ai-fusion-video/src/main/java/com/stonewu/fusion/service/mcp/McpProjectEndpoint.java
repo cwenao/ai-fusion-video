@@ -17,6 +17,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -28,6 +29,7 @@ import java.util.Map;
 @ConditionalOnProperty(name = "app.project-mcp.enabled", havingValue = "true")
 class McpProjectEndpoint {
     private static final String GRANT_KEY = "projectGrant";
+    private static final String PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version";
     private final HttpServletStatelessServerTransport transport;
     private final McpStatelessSyncServer server;
 
@@ -53,6 +55,12 @@ class McpProjectEndpoint {
     @RequestMapping(McpProjectSecurity.ENDPOINT)
     public void protocol(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        String protocolVersion = request.getHeader(PROTOCOL_VERSION_HEADER);
+        if (HttpMethod.POST.matches(request.getMethod()) && protocolVersion != null
+                && !transport.protocolVersions().contains(protocolVersion)) {
+            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            return;
+        }
         transport.service((ServletRequest) request, response);
     }
 
