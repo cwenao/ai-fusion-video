@@ -18,6 +18,7 @@ export interface AiModel {
   description: string | null;
   sort: number;
   status: number;
+  disabledByDeployment: boolean;
   config: string | null;
   generationConfig?: Record<string, unknown> | null;
   capabilityError?: string | null;

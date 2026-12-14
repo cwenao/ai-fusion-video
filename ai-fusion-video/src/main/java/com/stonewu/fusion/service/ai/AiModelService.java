@@ -10,6 +10,7 @@ import com.stonewu.fusion.common.PageResult;
 import com.stonewu.fusion.controller.ai.vo.AiModelConnectivityRespVO;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.mapper.ai.AiModelMapper;
+import com.stonewu.fusion.service.ai.codex.CodexCliRuntime;
 import com.stonewu.fusion.service.ai.codex.CodexLocalAgent;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiWorkflowService;
 import com.stonewu.fusion.service.ai.model.AiModelMetadataResolver;
@@ -39,6 +40,7 @@ public class AiModelService {
     private final ChatModelFactory chatModelFactory;
     private final ComfyUiWorkflowService comfyUiWorkflowService;
     private final GenerationModelCapabilityService generationCapabilities;
+    private final CodexCliRuntime codexRuntime;
 
     @Transactional
     public Long createAiModel(AiModel aiModel) {
@@ -46,6 +48,7 @@ public class AiModelService {
         validateUniqueCode(null, aiModel.getApiConfigId(), aiModel.getCode());
         normalizeMetadata(aiModel);
         validateRequestProtocol(aiModel);
+        validateDefaultSelection(aiModel, aiModel.getDefaultModel());
         validateCapabilityPreset(aiModel);
         validateComfyUiBinding(aiModel);
         try {
@@ -135,6 +138,7 @@ public class AiModelService {
         }
         normalizeMetadata(model);
         validateRequestProtocol(model);
+        validateDefaultSelection(model, defaultModel);
         validateCapabilityPreset(model);
         validateComfyUiBinding(model);
         try {
@@ -200,7 +204,20 @@ public class AiModelService {
                 .findFirst().orElse(null);
     }
 
+    public boolean isDisabledByDeployment(AiModel model) {
+        return !codexRuntime.isEnabled() && CodexLocalAgent.PROVIDER_ID.equals(model.getModelProtocol());
+    }
+
+    private void validateDefaultSelection(AiModel model, Boolean requestedDefault) {
+        if (Boolean.TRUE.equals(requestedDefault) && isDisabledByDeployment(model)) {
+            throw new BusinessException(409, "后端未启用本地 Codex，请选择其他文本模型");
+        }
+    }
+
     private boolean availableInCatalog(AiModel model) {
+        if (isDisabledByDeployment(model)) {
+            return false;
+        }
         if (!CodexLocalAgent.PROVIDER_ID.equals(model.getModelProtocol())) {
             return true;
         }

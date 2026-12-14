@@ -68,7 +68,7 @@ export function DefaultModelsBar({
             label: getModelDisplayParts(model).name,
           }));
           const activeValidValue =
-            slot.model && !slot.unavailableReason ? String(slot.model.id) : "";
+            slot.model && !slot.unavailableReason ? String(slot.model.id) : null;
           const activeTooltip =
             slot.model && !slot.unavailableReason
               ? `${getModelDisplayParts(slot.model).name}${slot.config ? ` · ${slot.config.name}` : ""}`
@@ -108,7 +108,7 @@ export function DefaultModelsBar({
 
               {slot.candidates.length > 0 ? (
                 <Select
-                  value={activeValidValue || undefined}
+                  value={activeValidValue}
                   disabled={isUpdating}
                   onValueChange={(value) => {
                     const targetId = Number(value);

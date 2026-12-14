@@ -193,6 +193,8 @@ Manage models and API connections centrally from Settings without writing secret
 
 Administrators can add Codex under **Settings → AI Models → Discover Local Agent**, test connectivity, and choose it as the default text model. It also appears in the assistant and other text model selectors. Requests use the backend Codex account and the CLI's default model.
 
+Set `FUSION_CODEX_ENABLED=false`, restart the backend, and refresh the page to hide local Codex from all model selectors. Administrators can still manage its saved configuration. If it was the default text model, choose another default while Codex is disabled.
+
 Model availability depends on your provider account, endpoint, and permissions.
 
 ### Storage

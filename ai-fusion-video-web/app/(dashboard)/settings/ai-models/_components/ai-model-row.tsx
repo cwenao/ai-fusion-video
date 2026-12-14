@@ -122,7 +122,7 @@ export function AiModelRow({
     || (model.modelType === 4
       && ["gemini", "vertex_ai", "vertex_ai_api_key"].includes(config.platform || ""));
   const isDisabled = model.status === 0;
-  const canSetDefault = !model.defaultModel && !isDisabled && config.status === 1;
+  const canSetDefault = !model.disabledByDeployment && !model.defaultModel && !isDisabled && config.status === 1;
 
   const workflowLabel = model.comfyuiWorkflowId
     ? effectiveModelConfig.comfyuiWorkflowVersionNo
@@ -166,7 +166,12 @@ export function AiModelRow({
                 {modelDisplay.code}
               </span>
             )}
-            {model.defaultModel && (
+            {model.disabledByDeployment && (
+              <Badge variant="outline" className="text-muted-foreground">
+                后端未启用
+              </Badge>
+            )}
+            {model.defaultModel && !model.disabledByDeployment && (
               <Badge
                 variant="secondary"
                 className="bg-amber-500/12 text-amber-700 dark:text-amber-400"
@@ -293,7 +298,7 @@ export function AiModelRow({
 
       {/* 右侧操作区：统一 32px（sm / icon-sm）高度 */}
       <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
-        {canTest && (
+        {canTest && !model.disabledByDeployment && (
           <Button
             type="button"
             variant="outline"

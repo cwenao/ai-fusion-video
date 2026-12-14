@@ -27,6 +27,7 @@ const capability = (modelType: number, patch: Record<string, unknown> = {}) => {
     description: null,
     sort: 0,
     status: 1,
+    disabledByDeployment: false,
     config: null,
     generationConfig: {
       supportReferenceImages: true,
