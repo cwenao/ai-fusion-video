@@ -235,7 +235,8 @@ export function StoryboardTableCell({
                           <div className="flex flex-col items-center gap-1 group/asset cursor-pointer select-none shrink-0">
                             <div className="relative">
                               <SafeImage
-                                src={resolveMediaUrl(ci.item.imageUrl)}
+                                asset
+                                src={ci.item.imageUrl}
                                 alt="avatar"
                                 fallbackType="avatar"
                                 onClick={(e) => {
@@ -277,7 +278,8 @@ export function StoryboardTableCell({
                           <div className="flex flex-col items-center gap-1 group/asset cursor-pointer select-none shrink-0">
                             <div className="relative">
                               <SafeImage
-                                src={resolveMediaUrl(sceneItem.item.imageUrl)}
+                                asset
+                                src={sceneItem.item.imageUrl}
                                 alt="scene"
                                 fallbackType="scene"
                                 onClick={(e) => {
@@ -325,7 +327,8 @@ export function StoryboardTableCell({
                           <div className="flex flex-col items-center gap-1 group/asset cursor-pointer select-none shrink-0">
                             <div className="relative">
                               <SafeImage
-                                src={resolveMediaUrl(pi.item.imageUrl)}
+                                asset
+                                src={pi.item.imageUrl}
                                 alt="prop"
                                 fallbackType="prop"
                                 onClick={(e) => {

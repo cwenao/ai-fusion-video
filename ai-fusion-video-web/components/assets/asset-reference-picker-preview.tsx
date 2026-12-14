@@ -20,7 +20,7 @@ export function AssetReferencePickerThumbnail({ reference }: { reference: AssetR
   return (
     <span className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted">
       {reference.previewUrl !== null ? (
-        <SafeImage src={reference.previewUrl} alt="" loading="lazy" className="size-full object-cover" />
+        <SafeImage asset src={reference.previewUrl} alt="" loading="lazy" className="size-full object-cover" />
       ) : (
         <Icon aria-hidden="true" className="size-6 text-muted-foreground" />
       )}
@@ -55,6 +55,7 @@ export function AssetReferencePickerPreview({ reference, onClose }: AssetReferen
             <div className="flex min-w-0 items-center justify-center rounded-lg border border-border/20 bg-muted/30 p-2">
               {reference.mediaType === "image" && (
                 <SafeImage
+                  asset
                   src={reference.reference}
                   alt={reference.name}
                   className="max-h-[65vh] w-full object-contain"
@@ -62,6 +63,7 @@ export function AssetReferencePickerPreview({ reference, onClose }: AssetReferen
               )}
               {reference.mediaType === "video" && (
                 <ManagedVideo
+                  asset
                   src={reference.reference}
                   controls
                   playsInline
@@ -72,6 +74,7 @@ export function AssetReferencePickerPreview({ reference, onClose }: AssetReferen
               )}
               {reference.mediaType === "audio" && (
                 <ManagedAudio
+                  asset
                   src={reference.reference}
                   controls
                   preload="metadata"

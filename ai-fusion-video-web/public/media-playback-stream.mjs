@@ -39,23 +39,6 @@ function decodeBase64Url(value) {
   return Uint8Array.from(data, (char) => char.charCodeAt(0));
 }
 
-async function loadGrant(request, origin) {
-  const url = new URL(request.url);
-  const grant = new URL(url.searchParams.get("grant"));
-  if ((grant.origin !== origin && grant.protocol !== "https:") || grant.username || grant.password
-    || !/^\/api\/media-content\/[0-9a-f-]{36}\/playback$/.test(grant.pathname)
-    || !/^[A-Za-z0-9_-]{43}$/.test(grant.searchParams.get("ticket") ?? "")) {
-    throw new Error("媒体授权链接无效");
-  }
-  return fetch(grant, {
-    cache: "no-store",
-    credentials: "omit",
-    redirect: "error",
-    referrerPolicy: "no-referrer",
-    signal: request.signal,
-  });
-}
-
 function validateGrant(grant) {
   const { size, ciphertextSize, mimeType } = grant;
   const segments = Math.ceil((size + HEADER_SIZE) / PLAINTEXT_SEGMENT);
@@ -63,8 +46,7 @@ function validateGrant(grant) {
   if (!Number.isSafeInteger(size) || size <= 0 || segments > MAX_SEGMENTS
     || !Number.isSafeInteger(ciphertextSize) || ciphertextSize !== size + HEADER_SIZE + segments * TAG_SIZE
     || !/^(image|video|audio)\/[a-z0-9.+-]+$/i.test(mimeType) || mimeType === "image/svg+xml"
-    || source.protocol !== "https:" || source.username || source.password
-    || !(Date.parse(grant.expiresAt) > Date.now())) {
+    || source.protocol !== "https:" || source.username || source.password) {
     throw new Error("对象存储媒体授权无效");
   }
   return segments;
@@ -170,17 +152,14 @@ async function openObjectStream(request, grant, segments, range) {
   });
 }
 
-export async function streamObjectMedia(request, origin) {
+export async function streamObjectMedia(request, grant) {
   if (request.mode === "navigate" || !["GET", "HEAD"].includes(request.method)) {
     return new Response(null, { status: 404, headers: privateResponse });
   }
   try {
-    const authorized = await loadGrant(request, origin);
-    if (!authorized.ok) {
-      await authorized.body?.cancel();
-      return new Response(null, { status: authorized.status, headers: privateResponse });
+    if (!grant || new URL(grant.url).href !== request.url || !(Date.parse(grant.expiresAt) > Date.now())) {
+      return new Response(null, { status: 403, headers: privateResponse });
     }
-    const grant = await authorized.json();
     const segments = validateGrant(grant);
     const range = parseRange(request.headers.get("Range"), grant.size);
     if (!range) {

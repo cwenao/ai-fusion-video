@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ImageIcon, Images, Plus } from "lucide-react";
 import type { AssetWithItems } from "@/lib/api/asset";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
 import { CopyMediaLinksButton } from "@/components/media/copy-media-links-button";
 import { SafeImage } from "@/components/media/managed-image";
+import { assetImageSource } from "@/lib/media-access-cache";
 import { cn } from "@/lib/utils";
 import { assetItemVariantLabel } from "@/lib/asset-item-variant";
 import { assetReferences } from "@/lib/asset-references";
@@ -107,6 +107,7 @@ export function AssetItemTabs({
           {items.map((item) => {
             const selected = !creating && selectedItemId === item.id;
             const appearance = getAppearance(item);
+            const thumbnail = assetImageSource(item.thumbnailUrl, item.properties?.thumbnailUrl, item.imageUrl);
             const variant = assetItemVariantLabel(item.properties);
             const sources = sourcesByItem.get(item.id);
 
@@ -150,9 +151,10 @@ export function AssetItemTabs({
                       type.bg,
                     )}
                   >
-                    {item.imageUrl ? (
+                    {thumbnail ? (
                       <SafeImage
-                        src={resolveMediaUrl(item.imageUrl) || undefined}
+                        asset
+                        src={thumbnail}
                         alt={item.name || "子资产"}
                         className="h-full w-full object-cover"
                         fallbackType="image"

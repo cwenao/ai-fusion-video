@@ -30,6 +30,7 @@ export function ImageLightbox({
           <DialogTitle>{alt}</DialogTitle>
         </DialogHeader>
         <SafeImage
+          asset
           src={src}
           alt={alt}
           className="mx-auto max-h-[75vh] max-w-full rounded-lg bg-background object-contain"

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.media;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.service.media.model.MediaException;
 import com.stonewu.fusion.service.media.model.MediaResource;
@@ -57,7 +58,7 @@ public class ObjectStorageMediaPlayback {
                 throw new IOException("媒体对象长度或版本不符");
             }
             byte[] header = client.getRange(object, metadata.etag(), 0, HEADER_SIZE - 1, metadata.size());
-            byte[] key = cryptor.playbackKey(blob.keyset(), header, resource.id());
+            byte[] key = cryptor.playbackKey(blob.keyset(), header, blob.resourceId());
             try {
                 long seconds = Duration.between(Instant.now(), access.expiresAt()).toSeconds();
                 if (seconds < 1) {
@@ -79,7 +80,7 @@ public class ObjectStorageMediaPlayback {
     }
 
     public record Grant(String url, String key, String noncePrefix, String mimeType, long size,
-                        long ciphertextSize, Instant expiresAt) {
+                        long ciphertextSize, @JsonFormat(shape = JsonFormat.Shape.STRING) Instant expiresAt) {
         @Override
         public String toString() {
             return "ObjectStorageMediaPlayback.Grant";

@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -42,7 +43,10 @@ public class MediaProbe {
         if (size == 0) {
             throw MediaException.invalid("不能上传空文件");
         }
-        String hash = digest(file);
+        String hash;
+        try (var input = Files.newInputStream(file)) {
+            hash = digest(input);
+        }
         byte[] prefix;
         try (var input = Files.newInputStream(file)) {
             prefix = input.readNBytes(4096);
@@ -220,14 +224,12 @@ public class MediaProbe {
         }
     }
 
-    private String digest(Path file) throws IOException {
+    static String digest(InputStream input) throws IOException {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
-            try (var input = Files.newInputStream(file)) {
-                byte[] buffer = new byte[65536];
-                for (int count; (count = input.read(buffer)) != -1; ) {
-                    digest.update(buffer, 0, count);
-                }
+            byte[] buffer = new byte[65536];
+            for (int count; (count = input.read(buffer)) != -1; ) {
+                digest.update(buffer, 0, count);
             }
             return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException unavailable) {

@@ -69,6 +69,7 @@ export function AssetItemMedia({
         <div className="mx-auto flex aspect-[16/10] w-full max-w-[480px] items-center justify-center rounded-2xl border border-border/50 bg-muted/15 p-3">
           {original ? isVideo ? (
             <ManagedVideo
+              asset
               key={original.reference}
               src={original.reference}
               poster={imageUrl || undefined}
@@ -80,6 +81,7 @@ export function AssetItemMedia({
             />
           ) : (
             <ManagedAudio
+              asset
               key={original.reference}
               src={original.reference}
               controls
@@ -131,7 +133,7 @@ export function AssetItemMedia({
           )}
         >
           {imageUrl ? (
-            <SafeImage src={imageUrl} alt={name || "子资产"} className="h-full w-full object-contain p-3" fallbackType={fallbackType} />
+            <SafeImage asset src={imageUrl} alt={name || "子资产"} className="h-full w-full object-contain p-3" fallbackType={fallbackType} />
           ) : (
             <div className="flex h-full flex-col items-center justify-center text-center text-muted-foreground">
               <span className="grid h-12 w-12 place-items-center rounded-2xl bg-primary/8 text-primary/65">

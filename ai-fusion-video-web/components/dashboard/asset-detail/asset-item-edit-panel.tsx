@@ -15,7 +15,6 @@ import {
 import { useCommandRequestKey } from "@/hooks/use-command-request-key";
 import { getApiErrorMessage } from "@/lib/api/api-error";
 import { assetApi, type AssetItem } from "@/lib/api/asset";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { uploadFile } from "@/lib/api/storage";
 import { AssetImageGenerationDialog } from "@/components/assets/asset-image-generation-dialog";
 import { enqueueAssetImageGeneration } from "@/lib/asset-image-generation";
@@ -244,7 +243,8 @@ export function AssetItemEditPanel({
           >
             {imageUrl ? (
               <SafeImage
-                src={resolveMediaUrl(imageUrl) || undefined}
+                asset
+                src={imageUrl}
                 alt={name || "子资产图片"}
                 className="w-full h-full object-contain"
                 fallbackType={
@@ -410,7 +410,7 @@ export function AssetItemEditPanel({
       {/* 大图弹窗 */}
       {showLightbox && imageUrl && (
         <ImageLightbox
-          src={resolveMediaUrl(imageUrl) || ""}
+          src={imageUrl}
           alt={name || "子资产图片"}
           onClose={() => setShowLightbox(false)}
         />

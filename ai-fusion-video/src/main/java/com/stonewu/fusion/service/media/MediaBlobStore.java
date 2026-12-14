@@ -6,6 +6,7 @@ import com.stonewu.fusion.service.media.lifecycle.MediaBlobLocks;
 import com.stonewu.fusion.service.media.lifecycle.MediaBlobLocks.Domain;
 import com.stonewu.fusion.service.media.model.MediaBlob;
 import com.stonewu.fusion.service.media.model.MediaException;
+import com.stonewu.fusion.service.media.model.MediaFacts;
 import com.stonewu.fusion.service.storage.ObjectStorageClients;
 import com.stonewu.fusion.service.storage.ObjectStorageConfigResolver;
 import com.stonewu.fusion.service.storage.StorageTypes;
@@ -14,6 +15,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.channels.Channels;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -59,10 +62,49 @@ public class MediaBlobStore {
             }
             return Files.size(target);
         }
+        return upload(blob, config, stream -> cryptor.encrypt(plaintext, stream, blob.keyset(), blob.resourceId()));
+    }
+
+    /** 以新资源自己的身份加密，避免共享原件的副本依赖来源资源的密钥上下文。 */
+    long relocate(MediaBlob source, MediaBlob target, MediaFacts facts) throws IOException {
+        MediaIoBoundary.requireOutsideTransaction();
+        StorageConfig config = configuration(target);
+        return locks.exclusive(target.id(), Domain.MEDIA, state -> {
+            if (!"STAGING".equals(state)) {
+                throw new IOException("资产迁移已失效");
+            }
+            long bytes = upload(target, config, stream -> {
+                try (var plaintext = open(source)) {
+                    cryptor.encrypt(Channels.newInputStream(plaintext), stream, target.keyset(), target.resourceId());
+                }
+            });
+            verify(target, bytes, facts);
+            return bytes;
+        });
+    }
+
+    void verify(MediaBlob target, long bytes, MediaFacts facts) throws IOException {
+        MediaIoBoundary.requireOutsideTransaction();
+        var uploaded = new MediaBlob(target.id(), target.resourceId(), target.storageConfigId(), target.backend(),
+                target.objectKey(), target.keyset(), bytes);
+        try (var content = open(uploaded)) {
+            if (content.size() != facts.byteSize()
+                    || !MediaProbe.digest(Channels.newInputStream(content)).equals(facts.contentHash())) {
+                throw new IOException("资产对象存储内容校验失败");
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface Encryption {
+        void write(OutputStream stream) throws IOException;
+    }
+
+    private long upload(MediaBlob blob, StorageConfig config, Encryption encryption) throws IOException {
         Path encrypted = Files.createTempFile("afv-ciphertext-", ".blob");
         try {
             try (var stream = Files.newOutputStream(encrypted)) {
-                cryptor.encrypt(plaintext, stream, blob.keyset(), blob.resourceId());
+                encryption.write(stream);
             }
             var resolved = objectConfig.resolve(config);
             long bytes = Files.size(encrypted);

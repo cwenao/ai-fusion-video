@@ -74,7 +74,11 @@ public class MediaSourceImportService {
             if (claim.replay()) {
                 return claim.resource();
             }
-            long stored = blobs.write(resources.blob(claim.blobId()), staging);
+            var blob = resources.blob(claim.blobId());
+            long stored = blobs.write(blob, staging);
+            if (snapshot.uri().startsWith("/media/") && snapshot.reference().type().asset()) {
+                blobs.verify(blob, stored, facts);
+            }
             return registry.finish(claim, stored, context);
         } catch (IOException | RuntimeException error) {
             if (claim != null && !claim.replay()) {

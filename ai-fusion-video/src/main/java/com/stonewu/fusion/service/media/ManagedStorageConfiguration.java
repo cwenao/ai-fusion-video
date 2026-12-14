@@ -35,6 +35,32 @@ public class ManagedStorageConfiguration {
         return validate(configurations.lockActiveDefaults());
     }
 
+    public boolean assetStorageConfigured() {
+        return unambiguous(configurations.assetStores(false));
+    }
+
+    public StorageConfig requireAssetStorage() {
+        return selectAssetStorage(configurations.assetStores(false));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public StorageConfig lockAssetStorage() {
+        return selectAssetStorage(configurations.assetStores(true));
+    }
+
+    private StorageConfig selectAssetStorage(List<StorageConfig> candidates) {
+        if (!unambiguous(candidates)) {
+            throw MediaException.storageConfiguration("请启用对象存储，启用多个时请将其中一个设为默认存储");
+        }
+        return validate(List.of(candidates.getFirst()));
+    }
+
+    private boolean unambiguous(List<StorageConfig> candidates) {
+        return candidates.size() == 1 || (candidates.size() == 2
+                && Boolean.TRUE.equals(candidates.getFirst().getIsDefault())
+                && !Boolean.TRUE.equals(candidates.getLast().getIsDefault()));
+    }
+
     private StorageConfig validate(List<StorageConfig> defaults) {
         if (defaults.isEmpty() && !configurations.exists(new LambdaQueryWrapper<>())) {
             return builtIn.configuration();

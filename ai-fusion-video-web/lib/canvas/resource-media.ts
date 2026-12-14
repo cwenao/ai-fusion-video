@@ -32,7 +32,8 @@ const sourceFields: Record<
 };
 export function resourceMedia(resource: CanvasResource) {
   const fields = [...(sourceFields[resource.header.resourceType] ?? [])];
-  if (["asset", "assetItem"].includes(resource.header.resourceType)) {
+  const asset = ["asset", "assetItem"].includes(resource.header.resourceType);
+  if (asset) {
     fields.push(
       ["properties.videoUrl", "资产视频", "video"],
       ["properties.audioUrl", "资产音频", "audio"],
@@ -43,8 +44,9 @@ export function resourceMedia(resource: CanvasResource) {
       unknown
     > | null;
     const mode = properties?.sourceGenerationMode;
-    if (mode === "image" || mode === "video" || mode === "audio")
+    if (mode === "image" || mode === "video" || mode === "audio") {
       fields.push(["properties.sourceMediaUrl", "原始生成素材", mode]);
+    }
   }
   return fields.flatMap(([field, title, kind]) => {
     let value: unknown = resource.data;
@@ -54,7 +56,7 @@ export function resourceMedia(resource: CanvasResource) {
           ? (value as Record<string, unknown>)[part]
           : undefined;
     return typeof value === "string" && value
-      ? [{ field, title, kind, source: value }]
+      ? [{ field, title, kind, source: value, asset }]
       : [];
   });
 }

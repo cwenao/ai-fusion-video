@@ -34,6 +34,7 @@ export function CanvasMediaCompare({
               <h3 className="text-sm font-medium">{item.title}</h3>
               {item.kind === "image" && (
                 <SafeImage
+                  asset={item.asset}
                   src={item.source}
                   alt={item.title}
                   className="max-h-[65vh] w-full object-contain"
@@ -41,6 +42,7 @@ export function CanvasMediaCompare({
               )}
               {item.kind === "video" && (
                 <ManagedVideo
+                  asset={item.asset}
                   src={item.source}
                   controls
                   playsInline
@@ -50,6 +52,7 @@ export function CanvasMediaCompare({
               )}
               {item.kind === "audio" && (
                 <ManagedAudio
+                  asset={item.asset}
                   src={item.source}
                   controls
                   preload="metadata"

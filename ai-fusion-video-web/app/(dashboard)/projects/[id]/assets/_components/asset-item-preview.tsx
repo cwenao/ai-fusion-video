@@ -5,7 +5,6 @@ import type { AssetItem } from "@/lib/api/asset";
 import { SafeImage } from "@/components/media/managed-image";
 import { Button } from "@/components/ui/button";
 import { ScriptSourcePreview } from "@/components/dashboard/script-source-preview";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { getAssetImagePrompt } from "@/lib/asset-image-prompt-source";
 import { getAppearance } from "./asset-types";
 
@@ -66,7 +65,8 @@ export function AssetItemPreview({
           <div className="flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-lg border border-border/20 bg-background/70">
             {item.imageUrl ? (
               <SafeImage
-                src={resolveMediaUrl(item.imageUrl) || undefined}
+                asset
+                src={item.imageUrl}
                 alt={item.name || "子资产"}
                 className="h-full w-full object-contain p-3"
                 fallbackType="image"

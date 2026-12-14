@@ -4,8 +4,8 @@ import { SafeImage as Image, type SafeImageProps } from "@/components/ui/safe-im
 import { useMediaUrl } from "@/hooks/use-media-url";
 
 export type { SafeImageProps };
-export function SafeImage({ src, title, alt, ...props }: SafeImageProps) {
-  const access = useMediaUrl(src, "playback");
+export function SafeImage({ src, asset, title, alt, ...props }: SafeImageProps & { asset?: boolean }) {
+  const access = useMediaUrl(src, asset ? "asset" : "playback");
   if (access.error) {
     return <span className={props.className} role="status" title={access.error}>{access.deleted ? "图片已删除" : "图片不可用"}</span>;
   }

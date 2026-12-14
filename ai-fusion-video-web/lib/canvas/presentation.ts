@@ -1,6 +1,7 @@
 import type { CanvasNode, CanvasResource } from "./types";
 
 export interface CanvasMediaPreview {
+  asset?: boolean;
   source: string;
   kind: "image" | "video" | "audio" | "textFile" | "document";
   title: string;
@@ -45,8 +46,14 @@ export function nodeMedia(
   )
     return { source: data.composedVideoUrl, kind: "video", title: node.title };
   const imageField = node.kind === "assetItem" ? "imageUrl" : "coverUrl";
-  if (typeof data[imageField] === "string" && data[imageField])
-    return { source: data[imageField], kind: "image", title: node.title };
+  if (typeof data[imageField] === "string" && data[imageField]) {
+    return {
+      source: data[imageField],
+      kind: "image",
+      title: node.title,
+      asset: node.kind === "assetItem" || node.kind === "asset",
+    };
+  }
   return null;
 }
 

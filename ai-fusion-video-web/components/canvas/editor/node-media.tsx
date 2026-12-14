@@ -42,7 +42,7 @@ function MediaGroup({ group, onPreview, onReplace, canReplace }: Props & { group
     <div className="canvas-node-media-frame relative flex aspect-video items-center justify-center overflow-hidden rounded-lg border border-border/20 bg-background/70"
       onDragStart={(event) => event.preventDefault()}>
       {media.kind === "video" || media.kind === "audio" ? <CanvasNodeInlinePlayer key={media.source} media={media} />
-        : media.kind === "image" ? <MediaThumbnail source={media.source} kind={media.kind} alt={media.title} />
+        : media.kind === "image" ? <MediaThumbnail asset={media.asset} source={media.source} kind={media.kind} alt={media.title} />
         : <FileText className="size-8 text-muted-foreground" />}
       <div className="nodrag nopan absolute right-2 top-2 flex gap-2 opacity-0 transition-opacity duration-150 group-hover/node:opacity-100 group-focus-within/node:opacity-100 group-data-selected/node:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100" onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
         {replaceable && <CanvasIconButton size="icon-sm" variant="overlay" label="更换素材" aria-label={"更换" + media.title}

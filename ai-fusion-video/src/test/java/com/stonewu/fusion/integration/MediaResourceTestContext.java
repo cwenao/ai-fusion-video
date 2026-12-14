@@ -13,6 +13,12 @@ import com.stonewu.fusion.config.CacheConfig;
 import com.stonewu.fusion.controller.media.MediaContentController;
 import com.stonewu.fusion.controller.media.MediaExceptionHandler;
 import com.stonewu.fusion.controller.media.MediaPlaybackController;
+import com.stonewu.fusion.controller.media.MediaDisplayController;
+import com.stonewu.fusion.service.media.AssetMediaMigration;
+import com.stonewu.fusion.service.media.AssetMediaRelocation;
+import com.stonewu.fusion.service.media.LegacyAssetMediaMigration;
+import com.stonewu.fusion.service.media.MediaDisplay;
+import com.stonewu.fusion.service.media.lifecycle.AssetMediaMigrationWorker;
 import com.stonewu.fusion.controller.media.MediaResourceController;
 import com.stonewu.fusion.entity.storage.StorageConfig;
 import com.stonewu.fusion.mapper.storage.StorageConfigMapper;
@@ -35,6 +41,7 @@ import com.stonewu.fusion.service.media.MediaAccessPolicy;
 import com.stonewu.fusion.service.media.MediaBusinessReferences;
 import com.stonewu.fusion.service.media.GenerationMediaSourceQueries;
 import com.stonewu.fusion.service.generation.GenerationExecutionContexts;
+import com.stonewu.fusion.service.generation.GenerationStorage;
 import com.stonewu.fusion.service.media.MediaBindingObserver;
 import com.stonewu.fusion.service.media.ResourceBindMediaHandler;
 import com.stonewu.fusion.service.media.MediaContentReader;
@@ -266,7 +273,7 @@ abstract class MediaResourceTestContext {
                 LegacyMediaRoot.class, MediaRemoteAddressPolicy.class, MediaSourceFetcher.class,
                 MediaSourceImportService.class,
                 CanvasAccessRepository.class, CanvasAccessPolicy.class, MediaAccessPolicy.class,
-                ResourceAgentFence.class, GenerationExecutionContexts.class, GenerationTasks.class,
+                ResourceAgentFence.class, GenerationExecutionContexts.class, GenerationStorage.class, GenerationTasks.class,
                 GenerationJobRepository.class, MediaJobFence.class, MediaJobRepository.class,
                 ComposeWritebackHandler.class,
                 MediaBlobLockConfiguration.class, MediaBlobLocks.class, MediaBlobStore.class,
@@ -276,7 +283,9 @@ abstract class MediaResourceTestContext {
                 MediaMetadataCache.class, MediaResourceQueries.class, MediaAccessTickets.class, ObjectStorageMediaPlayback.class,
                 MediaDeletionService.class, MediaDeletionReferences.class,
                 MediaPurgeTransactions.class, MediaPurgeWorker.class,
-                MediaStorageConfigGuard.class,
+                MediaStorageConfigGuard.class, AssetMediaMigration.class, AssetMediaRelocation.class,
+                AssetMediaMigrationWorker.class, LegacyAssetMediaMigration.class, MediaDisplay.class,
+                MediaDisplayController.class,
                 MediaResourceController.class, MediaContentController.class, MediaPlaybackController.class, MediaContentWriter.class);
         context.refresh();
         intake = context.getBean(MediaIntakeService.class);
@@ -285,7 +294,7 @@ abstract class MediaResourceTestContext {
         tickets = context.getBean(MediaAccessTickets.class);
         blobs = context.getBean(MediaBlobStore.class);
         http = MockMvcBuilders.standaloneSetup(context.getBean(MediaContentController.class),
-                        context.getBean(MediaPlaybackController.class),
+                        context.getBean(MediaPlaybackController.class), context.getBean(MediaDisplayController.class),
                         context.getBean(MediaResourceController.class),
                         context.getBean(MediaBindingController.class), context.getBean(MediaImportController.class),
                         context.getBean(MediaPreviewController.class))

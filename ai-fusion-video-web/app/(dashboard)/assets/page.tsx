@@ -20,7 +20,6 @@ import { SearchInput } from "@/components/shared/search-input";
 import { SegmentedControl } from "@/components/shared/segmented-control";
 import { assetApi, type Asset } from "@/lib/api/asset";
 import { projectApi, type Project } from "@/lib/api/project";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import { SafeImage } from "@/components/media/managed-image";
 import {
@@ -344,7 +343,7 @@ export default function AssetsPage() {
             {assets.map((asset) => {
               const typeInfo = typeMap[asset.type];
               const TypeIcon = typeInfo?.icon || Package;
-              const coverSrc = resolveMediaUrl(asset.coverUrl);
+              const coverSrc = asset.coverUrl;
 
               return (
                 <motion.div
@@ -360,6 +359,7 @@ export default function AssetsPage() {
                   {/* 封面 / 占位 */}
                   <div className="aspect-[4/3] relative overflow-hidden bg-muted/5">
                     <SafeImage
+                      asset
                       src={coverSrc}
                       fallbackType={
                         asset.type === "character"
@@ -415,7 +415,7 @@ export default function AssetsPage() {
           <div className="flex flex-col gap-2">
             {assets.map((asset) => {
               const typeInfo = typeMap[asset.type];
-              const coverSrc = resolveMediaUrl(asset.coverUrl);
+              const coverSrc = asset.coverUrl;
 
               return (
                 <div
@@ -430,6 +430,7 @@ export default function AssetsPage() {
                   {/* 缩略图 */}
                   <div className="h-12 w-12 rounded-lg overflow-hidden bg-muted/10 shrink-0">
                     <SafeImage
+                      asset
                       src={coverSrc}
                       fallbackType={
                         asset.type === "character"
