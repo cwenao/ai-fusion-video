@@ -4,7 +4,9 @@ LABEL maintainer="Stonewu <https://github.com/Stonewuu>"
 
 WORKDIR /app
 
-ENV SPRING_PROFILES_ACTIVE=docker
+ENV SPRING_PROFILES_ACTIVE=docker \
+    CODEX_HOME=/var/lib/fusion/codex \
+    FUSION_CODEX_EXECUTABLE=/usr/local/bin/codex
 
 RUN set -eux; \
   if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
@@ -16,6 +18,9 @@ RUN set -eux; \
   apt-get update -o Acquire::Retries=5; \
   apt-get install -y --no-install-recommends ffmpeg curl; \
   rm -rf /var/lib/apt/lists/*
+
+COPY install-codex.sh /tmp/install-codex.sh
+RUN sh /tmp/install-codex.sh && rm /tmp/install-codex.sh
 
 COPY app.jar app.jar
 

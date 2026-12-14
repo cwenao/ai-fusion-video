@@ -253,11 +253,21 @@ https://github.com/user-attachments/assets/acd181a0-541c-4163-a000-fa9ed72a5106
 
 模型和 API 接入信息统一在设置页管理，无需将密钥写入源码。对话与 Agent 支持 OpenAI 兼容接口、Anthropic、Gemini、DashScope 和 Ollama 等模型服务；图片与视频生成支持接入多种服务，并按能力在项目中选用相应模型。
 
-**后端本地 Codex**。在运行融光后端的环境中安装 Codex CLI，用后端运行账号执行 `codex -c 'cli_auth_credentials_store="file"' login`。为后端设置 `FUSION_CODEX_ENABLED=true` 后重启。Codex 可以从后端的 `PATH` 发现，也可以通过 `FUSION_CODEX_EXECUTABLE` 指定可执行文件的绝对路径。容器部署时，在后端容器中提供 Codex 和登录目录（`CODEX_HOME`）。
+#### 本地 Codex
 
-管理员在「设置 → AI 模型 → 发现本地 Agent」添加 Codex，可检测连通性、设为默认文本模型，或在助手和其他文本模型设置中选择。生成请求使用后端 Codex 账号及其 CLI 默认模型。
+两种后端 Dockerfile 均内置固定版本的 Codex CLI，支持 Linux amd64 和 arm64。接入默认关闭。升级时请同时更新前端和后端。
 
-设置 `FUSION_CODEX_ENABLED=false`，重启后端并刷新页面，所有模型选择器都会隐藏本地 Codex。管理员仍可管理已保存的配置。若 Codex 原本是默认文本模型，关闭期间可另选默认模型。
+1. 在根目录 `.env` 中设置 `FUSION_CODEX_ENABLED=true`。按原部署方式执行 `docker compose up -d` 以应用环境变量。本地构建使用 `docker compose -f docker-compose.build.yml up -d --build`。
+2. 管理员进入「设置 → AI 模型 → 发现本地 Agent」，点击「登录 Codex」。复制设备码，点击「前往授权」，在 OpenAI 页面登录 ChatGPT 并输入设备码。需要先在 ChatGPT 安全设置或工作空间权限中启用[设备代码登录](https://learn.chatgpt.com/zh-Hans/docs/auth)。
+3. 页面自动检测授权结果。登录成功后点击「添加到模型」，即可检测连通性、设为默认文本模型或在助手中选择。已添加的模型可通过配置卡上的「管理 Codex 登录」退出或重新登录。
+
+所有调用共用后端账号的额度和 CLI 默认模型。请使用受信任的部署环境并通过 HTTPS 管理登录。退出登录会清除后端凭据并保留模型配置，所有用户需等管理员重新登录后才能继续使用。
+
+Compose 将独立的 `codex_data` 卷挂在 `CODEX_HOME`（`/var/lib/fusion/codex`）。在同一主机、同一 Compose 项目中重建容器会复用登录状态。保护好其中的 `auth.json`，不要提交、分享或打进镜像。删除该卷或执行 `docker compose down -v` 会丢失凭据，后者还会删除项目的其他数据卷。多实例部署时，设备登录期间需将同一会话的请求路由到发起登录的后端。
+
+非容器部署请为后端运行账号安装 Codex CLI，设置独立可写的 `CODEX_HOME` 并启用接入。后端从 `PATH` 查找 Codex，也可通过 `FUSION_CODEX_EXECUTABLE` 指定绝对路径。命令行登录使用同一账号和目录，执行 `codex -c 'cli_auth_credentials_store="file"' login --device-auth`。
+
+设置 `FUSION_CODEX_ENABLED=false` 后重新创建后端容器并刷新页面，所有模型选择器都会隐藏本地 Codex。管理员仍可管理已保存的配置。若 Codex 原本是默认文本模型，关闭期间可另选默认模型。
 
 具体可用模型取决于服务商账号、接口地址和模型权限。
 
@@ -423,6 +433,7 @@ Docker Compose 会自动读取仓库根目录的 `.env`。不同启动方式使�
 | `BACKEND_PORT` | `18080` | 前后端独立部署时暴露的后端端口 |
 | `PUBLIC_API_URL` | 空 | 前后端独立部署时的后端公网根地址，不包含 `/api` |
 | `CORS_ALLOWED_ORIGIN_PATTERNS` | `*` | 允许访问后端的浏览器来源；`*` 表示全部，生产环境建议配置明确来源，多个来源用英文逗号分隔 |
+| `FUSION_CODEX_ENABLED` | `false` | 开启后端本地 Codex、管理员设备登录和模型发现 |
 | `JAVA_OPTS` | `-Xms512m -Xmx1024m` | 后端 JVM 参数，通常无需修改 |
 | `MYSQL_USERNAME` | 空 | 可选的 MySQL 应用账号，不能设置为 `root`；留空时沿用 root 账号 |
 | `MYSQL_PASSWORD` | 空 | 可选的 MySQL 应用账号密码，必须与 `MYSQL_USERNAME` 同时配置 |

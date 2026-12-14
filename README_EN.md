@@ -189,11 +189,21 @@ Select that model in the generation tools or on the canvas to run the workflow. 
 
 Manage models and API connections centrally from Settings without writing secrets into the source code. Chat and Agents support OpenAI-compatible APIs, Anthropic, Gemini, DashScope, Ollama, and other model services. Image and video generation can connect to multiple services, with models selected in projects according to their capabilities.
 
-**Local Codex on the backend.** Install the Codex CLI in the Fusion backend runtime and run `codex -c 'cli_auth_credentials_store="file"' login` as the backend service account. Set `FUSION_CODEX_ENABLED=true` and restart the backend. Fusion discovers Codex on the backend's `PATH`, or you can set `FUSION_CODEX_EXECUTABLE` to an absolute executable path. For a container deployment, provide the CLI and its credential directory (`CODEX_HOME`) inside the backend container.
+#### Local Codex
 
-Administrators can add Codex under **Settings → AI Models → Discover Local Agent**, test connectivity, and choose it as the default text model. It also appears in the assistant and other text model selectors. Requests use the backend Codex account and the CLI's default model.
+Both backend Dockerfiles include a pinned Codex CLI for Linux amd64 and arm64. Access is off by default. Update both the frontend and backend when upgrading.
 
-Set `FUSION_CODEX_ENABLED=false`, restart the backend, and refresh the page to hide local Codex from all model selectors. Administrators can still manage its saved configuration. If it was the default text model, choose another default while Codex is disabled.
+1. Set `FUSION_CODEX_ENABLED=true` in the root `.env`. Run `docker compose up -d` with your usual Compose files to apply the change. For a local build, run `docker compose -f docker-compose.build.yml up -d --build`.
+2. As an administrator, go to **Settings → AI Models → Discover Local Agent** and select **Sign in to Codex**. Copy the code, open the authorization link, sign in to ChatGPT and enter the code on the OpenAI page. Enable [device code login](https://learn.chatgpt.com/docs/auth) in ChatGPT security settings or workspace permissions first.
+3. Fusion checks authorization automatically. Once signed in, add the text model, test the connection, and choose it in the assistant or as the default. Use the key icon on an existing Codex configuration to sign out or sign in again.
+
+Requests share the backend account's quota and the CLI's default model. Use a trusted environment and HTTPS. Signing out clears credentials and keeps the model configuration. All users lose access until an administrator signs in again.
+
+Compose mounts the dedicated `codex_data` volume at `CODEX_HOME` (`/var/lib/fusion/codex`). Recreating the container on the same host in the same Compose project preserves the session. Protect `auth.json` like a password. Keep it out of source control and images. Deleting the volume clears credentials. Running `docker compose down -v` also removes other project data volumes. With multiple backend instances, route requests for a pending login to the instance that started it.
+
+Outside Docker, install Codex CLI for the backend service account, provide a dedicated writable `CODEX_HOME`, and enable the integration. Use `PATH` or an absolute path in `FUSION_CODEX_EXECUTABLE`. To sign in from the terminal, use the same account and directory and run `codex -c 'cli_auth_credentials_store="file"' login --device-auth`.
+
+Set `FUSION_CODEX_ENABLED=false`, recreate the backend container, and refresh the page to hide local Codex from all model selectors. Administrators can still manage its saved configuration. If it was the default text model, choose another default while Codex is disabled.
 
 Model availability depends on your provider account, endpoint, and permissions.
 
@@ -357,6 +367,7 @@ Change the MySQL root password and Redis password before any public deployment. 
 | `BACKEND_PORT` | `18080` | Exposed backend port for separate frontend and backend deployment |
 | `PUBLIC_API_URL` | Empty | Public backend root URL for separate deployment; do not include `/api` |
 | `CORS_ALLOWED_ORIGIN_PATTERNS` | `*` | Browser origins allowed to call the backend; `*` allows all origins. Use explicit production origins and separate multiple values with commas |
+| `FUSION_CODEX_ENABLED` | `false` | Enable local Codex, administrator device login, and model discovery |
 | `JAVA_OPTS` | `-Xms512m -Xmx1024m` | Backend JVM options; normally do not need to be changed |
 | `MYSQL_USERNAME` | Empty | Optional MySQL application account; must not be set to `root`; leaving it empty preserves root access |
 | `MYSQL_PASSWORD` | Empty | Optional MySQL application password; must be configured together with `MYSQL_USERNAME` |
