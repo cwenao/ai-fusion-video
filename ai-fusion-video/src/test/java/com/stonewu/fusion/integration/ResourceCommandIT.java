@@ -96,6 +96,8 @@ import com.stonewu.fusion.service.resource.model.ScriptScenesCommand;
 import com.stonewu.fusion.service.ai.ToolExecutionContext;
 import com.stonewu.fusion.service.ai.tool.script.ScriptToolCommands;
 import com.stonewu.fusion.service.ai.tool.script.ScriptToolQueries;
+import com.stonewu.fusion.entity.asset.Asset;
+import com.stonewu.fusion.mapper.asset.AssetMapper;
 import com.stonewu.fusion.repository.resource.AssetMutationRepository;
 import com.stonewu.fusion.service.resource.AssetFields;
 import com.stonewu.fusion.service.resource.AssetCommandSupport;
@@ -125,9 +127,13 @@ import com.stonewu.fusion.service.resource.model.StoryboardBatchPatchCommand;
 import com.stonewu.fusion.service.ai.tool.storyboard.StoryboardToolCommands;
 import com.stonewu.fusion.service.ai.tool.storyboard.StoryboardToolQueries;
 import com.stonewu.fusion.service.generation.ProjectMediaCompletion;
+import com.stonewu.fusion.controller.project.ProjectController;
+import com.stonewu.fusion.service.canvas.CanvasActorResolver;
+import com.stonewu.fusion.service.system.PresetArtStyleResourceResolver;
 import com.stonewu.fusion.service.system.SystemConfigService;
 import com.stonewu.fusion.service.storyboard.StoryboardAssetReferences;
 import com.stonewu.fusion.service.storyboard.dto.StoryboardPromptVersion;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -205,6 +211,7 @@ class ResourceCommandIT {
         context.registerBean(ResourceAgentFence.class, () -> fence);
         context.registerBean(ResourceReadRepository.class, () -> resources);
         context.registerBean(RedisConnectionFactory.class, () -> new LettuceConnectionFactory(REDIS.getHost(), REDIS.getMappedPort(6379)));
+        context.register(SystemConfigService.class, PresetArtStyleResourceResolver.class);
         context.register(CacheConfig.class, CanvasJson.class, CanvasDocumentRepository.class, CanvasAccessRepository.class,
                 CanvasAccessPolicy.class, CanvasGraphRepository.class, CanvasJournalRepository.class, CanvasSnapshotCache.class,
                 CanvasRequestValidator.class, CanvasQueryService.class, ProjectResourcePatchHandler.class, ResourceHistoryCache.class,
@@ -479,6 +486,31 @@ class ResourceCommandIT {
         }
     }
 
+    /** 同一批预设只查一次，单项发布和批量修改都必须更新后续响应，且不改写先前响应。 */
+    @Test
+    void presetUrlCacheRefreshesWithoutMutatingPreviousResults() {
+        var config = context.getBean(SystemConfigService.class);
+        var controller = new ProjectController(config, commands, mock(CanvasActorResolver.class), queries);
+        config.setValue("art_preset_url:cg", "https://example.com/first.jpg");
+        var cold = READ_QUERIES.measure(controller::listArtStylePresets);
+        assertThat(cold.statements()).hasSize(1);
+        var first = cold.value().getData().stream().filter(preset -> "cg".equals(preset.getKey()))
+                .findFirst().orElseThrow();
+        assertThat(first.getReferenceImagePublicUrl()).isEqualTo("https://example.com/first.jpg");
+        var cached = READ_QUERIES.measure(controller::listArtStylePresets);
+        assertThat(cached.statements()).isEmpty();
+        assertThat(cached.value().getData()).isEqualTo(cold.value().getData());
+        config.setValue("art_preset_url:cg", "https://example.com/second.jpg");
+        assertThat(controller.listArtStylePresets().getData()).filteredOn(preset -> "cg".equals(preset.getKey()))
+                .singleElement().satisfies(preset ->
+                        assertThat(preset.getReferenceImagePublicUrl()).isEqualTo("https://example.com/second.jpg"));
+        config.setValues(Map.of("art_preset_url:cg", "https://example.com/third.jpg"));
+        assertThat(controller.listArtStylePresets().getData()).filteredOn(preset -> "cg".equals(preset.getKey()))
+                .singleElement().satisfies(preset ->
+                        assertThat(preset.getReferenceImagePublicUrl()).isEqualTo("https://example.com/third.jpg"));
+        assertThat(first.getReferenceImagePublicUrl()).isEqualTo("https://example.com/first.jpg");
+    }
+
     @Test
     void initializationOnlyFillsMissingContainersAndPreservesScriptContent() {
         long project = project();
@@ -619,6 +651,48 @@ class ResourceCommandIT {
         rejects(() -> commands.patch(new ResourcePatchCommand(UUID.randomUUID().toString(), CanvasValueType.SCRIPT_EPISODE, episode, 2,
                 mapper.createObjectNode().put("scriptId", 99)), USER), CanvasErrorCode.INVALID_COMMAND);
         assertThat(queries.scriptTree(CanvasValueType.SCRIPT_EPISODE, episode, ACTOR).path("scenes").get(0).path("version").intValue()).isEqualTo(1);
+    }
+
+    /** 场次列表与整本剧本按同一快照分集，增加分集或场次不能重新触发逐条详情读取。 */
+    @Test
+    void sceneCollectionsKeepOrderAndScopeWithBoundedQueries() throws Exception {
+        long script = script();
+        long project = queries.get(CanvasValueType.SCRIPT, script, ACTOR).header().projectId();
+        long first = episode(script, 0, 1);
+        scene(first, 0, "旧开场");
+        var single = READ_QUERIES.measure(() -> queries.scriptChildren(CanvasValueType.SCRIPT_SCENE, first, ACTOR));
+        var oneEpisode = READ_QUERIES.measure(() -> queries.projectScriptTree(project, true, ACTOR));
+
+        var replacement = List.of(mapper.createObjectNode().put("sceneHeading", "清晨"),
+                mapper.createObjectNode().put("sceneHeading", "傍晚"));
+        commands.execute(new ScriptScenesCommand(UUID.randomUUID().toString(), first, 1,
+                ScriptScenesCommand.Mode.REPLACE, replacement, List.of()), USER);
+        int version = queries.get(CanvasValueType.SCRIPT, script, ACTOR).header().version();
+        long second = episode(script, version, 2);
+        scene(second, 0, "次日");
+        var batch = READ_QUERIES.measure(() -> queries.scriptChildren(CanvasValueType.SCRIPT_SCENE, first, ACTOR));
+        assertThat(batch.statements()).hasSameSizeAs(single.statements());
+        assertThat(batch.value()).extracting(row -> row.path("sceneHeading").textValue())
+                .containsExactly("清晨", "傍晚");
+        for (var row : batch.value()) {
+            var detail = queries.get(CanvasValueType.SCRIPT_SCENE, row.path("id").longValue(), ACTOR);
+            assertThat(mapper.readTree(row.toString())).isEqualTo(mapper.readTree(detail.data().toString()));
+        }
+        var tree = READ_QUERIES.measure(() -> queries.projectScriptTree(project, true, ACTOR));
+        assertThat(tree.statements()).hasSameSizeAs(oneEpisode.statements());
+        var episodes = tree.value().path("episodes");
+        assertThat(episodes).hasSize(2);
+        assertThat(episodes.get(0).path("scenes")).containsExactlyElementsOf(batch.value());
+        assertThat(episodes.get(1).path("scenes")).extracting(row -> row.path("sceneHeading").textValue())
+                .containsExactly("次日");
+        assertThat(queries.projectScriptTree(project, false, ACTOR).path("episodes"))
+                .allMatch(row -> !row.has("scenes") && !row.has("rawContent"));
+        var overview = queries.workspace(project, ACTOR);
+        assertThat(overview.path("scriptEpisodeCount").longValue()).isEqualTo(2);
+        assertThat(overview.path("scriptSceneCount").longValue()).isEqualTo(3);
+        var outsider = new CanvasActor(52, null);
+        rejects(() -> queries.scriptChildren(CanvasValueType.SCRIPT_SCENE, first, outsider), CanvasErrorCode.ACCESS_DENIED);
+        rejects(() -> queries.projectScriptTree(project, true, outsider), CanvasErrorCode.ACCESS_DENIED);
     }
 
     @Test
@@ -1134,6 +1208,29 @@ class ResourceCommandIT {
         jdbc.update("UPDATE afv_project_member SET deleted = TRUE WHERE project_id = ? AND user_id = 52", project);
         assertThat(assets.list(null, null, "唯一权限筛选词", false, other)).isEmpty();
         rejects(() -> assets.items(hidden, other), CanvasErrorCode.ACCESS_DENIED);
+    }
+
+    /** 分类统计独立于当前选中类型，历史无类型数据仍占用分页名额。 */
+    @Test
+    void assetPageCountsIncludeUntypedRowsAndRespectTheDatabaseFilter() {
+        long project = project();
+        var assets = context.getBean(AssetMapper.class);
+        assets.insert(Asset.builder().projectId(project).name("沿海旧素材").build());
+        assets.insert(Asset.builder().projectId(project).name("沿海灯塔").type("scene").build());
+        assets.insert(Asset.builder().projectId(project).name("沿海渔船").type("prop").build());
+        assets.insert(Asset.builder().projectId(project).name("山谷").type("scene").build());
+        var service = context.getBean(AssetResourceQueryService.class);
+        var page = service.page(project, null, "沿海", 1, 2, ACTOR);
+        assertThat(page.path("total").longValue()).isEqualTo(3);
+        assertThat(page.path("records")).hasSize(2);
+        assertThat(page.path("typeCounts")).isEqualTo(mapper.createObjectNode().put("scene", 1L).put("prop", 1L));
+        var filtered = service.page(project, "SCENE", "沿海", 1, 2, ACTOR);
+        assertThat(filtered.path("total").longValue()).isEqualTo(1);
+        assertThat(filtered.path("records").get(0).path("name").textValue()).isEqualTo("沿海灯塔");
+        assertThat(filtered.path("typeCounts")).isEqualTo(page.path("typeCounts"));
+        var empty = service.page(project, "character", "沿海", 1, 2, ACTOR);
+        assertThat(empty.path("total").longValue()).isZero();
+        assertThat(empty.path("typeCounts")).isEqualTo(page.path("typeCounts"));
     }
 
     @Test
@@ -1894,6 +1991,50 @@ class ResourceCommandIT {
         jdbc.update("UPDATE afv_project_member SET deleted = TRUE WHERE project_id = ? AND user_id = 52", project);
         assertThat(feed.read(outsider, granted.cursor(), granted.scope(), 200).reset()).isTrue();
         rejects(() -> feed.read(ACTOR, ownerPage.head() + 1, ownerPage.scope(), 200), CanvasErrorCode.INVALID_CURSOR);
+    }
+
+    /** 批量投递按当前归属过滤，不能串项目或漏掉同一对象的重复变更。 */
+    @Test
+    void resourceFeedBatchesProjectChecksAndPreservesEventOrderAcrossOwners() {
+        long project = project();
+        drain();
+        var feed = context.getBean(ResourceChangeFeed.class);
+        var outsider = new CanvasActor(52, null);
+        var ownerStart = feed.read(ACTOR, null, null, 200);
+        var otherStart = feed.read(outsider, null, null, 200);
+        var first = commands.execute(new ResourceCreateCommand(UUID.randomUUID().toString(), CanvasValueType.ASSET,
+                project, mapper.createObjectNode().put("name", "海边").put("type", "scene")), USER);
+        drain();
+        var single = READ_QUERIES.measure(() -> feed.read(ACTOR, ownerStart.cursor(), ownerStart.scope(), 200));
+        assertThat(single.value().events()).extracting(ResourceChangeFeed.Entry::change)
+                .containsExactlyElementsOf(first.changes());
+        var expectedChanges = new ArrayList<>(first.changes());
+        for (int index = 0; index < 6; index++) {
+            var created = commands.execute(new ResourceCreateCommand(UUID.randomUUID().toString(), CanvasValueType.ASSET,
+                    project, mapper.createObjectNode().put("name", "道具" + index).put("type", "prop")), USER);
+            expectedChanges.addAll(created.changes());
+        }
+        long asset = first.result().path("id").longValue();
+        var rename = commands.patch(new ResourcePatchCommand(UUID.randomUUID().toString(), CanvasValueType.ASSET,
+                asset, 0, mapper.createObjectNode().put("name", "海滨")), USER);
+        expectedChanges.addAll(rename.changes());
+        drain();
+        var batch = READ_QUERIES.measure(() -> feed.read(ACTOR, ownerStart.cursor(), ownerStart.scope(), 200));
+        assertThat(batch.statements()).hasSameSizeAs(single.statements());
+        assertThat(batch.value().events()).extracting(ResourceChangeFeed.Entry::change)
+                .containsExactlyElementsOf(expectedChanges);
+        assertThat(batch.value().events()).extracting(ResourceChangeFeed.Entry::sequence).isSorted();
+        assertThat(batch.value().events().getLast().commandId()).isEqualTo(rename.commandId());
+
+        var personal = commands.execute(new ResourceCreateCommand(UUID.randomUUID().toString(), CanvasValueType.ASSET,
+                null, mapper.createObjectNode().put("name", "私人道具").put("type", "prop")),
+                ResourceCommandContext.user(outsider, null));
+        drain();
+        var other = feed.read(outsider, otherStart.cursor(), otherStart.scope(), 200);
+        assertThat(other.events()).extracting(ResourceChangeFeed.Entry::change).containsExactlyElementsOf(personal.changes());
+        var filtered = feed.read(ACTOR, batch.value().cursor(), ownerStart.scope(), 200);
+        assertThat(filtered.events()).isEmpty();
+        assertThat(filtered.cursor()).isEqualTo(other.cursor());
     }
 
     @Test

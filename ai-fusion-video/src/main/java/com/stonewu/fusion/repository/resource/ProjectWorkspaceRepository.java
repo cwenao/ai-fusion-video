@@ -19,18 +19,8 @@ import com.stonewu.fusion.mapper.resource.ResourceMutationMapper.NewResource;
 import com.stonewu.fusion.mapper.resource.ResourceReadMapper;
 import com.stonewu.fusion.mapper.project.ProjectMemberMapper;
 import com.stonewu.fusion.mapper.script.ScriptMapper;
-import com.stonewu.fusion.mapper.script.ScriptEpisodeMapper;
-import com.stonewu.fusion.mapper.script.ScriptSceneItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
-import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
-import com.stonewu.fusion.mapper.storyboard.StoryboardSceneMapper;
-import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
-import com.stonewu.fusion.entity.script.ScriptEpisode;
-import com.stonewu.fusion.entity.script.ScriptSceneItem;
 import com.stonewu.fusion.entity.storyboard.Storyboard;
-import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
-import com.stonewu.fusion.entity.storyboard.StoryboardScene;
-import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 
 import org.springframework.stereotype.Repository;
 
@@ -47,12 +37,7 @@ public class ProjectWorkspaceRepository {
     private final ResourceReadMapper records;
     private final ProjectMemberMapper members;
     private final ScriptMapper scripts;
-    private final ScriptEpisodeMapper episodes;
-    private final ScriptSceneItemMapper scenes;
     private final StoryboardMapper boards;
-    private final StoryboardEpisodeMapper boardEpisodes;
-    private final StoryboardSceneMapper boardScenes;
-    private final StoryboardItemMapper shots;
     private final ResourceReadRepository resources;
     private final ProjectFields fields;
     private final CanvasJson json;
@@ -136,28 +121,22 @@ public class ProjectWorkspaceRepository {
     }
 
     private ObjectNode overview(long projectId, Long scriptId, Long storyboardId) {
+        var summary = records.workspaceSummary(projectId, scriptId, storyboardId);
+        if (summary == null) {
+            throw new CanvasException(404, CanvasErrorCode.RESOURCE_DELETED, "业务对象已删除或不存在",
+                    Map.of("resourceType", CanvasValueType.PROJECT.code(), "resourceId", projectId));
+        }
         Map<String, Object> result = new LinkedHashMap<>();
-        var project = resources.require(CanvasValueType.PROJECT, projectId, false);
-        result.put("projectVersion", project.version());
-        result.put("project", Map.of("id", projectId, "name", resources.data(project).path("name").asText(),
-                "version", project.version()));
-        result.put("script",
-                scriptId == null ? null : resources.scriptSummary(scriptId));
-        result.put("scriptEpisodeCount", scriptId == null ? 0 : episodes.selectCount(
-                new LambdaQueryWrapper<ScriptEpisode>().eq(ScriptEpisode::getScriptId, scriptId)));
-        result.put("scriptSceneCount", scriptId == null ? 0 : scenes.selectCount(
-                new LambdaQueryWrapper<ScriptSceneItem>().eq(ScriptSceneItem::getScriptId, scriptId)));
+        result.put("projectVersion", summary.version());
+        result.put("project", Map.of("id", projectId, "name", summary.name(), "version", summary.version()));
+        result.put("script", scriptId == null ? null : resources.scriptSummary(scriptId));
+        result.put("scriptEpisodeCount", summary.scriptEpisodeCount());
+        result.put("scriptSceneCount", summary.scriptSceneCount());
         result.put("storyboard", storyboardId == null ? null : resources.data(
                 resources.require(CanvasValueType.STORYBOARD, storyboardId, false)));
-        result.put("storyboardStatistics", Map.of("episodeCount",
-                storyboardId == null ? 0 : boardEpisodes.selectCount(
-                        new LambdaQueryWrapper<StoryboardEpisode>().eq(StoryboardEpisode::getStoryboardId,
-                                storyboardId)),
-                "sceneCount", storyboardId == null ? 0 : boardScenes.selectCount(
-                        new LambdaQueryWrapper<StoryboardScene>().eq(StoryboardScene::getStoryboardId, storyboardId)),
-                "itemCount", storyboardId == null ? 0 : shots.selectCount(
-                        new LambdaQueryWrapper<StoryboardItem>().eq(StoryboardItem::getStoryboardId, storyboardId))));
-        return json.read(json.write(result), ObjectNode.class);
+        result.put("storyboardStatistics", Map.of("episodeCount", summary.episodeCount(),
+                "sceneCount", summary.sceneCount(), "itemCount", summary.itemCount()));
+        return json.object(result);
     }
 
     public ResourceMutation delete(ResourceHeader project) {

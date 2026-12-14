@@ -1,4 +1,5 @@
 import { http } from "./client";
+import type { PageResult } from "./types";
 import type { Script } from "./script";
 import type { Storyboard, StoryboardStatistics } from "./storyboard";
 
@@ -45,12 +46,17 @@ export const projectApi = {
   /** 获取当前用户的项目列表 */
   list: () => http.get<never, Project[]>("/api/project/list"),
 
+  /** 按更新时间倒序，更新时间相同的项目按编号倒序。 */
+  page: (pageNo: number, pageSize: number) =>
+    http.get<never, PageResult<Project>>("/api/project/page", { params: { pageNo, pageSize } }),
+
   /** 获取项目详情 */
-  get: (id: number) => http.get<never, Project>(`/api/project/${id}`),
+  get: (id: number, signal?: AbortSignal) =>
+    http.get<never, Project>(`/api/project/${id}`, { signal }),
 
   /** 获取项目固定剧本与分镜工作区概览 */
-  getWorkspaceOverview: (id: number) =>
-    http.get<never, ProjectWorkspaceOverview>(`/api/project/${id}/workspace-overview`),
+  getWorkspaceOverview: (id: number, signal?: AbortSignal) =>
+    http.get<never, ProjectWorkspaceOverview>(`/api/project/${id}/workspace-overview`, { signal }),
 
   /** 幂等补齐旧项目缺失的剧本与分镜容器，不修改已有数据 */
   initializeWorkspace: (id: number, version: number, requestId = crypto.randomUUID()) =>

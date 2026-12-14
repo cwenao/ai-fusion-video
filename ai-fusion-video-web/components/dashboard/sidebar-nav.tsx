@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useId } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import {
   LayoutDashboard,
@@ -21,8 +21,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { SidebarHeading } from "./sidebar-heading";
-import { projectApi, type Project } from "@/lib/api/project";
-import { toastApiError } from "@/lib/api/toast-api-error";
+import type { Project } from "@/lib/api/project";
 import { useAuthStore } from "@/lib/store/auth-store";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
 
@@ -74,8 +73,8 @@ const mcpServiceItem: SidebarItem = {
 interface SidebarNavProps {
   /** 导航后回调，移动端抽屉用于关闭面板 */
   onNavigate?: () => void;
-  /** 当前项目，未传入时组件会按路由自行加载 */
-  project?: Project | null;
+  project: Project | null;
+  loading: boolean;
   /** 桌面端是否以图标栏形态收起 */
   collapsed?: boolean;
   /** 切换桌面端侧栏收起状态 */
@@ -86,7 +85,8 @@ interface SidebarNavProps {
 
 export function SidebarNav({
   onNavigate,
-  project: projectProp,
+  project,
+  loading,
   collapsed = false,
   onCollapsedChange,
 }: SidebarNavProps) {
@@ -99,11 +99,6 @@ export function SidebarNav({
 
   const projectMatch = pathname.match(/^\/projects\/(\d+)/);
   const projectId = projectMatch ? Number(projectMatch[1]) : null;
-  const [projectLocalState, setProjectLocalState] = useState<{
-    id: number;
-    project: Project;
-  } | null>(null);
-
   const settingsItems: SidebarItem[] = isAdmin
     ? [
       { key: "general", label: "通用设置", icon: Settings, href: "/settings/general", iconColor: "text-green-400" },
@@ -121,43 +116,12 @@ export function SidebarNav({
       mcpServiceItem,
     ];
 
-  // 若外部已传入 project，则不在组件内自行请求
-  const project =
-    projectProp !== undefined
-      ? projectProp
-      : projectLocalState?.id === projectId
-        ? projectLocalState.project
-        : null;
-
-  useEffect(() => {
-    if (projectProp !== undefined || !projectId) {
-      return;
-    }
-
-    let cancelled = false;
-    projectApi.get(projectId)
-      .then((projectData) => {
-        if (!cancelled) {
-          setProjectLocalState({ id: projectId, project: projectData });
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          toastApiError(error, "加载项目信息失败");
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, projectProp]);
-
   let items: SidebarItem[] = [];
   let sectionTitle = "";
   let backAction: (() => void) | null = null;
 
   if (projectId) {
-    sectionTitle = project?.name || "加载中...";
+    sectionTitle = loading ? "加载中…" : project?.name ?? "项目加载失败";
     items = projectDetailItems.map((item) => ({
       ...item,
       href: `/projects/${projectId}${item.href}`,

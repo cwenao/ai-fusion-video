@@ -85,10 +85,9 @@ public class AssetResourceQueryService {
         return Objects.requireNonNull(reads.execute(ignored -> {
             var projects = authorize(projectId, actor);
             var records = assets.details(actor, projects, projectId, type, keyword, page, size);
-            return json.object(
-                    Map.of("records", records, "total", assets.count(actor, projects, projectId, type, keyword),
-                            "page", page, "size", size, "typeCounts",
-                            assets.counts(actor, projects, projectId, keyword)));
+            var counts = assets.counts(actor, projects, projectId, type, keyword);
+            return json.object(Map.of("records", records, "total", counts.total(), "page", page, "size", size,
+                    "typeCounts", counts.typeCounts()));
         }));
     }
 

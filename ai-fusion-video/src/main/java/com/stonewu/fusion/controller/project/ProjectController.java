@@ -102,11 +102,9 @@ public class ProjectController {
     @GetMapping("/presets/art-styles")
     public CommonResult<List<ArtStylePresets.ArtStylePreset>> listArtStylePresets() {
         List<ArtStylePresets.ArtStylePreset> presets = ArtStylePresets.getAll();
-        // 填充每个预设的公网 URL
-        for (ArtStylePresets.ArtStylePreset preset : presets) {
-            String publicUrl = systemConfigService.getValue("art_preset_url:" + preset.getKey());
-            preset.setReferenceImagePublicUrl(publicUrl);
-        }
-        return CommonResult.success(presets);
+        var urls = systemConfigService.getArtPresetUrls(presets.stream().map(ArtStylePresets.ArtStylePreset::getKey).toList());
+        return CommonResult.success(presets.stream()
+                .map(preset -> preset.toBuilder().referenceImagePublicUrl(urls.get(preset.getKey())).build())
+                .toList());
     }
 }

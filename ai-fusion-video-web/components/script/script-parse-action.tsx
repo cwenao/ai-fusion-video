@@ -52,14 +52,13 @@ export function ScriptParseAction({
 }: Props) {
   const [loading, setLoading] = useState(false);
   const [episodes, setEpisodes] = useState<ScriptEpisode[] | null>(null);
-  const { addPipeline, setPanelExpanded, setExpandedTaskId } =
-    usePipelineStore();
 
   const start = (
     selected: ScriptEpisode[],
     replaceExisting: boolean,
     scope: ScriptParseScope,
   ) => {
+    const { addPipeline, setPanelExpanded, setExpandedTaskId } = usePipelineStore.getState();
     const id = addPipeline({
       label: `解析剧本 · ${selected.length} 集`,
       projectId: script.projectId,
