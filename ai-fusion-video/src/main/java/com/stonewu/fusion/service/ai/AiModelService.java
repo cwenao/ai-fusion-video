@@ -205,12 +205,12 @@ public class AiModelService {
     }
 
     public boolean isDisabledByDeployment(AiModel model) {
-        return !codexRuntime.isEnabled() && CodexLocalAgent.PROVIDER_ID.equals(model.getModelProtocol());
+        return CodexLocalAgent.PROVIDER_ID.equals(model.getModelProtocol()) && !codexRuntime.isEnabled();
     }
 
     private void validateDefaultSelection(AiModel model, Boolean requestedDefault) {
         if (Boolean.TRUE.equals(requestedDefault) && isDisabledByDeployment(model)) {
-            throw new BusinessException(409, "后端未启用本地 Codex，请选择其他文本模型");
+            throw new BusinessException(409, "本地 Agent 发现已关闭，请选择其他文本模型");
         }
     }
 

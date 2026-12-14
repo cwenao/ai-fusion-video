@@ -1,6 +1,7 @@
 package com.stonewu.fusion.entity.system;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.stonewu.fusion.common.BaseEntity;
@@ -38,4 +39,8 @@ public class SystemConfig extends BaseEntity {
      * 备注
      */
     private String remark;
+
+    /** 当前部署是否禁止在通用设置中修改此项。 */
+    @TableField(exist = false)
+    private boolean readOnly;
 }

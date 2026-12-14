@@ -5,9 +5,11 @@ import com.stonewu.fusion.common.CommonResult;
 import com.stonewu.fusion.entity.system.SystemConfig;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.system.SystemConfigService;
+import com.stonewu.fusion.service.system.SystemConfigService.LocalAgentDisabled;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -24,6 +26,7 @@ import java.util.Map;
 public class SystemConfigController {
 
     private final SystemConfigService systemConfigService;
+    private final ApplicationEventPublisher events;
 
     @Operation(summary = "获取所有系统配置")
     @GetMapping
@@ -48,7 +51,10 @@ public class SystemConfigController {
                 throw new BusinessException(400, "托管画风引用请使用内置画风上传入口，不能发布任意私人素材");
             }
         });
-        configs.forEach(systemConfigService::setValue);
+        systemConfigService.setValues(configs);
+        if ("false".equals(configs.get(SystemConfigService.LOCAL_AGENT_ENABLED_KEY))) {
+            events.publishEvent(new LocalAgentDisabled());
+        }
         return CommonResult.success(true);
     }
 }

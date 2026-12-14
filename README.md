@@ -257,8 +257,8 @@ https://github.com/user-attachments/assets/acd181a0-541c-4163-a000-fa9ed72a5106
 
 两种后端 Dockerfile 均内置固定版本的 Codex CLI，支持 Linux amd64 和 arm64。接入默认关闭。升级时请同时更新前端和后端。
 
-1. 在根目录 `.env` 中设置 `FUSION_CODEX_ENABLED=true`。按原部署方式执行 `docker compose up -d` 以应用环境变量。本地构建使用 `docker compose -f docker-compose.build.yml up -d --build`。
-2. 管理员进入「设置 → AI 模型 → 发现本地 Agent」，点击「登录 Codex」。复制设备码，点击「前往授权」，在 OpenAI 页面登录 ChatGPT 并输入设备码。需要先在 ChatGPT 安全设置或工作空间权限中启用[设备代码登录](https://learn.chatgpt.com/zh-Hans/docs/auth)。
+1. 管理员进入「系统设置 → 通用设置」，开启「本地 Agent 发现」并保存。保存后立即生效，无需重启。发现弹窗里的「前往通用设置」可直接定位到此项。
+2. 进入「系统设置 → AI 配置 → 发现本地 Agent」，点击「登录 Codex」。复制设备码，点击「前往授权」，在 OpenAI 页面登录 ChatGPT 并输入设备码。需要先在 ChatGPT 安全设置或工作空间权限中启用[设备代码登录](https://learn.chatgpt.com/zh-Hans/docs/auth)。
 3. 页面自动检测授权结果。登录成功后点击「添加到模型」，即可检测连通性、设为默认文本模型或在助手中选择。已添加的模型可通过配置卡上的「管理 Codex 登录」退出或重新登录。
 
 所有调用共用后端账号的额度和 CLI 默认模型。请使用受信任的部署环境并通过 HTTPS 管理登录。退出登录会清除后端凭据并保留模型配置，所有用户需等管理员重新登录后才能继续使用。
@@ -267,7 +267,11 @@ Compose 将独立的 `codex_data` 卷挂在 `CODEX_HOME`（`/var/lib/fusion/code
 
 非容器部署请为后端运行账号安装 Codex CLI，设置独立可写的 `CODEX_HOME` 并启用接入。后端从 `PATH` 查找 Codex，也可通过 `FUSION_CODEX_EXECUTABLE` 指定绝对路径。命令行登录使用同一账号和目录，执行 `codex -c 'cli_auth_credentials_store="file"' login --device-auth`。
 
-设置 `FUSION_CODEX_ENABLED=false` 后重新创建后端容器并刷新页面，所有模型选择器都会隐藏本地 Codex。管理员仍可管理已保存的配置。若 Codex 原本是默认文本模型，关闭期间可另选默认模型。
+关闭「本地 Agent 发现」会阻止新调用，并让本地 Codex 从模型选择器中隐藏。已打开的其他页面刷新后可见变更。登录状态和模型配置保留。若 Codex 原本是默认文本模型，关闭期间可另选默认模型。
+
+部署时可通过 `FUSION_CODEX_ENABLED` 控制初值和权限。留空或未设置时，首次使用默认关闭。`true` 将初值设为开启。管理员保存的开关优先于初值。`false` 强制禁用，通用设置中的开关只读，原有设置仍保留。
+
+升级旧部署时，请同步更新 Compose 文件。若旧 `.env` 已设置 `FUSION_CODEX_ENABLED=false`，要改由页面管理，请将其改为 `FUSION_CODEX_ENABLED=`，按原部署方式执行一次 `docker compose up -d` 重建后端。本地源码构建使用 `docker compose -f docker-compose.build.yml up -d --build`。
 
 具体可用模型取决于服务商账号、接口地址和模型权限。
 
@@ -433,7 +437,7 @@ Docker Compose 会自动读取仓库根目录的 `.env`。不同启动方式使�
 | `BACKEND_PORT` | `18080` | 前后端独立部署时暴露的后端端口 |
 | `PUBLIC_API_URL` | 空 | 前后端独立部署时的后端公网根地址，不包含 `/api` |
 | `CORS_ALLOWED_ORIGIN_PATTERNS` | `*` | 允许访问后端的浏览器来源；`*` 表示全部，生产环境建议配置明确来源，多个来源用英文逗号分隔 |
-| `FUSION_CODEX_ENABLED` | `false` | 开启后端本地 Codex、管理员设备登录和模型发现 |
+| `FUSION_CODEX_ENABLED` | 留空 | 由通用设置管理本地 Agent，初始关闭。`true` 初始开启，`false` 强制禁用 |
 | `JAVA_OPTS` | `-Xms512m -Xmx1024m` | 后端 JVM 参数，通常无需修改 |
 | `MYSQL_USERNAME` | 空 | 可选的 MySQL 应用账号，不能设置为 `root`；留空时沿用 root 账号 |
 | `MYSQL_PASSWORD` | 空 | 可选的 MySQL 应用账号密码，必须与 `MYSQL_USERNAME` 同时配置 |

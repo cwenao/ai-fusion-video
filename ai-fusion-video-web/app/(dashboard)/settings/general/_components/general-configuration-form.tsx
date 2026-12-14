@@ -3,7 +3,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { Globe, Mail } from "lucide-react";
 import { motion } from "framer-motion";
-import { cn } from "@/lib/utils";
+import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { itemVariants, settingsTypography } from "../../_shared";
 import { isLocalOrPrivateUrl, type SystemConfigs } from "./general-settings-types";
@@ -13,11 +13,14 @@ interface GeneralConfigurationFormProps {
   setConfigs: Dispatch<SetStateAction<SystemConfigs>>;
   isAdmin: boolean;
   saving: boolean;
+  localAgentLocked: boolean;
   separatePublicOrigins: boolean;
   setSeparatePublicOrigins: Dispatch<SetStateAction<boolean>>;
 }
 
-export function GeneralConfigurationForm({ configs, setConfigs, isAdmin, saving, separatePublicOrigins, setSeparatePublicOrigins }: GeneralConfigurationFormProps) {
+export function GeneralConfigurationForm({
+  configs, setConfigs, isAdmin, saving, localAgentLocked, separatePublicOrigins, setSeparatePublicOrigins,
+}: GeneralConfigurationFormProps) {
   return (<>
           <motion.div
             variants={itemVariants}
@@ -34,40 +37,18 @@ export function GeneralConfigurationForm({ configs, setConfigs, isAdmin, saving,
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <span className="text-xs text-muted-foreground">前后端不同域名</span>
-                <button
-                  type="button"
+                <label htmlFor="separate_origins" className="text-xs text-muted-foreground">前后端不同域名</label>
+                <Switch
+                  id="separate_origins"
                   disabled={!isAdmin || saving}
-                  onClick={() => {
-                    if (!isAdmin) return;
-                    setSeparatePublicOrigins((current) => {
-                      const next = !current;
-                      if (!next) {
-                        setConfigs((previous) => ({
-                          ...previous,
-                          resource_base_url: previous.site_base_url,
-                        }));
-                      }
-                      return next;
-                    });
+                  checked={separatePublicOrigins}
+                  onCheckedChange={(checked) => {
+                    setSeparatePublicOrigins(checked);
+                    if (!checked) {
+                      setConfigs((previous) => ({ ...previous, resource_base_url: previous.site_base_url }));
+                    }
                   }}
-                  className={cn(
-                    "relative inline-flex h-7 w-12 shrink-0 rounded-full border outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                    separatePublicOrigins
-                      ? "border-primary/40 bg-primary/20"
-                      : "border-input bg-muted/30",
-                    !isAdmin ? "cursor-not-allowed opacity-60" : "cursor-pointer"
-                  )}
-                  aria-label="切换前后端不同域名"
-                  aria-pressed={separatePublicOrigins}
-                >
-                  <span
-                    className={cn(
-                      "absolute top-0.5 h-5.5 w-5.5 rounded-full bg-white shadow transition-transform",
-                      separatePublicOrigins ? "translate-x-6" : "translate-x-0.5"
-                    )}
-                  />
-                </button>
+                />
               </div>
             </div>
 
@@ -131,50 +112,40 @@ export function GeneralConfigurationForm({ configs, setConfigs, isAdmin, saving,
             variants={itemVariants}
             className="mt-6 rounded-xl border border-border/30 bg-card/50 backdrop-blur-sm p-6"
           >
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-2">
-                <h3 className={settingsTypography.sectionTitle}>公开注册</h3>
-                <p className="text-xs text-muted-foreground leading-relaxed max-w-[520px]">
+            <div id="local-agent" className="flex scroll-my-4 items-start justify-between gap-4">
+              <div className="flex min-w-0 flex-col gap-2">
+                <label htmlFor="local_agent_enabled" className={settingsTypography.sectionTitle}>
+                  本地 Agent 发现
+                </label>
+                <p id="local_agent_description" className={settingsTypography.metadata}>
+                  {localAgentLocked
+                    ? "当前部署已禁用本地 Agent，请联系部署管理员解除限制。"
+                    : "开启后可在「AI 配置」中发现并登录后端的 Codex，所有用户共用账号额度。关闭后暂停调用，保留登录状态和模型配置。"}
+                </p>
+              </div>
+              <Switch
+                id="local_agent_enabled"
+                aria-describedby="local_agent_description"
+                disabled={!isAdmin || saving || localAgentLocked}
+                checked={configs.local_agent_enabled}
+                onCheckedChange={(checked) => setConfigs((prev) => ({ ...prev, local_agent_enabled: checked }))}
+              />
+            </div>
+
+            <div className="mt-5 flex items-start justify-between gap-4 border-t border-border/20 pt-5">
+              <div className="flex min-w-0 flex-col gap-2">
+                <label htmlFor="allow_register" className={settingsTypography.sectionTitle}>公开注册</label>
+                <p id="registration_description" className={settingsTypography.metadata}>
                   仅在系统完成管理员初始化后生效。开启后，访客可以通过用户名和密码注册账号。
                 </p>
               </div>
-
-              <button
-                type="button"
+              <Switch
+                id="allow_register"
+                aria-describedby="registration_description"
                 disabled={!isAdmin || saving}
-                onClick={() => {
-                  if (!isAdmin) return;
-                  setConfigs((prev) => ({ ...prev, allow_register: !prev.allow_register }));
-                }}
-                className={cn(
-                  "relative inline-flex h-7 w-12 shrink-0 rounded-full border outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                  configs.allow_register
-                    ? "border-emerald-500/40 bg-emerald-500/20"
-                    : "border-input bg-muted/30",
-                  !isAdmin ? "cursor-not-allowed opacity-60" : "cursor-pointer"
-                )}
-                aria-label="切换公开注册"
-                aria-pressed={configs.allow_register}
-              >
-                <span
-                  className={cn(
-                    "absolute top-0.5 h-5.5 w-5.5 rounded-full bg-white shadow transition-transform",
-                    configs.allow_register ? "translate-x-6" : "translate-x-0.5"
-                  )}
-                />
-              </button>
-            </div>
-
-            <div className="mt-4 rounded-lg border border-border/20 bg-muted/10 p-3 text-xs text-muted-foreground">
-              当前状态：
-              <span
-                className={cn(
-                  "ml-2 font-medium",
-                  configs.allow_register ? "text-emerald-600" : "text-foreground/80"
-                )}
-              >
-                {configs.allow_register ? "已开启" : "未开启"}
-              </span>
+                checked={configs.allow_register}
+                onCheckedChange={(checked) => setConfigs((prev) => ({ ...prev, allow_register: checked }))}
+              />
             </div>
           </motion.div>
 
@@ -197,7 +168,7 @@ export function GeneralConfigurationForm({ configs, setConfigs, isAdmin, saving,
                 <Input id="mail_smtp_host"
                   type="text"
                   disabled={!isAdmin || saving}
-                  value={configs.mail_smtp_host || ""}
+                  value={configs.mail_smtp_host}
                   onChange={(e) =>
                     setConfigs((prev) => ({ ...prev, mail_smtp_host: e.target.value }))
                   }
@@ -211,7 +182,7 @@ export function GeneralConfigurationForm({ configs, setConfigs, isAdmin, saving,
                 <Input id="mail_smtp_port"
                   type="text"
                   disabled={!isAdmin || saving}
-                  value={configs.mail_smtp_port || ""}
+                  value={configs.mail_smtp_port}
                   onChange={(e) =>
                     setConfigs((prev) => ({ ...prev, mail_smtp_port: e.target.value }))
                   }
@@ -225,7 +196,7 @@ export function GeneralConfigurationForm({ configs, setConfigs, isAdmin, saving,
                 <Input id="mail_username"
                   type="email"
                   disabled={!isAdmin || saving}
-                  value={configs.mail_username || ""}
+                  value={configs.mail_username}
                   onChange={(e) =>
                     setConfigs((prev) => ({ ...prev, mail_username: e.target.value }))
                   }
@@ -239,7 +210,7 @@ export function GeneralConfigurationForm({ configs, setConfigs, isAdmin, saving,
                 <Input id="mail_password"
                   type="password"
                   disabled={!isAdmin || saving}
-                  value={configs.mail_password || ""}
+                  value={configs.mail_password}
                   onChange={(e) =>
                     setConfigs((prev) => ({ ...prev, mail_password: e.target.value }))
                   }
@@ -253,7 +224,7 @@ export function GeneralConfigurationForm({ configs, setConfigs, isAdmin, saving,
                 <Input id="mail_from"
                   type="text"
                   disabled={!isAdmin || saving}
-                  value={configs.mail_from || ""}
+                  value={configs.mail_from}
                   onChange={(e) =>
                     setConfigs((prev) => ({ ...prev, mail_from: e.target.value }))
                   }
@@ -264,33 +235,15 @@ export function GeneralConfigurationForm({ configs, setConfigs, isAdmin, saving,
 
               <div className="flex items-center justify-between mt-6 md:mt-8">
                 <div className="space-y-0.5">
-                  <label className="block text-xs text-muted-foreground font-medium">启用 SSL/TLS</label>
+                  <label htmlFor="mail_ssl" className="block text-xs text-muted-foreground font-medium">启用 SSL/TLS</label>
                   <p className="text-[10px] text-muted-foreground/75 leading-none">常用 SSL 端口如 465 需要开启此项</p>
                 </div>
-                <button
-                  type="button"
+                <Switch
+                  id="mail_ssl"
                   disabled={!isAdmin || saving}
-                  onClick={() => {
-                    if (!isAdmin) return;
-                    setConfigs((prev) => ({ ...prev, mail_ssl: !prev.mail_ssl }));
-                  }}
-                  className={cn(
-                    "relative inline-flex h-7 w-12 shrink-0 rounded-full border outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                    configs.mail_ssl
-                      ? "border-emerald-500/40 bg-emerald-500/20"
-                      : "border-input bg-muted/30",
-                    !isAdmin ? "cursor-not-allowed opacity-60" : "cursor-pointer"
-                  )}
-                  aria-label="切换邮件SSL"
-                  aria-pressed={configs.mail_ssl}
-                >
-                  <span
-                    className={cn(
-                      "absolute top-0.5 h-5.5 w-5.5 rounded-full bg-white shadow transition-transform",
-                      configs.mail_ssl ? "translate-x-6" : "translate-x-0.5"
-                    )}
-                  />
-                </button>
+                  checked={configs.mail_ssl}
+                  onCheckedChange={(checked) => setConfigs((prev) => ({ ...prev, mail_ssl: checked }))}
+                />
               </div>
             </div>
           </motion.div>

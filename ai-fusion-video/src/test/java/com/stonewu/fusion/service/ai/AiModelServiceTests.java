@@ -18,6 +18,7 @@ import com.stonewu.fusion.service.ai.codex.CodexCliRuntime;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiWorkflowService;
 import com.stonewu.fusion.service.ai.model.AiModelMetadataResolver;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
+import com.stonewu.fusion.service.system.SystemConfigService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -67,15 +68,14 @@ class AiModelServiceTests {
     @Mock
     private GenerationModelCapabilityService generationCapabilities;
 
+    @Mock
+    private SystemConfigService settings;
+
     private AiModelService aiModelService;
 
     @BeforeEach
     void setUp() {
-        aiModelService = serviceWithCodex(false);
-    }
-
-    private AiModelService serviceWithCodex(boolean enabled) {
-        return new AiModelService(
+        aiModelService = new AiModelService(
                 aiModelMapper,
                 apiConfigService,
                 modelPresetService,
@@ -83,7 +83,7 @@ class AiModelServiceTests {
                 chatModelFactory,
                 comfyUiWorkflowService,
                 generationCapabilities,
-                new CodexCliRuntime(enabled, "")
+                new CodexCliRuntime(settings, "")
         );
     }
 
@@ -96,7 +96,7 @@ class AiModelServiceTests {
                 .modelProtocol("codex_cli").modelType(1).defaultModel(defaultModel).build();
     }
 
-    /** 部署开关只影响本地协议的选择资格，重启后使用同一批记录即可恢复原默认模型。 */
+    /** 管理员保存开关后，同一后端应立即更新目录和默认模型，同名云端模型不受影响。 */
     @Test
     void codexDeploymentControlsCatalogAndDefaultWithoutChangingSavedModels() {
         var local = localCodex(true);
@@ -110,15 +110,20 @@ class AiModelServiceTests {
         assertThat(aiModelService.getListByType(1)).containsExactly(remote);
         assertThat(aiModelService.getDefaultByType(1)).isNull();
 
-        var enabled = serviceWithCodex(true);
+        when(settings.isLocalAgentEnabled()).thenReturn(true);
         var config = ApiConfig.builder().id(8L).providerId("codex_cli").build();
         when(apiConfigService.getById(8L)).thenReturn(config);
-        assertThat(enabled.getListByType(1)).containsExactly(local, remote);
-        assertThat(enabled.getDefaultByType(1).getId()).isEqualTo(local.getId());
+        assertThat(aiModelService.getListByType(1)).containsExactly(local, remote);
+        assertThat(aiModelService.getDefaultByType(1).getId()).isEqualTo(local.getId());
 
+        when(settings.isLocalAgentEnabled()).thenReturn(false);
+        assertThat(aiModelService.getEnabledList()).containsExactly(remote);
+        assertThat(aiModelService.getDefaultByType(1)).isNull();
+
+        when(settings.isLocalAgentEnabled()).thenReturn(true);
         config.setStatus(0);
-        assertThat(enabled.getEnabledList()).containsExactly(remote);
-        assertThat(enabled.getDefaultByType(1)).isNull();
+        assertThat(aiModelService.getEnabledList()).containsExactly(remote);
+        assertThat(aiModelService.getDefaultByType(1)).isNull();
     }
 
     /** 设置页从管理分页构建默认模型选择器，需要区分已保存的默认值与当前部署的可用性。 */
@@ -132,7 +137,8 @@ class AiModelServiceTests {
         assertThat(saved.isDisabledByDeployment()).isTrue();
         assertThat(saved.getStatus()).isEqualTo(1);
         assertThat(saved.getDefaultModel()).isTrue();
-        var restored = controller(serviceWithCodex(true)).page(request).getData().getList().getFirst();
+        when(settings.isLocalAgentEnabled()).thenReturn(true);
+        var restored = controller(aiModelService).page(request).getData().getList().getFirst();
         assertThat(restored.isDisabledByDeployment()).isFalse();
         assertThat(restored.getDefaultModel()).isTrue();
     }

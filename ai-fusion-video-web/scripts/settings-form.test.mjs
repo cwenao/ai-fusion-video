@@ -4,14 +4,29 @@ import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 
-const file = new URL("../lib/settings/form-validation.ts", import.meta.url);
-const compiled = ts.transpileModule(fs.readFileSync(file, "utf8"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
-const loaded = { exports: {} };
-vm.runInThisContext(`(function(module,exports){${compiled}\n})`)(loaded, loaded.exports);
-const { apiConfigIssue, aiModelIssue, skillFormIssue, mcpFormIssue, parseMcpLines, httpAddressIssue } = loaded.exports;
+function load(relative) {
+  const file = new URL(relative, import.meta.url);
+  const compiled = ts.transpileModule(fs.readFileSync(file, "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const loaded = { exports: {} };
+  vm.runInThisContext(`(function(module,exports){${compiled}\n})`)(loaded, loaded.exports);
+  return loaded.exports;
+}
+
+const { apiConfigIssue, aiModelIssue, skillFormIssue, mcpFormIssue, parseMcpLines, httpAddressIssue } =
+  load("../lib/settings/form-validation.ts");
+const { changedSettings, emptyConfigs } =
+  load("../app/(dashboard)/settings/general/_components/general-settings-types.ts");
 const cloudFields = [{ key: "apiKey", label: "API 密钥", required: true }];
+
+test("保存其他通用设置不会覆盖另一位管理员刚修改的本地 Agent 开关", () => {
+  const enabled = { ...emptyConfigs, local_agent_enabled: true, mail_password: "unchanged" };
+  assert.deepEqual(changedSettings({ ...enabled, mail_ssl: true }, enabled), { mail_ssl: "true" });
+  const disabled = { ...enabled, local_agent_enabled: false };
+  assert.deepEqual(changedSettings(disabled, enabled), { local_agent_enabled: "false" });
+  assert.deepEqual(changedSettings(enabled, disabled), { local_agent_enabled: "true" });
+});
 
 test("API config requires a key unless an explicit keyless local endpoint is supplied", () => {
   const config = { name: "Local", platform: "openai_compatible" };

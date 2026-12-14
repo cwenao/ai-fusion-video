@@ -168,7 +168,7 @@ export function AiModelRow({
             )}
             {model.disabledByDeployment && (
               <Badge variant="outline" className="text-muted-foreground">
-                后端未启用
+                本地 Agent 已关闭
               </Badge>
             )}
             {model.defaultModel && !model.disabledByDeployment && (
