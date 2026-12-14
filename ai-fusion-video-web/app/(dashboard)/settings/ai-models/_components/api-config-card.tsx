@@ -19,6 +19,7 @@ import {
   type ModelPreset,
 } from "@/lib/api/ai-model";
 import type { ProviderDefinition } from "@/lib/api/provider-catalog";
+import { CODEX_LOCAL_PROVIDER } from "@/lib/api/local-agent";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -94,7 +95,8 @@ export function ApiConfigCard({
   const displayModels = showingAllInFilter ? allModels : visibleModels;
   const isDisabled = config.status === 0;
   const awaitingKey = Boolean(provider?.quickSetup && isDisabled && !config.apiKey?.trim());
-  const supportsRemoteList = config.platform !== "comfyui" && config.platform !== "sonilo";
+  const isLocalAgent = config.providerId === CODEX_LOCAL_PROVIDER;
+  const supportsRemoteList = !isLocalAgent && config.platform !== "comfyui" && config.platform !== "sonilo";
 
   const modelTypeGroups = [1, 2, 3, 4]
     .map((type) => ({
@@ -287,16 +289,18 @@ export function ApiConfigCard({
               </Button>
             )}
 
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={onEditConfig}
-              aria-label={`编辑 API 配置 ${config.name}`}
-              title="编辑 API 配置"
-            >
-              <Edit2 />
-            </Button>
+            {!isLocalAgent && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={onEditConfig}
+                aria-label={`编辑 API 配置 ${config.name}`}
+                title="编辑 API 配置"
+              >
+                <Edit2 />
+              </Button>
+            )}
 
             <Button
               type="button"
@@ -390,54 +394,41 @@ export function ApiConfigCard({
                 </div>
               )}
 
-              {/* 底部模型添加区：区分平台勾选与手动添加 */}
-              <div className="flex flex-wrap items-center gap-2 border-t border-border/20 pt-2.5">
-                {provider?.quickSetup ? (
-                  <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={onFetch}
-                    >
-                      <CloudDownload />
-                      从平台勾选模型
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={onAddModelManual}
-                    >
-                      <Plus />
-                      手动添加模型
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={onAddModelManual}
-                    >
-                      <Plus />
-                      添加模型
-                    </Button>
-                    {supportsRemoteList && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={onFetch}
-                      >
+              {isLocalAgent && allModels.length === 0 && (
+                <Button type="button" variant="outline" className="self-start" onClick={onFetch}>
+                  <Plus />
+                  添加本地模型
+                </Button>
+              )}
+              {!isLocalAgent && (
+                <div className="flex flex-wrap items-center gap-2 border-t border-border/20 pt-2.5">
+                  {provider?.quickSetup ? (
+                    <>
+                      <Button type="button" variant="outline" size="sm" onClick={onFetch}>
                         <CloudDownload />
-                        从远程拉取
+                        从平台勾选模型
                       </Button>
-                    )}
-                  </>
-                )}
-              </div>
+                      <Button type="button" variant="ghost" size="sm" onClick={onAddModelManual}>
+                        <Plus />
+                        手动添加模型
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button type="button" variant="outline" size="sm" onClick={onAddModelManual}>
+                        <Plus />
+                        添加模型
+                      </Button>
+                      {supportsRemoteList && (
+                        <Button type="button" variant="ghost" size="sm" onClick={onFetch}>
+                          <CloudDownload />
+                          从远程拉取
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </motion.div>
         )}

@@ -3,13 +3,17 @@
 import { startTransition, useEffect, useState } from "react";
 import type { AiModel } from "@/lib/api/ai-model";
 import { useAssistantStore } from "@/lib/store/assistant-store";
-import { hasCachedAssistantModels, loadAssistantModels } from "./catalog-cache";
+import { hasCachedAssistantModels, loadAssistantModels, subscribeAssistantModels } from "./catalog-cache";
 
 const EMPTY_MODELS: AiModel[] = [];
 interface ModelState { userId: number; attempt: number; models: AiModel[]; error: string | null }
 
 export function useAssistantModels(userId: number | null, active: boolean, attempt: number) {
   const [state, setState] = useState<ModelState | null>(null);
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  useEffect(() => subscribeAssistantModels(() => {
+    setCatalogRevision((revision) => revision + 1);
+  }), []);
   useEffect(() => {
     if (!active || !userId) return;
     let cancelled = false;
@@ -39,7 +43,7 @@ export function useAssistantModels(userId: number | null, active: boolean, attem
       if (idleHandle !== null) window.cancelIdleCallback(idleHandle);
       if (timer !== null) clearTimeout(timer);
     };
-  }, [active, attempt, userId]);
+  }, [active, attempt, catalogRevision, userId]);
   const current = state?.userId === userId && state.attempt === attempt ? state : null;
   return { models: current?.models ?? EMPTY_MODELS, modelsLoading: !current, modelsError: current?.error ?? null };
 }

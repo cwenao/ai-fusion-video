@@ -192,5 +192,11 @@
     "url": "http://localhost:8188", "textProtocol": "", "imageProtocol": "comfyui",
     "videoProtocol": "comfyui", "appendV1": false, "sponsored": false,
     "supportedModelTypes": [2, 3], "discovery": "workflow", "modelPresetCodes": []
+  },
+  {
+    "id": "codex_cli", "platform": "codex_cli", "label": "本地 Codex",
+    "textProtocol": "codex_cli", "appendV1": false, "hidden": true,
+    "supportedModelTypes": [1], "discovery": "local_agent", "modelPresetCodes": [],
+    "restrictedProtocols": ["codex_cli"]
   }
 ]

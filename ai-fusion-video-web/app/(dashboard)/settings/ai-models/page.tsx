@@ -17,8 +17,10 @@ import {
   type ModelPreset,
 } from "@/lib/api/ai-model";
 import type { ProviderModelCandidate } from "@/lib/api/provider-catalog";
+import { CODEX_LOCAL_PROVIDER } from "@/lib/api/local-agent";
 import { Button } from "@/components/ui/button";
 import { AudioGenerationDialog } from "@/components/generation/audio/audio-generation-dialog";
+import { invalidateAssistantModels } from "@/components/dashboard/assistant/catalog-cache";
 import { containerVariants, itemVariants, settingsTypography } from "../_shared";
 import { useProviderCatalog } from "./_hooks/use-provider-catalog";
 import { useCardMasonryLayout } from "./_hooks/use-card-masonry-layout";
@@ -30,6 +32,7 @@ import { ComfyUiWorkflowManagerDialog } from "./_components/comfyui-workflow-man
 import { DefaultModelsBar } from "./_components/default-models-bar";
 import { ExportConfigDialog } from "./_components/export-config-dialog";
 import { FetchRemoteModelsDialog } from "./_components/fetch-remote-models-dialog";
+import { LocalAgentDialog } from "./_components/local-agent-dialog";
 import {
   ProviderSetupDialog,
   type ProviderSetupTarget,
@@ -81,6 +84,7 @@ export default function AiModelsPage() {
 
   // 对话框状态
   const [setupTarget, setSetupTarget] = useState<ProviderSetupTarget | null>(null);
+  const [discoveringLocalAgent, setDiscoveringLocalAgent] = useState(false);
   const [initialApiValues, setInitialApiValues] = useState<ApiConfigSaveReq | undefined>();
   const [configDialogOpen, setConfigDialogOpen] = useState(false);
   const [editingConfig, setEditingConfig] = useState<ApiConfig | null>(null);
@@ -251,6 +255,7 @@ export default function AiModelsPage() {
     setUpdatingDefaultType(model.modelType);
     try {
       await aiModelApi.update({ id: model.id, defaultModel: true });
+      invalidateAssistantModels();
       await loadModels();
       toast.success(`已将「${getModelDisplayParts(model).name}」设为默认模型`);
     } catch (err) {
@@ -267,6 +272,7 @@ export default function AiModelsPage() {
     setTogglingConfigIds((prev) => new Set(prev).add(config.id));
     try {
       await apiConfigApi.update({ id: config.id, name: config.name, status: nextStatus });
+      invalidateAssistantModels();
       await loadConfigs();
       toast.success(
         nextStatus === 1 ? `已启用「${config.name}」` : `已停用「${config.name}」`,
@@ -288,6 +294,7 @@ export default function AiModelsPage() {
     setTogglingModelIds((prev) => new Set(prev).add(model.id));
     try {
       await aiModelApi.update({ id: model.id, status: nextStatus });
+      invalidateAssistantModels();
       await loadModels();
       const displayName = getModelDisplayParts(model).name;
       toast.success(
@@ -320,6 +327,7 @@ export default function AiModelsPage() {
     }
     try {
       await aiModelApi.delete(model.id);
+      invalidateAssistantModels();
       await loadModels();
       toast.success(`已删除模型「${displayName}」`);
     } catch (err) {
@@ -343,6 +351,7 @@ export default function AiModelsPage() {
     }
     try {
       await apiConfigApi.delete(config.id);
+      invalidateAssistantModels();
       await Promise.all([loadConfigs(), loadModels()]);
       toast.success(`已删除 API 配置「${config.name}」`);
     } catch (err) {
@@ -488,6 +497,7 @@ export default function AiModelsPage() {
           viewMode={viewMode}
           onViewModeChange={handleViewModeChange}
           hasConfigs={configs.length > 0}
+          canExport={configs.some((config) => config.providerId !== CODEX_LOCAL_PROVIDER)}
           allCollapsed={allVisibleCollapsed}
           onToggleCollapseAll={handleToggleCollapseAll}
           importInputRef={importInputRef}
@@ -497,6 +507,7 @@ export default function AiModelsPage() {
             setExportDialogOpen(true);
           }}
           onOpenCreateConfig={openCreateConfig}
+          onDiscoverLocalAgent={() => setDiscoveringLocalAgent(true)}
           totalConfigCount={configs.length}
           visibleConfigCount={visibleEntries.length}
           hasActiveFilters={hasActiveFilters}
@@ -628,6 +639,10 @@ export default function AiModelsPage() {
                   onToggle={() => handleToggleConfigCollapse(config.id)}
                   onToggleConfigStatus={() => void handleToggleConfigStatus(config)}
                   onFetch={() => {
+                    if (config.providerId === CODEX_LOCAL_PROVIDER) {
+                      setDiscoveringLocalAgent(true);
+                      return;
+                    }
                     const quickProvider = providerCatalog.providers.find(
                       (item) => item.id === config.providerId && item.quickSetup,
                     );
@@ -682,6 +697,24 @@ export default function AiModelsPage() {
         onIncludeSecretsChange={setExportIncludeSecrets}
         onExport={handleExport}
       />
+
+      {discoveringLocalAgent && (
+        <LocalAgentDialog
+          configuredId={configs.find((config) => config.providerId === CODEX_LOCAL_PROVIDER
+            && models.some((model) => model.apiConfigId === config.id))?.id}
+          onClose={() => setDiscoveringLocalAgent(false)}
+          onLocate={(id) => {
+            setDiscoveringLocalAgent(false);
+            handleLocateConfig(id);
+          }}
+          onAdded={async (id) => {
+            invalidateAssistantModels();
+            await Promise.all([loadConfigs(), loadModels()]);
+            setDiscoveringLocalAgent(false);
+            handleLocateConfig(id);
+          }}
+        />
+      )}
 
       <ApiConfigDialog
         open={configDialogOpen}
@@ -755,7 +788,7 @@ export default function AiModelsPage() {
           }
         }}
         editingModel={editingModel}
-        apiConfigs={configs}
+        apiConfigs={configs.filter((config) => config.providerId !== CODEX_LOCAL_PROVIDER)}
         providers={providerCatalog.providers}
         defaultApiConfigId={modelDialogApiConfigId}
         initialCandidate={initialCandidate}

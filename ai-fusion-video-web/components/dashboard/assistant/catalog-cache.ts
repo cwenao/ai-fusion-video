@@ -6,6 +6,21 @@ const TTL_MS = 30_000;
 interface Entry<T> { value?: T; loadedAt: number; request?: Promise<T> }
 let account: number | null = null;
 const entries = new Map<string, Entry<unknown>>();
+const modelListeners = new Set<() => void>();
+
+export function invalidateAssistantModels() {
+  entries.delete("models");
+  for (const listener of modelListeners) {
+    listener();
+  }
+}
+
+export function subscribeAssistantModels(listener: () => void) {
+  modelListeners.add(listener);
+  return () => {
+    modelListeners.delete(listener);
+  };
+}
 
 export function invalidateAssistantReferences(userId: number) {
   if (account !== userId) return;

@@ -274,6 +274,7 @@ export const PLATFORM_LABELS: Record<string, string> = {
   dashscope: "DashScope",
   anthropic: "Anthropic",
   ollama: "Ollama",
+  codex_cli: "本地 Agent",
   comfyui: "ComfyUI",
   sonilo: "Sonilo",
 };

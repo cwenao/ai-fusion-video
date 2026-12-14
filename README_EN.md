@@ -189,6 +189,10 @@ Select that model in the generation tools or on the canvas to run the workflow. 
 
 Manage models and API connections centrally from Settings without writing secrets into the source code. Chat and Agents support OpenAI-compatible APIs, Anthropic, Gemini, DashScope, Ollama, and other model services. Image and video generation can connect to multiple services, with models selected in projects according to their capabilities.
 
+**Local Codex on the backend.** Install the Codex CLI in the Fusion backend runtime and run `codex -c 'cli_auth_credentials_store="file"' login` as the backend service account. Set `FUSION_CODEX_ENABLED=true` and restart the backend. Fusion discovers Codex on the backend's `PATH`, or you can set `FUSION_CODEX_EXECUTABLE` to an absolute executable path. For a container deployment, provide the CLI and its credential directory (`CODEX_HOME`) inside the backend container.
+
+Administrators can add Codex under **Settings → AI Models → Discover Local Agent**, test connectivity, and choose it as the default text model. It also appears in the assistant and other text model selectors. Requests use the backend Codex account and the CLI's default model.
+
 Model availability depends on your provider account, endpoint, and permissions.
 
 ### Storage

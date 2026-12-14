@@ -126,7 +126,7 @@ const MODEL_ICON_RULES: IconRule[] = [
   [/imagen/, "deepMind"],
   [/gemini/, "gemini"],
   [/qwen|wanx|(?:^|[\s/:_-])wan\d|千问|万相/, "qwen"],
-  [/gpt-|openai|(?:^|[\s/:])o[134](?:[-\s]|$)/, "openAi"],
+  [/gpt-|openai|\bcodex\b|(?:^|[\s/:])o[134](?:[-\s]|$)/, "openAi"],
   [/kimi/, "kimi"],
   [/moonshot|月之暗面/, "moonshot"],
   [/grok/, "grok"],
