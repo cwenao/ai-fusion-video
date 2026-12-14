@@ -17,6 +17,10 @@ import {
 import { OverlayScrollArea } from "@/components/dashboard/overlay-scroll-area";
 import { retainVirtualItems } from "@/lib/virtual-list";
 
+type Expansion =
+  | { expandedIds: Set<number>; onToggle: (id: number) => void }
+  | { expandedIds?: never; onToggle?: never };
+
 export function VirtualDirectory<T extends { id: number }>({
   items,
   activeId,
@@ -29,27 +33,25 @@ export function VirtualDirectory<T extends { id: number }>({
 }: {
   items: T[];
   activeId: number | null;
-  expandedIds: Set<number>;
   draggingId?: number | null;
   estimateSize: (index: number) => number;
-  onToggle: (id: number) => void;
   children: (item: T, index: number) => ReactNode;
   label: string;
-}) {
+} & Expansion) {
   "use no memo";
   const viewportRef = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<number | null>(null);
   const lastNavigatedId = useRef<number | null>(null);
   const [focusedId, setFocusedId] = useState<number | null>(null);
   const indexes = useMemo(
-    () => new Map(items.map((episode, index) => [episode.id, index])),
+    () => new Map(items.map((item, index) => [item.id, index])),
     [items],
   );
   const getItemKey = useCallback((index: number) => items[index].id, [items]);
   const rangeExtractor = useCallback(
     (range: Range) => {
       const pinned: number[] = [];
-      // 焦点和拖动所属分集离开视口后继续挂载，操作完成后再回收。
+      // 焦点和拖动所在的行离开视口后继续挂载，操作完成后再回收。
       for (const id of [focusedId, draggingId]) {
         const index = id === null ? undefined : indexes.get(id);
         if (index !== undefined) {
@@ -134,6 +136,9 @@ export function VirtualDirectory<T extends { id: number }>({
         break;
       case "ArrowRight":
       case "ArrowLeft":
+        if (!onToggle) {
+          return;
+        }
         event.preventDefault();
         if (expandedIds.has(id) !== (event.key === "ArrowRight")) {
           onToggle(id);

@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Param;
 
 import java.util.Map;
 import java.util.List;
+import java.util.Set;
 
 @Mapper
 public interface ResourceReadMapper {
@@ -17,9 +18,22 @@ public interface ResourceReadMapper {
                   @Param("historical") boolean historical, @Param("includeDeleted") boolean includeDeleted,
                   @Param("lock") boolean lock);
 
+    List<Header> eventHeaders(@Param("type") CanvasValueType type, @Param("ids") Set<Long> ids);
+
     Map<String, Object> data(@Param("type") CanvasValueType type, @Param("id") long id, @Param("version") int version);
 
     Map<String, Object> raw(@Param("type") CanvasValueType type, @Param("id") long id, @Param("lock") boolean lock);
+
+    record WorkspaceSummary(String name, int version, long scriptEpisodeCount, long scriptSceneCount,
+                            long episodeCount, long sceneCount, long itemCount) {
+    }
+
+    WorkspaceSummary workspaceSummary(@Param("projectId") long projectId, @Param("scriptId") Long scriptId,
+                                      @Param("storyboardId") Long storyboardId);
+
+    List<Map<String, Object>> episodeScenes(@Param("episodeId") long episodeId);
+
+    List<Map<String, Object>> scriptScenes(@Param("scriptId") long scriptId);
 
     Long currentStoryboard(@Param("projectId") long projectId);
 

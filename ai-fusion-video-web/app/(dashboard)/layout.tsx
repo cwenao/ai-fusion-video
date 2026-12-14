@@ -10,15 +10,15 @@ import { VersionUpdateNotifier } from "@/components/dashboard/version-update-not
 import { SidebarNav } from "@/components/dashboard/sidebar-nav";
 import { OverlayScrollArea } from "@/components/dashboard/overlay-scroll-area";
 import { cn } from "@/lib/utils";
-import { projectApi, type Project } from "@/lib/api/project";
-import { toastApiError } from "@/lib/api/toast-api-error";
+import { projectApi } from "@/lib/api/project";
+import { useProjectResource } from "@/hooks/use-project-resource";
 import { AssistantDockSlot } from "@/components/dashboard/assistant/dock-slot";
 import { ClientErrorBoundary } from "@/components/client-error-boundary";
 import { ErrorRecoveryPanel } from "@/components/error-recovery-panel";
 import { ErrorRegionFallback } from "@/components/error-region-fallback";
 import { getClientErrorMessage } from "@/lib/client-error";
 import { ResourceSyncBridge } from "@/components/dashboard/resource-sync-bridge";
-import { useResourceChangeStore } from "@/lib/store/resource-change-store";
+import { ProjectContext } from "./projects/[id]/project-context";
 
 const GLOBAL_SIDEBAR_COLLAPSED_STORAGE_KEY = "fusion-dashboard-sidebar-collapsed";
 
@@ -31,7 +31,6 @@ export default function DashboardLayout({
   const pathname = usePathname();
   const isCanvasWorkspace = /\/canvases\/[^/]+$/.test(pathname);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated());
-  const projectRevision = useResourceChangeStore((state) => state.revisions.projects);
   const authHydrated = useSyncExternalStore(
     (onStoreChange) => {
       const unsubStart = useAuthStore.persist.onHydrate(onStoreChange);
@@ -46,16 +45,27 @@ export default function DashboardLayout({
   );
   const [sidebarRoute, setSidebarRoute] = useState<string | null>(null);
   const [isGlobalSidebarCollapsed, setIsGlobalSidebarCollapsed] = useState(() => {
-    if (typeof window === "undefined") return false;
+    if (typeof window === "undefined") {
+      return false;
+    }
     return localStorage.getItem(GLOBAL_SIDEBAR_COLLAPSED_STORAGE_KEY) === "true";
   });
-  const [projectState, setProjectState] = useState<{ id: number; project: Project } | null>(null);
+  const ready = authHydrated && isAuthenticated;
   const sidebarOpen = sidebarRoute === pathname;
   const currentProjectId = useMemo(() => {
     const match = pathname.match(/^\/projects\/(\d+)/);
     return match ? Number(match[1]) : null;
   }, [pathname]);
-  const currentProject = projectState?.id === currentProjectId ? projectState.project : null;
+  const { data: currentProject, loading, refresh } = useProjectResource(
+    ready ? currentProjectId : null,
+    "projects",
+    projectApi.get,
+    "加载项目信息失败",
+  );
+  const projectContext = useMemo(
+    () => ({ project: currentProject, loading, refresh }),
+    [currentProject, loading, refresh],
+  );
 
   const handleSetGlobalSidebarCollapsed = (collapsed: boolean) => {
     setIsGlobalSidebarCollapsed(collapsed);
@@ -65,27 +75,6 @@ export default function DashboardLayout({
     );
   };
 
-  // 在 layout 层统一请求 project 数据，供桌面/移动端 SidebarNav 共享
-  useEffect(() => {
-    if (currentProjectId === null) {
-      return;
-    }
-    let cancelled = false;
-    projectApi.get(currentProjectId)
-      .then((project) => {
-        if (!cancelled) {
-          setProjectState({ id: currentProjectId, project });
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) toastApiError(error, "加载项目信息失败");
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [currentProjectId, projectRevision]);
-
   // Cookie 只是路由提示；本地会话丢失时同步清除，避免 proxy 将登录页再次重定向回来。
   useEffect(() => {
     if (authHydrated && !isAuthenticated) {
@@ -93,8 +82,6 @@ export default function DashboardLayout({
       router.replace(`/login?${new URLSearchParams({ redirect: pathname })}`);
     }
   }, [authHydrated, isAuthenticated, pathname, router]);
-
-  const ready = authHydrated && isAuthenticated;
 
   return (
     <div className="h-screen overflow-hidden flex flex-col bg-background">
@@ -140,6 +127,7 @@ export default function DashboardLayout({
               <ClientErrorBoundary context="侧边栏运行异常">
                 <SidebarNav
                   project={currentProject}
+                  loading={loading}
                   collapsed={isGlobalSidebarCollapsed}
                   onCollapsedChange={handleSetGlobalSidebarCollapsed}
                 />
@@ -169,6 +157,7 @@ export default function DashboardLayout({
                   <ClientErrorBoundary context="移动侧边栏运行异常">
                     <SidebarNav
                       project={currentProject}
+                      loading={loading}
                       onNavigate={() => setSidebarRoute(null)}
                     />
                   </ClientErrorBoundary>
@@ -218,7 +207,11 @@ export default function DashboardLayout({
                     />
                   )}
                 >
-                  {ready ? children : null}
+                  {ready && (
+                    <ProjectContext.Provider value={projectContext}>
+                      {children}
+                    </ProjectContext.Provider>
+                  )}
                 </ClientErrorBoundary>
               </div>
             </OverlayScrollArea>

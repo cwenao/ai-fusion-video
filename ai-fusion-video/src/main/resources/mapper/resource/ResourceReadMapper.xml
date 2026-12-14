@@ -62,12 +62,20 @@
             </when>
         </choose>
     </sql>
-    <select id="header" resultType="com.stonewu.fusion.mapper.resource.ResourceReadMapper$Header">
+    <sql id="resourceHeader">
         SELECT r.id, r.version, r.deleted, <include refid="projectColumn"/> AS project_id
         FROM <include refid="table"/> r <include refid="joins"/>
-        WHERE r.id = #{id}
+    </sql>
+    <select id="header" resultType="com.stonewu.fusion.mapper.resource.ResourceReadMapper$Header">
+        <include refid="resourceHeader"/> WHERE r.id = #{id}
         <if test="!includeDeleted">AND r.deleted = FALSE</if>
         <if test="lock">FOR UPDATE</if>
+    </select>
+    <!-- 删除事件需要对象本身的授权记录，父级仍按当前有效关系校验。 -->
+    <select id="eventHeaders" resultType="com.stonewu.fusion.mapper.resource.ResourceReadMapper$Header">
+        <bind name="historical" value="false"/>
+        <include refid="resourceHeader"/> WHERE r.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
     </select>
     <select id="data" resultType="java.util.LinkedHashMap">
         <bind name="historical" value="false"/>
@@ -77,6 +85,35 @@
     <select id="raw" resultType="java.util.LinkedHashMap">
         SELECT r.* FROM <include refid="table"/> r WHERE r.id = #{id}
         <if test="lock">FOR UPDATE</if>
+    </select>
+    <!-- 各级按原有外键独立计数，避免多层一对多连接放大统计结果。 -->
+    <select id="workspaceSummary" resultType="com.stonewu.fusion.mapper.resource.ResourceReadMapper$WorkspaceSummary">
+        SELECT p.name, p.version,
+            (SELECT COUNT(*) FROM afv_script_episode
+             WHERE script_id = #{scriptId} AND deleted = FALSE) AS script_episode_count,
+            (SELECT COUNT(*) FROM afv_script_scene_item
+             WHERE script_id = #{scriptId} AND deleted = FALSE) AS script_scene_count,
+            (SELECT COUNT(*) FROM afv_storyboard_episode
+             WHERE storyboard_id = #{storyboardId} AND deleted = FALSE) AS episode_count,
+            (SELECT COUNT(*) FROM afv_storyboard_scene
+             WHERE storyboard_id = #{storyboardId} AND deleted = FALSE) AS scene_count,
+            (SELECT COUNT(*) FROM afv_storyboard_item
+             WHERE storyboard_id = #{storyboardId} AND deleted = FALSE) AS item_count
+        FROM afv_project p WHERE p.id = #{projectId} AND p.deleted = FALSE
+    </select>
+    <sql id="activeScriptScenes">
+        <bind name="historical" value="false"/>
+        <bind name="type" value="@com.stonewu.fusion.service.canvas.model.CanvasValueType@SCRIPT_SCENE"/>
+        SELECT r.* FROM afv_script_scene_item r <include refid="joins"/>
+        WHERE r.deleted = FALSE
+    </sql>
+    <select id="episodeScenes" resultType="java.util.LinkedHashMap">
+        <include refid="activeScriptScenes"/> AND r.episode_id = #{episodeId}
+        ORDER BY r.sort_order, r.id
+    </select>
+    <select id="scriptScenes" resultType="java.util.LinkedHashMap">
+        <include refid="activeScriptScenes"/> AND r.script_id = #{scriptId}
+        ORDER BY r.episode_id, r.sort_order, r.id
     </select>
     <select id="currentStoryboard" resultType="Long">
         SELECT id FROM afv_storyboard WHERE project_id = #{projectId} AND deleted = FALSE

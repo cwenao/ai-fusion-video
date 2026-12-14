@@ -101,7 +101,7 @@ public class ArtStylePresets {
     }
 
     @Data
-    @Builder
+    @Builder(toBuilder = true)
     @NoArgsConstructor
     @AllArgsConstructor
     public static class ArtStylePreset {

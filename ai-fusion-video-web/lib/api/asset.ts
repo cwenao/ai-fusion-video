@@ -157,15 +157,21 @@ export const assetApi = {
     keyword?: string;
     page?: number;
     size?: number;
-  }) => {
+  }, signal?: AbortSignal) => {
     const searchParams = new URLSearchParams();
-    if (params?.projectId) searchParams.set("projectId", String(params.projectId));
-    if (params?.type) searchParams.set("type", params.type);
-    if (params?.keyword) searchParams.set("keyword", params.keyword);
+    if (params?.projectId) {
+      searchParams.set("projectId", String(params.projectId));
+    }
+    if (params?.type) {
+      searchParams.set("type", params.type);
+    }
+    if (params?.keyword) {
+      searchParams.set("keyword", params.keyword);
+    }
     searchParams.set("page", String(params?.page ?? 1));
     searchParams.set("size", String(params?.size ?? 20));
     const qs = searchParams.toString();
-    return http.get<never, AssetPageResp>(`/api/asset/all?${qs}`);
+    return http.get<never, AssetPageResp>(`/api/asset/all?${qs}`, { signal });
   },
 
   /** 创建资产 */

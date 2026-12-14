@@ -77,11 +77,21 @@ public class AssetReadRepository {
         return assets.countAccessible(filter(actor, projects, projectId, type, keyword));
     }
 
-    public Map<String, Long> counts(CanvasActor actor, List<Long> projects, Long projectId, String keyword) {
-        Map<String, Long> result = new LinkedHashMap<>();
-        assets.countAccessibleTypes(filter(actor, projects, projectId, null, keyword))
-                .forEach(row -> result.put(row.type(), row.total()));
-        return result;
+    public record PageCounts(long total, Map<String, Long> typeCounts) {
+    }
+
+    public PageCounts counts(CanvasActor actor, List<Long> projects, Long projectId, String type, String keyword) {
+        var scope = filter(actor, projects, projectId, null, keyword);
+        Map<String, Long> typeCounts = new LinkedHashMap<>();
+        long total = 0;
+        for (var row : assets.countAccessibleTypes(scope, type)) {
+            // 历史无类型资产计入未筛选的总数，但不作为分类键返回。
+            total += row.selectedTotal();
+            if (row.type() != null) {
+                typeCounts.put(row.type(), row.total());
+            }
+        }
+        return new PageCounts(total, typeCounts);
     }
 
     public List<Long> items(long assetId) {

@@ -9,12 +9,14 @@ import com.stonewu.fusion.service.media.MediaReference;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -27,6 +29,7 @@ public class SystemConfigService {
     public static final String SITE_BASE_URL_KEY = "site_base_url";
     public static final String RESOURCE_BASE_URL_KEY = "resource_base_url";
     public static final String LOCAL_AGENT_ENABLED_KEY = "local_agent_enabled";
+    private static final String PRESET_URL_PREFIX = "art_preset_url:";
 
     public record LocalAgentDisabled() {
     }
@@ -84,9 +87,22 @@ public class SystemConfigService {
         return systemConfigMapper.selectOne(new LambdaQueryWrapper<SystemConfig>().eq(SystemConfig::getConfigKey, key));
     }
 
+    @Cacheable("artPresetUrls")
+    public Map<String, String> getArtPresetUrls(List<String> presetKeys) {
+        List<String> keys = presetKeys.stream().map(key -> PRESET_URL_PREFIX + key).toList();
+        var rows = systemConfigMapper.selectList(new LambdaQueryWrapper<SystemConfig>()
+                .select(SystemConfig::getConfigKey, SystemConfig::getConfigValue)
+                .in(SystemConfig::getConfigKey, keys));
+        Map<String, String> urls = new HashMap<>();
+        for (SystemConfig row : rows) {
+            urls.put(row.getConfigKey().substring(PRESET_URL_PREFIX.length()), row.getConfigValue());
+        }
+        return urls;
+    }
+
     /** 同次保存中的任意一项无效时，也不能提前启用本地 Agent。 */
     @Transactional
-    @CacheEvict(value = "systemConfig", allEntries = true)
+    @CacheEvict(value = {"systemConfig", "artPresetUrls"}, allEntries = true)
     public void setValues(Map<String, String> configs) {
         configs.forEach(this::setValue);
     }
@@ -94,7 +110,10 @@ public class SystemConfigService {
     /**
      * 设置配置值（不存在则创建）
      */
-    @CacheEvict(value = "systemConfig", key = "#key")
+    @Caching(evict = {
+            @CacheEvict(value = "systemConfig", key = "#key"),
+            @CacheEvict(value = "artPresetUrls", allEntries = true, condition = "#key.startsWith('" + PRESET_URL_PREFIX + "')")
+    })
     public void setValue(String key, String value) {
         if (PromptTemplateService.ownsKey(key)) {
             throw new BusinessException(400, "请在提示词模板管理中保存模板");

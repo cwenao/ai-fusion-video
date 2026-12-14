@@ -66,8 +66,6 @@ export default function ProjectAssetsPage() {
   const [editingItem, setEditingItem] = useState<"details" | "image" | "prompt" | null>(
     null,
   );
-  const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState("all");
   const [detailOpen, setDetailOpen] = useState(false);
   const [error, setError] = useState("");
   const [batchPromptOpen, setBatchPromptOpen] = useState(false);
@@ -414,10 +412,6 @@ export default function ProjectAssetsPage() {
           disabled={saving || itemUploading}
           assets={assets}
           selectedAssetId={selectedAssetId}
-          search={search}
-          typeFilter={typeFilter}
-          onSearchChange={setSearch}
-          onTypeFilterChange={setTypeFilter}
           onSelect={selectAsset}
           onBatchGenerate={() => setBatchGeneration({
             assetIds: assets.map((asset) => asset.id),

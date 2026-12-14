@@ -1,24 +1,23 @@
 "use client";
 
 import { ChevronRight, Images, RefreshCw, Search } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useMemo, useState } from "react";
 import type { AssetWithItems } from "@/lib/api/asset";
 import { cn } from "@/lib/utils";
 import { DirectoryHeader } from "@/components/shared/directory-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { OverlayScrollArea } from "@/components/dashboard/overlay-scroll-area";
+import { VirtualDirectory } from "@/components/shared/virtual-directory";
 import { SafeImage } from "@/components/media/managed-image";
 import { ASSET_TYPES, getAssetType } from "./asset-types";
+
+// 44px 缩略图、上下各 12px 内边距及 1px 边框，行间留 8px。
+const estimateAssetHeight = () => 78;
 
 export interface AssetSidebarProps {
   assets: AssetWithItems[];
   selectedAssetId: number | null;
-  search: string;
-  typeFilter: string;
   disabled: boolean;
-  onSearchChange: (value: string) => void;
-  onTypeFilterChange: (value: string) => void;
   onSelect: (asset: AssetWithItems) => void;
   onBatchGenerate: () => void;
   onRefresh: () => void;
@@ -27,22 +26,23 @@ export interface AssetSidebarProps {
 export function AssetSidebar({
   assets,
   selectedAssetId,
-  search,
-  typeFilter,
   disabled,
-  onSearchChange,
-  onTypeFilterChange,
   onSelect,
   onBatchGenerate,
   onRefresh,
 }: AssetSidebarProps) {
-  const reduceMotion = useReducedMotion();
-  const filteredAssets = assets.filter((asset) => {
-    const query = search.trim().toLowerCase();
-    const matchesType = typeFilter === "all" || asset.type === typeFilter;
-    const matchesSearch = !query || asset.name.toLowerCase().includes(query);
-    return matchesType && matchesSearch;
-  });
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const query = search.trim().toLowerCase();
+  const filteredAssets = useMemo(() => {
+    if (!query && typeFilter === "all") {
+      return assets;
+    }
+    return assets.filter((asset) =>
+      (typeFilter === "all" || asset.type === typeFilter) &&
+      (!query || asset.name.toLowerCase().includes(query)),
+    );
+  }, [assets, query, typeFilter]);
 
   return (
     <aside
@@ -78,7 +78,7 @@ export function AssetSidebar({
           <Input
             disabled={disabled}
             value={search}
-            onChange={(event) => onSearchChange(event.target.value)}
+            onChange={(event) => setSearch(event.target.value)}
             placeholder="搜索资产"
             aria-label="搜索资产"
             className="h-9 rounded-xl bg-background/70 pl-9 text-xs"
@@ -90,7 +90,7 @@ export function AssetSidebar({
               key={item.value}
               type="button"
               disabled={disabled}
-              onClick={() => onTypeFilterChange(item.value)}
+              onClick={() => setTypeFilter(item.value)}
               aria-pressed={typeFilter === item.value}
               className={cn(
                 "h-6 shrink-0 rounded-lg border px-2 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none",
@@ -105,94 +105,82 @@ export function AssetSidebar({
         </div>
       </div>
 
-      <OverlayScrollArea
-        className="min-h-0 flex-1"
-        viewportClassName="scroll-p-3"
-      >
-        <div className="p-3">
-          <AnimatePresence initial={false} mode="wait">
-            <motion.div
-              key={filteredAssets.length === 0 ? "empty" : "list"}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{
-                duration: reduceMotion ? 0 : 0.18,
-                ease: "easeOut",
-              }}
-              className="flex flex-col gap-2"
-            >
-              {filteredAssets.length === 0 ? (
-                <div className="flex h-48 flex-col items-center justify-center text-center text-xs text-muted-foreground">
-                  <Images className="mb-2 h-7 w-7 opacity-25" />
-                  {assets.length === 0 ? "暂无资产" : "没有匹配的资产"}
-                </div>
-              ) : (
-                filteredAssets.map((asset) => {
-                  const type = getAssetType(asset.type);
-                  const TypeIcon = type.icon;
-                  const selected = selectedAssetId === asset.id;
-
-                  return (
-                    <button
-                      key={asset.id}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => onSelect(asset)}
-                      aria-current={selected ? "true" : undefined}
-                      className={cn(
-                        "group relative flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none",
-                        selected
-                          ? "border-primary/30 bg-primary/10"
-                          : "border-transparent hover:border-border/30 hover:bg-muted/50",
-                      )}
-                    >
-                      <div
+      {filteredAssets.length === 0 ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center text-center text-xs text-muted-foreground">
+          <Images className="mb-2 h-7 w-7 opacity-25" />
+          {assets.length === 0 ? "暂无资产" : "没有匹配的资产"}
+        </div>
+      ) : (
+        <VirtualDirectory
+          key={query ? "search" : typeFilter}
+          items={filteredAssets}
+          activeId={selectedAssetId}
+          estimateSize={estimateAssetHeight}
+          label="资产列表"
+        >
+          {(asset) => {
+            const type = getAssetType(asset.type);
+            const TypeIcon = type.icon;
+            const selected = selectedAssetId === asset.id;
+            return (
+              <div className="p-1">
+                <button
+                  data-directory-select={asset.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onSelect(asset)}
+                  aria-current={selected ? "true" : undefined}
+                  className={cn(
+                    "group relative flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none",
+                    selected
+                      ? "border-primary/30 bg-primary/10"
+                      : "border-transparent hover:border-border/30 hover:bg-muted/50",
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl",
+                      type.bg,
+                    )}
+                  >
+                    {asset.coverUrl ? (
+                      <SafeImage
+                        asset
+                        src={asset.coverUrl}
+                        alt={asset.name}
+                        className="h-full w-full object-cover"
+                        fallbackType="image"
+                      />
+                    ) : (
+                      <TypeIcon className={cn("h-5 w-5", type.color)} />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold lg:text-xs">
+                      {asset.name}
+                    </p>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <span
                         className={cn(
-                          "grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl",
+                          "rounded-md px-1.5 py-0.5 text-[9px] font-medium",
                           type.bg,
+                          type.color,
                         )}
                       >
-                        {asset.coverUrl ? (
-                          <SafeImage
-                            asset
-                            src={asset.coverUrl || undefined}
-                            alt={asset.name}
-                            className="h-full w-full object-cover"
-                            fallbackType="image"
-                          />
-                        ) : (
-                          <TypeIcon className={cn("h-5 w-5", type.color)} />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold lg:text-xs">
-                          {asset.name}
-                        </p>
-                        <div className="mt-1 flex items-center gap-1.5">
-                          <span
-                            className={cn(
-                              "rounded-md px-1.5 py-0.5 text-[9px] font-medium",
-                              type.bg,
-                              type.color,
-                            )}
-                          >
-                            {type.label}
-                          </span>
-                          <span className="text-[10px] text-muted-foreground">
-                            {asset.items?.length || 0} 个子资产
-                          </span>
-                        </div>
-                      </div>
-                      <ChevronRight className="size-4 shrink-0 text-muted-foreground lg:hidden" />
-                    </button>
-                  );
-                })
-              )}
-            </motion.div>
-          </AnimatePresence>
-        </div>
-      </OverlayScrollArea>
+                        {type.label}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground">
+                        {asset.items.length} 个子资产
+                      </span>
+                    </div>
+                  </div>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground lg:hidden" />
+                </button>
+              </div>
+            );
+          }}
+        </VirtualDirectory>
+      )}
     </aside>
   );
 }

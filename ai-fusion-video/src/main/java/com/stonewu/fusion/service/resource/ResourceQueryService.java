@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.resource;
 
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.common.PageResult;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -102,8 +104,7 @@ public class ResourceQueryService {
     public ObjectNode script(long projectId, CanvasActor actor) {
         return reads.execute(ignored -> {
             access.requireProject(projectId, actor);
-            return resources.scriptForProject(projectId).map(id -> scriptSummary(id, actor))
-                    .orElse(null);
+            return resources.scriptForProject(projectId).map(resources::scriptSummary).orElse(null);
         });
     }
 
@@ -125,26 +126,23 @@ public class ResourceQueryService {
             if (type == CanvasValueType.SCRIPT_EPISODE) {
                 return resources.episodeSummaries(parentId);
             }
-            return resources.scriptChildren(type, parentId).stream().map(id -> get(type, id, actor).data()).toList();
+            return resources.episodeScenes(parentId);
         }));
     }
 
     public ObjectNode scriptTree(CanvasValueType type, long id, CanvasActor actor) {
         return Objects.requireNonNull(reads.execute(ignored -> {
-            ObjectNode root = type == CanvasValueType.SCRIPT ? scriptSummary(id, actor) : get(type, id, actor).data();
-            String key;
-            CanvasValueType child;
             if (type == CanvasValueType.SCRIPT) {
-                key = "episodes";
-                child = CanvasValueType.SCRIPT_EPISODE;
-            } else if (type == CanvasValueType.SCRIPT_EPISODE) {
-                key = "scenes";
-                child = CanvasValueType.SCRIPT_SCENE;
-            } else {
-                throw new CanvasException(CanvasErrorCode.INVALID_RESOURCE_REFERENCE, "此对象没有剧本子结构");
+                ObjectNode script = scriptSummary(id, actor);
+                script.putArray("episodes").addAll(resources.episodeSummaries(id));
+                return script;
             }
-            root.set(key, json.object(Map.of(key, scriptChildren(child, id, actor))).get(key));
-            return root;
+            if (type == CanvasValueType.SCRIPT_EPISODE) {
+                ObjectNode episode = get(type, id, actor).data();
+                episode.putArray("scenes").addAll(resources.episodeScenes(id));
+                return episode;
+            }
+            throw new CanvasException(CanvasErrorCode.INVALID_RESOURCE_REFERENCE, "此对象没有剧本子结构");
         }));
     }
 
@@ -154,15 +152,19 @@ public class ResourceQueryService {
             if (script == null) {
                 return null;
             }
-            ObjectNode root = scriptTree(CanvasValueType.SCRIPT, script.path("id").longValue(), actor);
-            if (scenes) {
-                for (var episode : root.path("episodes")) {
-                    ((ObjectNode) episode).set("scenes",
-                            scriptTree(CanvasValueType.SCRIPT_EPISODE, episode.path("id").longValue(), actor).get(
-                                    "scenes"));
+            long scriptId = script.path("id").longValue();
+            List<ObjectNode> episodes = resources.episodeSummaries(scriptId);
+            script.putArray("episodes").addAll(episodes);
+            if (scenes && !episodes.isEmpty()) {
+                Map<Long, ArrayNode> byEpisode = new HashMap<>();
+                for (ObjectNode episode : episodes) {
+                    byEpisode.put(episode.path("id").longValue(), episode.putArray("scenes"));
+                }
+                for (ObjectNode scene : resources.scriptScenes(scriptId)) {
+                    byEpisode.get(scene.path("episodeId").longValue()).add(scene);
                 }
             }
-            return root;
+            return script;
         });
     }
 
