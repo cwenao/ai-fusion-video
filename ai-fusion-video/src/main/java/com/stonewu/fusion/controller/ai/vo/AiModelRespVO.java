@@ -20,6 +20,8 @@ public class AiModelRespVO {
     private String description;
     private Integer sort;
     private Integer status;
+    @Schema(description = "后端部署已关闭该模型，保留管理记录但不可选择")
+    private boolean disabledByDeployment;
     private String config;
     private Map<String, Object> generationConfig;
     private String capabilityError;

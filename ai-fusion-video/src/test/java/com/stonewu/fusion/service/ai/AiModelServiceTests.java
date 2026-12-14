@@ -4,23 +4,30 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.controller.ai.AiModelController;
 import com.stonewu.fusion.controller.ai.vo.AiModelConnectivityRespVO;
+import com.stonewu.fusion.controller.ai.vo.AiModelPageReqVO;
+import com.stonewu.fusion.controller.ai.vo.AiModelUpdateReqVO;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.mapper.ai.AiModelMapper;
+import com.stonewu.fusion.service.ai.codex.CodexCliRuntime;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiWorkflowService;
 import com.stonewu.fusion.service.ai.model.AiModelMetadataResolver;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
-import org.junit.jupiter.api.BeforeEach;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -30,10 +37,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.never;
 
 @ExtendWith(MockitoExtension.class)
 class AiModelServiceTests {
@@ -65,15 +71,87 @@ class AiModelServiceTests {
 
     @BeforeEach
     void setUp() {
-        aiModelService = new AiModelService(
+        aiModelService = serviceWithCodex(false);
+    }
+
+    private AiModelService serviceWithCodex(boolean enabled) {
+        return new AiModelService(
                 aiModelMapper,
                 apiConfigService,
                 modelPresetService,
                 new AiModelMetadataResolver(apiConfigService),
                 chatModelFactory,
                 comfyUiWorkflowService,
-                generationCapabilities
+                generationCapabilities,
+                new CodexCliRuntime(enabled, "")
         );
+    }
+
+    private AiModelController controller(AiModelService service) {
+        return new AiModelController(service, modelPresetService, generationCapabilities, new ObjectMapper());
+    }
+
+    private AiModel localCodex(boolean defaultModel) {
+        return AiModel.builder().id(81L).apiConfigId(8L).code("codex")
+                .modelProtocol("codex_cli").modelType(1).defaultModel(defaultModel).build();
+    }
+
+    /** 部署开关只影响本地协议的选择资格，重启后使用同一批记录即可恢复原默认模型。 */
+    @Test
+    void codexDeploymentControlsCatalogAndDefaultWithoutChangingSavedModels() {
+        var local = localCodex(true);
+        var remote = AiModel.builder().id(91L).apiConfigId(9L).code("codex")
+                .modelProtocol("openai_compatible").modelType(1).build();
+        when(aiModelMapper.selectList(any())).thenReturn(List.of(local, remote));
+        var defaultPage = new Page<AiModel>(1, 1, 1).setRecords(List.of(local));
+        when(aiModelMapper.selectPage(any(), any())).thenReturn(defaultPage);
+
+        assertThat(aiModelService.getEnabledList()).containsExactly(remote);
+        assertThat(aiModelService.getListByType(1)).containsExactly(remote);
+        assertThat(aiModelService.getDefaultByType(1)).isNull();
+
+        var enabled = serviceWithCodex(true);
+        var config = ApiConfig.builder().id(8L).providerId("codex_cli").build();
+        when(apiConfigService.getById(8L)).thenReturn(config);
+        assertThat(enabled.getListByType(1)).containsExactly(local, remote);
+        assertThat(enabled.getDefaultByType(1).getId()).isEqualTo(local.getId());
+
+        config.setStatus(0);
+        assertThat(enabled.getEnabledList()).containsExactly(remote);
+        assertThat(enabled.getDefaultByType(1)).isNull();
+    }
+
+    /** 设置页从管理分页构建默认模型选择器，需要区分已保存的默认值与当前部署的可用性。 */
+    @Test
+    void managementPageKeepsSavedDefaultAndReportsDeploymentState() {
+        var page = new Page<AiModel>(1, 10, 1).setRecords(List.of(localCodex(true)));
+        when(aiModelMapper.selectPage(any(), any())).thenReturn(page);
+        var request = new AiModelPageReqVO();
+
+        var saved = controller(aiModelService).page(request).getData().getList().getFirst();
+        assertThat(saved.isDisabledByDeployment()).isTrue();
+        assertThat(saved.getStatus()).isEqualTo(1);
+        assertThat(saved.getDefaultModel()).isTrue();
+        var restored = controller(serviceWithCodex(true)).page(request).getData().getList().getFirst();
+        assertThat(restored.isDisabledByDeployment()).isFalse();
+        assertThat(restored.getDefaultModel()).isTrue();
+    }
+
+    /** 旧页面提交的默认模型变更不能覆盖当前有效的默认选择。 */
+    @Test
+    void settingCodexAsDefaultAfterDeploymentDisabledIsRejected() {
+        when(aiModelMapper.selectById(81L)).thenReturn(localCodex(false));
+        when(apiConfigService.getById(8L)).thenReturn(ApiConfig.builder()
+                .id(8L).providerId("codex_cli").platform("codex_cli").textProtocol("codex_cli").build());
+        var controller = controller(aiModelService);
+        var request = new AiModelUpdateReqVO();
+        request.setId(81L);
+        request.setDefaultModel(true);
+
+        var failure = assertThrows(BusinessException.class, () -> controller.update(request));
+        assertThat(failure.getCode()).isEqualTo(409);
+        verify(aiModelMapper, never()).updateById(any(AiModel.class));
+        verify(aiModelMapper, never()).update(isNull(), any());
     }
 
     @Test
@@ -155,7 +233,7 @@ class AiModelServiceTests {
                 .modelType(1)
                 .apiConfigId(1L)
                 .supportReasoning(true)
-                .reasoningEffortLevels(java.util.List.of(" max ", "", "high", "max", "low"))
+                .reasoningEffortLevels(List.of(" max ", "", "high", "max", "low"))
                 .build();
         when(apiConfigService.getById(1L)).thenReturn(ApiConfig.builder()
                 .id(1L)
@@ -164,7 +242,7 @@ class AiModelServiceTests {
 
         aiModelService.createAiModel(model);
 
-        assertEquals(java.util.List.of("max", "high", "low"), model.getReasoningEffortLevels());
+        assertEquals(List.of("max", "high", "low"), model.getReasoningEffortLevels());
     }
 
     @Test

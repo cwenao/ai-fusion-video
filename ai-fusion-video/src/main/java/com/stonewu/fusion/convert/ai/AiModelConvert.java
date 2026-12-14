@@ -18,6 +18,7 @@ public interface AiModelConvert {
 
     @Mapping(target = "generationConfig", ignore = true)
     @Mapping(target = "capabilityError", ignore = true)
+    @Mapping(target = "disabledByDeployment", ignore = true)
     AiModelRespVO convert(AiModel model);
 
     List<AiModelRespVO> convertList(List<AiModel> models);

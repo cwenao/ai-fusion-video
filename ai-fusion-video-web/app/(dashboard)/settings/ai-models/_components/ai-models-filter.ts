@@ -52,7 +52,7 @@ export function filterApiConfigsAndModels(
       if (options.status === "all") {
         return true;
       }
-      const effectiveEnabled = config.status === 1 && model.status === 1;
+      const effectiveEnabled = config.status === 1 && model.status === 1 && !model.disabledByDeployment;
       if (options.status === "enabled") {
         return effectiveEnabled;
       }
@@ -123,7 +123,7 @@ export function resolveDefaultModelsByType(
   const configMap = new Map(configs.map((config) => [config.id, config]));
 
   return MODEL_TYPE_OPTIONS.map((option) => {
-    const typeModels = models.filter((model) => model.modelType === option.value);
+    const typeModels = models.filter((model) => model.modelType === option.value && !model.disabledByDeployment);
     const defaultModel = typeModels.find((model) => model.defaultModel) ?? null;
     const defaultConfig = defaultModel?.apiConfigId
       ? configMap.get(defaultModel.apiConfigId) ?? null

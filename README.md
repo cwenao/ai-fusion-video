@@ -257,6 +257,8 @@ https://github.com/user-attachments/assets/acd181a0-541c-4163-a000-fa9ed72a5106
 
 管理员在「设置 → AI 模型 → 发现本地 Agent」添加 Codex，可检测连通性、设为默认文本模型，或在助手和其他文本模型设置中选择。生成请求使用后端 Codex 账号及其 CLI 默认模型。
 
+设置 `FUSION_CODEX_ENABLED=false`，重启后端并刷新页面，所有模型选择器都会隐藏本地 Codex。管理员仍可管理已保存的配置。若 Codex 原本是默认文本模型，关闭期间可另选默认模型。
+
 具体可用模型取决于服务商账号、接口地址和模型权限。
 
 ### 存储

@@ -131,6 +131,7 @@ public class AiModelController {
 
     private AiModelRespVO response(AiModel model) {
         var result = AiModelConvert.INSTANCE.convert(model);
+        result.setDisabledByDeployment(aiModelService.isDisabledByDeployment(model));
         if (Integer.valueOf(2).equals(model.getModelType()) || Integer.valueOf(3).equals(model.getModelType())) {
             try {
                 result.setGenerationConfig(generationConfig(model));

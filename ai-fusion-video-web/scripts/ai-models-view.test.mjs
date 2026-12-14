@@ -106,6 +106,33 @@ test("全局默认模型槽位识别停用状态并仅提供可用候选模型",
   assert.deepEqual(videoSlot.candidates, []);
 });
 
+test("后端关闭 Codex 时隐藏保存的默认值及候选，重新启用后恢复原选择", () => {
+  const localConfig = { id: 3, name: "本地 Codex", platform: "codex_cli", status: 1 };
+  const local = {
+    id: 31,
+    apiConfigId: 3,
+    name: "本地 Codex",
+    code: "codex",
+    modelProtocol: "codex_cli",
+    modelType: 1,
+    status: 1,
+    defaultModel: true,
+    disabledByDeployment: true,
+  };
+  const other = { ...models[0], defaultModel: false, disabledByDeployment: false };
+  const services = [...configs, localConfig];
+  const textSlot = (model) => resolveDefaultModelsByType([model, other], services)
+    .find((slot) => slot.modelType === 1);
+  const hidden = textSlot(local);
+  assert.equal(hidden.model, null);
+  assert.equal(hidden.config, null);
+  assert.deepEqual(hidden.candidates.map((item) => item.model.id), [other.id]);
+
+  const restored = textSlot({ ...local, disabledByDeployment: false });
+  assert.equal(restored.model.id, local.id);
+  assert.deepEqual(restored.candidates.map((item) => item.model.id), [local.id, other.id]);
+});
+
 test("远程模型过滤同时匹配显示名、模型 ID 与归属方，并支持隐藏已添加与类型筛选", () => {
   const remote = [
     { id: "gemini-2.5-pro", displayName: "Gemini 2.5 旗舰版", ownedBy: "google", modelType: 1 },
