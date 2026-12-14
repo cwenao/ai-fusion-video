@@ -31,7 +31,6 @@ import type { Storyboard, StoryboardStatistics } from "@/lib/api/storyboard";
 import { assetApi, type Asset } from "@/lib/api/asset";
 import { artStyleApi, type ArtStylePreset } from "@/lib/api/art-style";
 import { projectApi } from "@/lib/api/project";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { MainContentFrame } from "@/components/dashboard/main-content-frame";
 import { SafeImage } from "@/components/media/managed-image";
 import { Button } from "@/components/ui/button";
@@ -803,7 +802,8 @@ export default function ProjectOverviewPage() {
                       >
                         <div className="h-10 w-10 rounded-lg overflow-hidden shrink-0">
                           <SafeImage
-                            src={resolveMediaUrl(asset.coverUrl) || ""}
+                            asset
+                            src={asset.coverUrl || ""}
                             alt={asset.name}
                             fallbackType={
                               asset.type === "character"

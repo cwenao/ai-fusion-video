@@ -28,6 +28,10 @@ public enum MediaSourceType {
         return code;
     }
 
+    public boolean asset() {
+        return this == ASSET || this == ASSET_ITEM;
+    }
+
     public boolean generation() {
         return this == IMAGE_ITEM || this == VIDEO_ITEM;
     }

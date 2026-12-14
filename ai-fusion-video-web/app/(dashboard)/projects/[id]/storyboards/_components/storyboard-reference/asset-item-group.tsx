@@ -2,7 +2,6 @@
 
 import { SafeImage } from "@/components/media/managed-image";
 import { GenerationReviewBadge } from "@/components/generation-review/generation-review-badge";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import { ExternalLink, ZoomIn } from "lucide-react";
 import { AssetItemWithParent, typeConfig } from "./reference-shared";
@@ -62,7 +61,8 @@ function AssetItemGroup({
                 {item.imageUrl ? (
                   <>
                     <SafeImage
-                      src={resolveMediaUrl(item.imageUrl)}
+                      asset
+                      src={item.imageUrl}
                       alt={item.name || item.parentName}
                       fallbackType={
                         type === "character"

@@ -192,6 +192,7 @@ export function CanvasResourceRead({
   onPreview: (media: CanvasMediaPreview) => void;
 }) {
   const data = resource.data;
+  const asset = ["asset", "assetItem"].includes(resource.header.resourceType);
   return (
     <div className="space-y-5">
       {RESOURCE_FIELDS[resource.header.resourceType].map((field) => {
@@ -208,6 +209,7 @@ export function CanvasResourceRead({
           content = (
             <div className="space-y-2">
               <SafeImage
+                asset={asset}
                 src={value}
                 alt={field.label}
                 className="max-h-64 w-full rounded-lg object-contain"
@@ -217,6 +219,7 @@ export function CanvasResourceRead({
                 variant="ghost"
                 onClick={() =>
                   onPreview({
+                    asset,
                     source: value,
                     kind: "image",
                     title: field.label,
@@ -237,6 +240,7 @@ export function CanvasResourceRead({
               size="sm"
               onClick={() =>
                 onPreview({
+                  asset,
                   source: value,
                   kind: field.kind as "video" | "audio",
                   title: field.label,

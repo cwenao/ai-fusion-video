@@ -41,10 +41,19 @@ public class FileUploadController {
     @PostMapping("/upload")
     @Operation(summary = "上传图片")
     public CommonResult<String> upload(@RequestParam("file") MultipartFile file,
-                                       @RequestParam String requestId) throws IOException {
+                                       @RequestParam String requestId,
+                                       @RequestParam(required = false) String subDir) throws IOException {
         validateFile(file);
         if (!IMAGE_TYPES.contains(mime(file))) {
             throw MediaException.invalid("仅支持图片格式：PNG, JPEG, WebP, GIF");
+        }
+        if ("assets".equals(subDir)) {
+            var context = ResourceCommandContext.user(actors.current(), null);
+            try (var stream = file.getInputStream()) {
+                var image = intake.uploadAssetImage(stream, file.getOriginalFilename(), mime(file), requestId, null,
+                        context);
+                return CommonResult.success(MediaReference.of(image.id()));
+            }
         }
         return CommonResult.success(receive(file, requestId, Set.of(MediaKind.IMAGE)));
     }

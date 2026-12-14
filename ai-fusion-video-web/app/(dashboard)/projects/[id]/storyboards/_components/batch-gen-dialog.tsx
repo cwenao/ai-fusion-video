@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import { Sparkles, ImageIcon, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getAssetImagePrompt } from "@/lib/asset-image-prompt-source";
-import { resolveMediaUrl } from "@/lib/api/client";
 import type { AssetItem } from "@/lib/api/asset";
 import { SafeImage } from "@/components/media/managed-image";
 import { AssetOrchestrationModelField, useAssetOrchestrationModel } from "@/components/assets/asset-orchestration-model-field";
@@ -213,7 +212,8 @@ export function BatchGenDialog({
 
                         {/* 缩略图 */}
                         <SafeImage
-                          src={resolveMediaUrl(ai.item.imageUrl) || undefined}
+                          asset
+                          src={ai.item.imageUrl}
                           alt={ai.item.name || ai.parentName}
                           className="h-10 w-10 rounded-lg object-cover"
                           fallbackType={

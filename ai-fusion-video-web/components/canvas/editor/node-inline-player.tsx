@@ -41,9 +41,9 @@ export function CanvasNodeInlinePlayer({ media }: { media: CanvasMediaPreview })
   };
   return <div className="absolute inset-0 flex flex-col">
     <div className="flex min-h-0 flex-1 items-center justify-center">
-      {media.kind === "video" ? <ManagedVideo ref={video} src={media.source} aria-label={media.title}
+      {media.kind === "video" ? <ManagedVideo ref={video} asset={media.asset} src={media.source} aria-label={media.title}
         playsInline preload="metadata" muted={muted} className="pointer-events-none h-full w-full object-contain" {...events} />
-        : <><AudioLines className="pointer-events-none size-8 text-primary" /><ManagedAudio ref={audio} src={media.source} muted={muted} preload="metadata" {...events} /></>}
+        : <><AudioLines className="pointer-events-none size-8 text-primary" /><ManagedAudio ref={audio} asset={media.asset} src={media.source} muted={muted} preload="metadata" {...events} /></>}
     </div>
     <div className="nodrag nopan nowheel flex shrink-0 flex-col gap-1 border-t border-border/20 bg-card p-1"
       onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>

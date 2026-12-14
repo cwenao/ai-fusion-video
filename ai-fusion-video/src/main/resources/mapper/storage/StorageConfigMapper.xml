@@ -8,4 +8,10 @@
         SELECT * FROM afv_storage_config WHERE is_default = TRUE
             AND status = 1 AND deleted = FALSE ORDER BY id LIMIT 2 FOR UPDATE
     </select>
+    <select id="assetStores" resultType="com.stonewu.fusion.entity.storage.StorageConfig">
+        SELECT * FROM afv_storage_config
+        WHERE deleted = FALSE AND status = 1 AND type IN ('s3', 'aliyun_oss', 'tencent_cos')
+        ORDER BY is_default DESC, id LIMIT 2
+        <if test="lock">FOR UPDATE</if>
+    </select>
 </mapper>

@@ -35,10 +35,11 @@ function resourceMedia(
         : type === "assetItem"
           ? [["imageUrl", "image", "图片"]]
           : [["coverUrl", "image", "封面"]];
+  const asset = type === "asset" || type === "assetItem";
   return fields.flatMap(([field, kind, label]) => {
     const source = data[field];
     return typeof source === "string" && source
-      ? [{ source, kind, title: `${title} · ${label}`, field }]
+      ? [{ source, kind, title: `${title} · ${label}`, field, asset }]
       : [];
   });
 }

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.media.AssetMediaMapper">
+    <sql id="legacyProperties">
+        JSON_SEARCH(properties, 'one', '/media/%', NULL,
+            '$.thumbnailUrl', '$.sourceMediaUrl', '$.videoUrl', '$.audioUrl') IS NOT NULL
+    </sql>
+    <select id="legacyAssets" resultType="com.stonewu.fusion.mapper.media.AssetMediaMapper$LegacyAsset">
+        SELECT a.id, a.user_id AS creator, IF(a.owner_type = 2, a.owner_id, NULL) AS team_id
+        FROM afv_asset a
+        WHERE a.id &gt; #{after} AND a.deleted = FALSE AND (
+            a.cover_url LIKE '/media/%' OR <include refid="legacyProperties"/>
+            OR EXISTS (
+                SELECT 1 FROM afv_asset_item i WHERE i.asset_id = a.id AND i.deleted = FALSE
+                AND (i.image_url LIKE '/media/%' OR i.thumbnail_url LIKE '/media/%'
+                    OR <include refid="legacyProperties"/>)
+            )
+        )
+        ORDER BY a.id LIMIT #{limit}
+    </select>
+    <sql id="assetReference">
+        EXISTS (SELECT 1 FROM afv_media_binding b
+                WHERE b.media_id = r.id AND b.resource_type IN ('asset', 'assetItem'))
+        OR EXISTS (SELECT 1 FROM afv_media_preview_job p
+                JOIN afv_media_binding b ON b.media_id = p.source_resource_id
+                WHERE p.output_resource_id = r.id AND b.resource_type IN ('asset', 'assetItem'))
+        OR EXISTS (SELECT 1 FROM afv_media_source s
+                WHERE s.resource_id = r.id AND s.source_type IN ('asset', 'assetItem'))
+        OR EXISTS (SELECT 1 FROM afv_media_preview_job p
+                JOIN afv_media_source s ON s.resource_id = p.source_resource_id
+                WHERE p.output_resource_id = r.id AND s.source_type IN ('asset', 'assetItem'))
+    </sql>
+    <select id="localMedia" resultType="String">
+        SELECT r.id FROM afv_media_resource r JOIN afv_media_blob f ON f.id = r.blob_id
+        WHERE r.id &gt; #{after} AND r.state = 'READY' AND f.state = 'READY' AND f.backend = 'local'
+            AND (<include refid="assetReference"/>)
+            AND NOT EXISTS (SELECT 1 FROM afv_media_blob attempt
+                WHERE attempt.resource_id = r.id AND attempt.ingest_epoch = r.ingest_epoch
+                  AND attempt.state IN ('STAGING', 'ORPHAN')
+                  AND attempt.created_at &gt; TIMESTAMPADD(MINUTE, -5, UTC_TIMESTAMP(6)))
+        ORDER BY r.id LIMIT #{limit}
+    </select>
+    <select id="belongsToAsset" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM afv_media_resource r WHERE r.id = #{mediaId}
+            AND (<include refid="assetReference"/>))
+    </select>
+    <!-- 正常接收的 STAGING 文件始终由资源指向，迁移候选则在校验通过后才切换。 -->
+    <update id="abandonExpired">
+        UPDATE afv_media_blob f JOIN afv_media_resource r ON r.id = f.resource_id
+        SET f.state = 'ORPHAN', f.orphaned_at = UTC_TIMESTAMP(6)
+        WHERE f.state = 'STAGING' AND f.backend = 's3' AND f.id != r.blob_id
+            AND f.created_at &lt; TIMESTAMPADD(DAY, -1, UTC_TIMESTAMP(6))
+    </update>
+</mapper>

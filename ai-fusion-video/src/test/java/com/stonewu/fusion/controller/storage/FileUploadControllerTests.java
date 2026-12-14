@@ -33,9 +33,18 @@ class FileUploadControllerTests {
                     assertThat(call.getArgument(5).toString()).contains("userId=4", "teamId=8");
                     return new MediaResource(ID, null, 2, 8, 4, "sample.png", null, "READY", 1, null, null, null);
                 });
-        assertThat(controller.upload(file, "request-a").getData()).isEqualTo("media://" + ID);
+        assertThat(controller.upload(file, "request-a", "uploads").getData()).isEqualTo("media://" + ID);
         verifyNoInteractions(system, models);
     }
+    // 资产上传须明确使用对象存储，即使全局默认是本地磁盘。
+    @Test
+    void assetUploadsUseDedicatedStorageAndReturnOnlyTheStableReference() throws Exception {
+        when(actors.current()).thenReturn(new CanvasActor(4L, null));
+        when(intake.uploadAssetImage(any(), eq("sample.png"), eq("image/png"), eq("asset-upload"), isNull(), any()))
+                .thenReturn(new MediaResource(ID, null, 1, 4, 4, "sample.png", null, "READY", 1, null, null, null));
+        assertThat(controller.upload(file, "asset-upload", "assets").getData()).isEqualTo("media://" + ID);
+    }
+
     @Test void urlInputReturnsPrivateReferenceAfterModelValidation() throws Exception {
         when(models.getById(7L)).thenReturn(model(List.of("url")));
         when(system.getPublicResourceBaseUrl()).thenReturn("https://media.example.test");

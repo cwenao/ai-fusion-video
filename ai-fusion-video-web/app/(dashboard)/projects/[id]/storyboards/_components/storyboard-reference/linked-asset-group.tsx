@@ -7,7 +7,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { Asset, AssetItem } from "@/lib/api/asset";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import { ZoomIn } from "lucide-react";
 import { typeConfig } from "./reference-shared";
@@ -94,7 +93,8 @@ function LinkedAssetGroup({
                           )}
                         >
                           <SafeImage
-                            src={resolveMediaUrl(imageUrl)}
+                            asset
+                            src={imageUrl}
                             alt={displayName}
                             fallbackType={
                               type === "character"

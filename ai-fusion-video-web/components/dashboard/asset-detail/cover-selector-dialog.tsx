@@ -9,9 +9,9 @@ import {
 } from "@/components/ui/dialog";
 import { DialogContent } from "@/components/shared/dialog-content";
 import { SafeImage } from "@/components/media/managed-image";
+import { assetImageSource } from "@/lib/media-access-cache";
 import { getApiErrorMessage } from "@/lib/api/api-error";
 import { assetApi, type AssetWithItems } from "@/lib/api/asset";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { ChevronDown, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { typeLabelMap } from "./shared";
@@ -135,7 +135,7 @@ function CoverSelectorBody({
                     </p>
                   ) : (
                     asset.items.map((item) => {
-                      const url = item.imageUrl || item.thumbnailUrl;
+                      const url = assetImageSource(item.imageUrl, item.thumbnailUrl);
                       return (
                         <button
                           key={item.id}
@@ -152,11 +152,8 @@ function CoverSelectorBody({
                           }}
                         >
                           <SafeImage
-                            src={
-                              resolveMediaUrl(
-                                item.thumbnailUrl || item.imageUrl,
-                              ) || undefined
-                            }
+                            asset
+                            src={assetImageSource(item.thumbnailUrl, item.properties?.thumbnailUrl, item.imageUrl)}
                             alt={item.name || "子资产图片"}
                             className="aspect-square w-full object-cover"
                           />

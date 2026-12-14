@@ -87,7 +87,7 @@ export function GenerationHistoryResult({
   const resultReady = Boolean(mediaUrl || previewUrl);
   const displayUrl = mediaUrl || previewUrl;
   const selectedVideo = "videoUrl" in item && item.status === 1 && item.videoUrl?.startsWith("media://") ? item : null;
-  const access = useMediaUrl(displayUrl);
+  const access = useMediaUrl(displayUrl, "playback");
 
   if (access.deleted) {
     return (

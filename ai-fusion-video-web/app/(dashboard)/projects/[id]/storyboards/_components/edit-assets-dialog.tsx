@@ -3,7 +3,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { Check, Loader2, MapPin, Package, Users, ZoomIn, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import type { AssetWithItems } from "@/lib/api/asset";
 import type { StoryboardItem } from "@/lib/api/storyboard";
@@ -44,7 +43,7 @@ function AssetChoices({ title, icon: Icon, items, selected, onSelect, onPreview,
                 className={cn("flex w-full flex-col rounded-xl border bg-card text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                   selected.has(item.id) ? "border-primary bg-primary/5" : "border-input hover:border-ring")}>
                 <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-t-xl bg-muted/30">
-                  {item.imageUrl ? <SafeImage src={resolveMediaUrl(item.imageUrl)} alt={item.name || item.assetName} className="size-full object-cover" /> : <Icon className="size-6 text-muted-foreground" />}
+                  {item.imageUrl ? <SafeImage asset src={item.imageUrl} alt={item.name || item.assetName} className="size-full object-cover" /> : <Icon className="size-6 text-muted-foreground" />}
                   {selected.has(item.id) && <span className="absolute right-2 top-2 rounded-full bg-primary p-1 text-primary-foreground"><Check className="size-3" /></span>}
                 </div>
                 <span className="flex min-w-0 w-full flex-col gap-1 p-3">
@@ -146,7 +145,7 @@ export function EditItemAssetsDialog({ open, onClose, item, assetsList, onConfir
       }}>
         <DialogContent className="max-h-[calc(100vh-2rem)] sm:max-w-3xl">
           <DialogHeader><DialogTitle>{preview?.name || preview?.assetName}</DialogTitle></DialogHeader>
-          {preview?.imageUrl && <SafeImage src={resolveMediaUrl(preview.imageUrl)} alt={preview.name || preview.assetName} className="max-h-[70vh] w-full rounded-lg object-contain" />}
+          {preview?.imageUrl && <SafeImage asset src={preview.imageUrl} alt={preview.name || preview.assetName} className="max-h-[70vh] w-full rounded-lg object-contain" />}
         </DialogContent>
       </Dialog>
     </>

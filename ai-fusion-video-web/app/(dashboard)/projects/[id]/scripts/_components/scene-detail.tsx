@@ -12,7 +12,6 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { resolveMediaUrl } from "@/lib/api/client";
 import type { SceneItem, DialogueElement } from "@/lib/api/script";
 import { assetApi } from "@/lib/api/asset";
 import { toastApiError } from "@/lib/api/toast-api-error";
@@ -308,7 +307,8 @@ function SceneAssetGroup({
                 )}
               >
                 <SafeImage
-                  src={resolveMediaUrl(asset.coverUrl) || undefined}
+                  asset
+                  src={asset.coverUrl || undefined}
                   alt={asset.name}
                   className="h-9 w-9 rounded-lg object-cover"
                   fallbackType={
@@ -345,7 +345,8 @@ function SceneAssetGroup({
                         title={sub.name || undefined}
                       >
                         <SafeImage
-                          src={resolveMediaUrl(sub.imageUrl) || undefined}
+                          asset
+                          src={sub.imageUrl}
                           alt={sub.name || "子资产"}
                           className="w-full h-full object-cover"
                           fallbackType={

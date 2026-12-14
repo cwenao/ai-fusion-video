@@ -4,11 +4,11 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { SafeImage } from "@/components/media/managed-image";
+import { assetImageSource } from "@/lib/media-access-cache";
 import { Textarea } from "@/components/ui/textarea";
 import { useCommandRequestKey } from "@/hooks/use-command-request-key";
 import { getApiErrorMessage } from "@/lib/api/api-error";
 import { assetApi, type AssetItem } from "@/lib/api/asset";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { uploadFile } from "@/lib/api/storage";
 import { cn } from "@/lib/utils";
 import {
@@ -307,7 +307,8 @@ export default function AssetEditPanel(props: EditProps) {
               >
                 {coverUrl ? (
                   <SafeImage
-                    src={resolveMediaUrl(coverUrl) || undefined}
+                    asset
+                    src={coverUrl}
                     alt={name || "封面"}
                     className="w-full h-full object-contain"
                     fallbackType={
@@ -401,7 +402,7 @@ export default function AssetEditPanel(props: EditProps) {
             {/* 大图弹窗 */}
             {showCoverLightbox && coverUrl && (
               <ImageLightbox
-                src={resolveMediaUrl(coverUrl) || ""}
+                src={coverUrl}
                 alt={name || "封面"}
                 onClose={() => setShowCoverLightbox(false)}
               />
@@ -482,11 +483,8 @@ export default function AssetEditPanel(props: EditProps) {
                       {/* 缩略图 */}
                       <div className="aspect-square overflow-hidden rounded-t-[7px]">
                         <SafeImage
-                          src={
-                            resolveMediaUrl(
-                              item.thumbnailUrl || item.imageUrl,
-                            ) || undefined
-                          }
+                          asset
+                          src={assetImageSource(item.thumbnailUrl, item.properties?.thumbnailUrl, item.imageUrl)}
                           alt={item.name || ""}
                           className="w-full h-full object-cover"
                           fallbackType={

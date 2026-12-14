@@ -7,7 +7,7 @@ import { projectApi, type Project } from "@/lib/api/project";
 import { assetApi, type Asset, type AssetPageResp } from "@/lib/api/asset";
 import { aiModelApi, type AiModel } from "@/lib/api/ai-model";
 import { storageConfigApi, type StorageConfig } from "@/lib/api/storage";
-import { http, resolveMediaUrl } from "@/lib/api/client";
+import { http } from "@/lib/api/client";
 import {
   FolderKanban,
   Images,
@@ -528,7 +528,7 @@ function SectionHeader({
 
 /** 资产卡片 */
 function AssetCard({ asset, onClick }: { asset: Asset; onClick: () => void }) {
-  const coverSrc = resolveMediaUrl(asset.coverUrl);
+  const coverSrc = asset.coverUrl;
   const typeConf = ASSET_TYPE_CONFIG[asset.type];
   const TypeIcon = typeConf?.icon || Package;
 
@@ -543,6 +543,7 @@ function AssetCard({ asset, onClick }: { asset: Asset; onClick: () => void }) {
     >
       <div className="aspect-[3/4] relative overflow-hidden bg-muted/5">
         <SafeImage
+          asset
           src={coverSrc}
           fallbackType={
             asset.type === "character"

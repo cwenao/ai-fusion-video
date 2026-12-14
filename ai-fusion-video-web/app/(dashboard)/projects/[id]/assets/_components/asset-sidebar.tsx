@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { OverlayScrollArea } from "@/components/dashboard/overlay-scroll-area";
 import { SafeImage } from "@/components/media/managed-image";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { ASSET_TYPES, getAssetType } from "./asset-types";
 
 export interface AssetSidebarProps {
@@ -156,7 +155,8 @@ export function AssetSidebar({
                       >
                         {asset.coverUrl ? (
                           <SafeImage
-                            src={resolveMediaUrl(asset.coverUrl) || undefined}
+                            asset
+                            src={asset.coverUrl || undefined}
                             alt={asset.name}
                             className="h-full w-full object-cover"
                             fallbackType="image"

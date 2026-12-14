@@ -16,4 +16,6 @@ public interface StorageConfigMapper extends BaseMapper<StorageConfig> {
     StorageConfig selectForUpdate(Long id);
 
     List<StorageConfig> lockActiveDefaults();
+
+    List<StorageConfig> assetStores(@Param("lock") boolean lock);
 }

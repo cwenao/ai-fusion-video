@@ -33,12 +33,14 @@ import { CanvasMediaPicker } from "../library/media-picker";
 
 export function CanvasResourceFieldControl({
   field,
+  asset,
   value,
   onChange,
   disabled = false,
   library = [],
 }: {
   field: ResourceField;
+  asset?: boolean;
   value: unknown;
   onChange: (value: unknown) => void;
   disabled?: boolean;
@@ -105,6 +107,7 @@ export function CanvasResourceFieldControl({
             <div className="flex items-center gap-2 rounded-lg border border-border/20 bg-background/70 p-2">
               {field.kind === "image" && (
                 <SafeImage
+                  asset={asset}
                   src={value}
                   alt={field.label}
                   className="size-16 shrink-0 rounded-lg object-cover"
@@ -136,6 +139,7 @@ export function CanvasResourceFieldControl({
               </DialogHeader>
               <DialogScrollBody>
                 <CanvasMediaPicker
+                  assetImage={asset && field.kind === "image"}
                   kind={
                     field.kind === "image"
                       ? "IMAGE"

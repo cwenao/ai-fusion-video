@@ -4,12 +4,14 @@ import { forwardRef, type AudioHTMLAttributes } from "react";
 import { useMediaUrl } from "@/hooks/use-media-url";
 import { useMediaPlayback } from "@/hooks/use-media-playback";
 
-type Props = Omit<AudioHTMLAttributes<HTMLAudioElement>, "src"> & { src?: string };
+type Props = Omit<AudioHTMLAttributes<HTMLAudioElement>, "src"> & { src?: string; asset?: boolean };
 export const ManagedAudio = forwardRef<HTMLAudioElement, Props>(function ManagedAudio(
-  { src, ...props }, ref,
+  { src, asset, ...props }, ref,
 ) {
-  const access = useMediaUrl(src, "playback");
+  const access = useMediaUrl(src, asset ? "asset" : "playback");
   const playback = useMediaPlayback(src, access.url, props);
-  if (access.error) return <span className={props.className} role="status" title={access.error}>音频不可用</span>;
+  if (access.error) {
+    return <span className={props.className} role="status" title={access.error}>音频不可用</span>;
+  }
   return <audio {...props} {...playback} ref={ref} src={access.url ?? undefined} aria-busy={access.loading || undefined} />;
 });
