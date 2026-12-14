@@ -6,6 +6,8 @@ import com.stonewu.fusion.mapper.system.SystemConfigMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -18,7 +20,53 @@ class SystemConfigServiceTests {
 
     private final SystemConfigMapper systemConfigMapper = mock(SystemConfigMapper.class);
     private final PresetArtStyleResourceResolver presetResolver = mock(PresetArtStyleResourceResolver.class);
-    private final SystemConfigService service = new SystemConfigService(systemConfigMapper, presetResolver);
+    private final SystemConfigService service = new SystemConfigService(systemConfigMapper, presetResolver, null);
+
+    /** 未保存时默认关闭，部署预开启只决定初值。网页关闭后不能因重启再次开启。 */
+    @Test
+    void localAgentSettingUsesTheDeploymentDefaultOnlyUntilSaved() {
+        assertThat(service.getAll()).singleElement().satisfies(agent -> {
+            assertThat(agent.getConfigKey()).isEqualTo("local_agent_enabled");
+            assertThat(agent.getConfigValue()).isEqualTo("false");
+            assertThat(agent.isReadOnly()).isFalse();
+        });
+        var enabled = new SystemConfigService(systemConfigMapper, presetResolver, true);
+        assertThat(enabled.isLocalAgentEnabled()).isTrue();
+        var saved = SystemConfig.builder().configKey("local_agent_enabled").configValue("false").build();
+        when(systemConfigMapper.selectOne(any())).thenReturn(saved);
+        when(systemConfigMapper.selectList(any())).thenReturn(List.of(saved));
+        assertThat(enabled.getValue("local_agent_enabled")).isEqualTo("false");
+        assertThat(enabled.getAll()).singleElement().satisfies(agent -> {
+            assertThat(agent.isReadOnly()).isFalse();
+            assertThat(agent.getConfigValue()).isEqualTo("false");
+        });
+    }
+
+    /** 强制禁用必须压过数据库中原有的开启状态，并且不能让页面绕过部署限制。 */
+    @Test
+    void deploymentOffLocksLocalAgentEvenIfPreviouslyEnabled() {
+        var locked = new SystemConfigService(systemConfigMapper, presetResolver, false);
+        var saved = SystemConfig.builder().configKey("local_agent_enabled").configValue("true").build();
+        when(systemConfigMapper.selectList(any())).thenReturn(List.of(saved));
+        assertThat(locked.getAll()).singleElement().satisfies(agent -> {
+            assertThat(agent.getConfigValue()).isEqualTo("false");
+            assertThat(agent.isReadOnly()).isTrue();
+        });
+        assertThat(locked.isLocalAgentEnabled()).isFalse();
+        assertThatThrownBy(() -> locked.setValue("local_agent_enabled", "true"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("当前部署");
+        verify(systemConfigMapper, never()).updateById(any(SystemConfig.class));
+    }
+
+    /** 无效开关不能被布尔解析静默转换为关闭，导致所有用户突然失去模型。 */
+    @Test
+    void rejectsInvalidLocalAgentValues() {
+        assertThatThrownBy(() -> service.setValue("local_agent_enabled", "on"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("开启或关闭");
+        assertThatThrownBy(() -> service.setValue("local_agent_enabled", null))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("开启或关闭");
+        verify(systemConfigMapper, never()).selectOne(any());
+    }
 
     @Test
     void resourceBaseUrlDoesNotReadSiteBaseUrlWhenItIsMissing() {

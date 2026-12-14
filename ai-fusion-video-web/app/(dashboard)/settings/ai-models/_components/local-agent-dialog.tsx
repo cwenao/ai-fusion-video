@@ -1,6 +1,7 @@
 "use client";
 
 import { CheckCircle2, Copy, ExternalLink, Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
+import Link from "next/link";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -20,6 +21,7 @@ export function LocalAgentDialog({ configuredId, onClose, onLocate, onAdded }: L
   const { confirm } = useConfirm();
   const { discovery, device, action, error, refresh, startLogin, cancelLogin, logout, addCodex } = useCodexLogin();
   const ready = discovery?.status === "ready";
+  const disabled = discovery?.status === "disabled";
   const busy = action !== null;
   const status = ready
     ? configuredId !== undefined ? "已登录 · 已配置" : "已登录"
@@ -128,7 +130,12 @@ export function LocalAgentDialog({ configuredId, onClose, onLocate, onAdded }: L
                   {action === "starting" ? "正在获取设备码…" : "登录 Codex"}
                 </Button>
               )}
-              {configuredId !== undefined && discovery?.status !== "login_required" && (
+              {disabled && (
+                <Button nativeButton={false} render={<Link href="/settings/general#local-agent" />}>
+                  前往通用设置
+                </Button>
+              )}
+              {configuredId !== undefined && !disabled && discovery?.status !== "login_required" && (
                 <Button type="button" onClick={() => onLocate(configuredId)} disabled={busy}>查看配置</Button>
               )}
               {ready && configuredId === undefined && (

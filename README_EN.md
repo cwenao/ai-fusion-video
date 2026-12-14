@@ -193,8 +193,8 @@ Manage models and API connections centrally from Settings without writing secret
 
 Both backend Dockerfiles include a pinned Codex CLI for Linux amd64 and arm64. Access is off by default. Update both the frontend and backend when upgrading.
 
-1. Set `FUSION_CODEX_ENABLED=true` in the root `.env`. Run `docker compose up -d` with your usual Compose files to apply the change. For a local build, run `docker compose -f docker-compose.build.yml up -d --build`.
-2. As an administrator, go to **Settings → AI Models → Discover Local Agent** and select **Sign in to Codex**. Copy the code, open the authorization link, sign in to ChatGPT and enter the code on the OpenAI page. Enable [device code login](https://learn.chatgpt.com/docs/auth) in ChatGPT security settings or workspace permissions first.
+1. As an administrator, open **System Settings → General**, turn on **Local Agent discovery**, and save. The change takes effect immediately without a restart. When discovery is off, the discovery dialog links directly to this setting.
+2. Go to **System Settings → AI Configuration → Discover Local Agent** and select **Sign in to Codex**. Copy the code, open the authorization link, sign in to ChatGPT and enter the code on the OpenAI page. Enable [device code login](https://learn.chatgpt.com/docs/auth) in ChatGPT security settings or workspace permissions first.
 3. Fusion checks authorization automatically. Once signed in, add the text model, test the connection, and choose it in the assistant or as the default. Use the key icon on an existing Codex configuration to sign out or sign in again.
 
 Requests share the backend account's quota and the CLI's default model. Use a trusted environment and HTTPS. Signing out clears credentials and keeps the model configuration. All users lose access until an administrator signs in again.
@@ -203,7 +203,11 @@ Compose mounts the dedicated `codex_data` volume at `CODEX_HOME` (`/var/lib/fusi
 
 Outside Docker, install Codex CLI for the backend service account, provide a dedicated writable `CODEX_HOME`, and enable the integration. Use `PATH` or an absolute path in `FUSION_CODEX_EXECUTABLE`. To sign in from the terminal, use the same account and directory and run `codex -c 'cli_auth_credentials_store="file"' login --device-auth`.
 
-Set `FUSION_CODEX_ENABLED=false`, recreate the backend container, and refresh the page to hide local Codex from all model selectors. Administrators can still manage its saved configuration. If it was the default text model, choose another default while Codex is disabled.
+Turning discovery off blocks new requests and hides local Codex from model selectors. Refresh other open pages to see the change. Credentials and saved models are retained. If Codex was the default text model, choose another default while it is disabled.
+
+Leave `FUSION_CODEX_ENABLED` unset or empty to start with discovery off. Set it to `true` to start with discovery on. An administrator's saved setting takes precedence over these defaults. Setting the variable to `false` forces discovery off and locks the switch without changing the saved preference.
+
+When upgrading, update the Compose files as well. If the existing `.env` contains `FUSION_CODEX_ENABLED=false`, change it to `FUSION_CODEX_ENABLED=` to allow administrators to control discovery. Recreate the backend once with your usual `docker compose up -d` command. For a local build, run `docker compose -f docker-compose.build.yml up -d --build`.
 
 Model availability depends on your provider account, endpoint, and permissions.
 
@@ -367,7 +371,7 @@ Change the MySQL root password and Redis password before any public deployment. 
 | `BACKEND_PORT` | `18080` | Exposed backend port for separate frontend and backend deployment |
 | `PUBLIC_API_URL` | Empty | Public backend root URL for separate deployment; do not include `/api` |
 | `CORS_ALLOWED_ORIGIN_PATTERNS` | `*` | Browser origins allowed to call the backend; `*` allows all origins. Use explicit production origins and separate multiple values with commas |
-| `FUSION_CODEX_ENABLED` | `false` | Enable local Codex, administrator device login, and model discovery |
+| `FUSION_CODEX_ENABLED` | Empty | Manage discovery in General settings. Starts off by default. `true` starts it on and `false` forces it off |
 | `JAVA_OPTS` | `-Xms512m -Xmx1024m` | Backend JVM options; normally do not need to be changed |
 | `MYSQL_USERNAME` | Empty | Optional MySQL application account; must not be set to `root`; leaving it empty preserves root access |
 | `MYSQL_PASSWORD` | Empty | Optional MySQL application password; must be configured together with `MYSQL_USERNAME` |

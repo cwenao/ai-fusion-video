@@ -3,9 +3,11 @@ package com.stonewu.fusion.service.ai.codex;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.security.SecurityUtils;
+import com.stonewu.fusion.service.system.SystemConfigService.LocalAgentDisabled;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -66,6 +68,7 @@ public class CodexLoginService {
             if (active.owner != owner) {
                 throw busy();
             }
+            runtime.requireEnabled();
             return active;
         }
         active = new Attempt(owner);
@@ -115,7 +118,8 @@ public class CodexLoginService {
     }
 
     @PreDestroy
-    void shutdown() {
+    @EventListener(LocalAgentDisabled.class)
+    public void shutdown() {
         Thread worker;
         synchronized (this) {
             if (active == null) {
@@ -138,9 +142,7 @@ public class CodexLoginService {
 
     // 共享同一凭据卷的后端在容器切换期间也不能并行写入登录信息。
     private FileChannel openLockFile() {
-        if (!runtime.isEnabled()) {
-            throw new BusinessException(409, "请在融光后端启用 Codex 接入");
-        }
+        runtime.requireEnabled();
         try {
             Path home = Files.createDirectories(runtime.getCodexHome());
             return FileChannel.open(home.resolve(".fusion-login.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
