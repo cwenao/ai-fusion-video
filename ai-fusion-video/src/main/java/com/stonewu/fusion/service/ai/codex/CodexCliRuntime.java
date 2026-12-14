@@ -3,6 +3,7 @@ package com.stonewu.fusion.service.ai.codex;
 import com.stonewu.fusion.common.BusinessException;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -49,12 +50,21 @@ public class CodexCliRuntime {
     @Getter
     private final boolean enabled;
     private final String executablePath;
+    @Getter
+    private final Path codexHome;
     private final Semaphore turns = new Semaphore(5);
 
+    @Autowired
     public CodexCliRuntime(@Value("${fusion.local-agent.codex.enabled:false}") boolean enabled,
                            @Value("${fusion.local-agent.codex.executable:}") String executablePath) {
+        this(enabled, executablePath, Path.of(System.getenv().getOrDefault("CODEX_HOME",
+                Path.of(System.getProperty("user.home"), ".codex").toString())));
+    }
+
+    CodexCliRuntime(boolean enabled, String executablePath, Path codexHome) {
         this.enabled = enabled;
         this.executablePath = executablePath;
+        this.codexHome = codexHome.toAbsolutePath();
     }
 
     public Discovery discover() {
@@ -73,16 +83,34 @@ public class CodexCliRuntime {
         Result login = run(executable, List.of("-c", FILE_AUTH, "login", "status"),
                 new byte[0], null, PROBE_TIMEOUT, 4096);
         if (login.exitCode() != 0) {
-            return new Discovery("login_required", match.group(1), "请在融光后端运行 codex login 后重新检测");
+            return new Discovery("login_required", match.group(1), "尚未登录 Codex");
         }
         return new Discovery("ready", match.group(1), "可添加为文本模型");
     }
 
-    public String complete(String prompt, String schema) {
+    private Path requireExecutable() {
         Path executable = enabled ? findExecutable() : null;
         if (executable == null) {
             throw new BusinessException(503, "本地 Codex 不可用，请检查融光后端的接入配置与安装");
         }
+        return executable;
+    }
+
+    Process startLoginServer(Path work) throws IOException {
+        return process(requireExecutable(), List.of("-c", FILE_AUTH, "-c", "mcp_servers={}",
+                "--disable", "plugins", "--disable", "hooks", "app-server", "--listen", "stdio://"), work).start();
+    }
+
+    void logout() {
+        Result result = run(requireExecutable(), List.of("-c", FILE_AUTH, "logout"),
+                new byte[0], null, PROBE_TIMEOUT, 4096);
+        if (result.exitCode() != 0) {
+            throw new BusinessException(502, "无法退出 Codex 登录，请检查登录目录的写入权限后重试");
+        }
+    }
+
+    public String complete(String prompt, String schema) {
+        Path executable = requireExecutable();
         byte[] input = prompt.getBytes(StandardCharsets.UTF_8);
         if (input.length > MAX_INPUT_BYTES) {
             throw new BusinessException(413, "Codex 输入过长，请拆分内容后重试");
@@ -119,6 +147,17 @@ public class CodexCliRuntime {
         return path.isAbsolute() && Files.isRegularFile(path) && Files.isExecutable(path);
     }
 
+    private ProcessBuilder process(Path executable, List<String> arguments, Path work) {
+        var command = new ArrayList<String>();
+        command.add(executable.toString());
+        command.addAll(arguments);
+        var builder = new ProcessBuilder(command).directory(work.toFile())
+                .redirectError(ProcessBuilder.Redirect.DISCARD);
+        builder.environment().keySet().retainAll(ENVIRONMENT);
+        builder.environment().put("CODEX_HOME", codexHome.toString());
+        return builder;
+    }
+
     private Result run(Path executable, List<String> arguments, byte[] input, String schema,
                        Duration timeout, int outputLimit) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
@@ -128,19 +167,14 @@ public class CodexCliRuntime {
             Path work = Files.createTempDirectory("fusion-codex-");
             Path schemaFile = work.resolve("response-schema.json");
             try {
-                var command = new ArrayList<String>();
-                command.add(executable.toString());
-                command.addAll(arguments);
+                var builder = process(executable, arguments, work);
                 if (schema != null) {
                     Files.writeString(schemaFile, schema);
-                    command.addAll(List.of("--output-schema", schemaFile.toString()));
+                    builder.command().addAll(List.of("--output-schema", schemaFile.toString()));
                 }
                 if (input.length > 0) {
-                    command.add("-");
+                    builder.command().add("-");
                 }
-                var builder = new ProcessBuilder(command).directory(work.toFile())
-                        .redirectError(ProcessBuilder.Redirect.DISCARD);
-                builder.environment().keySet().retainAll(ENVIRONMENT);
                 return exchange(builder.start(), input, timeout, outputLimit);
             } finally {
                 Files.deleteIfExists(schemaFile);

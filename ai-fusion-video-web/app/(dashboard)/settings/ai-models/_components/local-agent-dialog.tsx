@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Loader2, RefreshCw, Terminal } from "lucide-react";
+import { CheckCircle2, Copy, ExternalLink, Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DialogContent } from "@/components/shared/dialog-content";
-import { localAgentApi, type CodexDiscovery } from "@/lib/api/local-agent";
+import { DialogScrollBody } from "@/components/shared/dialog-scroll-body";
+import { useCodexLogin } from "../_hooks/use-codex-login";
 
 interface LocalAgentDialogProps {
   configuredId: number | undefined;
@@ -16,98 +17,127 @@ interface LocalAgentDialogProps {
 }
 
 export function LocalAgentDialog({ configuredId, onClose, onLocate, onAdded }: LocalAgentDialogProps) {
-  const [discovery, setDiscovery] = useState<CodexDiscovery | null>(null);
-  const [reading, setReading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const status = discovery?.status === "ready" && configuredId !== undefined
-    ? "已添加到文本模型"
+  const { confirm } = useConfirm();
+  const { discovery, device, action, error, refresh, startLogin, cancelLogin, logout, addCodex } = useCodexLogin();
+  const ready = discovery?.status === "ready";
+  const busy = action !== null;
+  const status = ready
+    ? configuredId !== undefined ? "已登录 · 已配置" : "已登录"
     : discovery?.message;
 
-  const discover = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const result = await localAgentApi.discoverCodex(signal);
-      if (!signal?.aborted) {
-        setDiscovery(result);
-      }
-    } catch (failure) {
-      if (!signal?.aborted) {
-        setError(failure instanceof Error ? failure.message : "检测失败，请重试");
-      }
-    } finally {
-      if (!signal?.aborted) {
-        setReading(false);
-      }
+  async function confirmLogout() {
+    const ok = await confirm({
+      title: "退出 Codex 登录？",
+      description: "所有用户都将暂时无法调用本地 Codex。模型配置会保留，重新登录后可继续使用。",
+      variant: "destructive",
+      confirmText: "退出登录",
+    });
+    if (ok) {
+      await logout();
     }
-  }, []);
+  }
 
-  useEffect(() => {
-    const request = new AbortController();
-    void discover(request.signal);
-    return () => request.abort();
-  }, [discover]);
-
-  const refresh = () => {
-    setDiscovery(null);
-    setError(null);
-    setReading(true);
-    void discover();
-  };
-
-  const addCodex = async () => {
-    setSaving(true);
-    setError(null);
+  async function copyCode(code: string) {
     try {
-      const result = await localAgentApi.addCodex();
-      await onAdded(result.apiConfigId);
-      toast.success(result.createdModels > 0 ? "已添加本地 Codex" : "本地 Codex 已添加");
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "添加失败，请重试");
-      setSaving(false);
+      await navigator.clipboard.writeText(code);
+      toast.success("已复制设备码");
+    } catch {
+      toast.error("无法访问剪贴板，请选中设备码手动复制");
     }
-  };
+  }
 
   return (
     <Dialog open onOpenChange={(open) => {
-      if (!open && !saving) {
+      if (open || (busy && action !== "reading")) {
+        return;
+      }
+      if (device) {
+        void cancelLogin(device.loginId, onClose);
+      } else {
         onClose();
       }
     }}>
-      <DialogContent>
-        <DialogHeader>
+      <DialogContent className="flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden">
+        <DialogHeader className="shrink-0">
           <DialogTitle>发现本地 Agent</DialogTitle>
-          <DialogDescription>检测融光后端运行环境中的 Codex CLI。</DialogDescription>
+          <DialogDescription>所有用户共用本地 Codex 的账号额度。</DialogDescription>
         </DialogHeader>
 
-        <div className="flex items-start gap-3 rounded-lg border border-border/20 bg-background/70 p-3">
-          <Terminal className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <div className="flex min-w-0 flex-col gap-1">
-            <div className="flex flex-wrap items-baseline gap-2">
-              <p className="text-sm font-medium">Codex</p>
-              {discovery?.version && <span className="text-xs text-muted-foreground">v{discovery.version}</span>}
-            </div>
-            {(reading || status) && (
-              <p className="text-sm text-muted-foreground" role="status">
-                {reading ? "正在检测…" : status}
+        <DialogScrollBody className="flex flex-col gap-4">
+          <div className="flex items-start gap-3">
+            <Terminal className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <p className="font-medium">Codex</p>
+                {discovery?.version && <span className="text-xs text-muted-foreground">v{discovery.version}</span>}
+              </div>
+              <p className="flex items-center gap-1 text-muted-foreground" role="status">
+                {ready && <CheckCircle2 className="size-4" aria-hidden />}
+                {action === "reading" ? "正在检测…" : device ? "等待授权…" : status}
               </p>
+            </div>
+            {ready && (
+              <Button type="button" variant="destructive-ghost" onClick={confirmLogout} disabled={busy}>
+                {action === "loggingOut" ? "正在退出…" : "退出登录"}
+              </Button>
             )}
           </div>
-        </div>
 
-        {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+          {device && (
+            <div className="flex flex-col gap-3">
+              <p>前往 OpenAI 授权页，登录 ChatGPT 后输入设备码。</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/20 bg-background/70 p-3">
+                <code className="select-all text-lg font-semibold tracking-wider">{device.userCode}</code>
+                <Button type="button" variant="ghost" onClick={() => copyCode(device.userCode)} disabled={busy}>
+                  <Copy />
+                  复制设备码
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                请勿分享设备码。如无法授权，请在 ChatGPT 安全设置或工作空间权限中启用设备代码登录。
+              </p>
+            </div>
+          )}
+          {error && <p className="text-destructive" role="alert">{error}</p>}
+        </DialogScrollBody>
 
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={refresh} disabled={reading || saving}>
-            <RefreshCw />
-            重新检测
-          </Button>
-          {configuredId !== undefined ? (
-            <Button type="button" onClick={() => onLocate(configuredId)}>查看配置</Button>
+        <DialogFooter className="shrink-0">
+          {device ? (
+            <>
+              <Button type="button" variant="outline" onClick={() => cancelLogin(device.loginId)} disabled={busy}>
+                {action === "canceling" ? "正在取消…" : "取消登录"}
+              </Button>
+              <Button
+                nativeButton={false}
+                render={<a href={device.verificationUrl} target="_blank" rel="noopener noreferrer" />}
+                disabled={busy}
+              >
+                前往授权
+                <ExternalLink />
+              </Button>
+            </>
           ) : (
-            <Button type="button" onClick={() => void addCodex()} disabled={discovery?.status !== "ready" || saving}>
-              {saving && <Loader2 className="animate-spin motion-reduce:animate-none" />}
-              {saving ? "正在添加…" : "添加到模型"}
-            </Button>
+            <>
+              <Button type="button" variant="outline" onClick={refresh} disabled={busy}>
+                <RefreshCw />
+                重新检测
+              </Button>
+              {discovery?.status === "login_required" && (
+                <Button type="button" onClick={startLogin} disabled={busy}>
+                  {action === "starting" ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <LogIn />}
+                  {action === "starting" ? "正在获取设备码…" : "登录 Codex"}
+                </Button>
+              )}
+              {configuredId !== undefined && discovery?.status !== "login_required" && (
+                <Button type="button" onClick={() => onLocate(configuredId)} disabled={busy}>查看配置</Button>
+              )}
+              {ready && configuredId === undefined && (
+                <Button type="button" onClick={() => addCodex(onAdded)} disabled={busy}>
+                  {action === "adding" && <Loader2 className="animate-spin motion-reduce:animate-none" />}
+                  {action === "adding" ? "正在添加…" : "添加到模型"}
+                </Button>
+              )}
+            </>
           )}
         </DialogFooter>
       </DialogContent>

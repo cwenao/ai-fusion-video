@@ -289,18 +289,16 @@ export function ApiConfigCard({
               </Button>
             )}
 
-            {!isLocalAgent && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={onEditConfig}
-                aria-label={`编辑 API 配置 ${config.name}`}
-                title="编辑 API 配置"
-              >
-                <Edit2 />
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={isLocalAgent ? onFetch : onEditConfig}
+              aria-label={isLocalAgent ? "管理 Codex 登录" : `编辑 API 配置 ${config.name}`}
+              title={isLocalAgent ? "管理 Codex 登录" : "编辑 API 配置"}
+            >
+              {isLocalAgent ? <KeyRound /> : <Edit2 />}
+            </Button>
 
             <Button
               type="button"
