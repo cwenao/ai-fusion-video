@@ -12,7 +12,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import static com.stonewu.fusion.service.storyboard.retake.RetakeTimeline.*;
 
@@ -143,11 +146,24 @@ class RetakeFrames {
         }
     }
 
-    Path frame(Path source, int index, Runnable active) throws IOException {
-        Path output = Files.createTempFile(source.getParent(), "frame-", ".png");
+    // 单次顺序解码，按帧号取回 PNG。候选各自的图序在提交时按帧号组装。
+    Map<Integer, Path> extract(Path source, List<Integer> indices, Runnable active) throws IOException {
+        var ordered = indices.stream().distinct().sorted().toList();
+        var directory = Files.createTempDirectory(source.getParent(), "frames-");
+        var expression = ordered.stream().map(index -> "eq(n\\," + index + ")").collect(Collectors.joining("+"));
         runner.run(List.of(ffmpeg, "-v", "error", "-xerror", "-y", "-protocol_whitelist", "file",
-                "-i", source.toString(), "-vf", "select=eq(n\\," + index + ")", "-frames:v", "1",
-                "-update", "1", output.toString()), source.getParent(), output, active);
-        return output;
+                "-i", source.toAbsolutePath().toString(), "-map", "0:v:0", "-vf", "select=" + expression,
+                "-frames:v", String.valueOf(ordered.size()), "-fps_mode", "passthrough", "-start_number", "0",
+                directory.resolve("%d.png").toString()),
+                directory, directory.resolve("0.png"), active);
+        var result = new LinkedHashMap<Integer, Path>();
+        for (int i = 0; i < ordered.size(); i++) {
+            Path output = directory.resolve(i + ".png");
+            if (!Files.isRegularFile(output) || Files.size(output) == 0) {
+                throw new BusinessException("未能读取全部衔接画面，请核对底片帧数");
+            }
+            result.put(ordered.get(i), output);
+        }
+        return result;
     }
 }

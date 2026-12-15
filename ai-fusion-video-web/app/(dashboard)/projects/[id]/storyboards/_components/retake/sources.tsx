@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { uploadMedia } from "@/lib/api/media";
 import { SafeImage } from "@/components/media/managed-image";
 import { ManagedVideo } from "@/components/media/managed-video";
-import { displaySpan, errorText, type Candidate, type Draft, type Info, type Source, type Span, type Write } from "./api";
+import { displaySpan, errorText, type Candidate, type Draft, type Take, type Info, type Source, type Span, type Write } from "./api";
 import { Choice, FrameField } from "./controls";
 
 export function HistorySource({ info, projectId, target, onBind, disabled }: {
@@ -82,18 +82,21 @@ const states: Record<string, string> = {
   CANCELLED: "已取消", UNAVAILABLE: "原件不可用", NEEDS_REVIEW: "待核对", UNKNOWN_SUBMISSION: "远端结果未知",
 };
 
-export function CandidateList({ draft, active, onSelect, write, disabled }: {
+export function CandidateList({ draft, active, onSelect, write, disabled, canRetry, onRetry }: {
   draft: Draft;
   active?: Candidate;
   onSelect: (item: Candidate) => void;
+  canRetry: boolean;
+  onRetry: (take: Take) => void;
   write: Write;
   disabled: boolean;
 }) {
   return (
     <section className="flex min-w-0 flex-col gap-2">
-      <h3 className="font-medium">候选 · {draft.candidates.length}</h3>
+      <h3 className="font-medium">候选 · {draft.candidates.filter((item) => item.state === "READY").length} 条可选</h3>
       {draft.candidates.length === 0 && <p className="text-xs text-muted-foreground">选取历史片段或提交补拍。</p>}
-      {draft.candidates.map((item, n) => (
+      {draft.candidates.map((item, n) => ({ item, n }))
+        .sort((a, b) => a.item.target.start - b.item.target.start || b.n - a.n).map(({ item, n }) => (
         <div key={item.id} className="flex min-w-0 flex-wrap items-center gap-2">
           <Button className="min-w-0 flex-1 justify-start" aria-pressed={item.id === active?.id}
             variant={item.id === active?.id ? "secondary" : "ghost"} disabled={!item.source || disabled}
@@ -105,27 +108,44 @@ export function CandidateList({ draft, active, onSelect, write, disabled }: {
               取消
             </Button>
           )}
-          {item.plan && (
-            <details className="w-full min-w-0 break-words text-xs leading-5 text-muted-foreground">
-              <summary className="cursor-pointer">
-                {item.plan.model} · 已提交 {item.submittedSeconds} 秒 · 耗时 {(item.generationMillis / 1000).toFixed(1)} 秒
-              </summary>
-              <p>任务 {item.taskId}</p>
-              <p>工作流 {item.plan.workflowVersionId ?? "—"} · {item.plan.resolution ?? "—"} · 种子 {item.plan.seed ?? "模型默认"}</p>
-              <p className="whitespace-pre-wrap">{item.plan.prompt}</p>
-              <p>同镜衔接帧 {item.plan.guides.join("、") || "无"}</p>
-              <div className="flex flex-wrap gap-2">
-                {item.plan.orderedImages?.map((url, i) => (
-                  <figure key={i} className="w-16">
-                    <SafeImage src={url} className="aspect-square w-full rounded-lg object-cover" alt={`图 ${i + 1}`} />
-                    <figcaption>图 {i + 1}</figcaption>
-                  </figure>
-                ))}
-              </div>
-            </details>
+          {item.plan?.action && ["READY", "FAILED", "CANCELLED", "UNAVAILABLE"].includes(item.state) && (
+            <Button variant="ghost" disabled={!canRetry} onClick={() => onRetry(item.plan!)}
+              title={canRetry ? "沿用这段的动作、参考图和模型设置" : "请先处理补拍清单和当前动作"}
+              aria-label={`重拍 ${displaySpan(item.target)} 候选 ${n + 1}`}>
+              重拍这段
+            </Button>
           )}
+          {item.plan && <CandidateDetails item={item} plan={item.plan} />}
         </div>
       ))}
     </section>
+  );
+}
+
+function CandidateDetails({ item, plan }: { item: Candidate; plan: Take }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="w-full min-w-0 break-words text-xs leading-5 text-muted-foreground"
+      onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer">
+        {plan.model} · 已提交 {item.submittedSeconds} 秒 · 耗时 {(item.generationMillis / 1000).toFixed(1)} 秒
+      </summary>
+      {open && (
+        <>
+          <p>任务 {item.taskId}</p>
+          <p>工作流 {plan.workflowVersionId ?? "—"} · {plan.resolution ?? "—"} · 种子 {plan.seed ?? "模型默认"}</p>
+          <p className="whitespace-pre-wrap">{plan.prompt}</p>
+          <p>同镜衔接帧 {plan.guides.join("、") || "无"}</p>
+          <div className="flex flex-wrap gap-2">
+            {plan.orderedImages?.map((url, i) => (
+              <figure key={i} className="w-16">
+                <SafeImage src={url} className="aspect-square w-full rounded-lg object-cover" alt={`图 ${i + 1}`} />
+                <figcaption>图 {i + 1}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </>
+      )}
+    </details>
   );
 }

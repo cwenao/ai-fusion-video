@@ -4,14 +4,13 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.media.MediaJobEntity;
 import com.stonewu.fusion.mapper.media.MediaJobMapper;
+import com.stonewu.fusion.mapper.storyboard.StoryboardRetakeMapper;
+import com.stonewu.fusion.mapper.storyboard.StoryboardRetakeMapper.TaskStatus;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.generation.GenerationKind;
-import com.stonewu.fusion.service.generation.job.GenerationAttemptRepository;
 import com.stonewu.fusion.service.generation.job.GenerationJobCommands;
-import com.stonewu.fusion.service.generation.job.GenerationJobException;
 import com.stonewu.fusion.service.generation.job.GenerationJobRepository;
-import com.stonewu.fusion.service.generation.job.GenerationSubmission;
-import com.stonewu.fusion.service.generation.video.VideoGenerationService;
+import com.stonewu.fusion.service.generation.job.RemoteGenerationJob;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.media.job.MediaJob;
 import com.stonewu.fusion.service.media.job.MediaJobRepository;
@@ -25,7 +24,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import static com.stonewu.fusion.service.storyboard.retake.RetakeDraft.*;
 import static com.stonewu.fusion.service.storyboard.retake.RetakeTimeline.*;
@@ -34,9 +36,8 @@ import static com.stonewu.fusion.service.storyboard.retake.RetakeTimeline.*;
 @RequiredArgsConstructor
 class RetakeTasks {
     private final GenerationJobRepository generation;
-    private final GenerationAttemptRepository attempts;
+    private final StoryboardRetakeMapper retakes;
     private final GenerationJobCommands commands;
-    private final VideoGenerationService videos;
     private final RetakeMedia media;
     private final MediaJobMapper rows;
     private final MediaJobRepository jobs;
@@ -45,59 +46,63 @@ class RetakeTasks {
     private record Status(String state, Source source, long seconds, long millis) {
     }
 
-    private Status status(Scope scope, Candidate candidate) {
-        Source source = candidate.source();
-        long seconds = 0;
-        long millis = 0;
-        if (candidate.submissionId() != null) {
-            GenerationSubmission submission;
-            try {
-                submission = generation.submission(candidate.submissionId());
-            } catch (GenerationJobException failure) {
-                if (failure.getCode() == 404) {
-                    return new Status("UNAVAILABLE", null, 0, 0);
+    private Map<String, Status> statuses(Scope scope, List<Candidate> candidates) {
+        var ids = candidates.stream().map(Candidate::submissionId).filter(Objects::nonNull).toList();
+        Map<String, TaskStatus> tasks = ids.isEmpty() ? Map.of()
+                : retakes.tasks(scope.projectId(), scope.actor().userId(), ids).stream()
+                .collect(Collectors.toMap(TaskStatus::id, Function.identity()));
+        var visible = new HashMap<String, Optional<Source>>();
+        var result = new HashMap<String, Status>();
+        var now = ids.isEmpty() ? null : jobs.now();
+        for (var candidate : candidates) {
+            long seconds = 0;
+            long millis = 0;
+            String mediaId;
+            if (candidate.submissionId() != null) {
+                var task = tasks.get(candidate.submissionId());
+                if (task == null) {
+                    result.put(candidate.id(), new Status("UNAVAILABLE", null, 0, 0));
+                    continue;
                 }
-                throw failure;
+                seconds = task.attempts() * candidate.plan().path("seconds").asInt();
+                if (task.submittedAt() != null) {
+                    var end = RemoteGenerationJob.terminal(task.jobState(), task.permitHeld()) ? task.updatedAt() : now;
+                    millis = Duration.between(task.submittedAt(), end).toMillis();
+                }
+                if (task.cancelled() || !"SUCCEEDED".equals(task.state())) {
+                    String state = task.cancelled() ? "CANCELLED" : switch (task.state()) {
+                        case "QUEUED", "CANCELLED", "FAILED", "NEEDS_REVIEW", "UNKNOWN_SUBMISSION" -> task.state();
+                        default -> "RUNNING";
+                    };
+                    result.put(candidate.id(), new Status(state, null, seconds, millis));
+                    continue;
+                }
+                if (!MediaReference.managed(task.video())) {
+                    result.put(candidate.id(), new Status("UNAVAILABLE", null, seconds, millis));
+                    continue;
+                }
+                mediaId = MediaReference.id(task.video());
+            } else {
+                mediaId = candidate.source().mediaId();
             }
-            if (!Objects.equals(submission.projectId(), scope.projectId()) || submission.userId() != scope.actor().userId()) {
-                throw new BusinessException(403, "候选任务不属于当前项目或用户");
+            var actual = visible.computeIfAbsent(mediaId, id -> media.available(scope, id, MediaKind.VIDEO));
+            if (actual.isEmpty() || candidate.source() != null && !actual.get().equals(candidate.source())) {
+                result.put(candidate.id(), new Status("UNAVAILABLE", null, seconds, millis));
+            } else {
+                result.put(candidate.id(), new Status("READY", actual.get(), seconds, millis));
             }
-            var job = generation.jobs(submission.id()).getFirst();
-            var sent = attempts.forJob(job.id()).stream().filter(GenerationAttemptRepository.Summary::submitted).toList();
-            seconds = (long) sent.size() * candidate.plan().path("seconds").asInt();
-            if (!sent.isEmpty()) {
-                millis = Duration.between(sent.getFirst().submittedAt(), job.terminal() ? job.updatedAt() : jobs.now()).toMillis();
-            }
-            if (submission.cancelRequested() || !"SUCCEEDED".equals(submission.state())) {
-                String state = submission.cancelRequested() ? "CANCELLED" : switch (submission.state()) {
-                    case "QUEUED", "CANCELLED", "FAILED", "NEEDS_REVIEW", "UNKNOWN_SUBMISSION" -> submission.state();
-                    default -> "RUNNING";
-                };
-                return new Status(state, null, seconds, millis);
-            }
-            var items = videos.listItems(submission.taskId());
-            if (items.size() != 1 || !MediaReference.managed(items.getFirst().getVideoUrl())) {
-                return new Status("UNAVAILABLE", null, seconds, millis);
-            }
-            var actual = media.available(scope, MediaReference.id(items.getFirst().getVideoUrl()), MediaKind.VIDEO);
-            if (actual.isEmpty() || source != null && !actual.get().equals(source)) {
-                return new Status("UNAVAILABLE", null, seconds, millis);
-            }
-            source = actual.get();
-        } else if (media.available(scope, source.mediaId(), MediaKind.VIDEO).filter(source::equals).isEmpty()) {
-            return new Status("UNAVAILABLE", null, 0, 0);
         }
-        return new Status("READY", source, seconds, millis);
+        return result;
     }
 
     ObjectNode view(Scope scope, RetakeDraft draft) {
         var view = json.object(draft);
-        var candidates = view.putArray("candidates");
+        var states = statuses(scope, draft.candidates);
         long total = 0;
         long millis = 0;
-        for (var item : draft.candidates) {
-            var state = status(scope, item);
-            var node = json.object(item);
+        for (var value : view.get("candidates")) {
+            var node = (ObjectNode) value;
+            var state = states.get(node.get("id").textValue());
             node.remove("submissionId");
             node.put("state", state.state).put("submittedSeconds", state.seconds).put("generationMillis", state.millis);
             if (state.source != null) {
@@ -105,17 +110,15 @@ class RetakeTasks {
             } else {
                 node.putNull("source");
             }
-            candidates.add(node);
             total += state.seconds;
             millis += state.millis;
         }
-        long composeMillis = 0;
-        for (String id : draft.previews) {
-            var job = jobs.get(id);
+        var past = draft.previews.stream().filter(id -> !id.equals(draft.previewId)).toList();
+        long composeMillis = past.isEmpty() ? 0 : retakes.composeMillis(scope.projectId(), scope.actor().userId(), past);
+        if (draft.previewId != null) {
+            var job = jobs.get(draft.previewId);
             composeMillis += job.checkpoint().path("composeMillis").longValue();
-            if (id.equals(draft.previewId)) {
-                view.set("preview", json.object(job.view()));
-            }
+            view.set("preview", json.object(job.view()));
         }
         return view.put("submittedSeconds", total).put("generationMillis", millis).put("composeMillis", composeMillis);
     }
@@ -123,9 +126,11 @@ class RetakeTasks {
     // 首次选中已生成的候选才解码其原件。同一草稿后续重剪复用已核对的媒体版本和帧数。
     List<Candidate> prepare(Scope scope, RetakeDraft draft, List<String> ids) {
         var candidates = new ArrayList<>(draft.candidates);
-        for (String id : ids) {
-            Candidate item = draft.candidate(id);
-            var state = status(scope, item);
+        var selected = ids.stream().map(draft::candidate).toList();
+        var states = statuses(scope, selected);
+        for (var item : selected) {
+            String id = item.id();
+            var state = states.get(id);
             if (state.source == null) {
                 throw new BusinessException("候选尚未就绪或已不可用，请重新选择");
             }

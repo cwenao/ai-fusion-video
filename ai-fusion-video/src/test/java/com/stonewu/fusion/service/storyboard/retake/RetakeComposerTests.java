@@ -8,6 +8,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -129,6 +130,22 @@ class RetakeComposerTests {
         var audio = new Index(source.format(), 24, source.timescale(), new Audio("aac", 32000, 0, 32000));
         assertThatThrownBy(() -> audio.validateWork(new Range(0, 23))).hasMessageContaining("采样点");
         assertThatThrownBy(() -> audio.validateWork(new Range(3, 24))).hasMessageContaining("音频起始包");
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RETAKE_FFMPEG_TEST", matches = "true")
+    void repeatedAndUnsortedGuidesKeepTheExactDecodedFrameForEachTarget(@TempDir Path dir) throws IOException {
+        Path base = candidate(dir, "testsrc2", 336);
+        var images = frames.extract(base, List.of(263, 47, 101, 47, 0), active);
+        assertThat(images.keySet()).containsExactly(0, 47, 101, 263);
+        for (var entry : images.entrySet()) {
+            Path single = dir.resolve("single.png");
+            runner.run(List.of("ffmpeg", "-v", "error", "-y", "-i", base.toString(),
+                    "-vf", "select=eq(n\\," + entry.getKey() + ")", "-frames:v", "1",
+                    "-update", "1", single.toString()), dir, single, active);
+            assertThat(Files.mismatch(entry.getValue(), single)).isEqualTo(-1);
+        }
+        assertThatThrownBy(() -> frames.extract(base, List.of(0, 336), active)).hasMessageContaining("全部衔接画面");
     }
 
     private Path candidate(Path dir, String name, int count) throws IOException {

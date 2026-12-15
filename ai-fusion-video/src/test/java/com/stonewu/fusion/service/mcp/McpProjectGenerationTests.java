@@ -145,6 +145,38 @@ class McpProjectGenerationTests {
     }
 
     @Test
+    void retakeBatchRequiresCompleteSegmentsAndRejectsMixedSelectionFormsBeforeDispatch() throws Exception {
+        var args = new HashMap<String, Object>(Map.of("projectId", "11", "sceneId", "25", "shotId", "31",
+                "draftId", VIDEO_ID, "draftVersion", 3, "modelId", "7", "workflowVersionId", "39",
+                "resolution", "1216x688", "ratio", "16:9"));
+        var first = Map.of("target", Map.of("start", 60, "end", 66), "prompt", "探鼻息", "mode", "references",
+                "guides", "both", "references", List.of(0), "seed", 125);
+        var second = Map.of("target", Map.of("start", 264, "end", 336), "prompt", "蜷动食指", "mode", "references",
+                "guides", "none", "references", List.of(1), "seed", 128);
+        var tool = "fusion_storyboard_retake_plan";
+        args.put("segments", List.of());
+        assertThat(call(reader, tool, args).at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+        args.put("segments", List.of(first, Map.of("prompt", "缺失选区")));
+        assertThat(call(reader, tool, args).at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+        args.put("segments", List.of(first, second));
+        args.put("prompt", "歧义动作");
+        assertThat(call(reader, tool, args).at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+        verifyNoInteractions(retakes);
+        args.remove("prompt");
+        when(retakes.execute(RetakeOperation.PLAN, json.object(args), actor))
+                .thenReturn(json.object(Map.of("totalSeconds", 10)));
+        assertThat(call(reader, tool, args).at("/data/totalSeconds").asInt()).isEqualTo(10);
+        args.put("requestId", "two-actions");
+        args.put("confirmation", "a".repeat(64));
+        String generate = "fusion_storyboard_retake_generate";
+        assertThat(call(reader, generate, args).at("/error/code").asText()).isEqualTo("ACCESS_DENIED");
+        when(retakes.execute(RetakeOperation.GENERATE, json.object(args), actor))
+                .thenReturn(json.object(Map.of("draftVersion", 4)));
+        assertThat(call(writer, generate, args).at("/data/draftVersion").intValue()).isEqualTo(4);
+        verifyNoInteractions(pipelines, runs);
+    }
+
+    @Test
     void sendsOnlySelectedAssetItemsToTheImagePipelineAndReplaysTheSameRun() throws Exception {
         resource(ASSET_ITEM, 41L, PROJECT, Map.of("assetId", 17L));
         resource(ASSET_ITEM, 42L, PROJECT, Map.of("assetId", 18L));
