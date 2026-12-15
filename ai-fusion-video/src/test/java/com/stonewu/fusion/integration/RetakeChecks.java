@@ -10,11 +10,9 @@ import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.canvas.run.mcp.CanvasMcpSchemas;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
 import com.stonewu.fusion.service.generation.StoryboardVideoReferences;
-import com.stonewu.fusion.service.generation.job.GenerationAttemptRepository;
 import com.stonewu.fusion.service.generation.job.GenerationJobCommands;
 import com.stonewu.fusion.service.generation.job.GenerationModelSnapshot;
 import com.stonewu.fusion.service.generation.job.GenerationSubmissionService;
-import com.stonewu.fusion.service.generation.video.VideoGenerationService;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.media.job.MediaJobWorker;
 import com.stonewu.fusion.service.media.model.MediaResource;
@@ -39,7 +37,7 @@ final class RetakeChecks {
         context.register(CanvasMcpSchemas.class);
         for (Class<?> type : List.of(AiModelService.class, GenerationModelCapabilityService.class,
                 StoryboardVideoReferences.class, GenerationJobCommands.class, GenerationModelSnapshot.class,
-                GenerationSubmissionService.class, VideoGenerationService.class, GenerationAttemptRepository.class)) {
+                GenerationSubmissionService.class)) {
             context.getBeanFactory().registerSingleton(type.getSimpleName(), mock(type));
         }
         context.scan("com.stonewu.fusion.service.storyboard.retake");

@@ -60,6 +60,12 @@ export type Take = {
   workflowVersionId: number | null;
   model: string;
   orderedImages?: string[];
+  modelId: number;
+  references: Source[];
+  action: string;
+  referenceIndices: number[];
+  guideChoice: string;
+  requestedSeed: number | null;
 };
 export type Quote = {
   takes: Take[];

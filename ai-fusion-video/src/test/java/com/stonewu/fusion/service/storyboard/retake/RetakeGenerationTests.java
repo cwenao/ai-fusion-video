@@ -149,6 +149,74 @@ class RetakeGenerationTests {
         verifyNoInteractions(submissions);
     }
 
+    private ObjectNode batch(ObjectNode... selections) {
+        var input = json.object(Map.of("modelId", "7", "workflowVersionId", "39", "resolution", "1216x688",
+                "ratio", "16:9"));
+        var segments = input.putArray("segments");
+        for (var selection : selections) {
+            selection.remove(List.of("modelId", "workflowVersionId", "resolution", "ratio"));
+            segments.add(selection);
+        }
+        return input;
+    }
+
+    @Test
+    void independentActionsAndImageOrderSurviveSortingAndCutsWithoutChargingForGaps() {
+        var hand = request(264, 336).put("guides", "none").put("seed", 456);
+        hand.putArray("references").add(0);
+        var first = request(48, 101).put("prompt", "贴泥探鼻息");
+        var args = batch(hand, first);
+        var plan = generation.plan(scope, shot, draft, args);
+        assertThat(plan.quote().totalSeconds()).isEqualTo(10);
+        assertThat(plan.quote().noSaving()).isFalse();
+        assertThat(plan.quote().guides()).containsExactly(47, 101);
+        assertThat(plan.quote().takes()).extracting(RetakeGeneration.Take::action)
+                .containsExactly("贴泥探鼻息", "仅食指蜷动");
+        hand.put("prompt", "收手");
+        assertThat(generation.plan(scope, shot, draft, args).quote().confirmation()).isNotEqualTo(plan.quote().confirmation());
+        verifyNoInteractions(submissions);
+
+        var frames = Map.of(47, "before", 101, "after");
+        when(submissions.videoFrozen(any(), anyString(), eq(scope.context()), isNull(), eq(model), eq("api-hash")))
+                .thenReturn(mock(GenerationSubmission.class));
+        generation.submit(scope, draft, plan, frames, "multi");
+        var captured = ArgumentCaptor.forClass(VideoTask.class);
+        var keys = ArgumentCaptor.forClass(String.class);
+        verify(submissions, times(2)).videoFrozen(captured.capture(), keys.capture(), eq(scope.context()), isNull(),
+                eq(model), eq("api-hash"));
+        assertThat(keys.getAllValues()).doesNotHaveDuplicates();
+        assertThat(captured.getAllValues()).extracting(VideoTask::getSeed).containsExactly(123L, 456L);
+        assertThat(captured.getAllValues()).extracting(VideoTask::getReferenceImageUrls).containsExactly(
+                json.write(List.of(character.url(), scene.url(), "before", "after")), json.write(List.of(scene.url())));
+        assertThat(draft.candidates).extracting(Candidate::target).containsExactly(new Range(48, 101), new Range(264, 336));
+    }
+
+    @Test
+    void adjacentRepairsAndHardCutsNeverUseAnotherBadFrameOrGenerateTheGap() {
+        var args = batch(request(60, 66).putNull("seed"), request(66, 69).putNull("seed"),
+                request(119, 122).putNull("seed"));
+        var quote = generation.plan(scope, shot, draft, args).quote();
+        assertThat(quote.takes()).extracting(RetakeGeneration.Take::guides)
+                .containsExactly(List.of(59), List.of(69), List.of(118), List.of(122));
+        assertThat(quote.takes()).extracting(RetakeGeneration.Take::seed).doesNotHaveDuplicates();
+        assertThat(quote.totalSeconds()).isEqualTo(20);
+        assertThat(quote.noSaving()).isTrue();
+        assertThat(generation.plan(scope, shot, draft, args).quote()).isEqualTo(quote);
+    }
+
+    @Test
+    void rejectsTheEntireBatchOnOverlapOrInvalidInputsEvenInTheLastPart() {
+        assertThatThrownBy(() -> generation.plan(scope, shot, draft,
+                batch(request(60, 66), request(65, 70)))).hasMessageContaining("重叠");
+        assertThatThrownBy(() -> generation.plan(scope, shot, draft,
+                batch(request(60, 66), request(300, 337)))).hasMessageContaining("超出");
+        var noImages = request(264, 336);
+        noImages.putArray("references");
+        assertThatThrownBy(() -> generation.plan(scope, shot, draft, batch(request(60, 66), noImages)))
+                .hasMessageContaining("[264, 336)").hasMessageContaining("至少需要");
+        verifyNoInteractions(submissions);
+    }
+
     @Test
     void h3PlanIsNavigationOnlyAndCameraFollowsMeasuredHardCuts() {
         var shots = shot.data().putObject("customData").putArray("h3Shots");

@@ -4,26 +4,32 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Repeat2 } from "lucide-react";
 import { ManagedVideo } from "@/components/media/managed-video";
 import { Button } from "@/components/ui/button";
-import { displaySpan, fps, type FrameIndex, type Source, type Span } from "./api";
+import { fps, type FrameIndex, type Source, type Span } from "./api";
 import { FrameRange, validSpan } from "./controls";
 
-type View = "底片" | "候选" | "合成预览";
+export type View = "底片" | "候选" | "合成预览";
 
-export function FrameViewer({ index, base, target, work, candidate, preview, onTarget, onCut }: {
+export function FrameViewer({
+  index, base, target, work, candidate, preview, onTarget, onCut, view = "底片", onView, disabled,
+}: {
   index: FrameIndex;
   base: Source;
   target: Span;
   work: Span;
   candidate?: { source: Source; inFrame: number };
   preview?: Source;
+  disabled?: boolean;
+  view?: View;
+  onView?: (view: View) => void;
   onTarget: (span: Span) => void;
   onCut?: (frame: number) => void;
 }) {
-  const [view, setView] = useState<View>("底片");
+  const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(false);
   const [cursor, setCursor] = useState(work.start);
   const [playError, setPlayError] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
+  const scheduled = useRef<number | null>(null);
   const rate = fps(index);
   const valid = validSpan(target, work);
   const active = view === "候选" && candidate ? "候选" : view === "合成预览" && preview ? "合成预览" : "底片";
@@ -48,11 +54,19 @@ export function FrameViewer({ index, base, target, work, candidate, preview, onT
   }
 
   function seek(next: number) {
-    if (video.current && Number.isFinite(offset)) {
-      video.current.pause();
-      video.current.currentTime = (next + offset + 0.5) / rate;
-      setCursor(next);
+    const player = video.current;
+    if (!player) {
+      return;
     }
+    player.pause();
+    setCursor(next);
+    if (scheduled.current !== null) {
+      cancelAnimationFrame(scheduled.current);
+    }
+    scheduled.current = requestAnimationFrame(() => {
+      player.currentTime = (next + offset + 0.5) / rate;
+      scheduled.current = null;
+    });
   }
 
   useEffect(() => {
@@ -61,11 +75,17 @@ export function FrameViewer({ index, base, target, work, candidate, preview, onT
       player.pause();
       player.currentTime = (start + offset + 0.5) / rate;
     }
+    return () => {
+      if (scheduled.current !== null) {
+        cancelAnimationFrame(scheduled.current);
+        scheduled.current = null;
+      }
+    };
   }, [offset, rate, start, source.mediaId]);
 
   useEffect(() => {
     const player = video.current;
-    if (!player || !loop || !valid || !Number.isFinite(offset)) {
+    if (!player || player.paused || !playing || !loop || !valid) {
       return;
     }
     let raf: number;
@@ -78,7 +98,7 @@ export function FrameViewer({ index, base, target, work, candidate, preview, onT
     }
     follow();
     return () => cancelAnimationFrame(raf);
-  }, [loop, valid, offset, rate, loopStart, loopEnd, source.mediaId]);
+  }, [playing, loop, valid, offset, rate, loopStart, loopEnd, source.mediaId]);
 
   const views: View[] = ["底片", "候选", "合成预览"];
   return (
@@ -87,7 +107,7 @@ export function FrameViewer({ index, base, target, work, candidate, preview, onT
         {views.map((name) => (
           <Button key={name} variant={active === name ? "secondary" : "ghost"} aria-pressed={active === name}
             disabled={(name === "候选" && (!candidate || !valid)) || (name === "合成预览" && !preview)}
-            onClick={() => setView(name)}>
+            onClick={() => onView?.(name)}>
             {name}
           </Button>
         ))}
@@ -105,8 +125,13 @@ export function FrameViewer({ index, base, target, work, candidate, preview, onT
       <ManagedVideo key={source.mediaId} ref={video} src={`media://${source.mediaId}`}
         aria-label={active} className="aspect-video max-h-72 w-full rounded-xl bg-black object-contain"
         playsInline controls preload="auto" muted={active === "候选"}
-        onError={() => setPlayError(true)} onPlaying={() => setPlayError(false)}
+        onError={() => setPlayError(true)} onPlaying={() => {
+          setPlaying(true);
+          setPlayError(false);
+        }}
+        onPause={() => setPlaying(false)}
         onLoadedMetadata={(e) => {
+          setPlaying(!e.currentTarget.paused);
           setPlayError(false);
           e.currentTarget.currentTime = (start + offset + 0.5) / rate;
         }}
@@ -121,30 +146,30 @@ export function FrameViewer({ index, base, target, work, candidate, preview, onT
         <Button size="icon" variant="outline" aria-label="上一帧" disabled={frame <= left} onClick={() => seek(frame - 1)}>
           <ChevronLeft />
         </Button>
-        <input className="min-w-0 flex-1 accent-primary" type="range" min={left} max={right} step="1"
+        <input className="h-9 min-w-0 flex-1 accent-primary" type="range" min={left} max={right} step="1"
           value={frame} aria-label="逐帧定位" onChange={(event) => seek(event.target.valueAsNumber)} />
         <Button size="icon" variant="outline" aria-label="下一帧" disabled={frame >= right} onClick={() => seek(frame + 1)}>
           <ChevronRight />
         </Button>
-        <span className="tabular-nums">第 {frame + (active === "候选" ? offset : 0)} 帧</span>
+        <span className="text-xs tabular-nums">第 {frame + (active === "候选" ? offset : 0)} 帧</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" disabled={active !== "底片"} onClick={() => onTarget({ start: frame, end: Math.max(frame + 1, end) })}>
+        <Button variant="outline" disabled={disabled || active !== "底片"} onClick={() => onTarget({ start: frame, end: Math.max(frame + 1, end) })}>
           设为入点
         </Button>
-        <Button variant="outline" disabled={active !== "底片"} onClick={() => onTarget({ start: Math.min(start, frame), end: frame + 1 })}>
+        <Button variant="outline" disabled={disabled || active !== "底片"} onClick={() => onTarget({ start: Math.min(start, frame), end: frame + 1 })}>
           设为末帧
         </Button>
         {onCut && (
-          <Button variant="ghost" disabled={active !== "底片" || frame <= work.start} onClick={() => onCut(frame)}>
+          <Button variant="ghost" disabled={disabled || active !== "底片" || frame <= work.start} onClick={() => onCut(frame)}>
             标记切点
           </Button>
         )}
         <span className="ml-auto text-xs text-muted-foreground">
-          {valid ? `${displaySpan(target)} · ${end - start} 帧` : "—"}
+          {valid ? `${end - start} 帧 · ${((end - start) / rate).toFixed(2)} 秒` : "—"}
         </span>
       </div>
-      <FrameRange value={target} work={work} onChange={onTarget} />
+      <FrameRange value={target} work={work} onChange={onTarget} disabled={disabled} />
     </div>
   );
 }

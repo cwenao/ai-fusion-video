@@ -42,12 +42,21 @@ class RetakeComposer {
         var ids = new HashMap<String, Integer>();
         var lengths = new HashMap<String, Integer>();
         ids.put("base", 0);
+        var inputs = new HashMap<Path, Integer>();
+        inputs.put(base, 0);
+        var counts = new ArrayList<>(List.of(index.frames()));
         for (var source : sources.entrySet()) {
-            var actual = frames.inspect(source.getValue(), active);
-            index.compatible(actual);
-            lengths.put(source.getKey(), actual.frames());
-            ids.put(source.getKey(), files.size());
-            files.add(source.getValue());
+            var file = source.getValue();
+            if (!inputs.containsKey(file)) {
+                var actual = frames.inspect(file, active);
+                index.compatible(actual);
+                inputs.put(file, files.size());
+                files.add(file);
+                counts.add(actual.frames());
+            }
+            int input = inputs.get(file);
+            lengths.put(source.getKey(), counts.get(input));
+            ids.put(source.getKey(), input);
         }
         var pieces = layout("base", work, cuts, edits, lengths);
         Path directory = base.getParent();
@@ -59,14 +68,14 @@ class RetakeComposer {
         if (result.frames() != work.length() || result.timescale() != index.timescale()) {
             throw new BusinessException("母版总帧数或时间戳与底片不符，请检查素材");
         }
-        var hashes = new HashMap<String, List<String>>();
-        for (var source : ids.entrySet()) {
-            hashes.put(source.getKey(), frames.hashes(files.get(source.getValue()), active));
+        var hashes = new ArrayList<List<String>>();
+        for (var file : files) {
+            hashes.add(frames.hashes(file, active));
         }
         var actual = frames.hashes(master, active);
         int cursor = 0;
         for (var piece : pieces) {
-            var expected = hashes.get(piece.source()).subList(piece.start(), piece.end());
+            var expected = hashes.get(ids.get(piece.source())).subList(piece.start(), piece.end());
             if (!actual.subList(cursor, cursor + expected.size()).equals(expected)) {
                 throw new BusinessException("母版与所选素材的解码画面不一致，请检查素材后重试");
             }
@@ -76,7 +85,7 @@ class RetakeComposer {
         runner.run(List.of(ffmpeg, "-v", "error", "-xerror", "-y", "-i", master.toString(),
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-fps_mode", "passthrough",
                 "-c:a", "copy", "-movflags", "+faststart", preview.toString()), directory, preview, active);
-        return new Output(master, preview, frames.frame(master, 0, active), cursor, packets);
+        return new Output(master, preview, frames.extract(master, List.of(0), active).get(0), cursor, packets);
     }
 
     private int checkSound(Path base, Path master, Index index, Index result, Range work,

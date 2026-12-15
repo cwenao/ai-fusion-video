@@ -445,6 +445,12 @@ class MediaJobIT extends MediaResourceTestContext {
 
 
     @Test
+    void multiRetakeConfirmsOnceAndTracksFailedAndReadyCandidatesIndependently() {
+        var fixture = episode(false);
+        RetakeBatchChecks.confirmBatch(fixture.shot(), silentMedia);
+    }
+
+    @Test
     void retakeUsesOnlyReviewedMasterAndRestoresOriginalWithOptimisticLocking() throws Exception {
         var fixture = episode(false);
         var take = directory.resolve("take.mp4");

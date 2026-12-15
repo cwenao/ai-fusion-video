@@ -52,9 +52,15 @@ public class RetakeProcessor {
             var input = json.read(job.input().get("cutList").toString(), CutList.class);
             Runnable active = () -> jobs.check(claim);
             Path base = copy(directory, "base", input.base(), scope, active);
+            var unique = new HashMap<Source, Path>();
+            unique.put(input.base(), base);
             var files = new HashMap<String, Path>();
             for (var entry : input.sources().entrySet()) {
-                files.put(entry.getKey(), copy(directory, "take-" + files.size(), entry.getValue(), scope, active));
+                Source source = entry.getValue();
+                if (!unique.containsKey(source)) {
+                    unique.put(source, copy(directory, "take-" + unique.size(), source, scope, active));
+                }
+                files.put(entry.getKey(), unique.get(source));
             }
             var result = composer.compose(base, files, input.work(), input.cuts(), input.edits(), active);
             var verified = new Verified(store(scope, claim, "master", result.master(), MediaKind.VIDEO),
@@ -63,8 +69,7 @@ public class RetakeProcessor {
                     result.verifiedFrames(), result.audioPackets(), elapsed(job, start));
             new TransactionTemplate(transactions).executeWithoutResult(status -> {
                 jobs.check(claim);
-                media.check(scope, input.base(), MediaKind.VIDEO, true);
-                input.sources().values().forEach(source -> media.check(scope, source, MediaKind.VIDEO, true));
+                unique.keySet().forEach(source -> media.check(scope, source, MediaKind.VIDEO, true));
                 rows.checkpoint(json.write(verified), "核验通过", job.id());
                 end(claim, "SUCCEEDED", null);
             });

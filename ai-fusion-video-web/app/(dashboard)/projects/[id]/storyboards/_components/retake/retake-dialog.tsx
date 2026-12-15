@@ -4,11 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DialogScrollBody } from "@/components/shared/dialog-scroll-body";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import type { StoryboardItem } from "@/lib/api/storyboard";
 import { baseKey, call, displaySpan, draftKey, errorText, fps, type Draft, type FrameIndex, type Info,
   type Span, type Write } from "./api";
 import { validSpan } from "./controls";
-import { EditDraft } from "./edit-draft";
+import { EditDraft, type DraftEditor } from "./edit-draft";
 import { FrameViewer } from "./frame-viewer";
 
 export function RetakeDialog({ item, projectId, onClose }: {
@@ -25,6 +26,8 @@ export function RetakeDialog({ item, projectId, onClose }: {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [retry, setRetry] = useState(0);
+  const editor = useRef<DraftEditor>(null);
+  const { confirm } = useConfirm();
   const request = useRef<{ key: string; id: string } | null>(null);
   const locked = useRef(false);
 
@@ -38,41 +41,78 @@ export function RetakeDialog({ item, projectId, onClose }: {
     return () => controller.abort();
   }, [scope, retry]);
 
-  const pending = !!draft && (draft.candidates.some((c) => ["QUEUED", "RUNNING"].includes(c.state))
-    || !!draft.preview && ["QUEUED", "WAITING", "RUNNING"].includes(draft.preview.status));
+  const composing = !!draft?.preview && ["QUEUED", "WAITING", "RUNNING"].includes(draft.preview.status);
+  const running = draft?.candidates.filter((item) => ["QUEUED", "RUNNING"].includes(item.state)).length ?? 0;
+  const [pollError, setPollError] = useState("");
 
   const refresh = useCallback(async (draftId: string, signal?: AbortSignal) => {
     const next = await call<Draft>(scope, "STATUS", { draftId }, signal);
     if (!signal?.aborted) {
+      setPollError("");
       setDraft((previous) => previous?.draftId === next.draftId && previous.draftVersion > next.draftVersion ? previous : next);
     }
   }, [scope]);
 
   const draftId = draft?.draftId;
   useEffect(() => {
-    if (!draftId || !pending || busy) {
+    if (!draftId || (!running && !composing) || busy) {
       return;
     }
-    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let controller: AbortController | undefined;
+    let delay = 2000;
+
     async function poll(id: string) {
+      const current = new AbortController();
+      controller = current;
       try {
-        await refresh(id, controller.signal);
+        await refresh(id, current.signal);
       } catch (e) {
-        if (!controller.signal.aborted) {
-          setError(errorText(e));
+        if (!current.signal.aborted) {
+          setPollError(errorText(e));
         }
       }
-      if (!controller.signal.aborted) {
-        timer = setTimeout(() => void poll(id), 3000);
+      if (!current.signal.aborted) {
+        delay = composing ? 2000 : Math.min(12000, delay * 2);
+        timer = setTimeout(() => void poll(id), delay);
       }
     }
-    timer = setTimeout(() => void poll(draftId), 2000);
-    return () => {
+
+    function stop() {
       clearTimeout(timer);
-      controller.abort();
+      controller?.abort();
+    }
+
+    function visibility() {
+      stop();
+      if (!document.hidden && draftId) {
+        delay = 2000;
+        void poll(draftId);
+      }
+    }
+
+    if (!document.hidden) {
+      timer = setTimeout(() => void poll(draftId), delay);
+    }
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", visibility);
     };
-  }, [busy, draftId, pending, refresh]);
+  }, [busy, draftId, composing, running, refresh]);
+
+  async function leave(apply = false) {
+    if (!editor.current?.hasUnsavedChanges) {
+      return true;
+    }
+    return confirm({
+      title: apply ? "应用当前试剪并离开？" : "放弃未提交的修改？",
+      description: "未提交的补拍清单、动作和未试剪的选段将丢失。已提交的任务和候选会保留。",
+      confirmText: apply ? "应用并离开" : "放弃修改",
+      cancelText: "继续编辑",
+      variant: "warning",
+    });
+  }
 
   async function submit(operation: string, data: Record<string, unknown>) {
     if (locked.current) {
@@ -80,6 +120,7 @@ export function RetakeDialog({ item, projectId, onClose }: {
     }
     locked.current = true;
     setBusy(true);
+    setPollError("");
     setError("");
     setNotice("");
     try {
@@ -110,15 +151,20 @@ export function RetakeDialog({ item, projectId, onClose }: {
     }
   }
 
-  const write: Write = (op, data) => submit(op, { ...draftKey(draft!), ...data });
+  const write: Write = async (op, data) => {
+    if (op === "APPLY" && !await leave(true)) {
+      return;
+    }
+    return submit(op, { ...draftKey(draft!), ...data });
+  };
   const title = item.shotNumber || item.autoShotNumber;
   return (
-    <Dialog open onOpenChange={(next) => {
-      if (!next) {
+    <Dialog open onOpenChange={async (next) => {
+      if (!next && await leave()) {
         onClose();
       }
     }}>
-      <DialogContent className="flex max-h-[calc(100vh-2rem)] flex-col gap-4 overflow-hidden p-4 sm:max-w-5xl sm:p-6"
+      <DialogContent className="flex max-h-[calc(100vh-2rem)] flex-col gap-4 overflow-hidden p-4 sm:max-w-6xl sm:p-6"
         onClick={(e) => e.stopPropagation()}>
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>局部修订{title ? ` · 镜头 ${title}` : ""}</DialogTitle>
@@ -126,9 +172,9 @@ export function RetakeDialog({ item, projectId, onClose }: {
             {draft ? `草稿 v${draft.draftVersion} · 工作区间 ${displaySpan(draft.work)}` : "按底片帧号选段，核对接缝后应用"}
           </DialogDescription>
         </DialogHeader>
-        {error && (
+        {(error || pollError) && (
           <div className="flex shrink-0 items-center gap-2">
-            <p role="alert" className="min-w-0 break-words text-sm text-destructive">{error}</p>
+            <p role="alert" className="min-w-0 break-words text-sm text-destructive">{error || pollError}</p>
             <Button variant="outline" disabled={busy} onClick={() => {
               setError("");
               if (draft) {
@@ -145,11 +191,14 @@ export function RetakeDialog({ item, projectId, onClose }: {
           {!info && !error && <p role="status">正在读取原件帧率和音轨…</p>}
           {info && (
             <>
-              <Facts index={draft?.index ?? info.index} />
-              {draft ? (
-                <>
-                  <div className="flex flex-wrap gap-2">
-                    <Button variant="ghost" disabled={busy} onClick={() => {
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <Facts index={draft?.index ?? info.index} />
+                {draft && (
+                  <div className="flex gap-2">
+                    <Button variant="ghost" disabled={busy} onClick={async () => {
+                      if (!await leave()) {
+                        return;
+                      }
                       setDraft(undefined);
                       setInfo(undefined);
                       setError("");
@@ -159,8 +208,10 @@ export function RetakeDialog({ item, projectId, onClose }: {
                       刷新状态
                     </Button>
                   </div>
-                  <EditDraft key={draft.draftId} scope={scope} info={info} draft={draft} write={write} busy={busy} />
-                </>
+                )}
+              </div>
+              {draft ? (
+                <EditDraft ref={editor} key={draft.draftId} scope={scope} info={info} draft={draft} write={write} busy={busy} />
               ) : (
                 <VersionPicker info={info} item={item} submit={submit} busy={busy} />
               )}
@@ -197,7 +248,7 @@ function VersionPicker({ info, item, submit, busy }: {
   const planned = item.duration ? Math.round(item.duration * fps(info.index)) : null;
   return (
     <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-      <FrameViewer base={info.base} index={info.index} target={work} work={full} onTarget={setWork} />
+      <FrameViewer base={info.base} index={info.index} target={work} work={full} onTarget={setWork} disabled={busy} />
       <div className="flex min-w-0 flex-col gap-4">
         <h3 className="font-medium">底片 · 分镜版本 {info.expectedVersion}</h3>
         {planned !== null && planned !== full.end && (

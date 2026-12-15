@@ -12,6 +12,7 @@ import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.media.model.MediaResource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Component;
 import org.springframework.util.FileSystemUtils;
 
@@ -63,7 +64,9 @@ class RetakeMedia {
         return path;
     }
 
-    Index inspect(Scope scope, Source source) {
+    // 调用方先校验当前项目权限与媒体版本。只复用该版本的解码索引，试剪仍独立核验原件和母版。
+    @Cacheable(value = "retakeIndex", key = "#p1.mediaId() + ':' + #p1.version()", sync = true)
+    public Index inspect(Scope scope, Source source) {
         return withFile(scope, source, file -> frames.inspect(file, () -> check(scope, source, MediaKind.VIDEO, false)));
     }
 
@@ -73,9 +76,10 @@ class RetakeMedia {
         }
         return withFile(scope, base, file -> {
             Map<Integer, String> result = new LinkedHashMap<>();
-            for (int index : indices) {
-                Path frame = frames.frame(file, index, () -> check(scope, base, MediaKind.VIDEO, false));
-                var image = intake.result(frame, "衔接画面-" + index + ".png", "image/png",
+            var selected = frames.extract(file, indices, () -> check(scope, base, MediaKind.VIDEO, false));
+            for (var entry : selected.entrySet()) {
+                int index = entry.getKey();
+                var image = intake.result(entry.getValue(), "衔接画面-" + index + ".png", "image/png",
                         "retake:" + key + ":" + index, scope.projectId(), scope.context());
                 result.put(index, MediaReference.of(image.id()));
             }

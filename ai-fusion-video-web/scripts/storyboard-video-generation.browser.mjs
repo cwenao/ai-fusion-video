@@ -250,3 +250,126 @@ test("局部补拍只在确认后提交 6 帧选区的短片方案，保留预�
   assert.ok(requestId);
   assert.deepEqual(actual, { ...planned, confirmation });
 });
+
+test("多段补拍合并确认，按段重拍，批量试剪保留其他段且不触发整条生成", async (t) => {
+  const base = { mediaId: "11111111-1111-4111-8111-111111111111", version: 1 };
+  const { page, dialog } = await workspace(t, `media://${base.mediaId}`);
+  const index = {
+    frames: 336, audio: null,
+    format: { width: 1216, height: 688, rate: { numerator: 24, denominator: 1 }, pixels: "yuv420p", aspect: "1:1" },
+  };
+  const draft = {
+    base, index, draftId: "22222222-2222-4222-8222-222222222222", draftVersion: 1, expectedVersion: 4,
+    cuts: [44, 121, 169, 264], edits: [], candidates: [], submittedSeconds: 0,
+    generationMillis: 0, composeMillis: 0, adoptedFrames: 0,
+  };
+  const calls = [];
+  const sent = [];
+  let plan;
+  await page.route("**/api/ai/pipeline/run", (route) => {
+    calls.push("整条生成");
+    return route.abort();
+  });
+  await page.route("**/api/storyboard/retakes/*", async (route) => {
+    const op = route.request().url().split("/").at(-1);
+    const args = route.request().postDataJSON();
+    calls.push(op);
+    const ok = (data) => route.fulfill({ json: { code: 0, data } });
+    if (op === "INSPECT") {
+      return ok({ base, index, expectedVersion: 4, history: [], draftIds: [], planned: [],
+        models: [{ id: "7", name: "短片模型", defaultModel: true }] });
+    }
+    if (op === "OPEN") {
+      draft.work = args.work;
+    }
+    if (op === "OPTIONS") {
+      return ok({ model: "short", references: [], minDuration: 5, maxDuration: 15, supportSeed: true,
+        capability: { supportsReferenceImages: true }, comfyuiWorkflowVersionId: 39 });
+    }
+    if (op === "PLAN") {
+      plan = args;
+      const takes = (args.segments ?? [args]).map((input) => ({
+        ...input, model: "short", action: input.prompt, guides: [], seconds: 5,
+      }));
+      return ok({ takes, totalSeconds: takes.length * 5, confirmation: "b".repeat(64), noSaving: false });
+    }
+    if (op === "GENERATE") {
+      sent.push(args);
+      for (const segment of args.segments ?? [args]) {
+        const id = draft.candidates.length + 1;
+        const failed = id === 2;
+        draft.candidates.push({
+          id: String(id), taskId: String(id), state: failed ? "FAILED" : "READY",
+          source: failed ? null : base, index: failed ? null : index, target: segment.target,
+          inFrame: 0, submittedSeconds: 5, generationMillis: 1000,
+          plan: {
+            model: "short", modelId: 7, mode: segment.mode, workflowVersionId: 39,
+            prompt: segment.prompt, target: segment.target, action: segment.prompt, guides: [],
+            guideChoice: segment.guides, requestedSeed: segment.seed, referenceIndices: [], references: [],
+            resolution: null, ratio: null,
+          },
+        });
+      }
+      draft.draftVersion++;
+    }
+    if (op === "PREVIEW") {
+      draft.edits = args.edits;
+      draft.previewId = "p1";
+      draft.preview = { status: "SUCCEEDED", id: "p1", results: { master: base, preview: base, frames: 336, audioPackets: 0 } };
+      draft.draftVersion++;
+    }
+    return ok(draft);
+  });
+  const click = (name) => button(dialog, name).click();
+  const action = dialog.getByPlaceholder("描述选区内需要修正的动作和运镜");
+  const select = async (start, end) => {
+    await dialog.getByLabel("入点（含）").fill(String(start));
+    await dialog.getByLabel("出点（不含）").fill(String(end));
+  };
+  await button(page.locator('[data-shot-id="40"]'), "局部修订").click();
+  await click("确认工作区间");
+  await click("局部补拍");
+  await click("实测 [264, 336)");
+  await action.fill("蜷动食指");
+  await dialog.getByLabel("随机种子").fill("456");
+  await click("加入清单");
+  await click("历史选段");
+  await click("局部补拍");
+  await select(250, 265);
+  await action.fill("贴泥探鼻息");
+  await dialog.getByText("与清单里的区间重叠，请另选一段。").waitFor();
+  assert.equal(await button(dialog, "查看补拍方案").isDisabled(), true);
+  await select(48, 101);
+  await dialog.getByLabel("随机种子").fill("123");
+  await click("加入清单");
+  await click("编辑补拍 [48, 101)");
+  assert.equal(await action.inputValue(), "贴泥探鼻息");
+  await click("查看补拍方案");
+  const confirm = "确认补拍 2 条 · 共 10 秒";
+  await button(dialog, confirm).waitFor();
+  assert.deepEqual(calls, ["INSPECT", "OPEN", "OPTIONS", "PLAN"]);
+  assert.deepEqual(plan.segments.map(({ prompt, seed, target }) => [prompt, seed, target]), [
+    ["贴泥探鼻息", 123, { start: 48, end: 101 }], ["蜷动食指", 456, { start: 264, end: 336 }],
+  ]);
+  await action.fill("脸始终贴泥");
+  assert.equal(await button(dialog, confirm).count(), 0);
+  await click("查看补拍方案");
+  await click(confirm);
+  await click("重拍 [264, 336) 候选 2");
+  const { requestId, ...reviewed } = sent[0];
+  assert.ok(requestId);
+  assert.deepEqual(reviewed, { ...plan, confirmation: "b".repeat(64) });
+  assert.equal(await action.inputValue(), "蜷动食指");
+  assert.equal(await dialog.getByLabel("随机种子").inputValue(), "456");
+  await click("查看补拍方案");
+  await click("确认补拍 1 条 · 共 5 秒");
+  await click("将 2 段加入试剪");
+  await click("开始试剪");
+  await button(dialog, "应用到分镜").waitFor();
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1].target, { start: 264, end: 336 });
+  assert.deepEqual(draft.edits.map(({ candidateId, target }) => [candidateId, target]), [
+    ["1", { start: 48, end: 101 }], ["3", { start: 264, end: 336 }],
+  ]);
+  assert.deepEqual(calls.slice(4), ["PLAN", "GENERATE", "PLAN", "GENERATE", "PREVIEW"]);
+});
