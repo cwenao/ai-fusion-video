@@ -112,7 +112,7 @@ class StoryboardFrameInputsTests {
         when(models.getDefaultByType(2)).thenReturn(AiModel.builder().id(15L).code("image-model").build());
         return new GenerateImageToolExecutor(models, submissions, mock(GenerationModelCapabilityService.class),
                 new CanvasJson(mapper), mock(CanvasAgentNodeGeneration.class), mock(GenerationReviewAdmission.class),
-                mock(ProjectMediaCompletion.class), mock(ProjectImageOptions.class), inputs);
+                mock(ProjectMediaCompletion.class), mock(ProjectMediaOptions.class), inputs);
     }
 
     private void asset(long id, String type, String name, String url) {

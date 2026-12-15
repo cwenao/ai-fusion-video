@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Video, ImageIcon, Check, Film, FileText } from "lucide-react";
+import { ProjectModelField, useProjectModel } from "@/components/dashboard/generation/project-model-field";
 import { GenerationReviewFields } from "@/components/generation-review/generation-review-fields";
 import { useGenerationReviewChoice } from "@/components/generation-review/use-generation-review-choice";
 import { DialogScrollBody } from "@/components/shared/dialog-scroll-body";
@@ -10,8 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { cn } from "@/lib/utils";
 import { SafeImage } from "@/components/media/managed-image";
 import type { StoryboardItem } from "@/lib/api/storyboard";
-
-export type VideoGenerateHandler = (itemIds: number[], promptOnly: boolean, reviewModelId?: number) => void;
+import type { VideoGenerateHandler, VideoGenerationOptions } from "../storyboard-types";
 
 interface VideoGenDialogProps {
   open: boolean;
@@ -35,7 +35,9 @@ export function VideoGenDialog({
   const [selectedOverride, setSelectedOverride] = useState<Set<number> | null>(null);
   const selected = selectedOverride
     ? new Set([...selectedOverride].filter((id) => defaultSelected.has(id))) : defaultSelected;
-  const review = useGenerationReviewChoice("video");
+  const video = useProjectModel(open, "video");
+  const orchestration = useProjectModel(open, "text");
+  const review = useGenerationReviewChoice("video", orchestration.defaultModelId);
 
   if (!open) {
     return null;
@@ -61,11 +63,22 @@ export function VideoGenDialog({
     }
   };
 
-  const handleConfirm = (promptOnly: boolean) => {
-    if (!selected.size || (!promptOnly && !review.ready)) {
+  const promptOptions: VideoGenerationOptions | null = selected.size > 0 && orchestration.modelId !== undefined
+    ? { promptOnly: true, orchestrationModelId: orchestration.modelId } : null;
+  const videoOptions: VideoGenerationOptions | null = promptOptions && video.modelId !== undefined && review.ready
+    ? {
+        promptOnly: false,
+        orchestrationModelId: promptOptions.orchestrationModelId,
+        videoModelId: video.modelId,
+        reviewModelId: review.modelId,
+      }
+    : null;
+
+  const handleConfirm = (options: VideoGenerationOptions | null) => {
+    if (!options) {
       return;
     }
-    onConfirm(Array.from(selected), promptOnly, promptOnly ? undefined : review.modelId);
+    onConfirm(Array.from(selected), options);
     onClose();
   };
 
@@ -92,27 +105,25 @@ export function VideoGenDialog({
       <DialogContent className="flex max-h-[calc(100vh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
         <DialogHeader className="shrink-0 border-b border-border/20 px-5 py-4 pr-14">
           <DialogTitle>{singleItem ? "生成镜头视频" : "批量生成视频"}</DialogTitle>
-          <DialogDescription>选择需要生成视频的分镜镜头</DialogDescription>
+          <DialogDescription>
+            {singleItem ? "选择生成视频和编写提示词的模型。" : "所选镜头将使用同一组模型。"}
+          </DialogDescription>
         </DialogHeader>
 
-        {/* 全选 */}
-        {items.length > 0 && (
-          <div className="flex shrink-0 items-center justify-between border-b border-border/20 px-5 py-2">
-            <button
-              onClick={toggleAll}
-              className="text-xs text-primary hover:text-primary/80 font-medium transition-colors"
-            >
-              {selected.size === items.length ? "取消全选" : "全选"}
-            </button>
-            <span className="text-[10px] text-muted-foreground">
-              已选 {selected.size} / {items.length} 个镜头
-            </span>
-          </div>
-        )}
-
-        {/* 镜头列表 */}
-        <DialogScrollBody className="flex flex-col gap-2 p-4">
+        <DialogScrollBody className="flex flex-col gap-3 p-5">
+          <ProjectModelField choice={video} />
+          <ProjectModelField choice={orchestration} title="用于安排镜头生成和编写视频提示词" />
           <GenerationReviewFields choice={review} />
+          {items.length > 1 && (
+            <div className="flex shrink-0 items-center justify-between border-t border-border/20 pt-2">
+              <span className="text-xs text-muted-foreground">
+                已选 {selected.size} / {items.length} 个镜头
+              </span>
+              <Button type="button" variant="ghost" size="xs" onClick={toggleAll}>
+                {selected.size === items.length ? "取消全选" : "全选"}
+              </Button>
+            </div>
+          )}
           {items.length === 0 ? (
             <div className="text-center py-8">
               <Film className="h-8 w-8 text-muted-foreground/20 mx-auto mb-2" />
@@ -128,9 +139,12 @@ export function VideoGenDialog({
               return (
                 <button
                   key={item.id}
+                  type="button"
+                  aria-pressed={checked}
                   onClick={() => toggleItem(item.id)}
                   className={cn(
-                    "w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-left",
+                    "flex w-full shrink-0 items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors motion-reduce:transition-none",
+                    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                     checked
                       ? "bg-primary/8 ring-1 ring-primary/20"
                       : "hover:bg-muted/30"
@@ -139,7 +153,7 @@ export function VideoGenDialog({
                   {/* 选择指示器 */}
                   <div
                     className={cn(
-                      "h-5 w-5 rounded-md border-2 flex items-center justify-center shrink-0 transition-all",
+                      "flex size-5 shrink-0 items-center justify-center rounded-md border transition-colors motion-reduce:transition-none",
                       checked
                         ? "bg-primary border-primary text-primary-foreground"
                         : "border-border/50"
@@ -215,21 +229,21 @@ export function VideoGenDialog({
 
         {/* Footer */}
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border/20 px-5 py-3">
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={onClose} className="hidden sm:inline-flex">
             取消
           </Button>
-          <Button type="button" variant="outline"
-            onClick={() => handleConfirm(true)}
-            disabled={selected.size === 0}
+          <Button type="button" variant="outline" className="max-sm:flex-1"
+            onClick={() => handleConfirm(promptOptions)}
+            disabled={!promptOptions}
           >
-            <FileText />
+            <FileText className="hidden sm:block" />
             只生提示词 ({selected.size})
           </Button>
-          <Button type="button" variant="video"
-            onClick={() => handleConfirm(false)}
-            disabled={selected.size === 0 || !review.ready}
+          <Button type="button" variant="video" className="max-sm:flex-1"
+            onClick={() => handleConfirm(videoOptions)}
+            disabled={!videoOptions}
           >
-            <Video />
+            <Video className="hidden sm:block" />
             生成视频 ({selected.size})
           </Button>
         </div>

@@ -10,8 +10,7 @@ import com.stonewu.fusion.service.ai.ToolExecutor;
 import com.stonewu.fusion.service.canvas.agent.node.CanvasAgentNodeGeneration;
 import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
-import com.stonewu.fusion.service.generation.ProjectImageOptions;
-import com.stonewu.fusion.service.generation.ProjectMediaPipeline;
+import com.stonewu.fusion.service.generation.ProjectMediaOptions;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -21,7 +20,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 查询当前默认生图/生视频模型能力。
+ * 查询本次生成使用的图片或视频模型能力。
  */
 @Component
 @RequiredArgsConstructor
@@ -34,7 +33,7 @@ public class GetGenerationModelCapabilitiesToolExecutor implements ToolExecutor 
     private final AiModelService aiModelService;
     private final GenerationModelCapabilityService generationModelCapabilityService;
     private final CanvasAgentNodeGeneration canvasModels;
-    private final ProjectImageOptions projectImageOptions;
+    private final ProjectMediaOptions projectMediaOptions;
 
     @Override
     public String getToolName() {
@@ -58,8 +57,8 @@ public class GetGenerationModelCapabilitiesToolExecutor implements ToolExecutor 
 
                 使用时机：
                 - 在调用 generate_image 前，先确认本次生图模型是否支持 imageUrls
-                - 在调用 generate_video 前，先确认当前默认视频模型是否支持 firstFrameImageUrl、lastFrameImageUrl、referenceImageUrls、referenceVideoUrls、referenceAudioUrls
-                - 当你不确定默认模型能否使用参考图、首尾帧、多模态参考时，优先调用本工具，避免无意义重试
+                - 在调用 generate_video 前，先确认本次视频模型是否支持 firstFrameImageUrl、lastFrameImageUrl、referenceImageUrls、referenceVideoUrls、referenceAudioUrls
+                - 分镜生成使用本次选定的模型，查询时只需指定 modelType
 
                 默认返回图片和视频两类能力；也可以只查询 image 或 video。
                 """;
@@ -95,9 +94,12 @@ public class GetGenerationModelCapabilitiesToolExecutor implements ToolExecutor 
                 return errorResult("modelType 仅支持 image、video、all");
             }
             Long modelId = params.getLong("modelId");
-            var selection = "video".equals(requestedType) ? null : projectImageOptions.selected(context);
-            var projectModel = selection == null ? null : new ResolvedModel(selection.model(),
-                    selection.pipeline() == ProjectMediaPipeline.FRAME ? "storyboard_frame" : "asset");
+            GenerationKind requestedKind = switch (requestedType) {
+                case "video" -> GenerationKind.VIDEO;
+                case "image" -> GenerationKind.IMAGE;
+                default -> null;
+            };
+            var selection = projectMediaOptions.selected(context, requestedKind);
             boolean node = canvasModels.scoped(context);
             if (context.getCanvasScope() != null && !node && modelId == null) {
                 return errorResult("请提供要查询的 modelId，可先用 get_canvas_models 查看画布可用模型。");
@@ -108,28 +110,29 @@ public class GetGenerationModelCapabilitiesToolExecutor implements ToolExecutor 
                         || !Set.of(MODEL_TYPE_IMAGE, MODEL_TYPE_VIDEO).contains(chosen.getModelType())) {
                     return errorResult("指定生成模型不存在、已停用或类型不匹配");
                 }
-                String kind = chosen.getModelType() == MODEL_TYPE_IMAGE ? "image" : "video";
-                if (!"all".equals(requestedType) && !kind.equals(requestedType)) {
+                GenerationKind kind = chosen.getModelType() == MODEL_TYPE_IMAGE ? GenerationKind.IMAGE : GenerationKind.VIDEO;
+                if (requestedKind != null && kind != requestedKind) {
                     return errorResult("modelType 与所选模型不一致");
                 }
-                if (projectModel != null && kind.equals("image")) {
-                    if (!projectModel.model().getId().equals(modelId)) {
-                        return errorResult("此模型与本次选择的生图模型不一致");
+                ResolvedModel resolved;
+                if (selection != null && selection.pipeline().kind() == kind) {
+                    if (!selection.model().getId().equals(modelId)) {
+                        return errorResult(kind == GenerationKind.IMAGE ? "此模型与本次选择的生图模型不一致"
+                                : "此模型与本次选择的视频模型不一致");
                     }
-                    return JSONUtil.createObj().set("status", "success").set("requestedModelType", kind)
-                            .set(kind, buildImageResult(projectModel)).toString();
-                }
-                if (node) {
-                    var selected = canvasModels.selected(context,
-                            kind.equals("image") ? GenerationKind.IMAGE : GenerationKind.VIDEO);
+                    resolved = projectModel(selection);
+                } else if (node) {
+                    var selected = canvasModels.selected(context, kind);
                     if (selected == null || !selected.getId().equals(modelId)) {
                         return errorResult("此模型不属于专业节点已确认的生成范围");
                     }
-                    chosen = selected;
+                    resolved = new ResolvedModel(selected, "canvas_node");
+                } else {
+                    resolved = new ResolvedModel(chosen, "explicit_model");
                 }
-                var selected = new ResolvedModel(chosen, node ? "canvas_node" : "explicit_model");
-                return JSONUtil.createObj().set("status", "success").set("requestedModelType", kind)
-                        .set(kind, kind.equals("image") ? buildImageResult(selected) : buildVideoResult(selected))
+                String key = kind == GenerationKind.IMAGE ? "image" : "video";
+                return JSONUtil.createObj().set("status", "success").set("requestedModelType", key)
+                        .set(key, kind == GenerationKind.IMAGE ? buildImageResult(resolved) : buildVideoResult(resolved))
                         .toString();
             }
 
@@ -140,19 +143,11 @@ public class GetGenerationModelCapabilitiesToolExecutor implements ToolExecutor 
                     .set("retryPolicy",
                             "如果某个字段不受支持，请直接删除该字段并改写 prompt，不要重复用相同的不支持参数重试。\n");
 
-            if (!"video".equals(requestedType)) {
-                ResolvedModel imageModel = projectModel;
-                if (imageModel == null) {
-                    imageModel = node ? new ResolvedModel(canvasModels.selected(context, GenerationKind.IMAGE),
-                            "canvas_node") : resolvePreferredModel(MODEL_TYPE_IMAGE);
-                }
-                result.set("image", buildImageResult(imageModel));
+            if (requestedKind != GenerationKind.VIDEO) {
+                result.set("image", buildImageResult(resolveModel(context, selection, GenerationKind.IMAGE)));
             }
-            if (!"image".equals(requestedType)) {
-                ResolvedModel videoModel = canvasModels.scoped(context)
-                        ? new ResolvedModel(canvasModels.selected(context, GenerationKind.VIDEO),
-                        "canvas_node") : resolvePreferredModel(MODEL_TYPE_VIDEO);
-                result.set("video", buildVideoResult(videoModel));
+            if (requestedKind != GenerationKind.IMAGE) {
+                result.set("video", buildVideoResult(resolveModel(context, selection, GenerationKind.VIDEO)));
             }
             return result.toString();
         } catch (Exception e) {
@@ -226,7 +221,24 @@ public class GetGenerationModelCapabilitiesToolExecutor implements ToolExecutor 
         return String.join(" ", hints);
     }
 
-    private ResolvedModel resolvePreferredModel(int modelType) {
+    private ResolvedModel projectModel(ProjectMediaOptions.Selection selection) {
+        String source = switch (selection.pipeline()) {
+            case FRAME -> "storyboard_frame";
+            case ASSET -> "asset";
+            case VIDEO -> "storyboard_video";
+        };
+        return new ResolvedModel(selection.model(), source);
+    }
+
+    private ResolvedModel resolveModel(ToolExecutionContext context, ProjectMediaOptions.Selection selection,
+                                       GenerationKind kind) {
+        if (selection != null && selection.pipeline().kind() == kind) {
+            return projectModel(selection);
+        }
+        if (canvasModels.scoped(context)) {
+            return new ResolvedModel(canvasModels.selected(context, kind), "canvas_node");
+        }
+        int modelType = kind == GenerationKind.IMAGE ? MODEL_TYPE_IMAGE : MODEL_TYPE_VIDEO;
         AiModel defaultModel = aiModelService.getDefaultByType(modelType);
         if (defaultModel != null) {
             return new ResolvedModel(defaultModel, "default_model");

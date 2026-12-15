@@ -19,7 +19,7 @@ import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
 import com.stonewu.fusion.service.generation.ProjectMediaCompletion;
-import com.stonewu.fusion.service.generation.ProjectImageOptions;
+import com.stonewu.fusion.service.generation.ProjectMediaOptions;
 import com.stonewu.fusion.service.generation.StoryboardFrameInputs;
 import com.stonewu.fusion.service.generation.job.GenerationSubmissionService;
 import com.stonewu.fusion.service.generation.review.GenerationReviewAdmission;
@@ -52,7 +52,7 @@ class ProjectImageToolTests {
     private final CanvasJson json = new CanvasJson(mapper);
     private final AiModelService models = mock(AiModelService.class);
     private final AgentRunMapper runs = mock(AgentRunMapper.class);
-    private final ProjectImageOptions projectImageOptions = new ProjectImageOptions(runs, models, json);
+    private final ProjectMediaOptions projectMediaOptions = new ProjectMediaOptions(runs, models, json);
     private final GenerationModelCapabilityService capabilities = mock(GenerationModelCapabilityService.class);
     private final CanvasAgentNodeGeneration canvas = mock(CanvasAgentNodeGeneration.class);
     private final GenerationSubmissionService submissions = mock(GenerationSubmissionService.class);
@@ -67,7 +67,7 @@ class ProjectImageToolTests {
         var chosen = selection(agent, prefix, 1);
         when(capabilities.buildImageCapabilitySnapshot(chosen))
                 .thenReturn(JSONUtil.createObj().set("modelId", 42).set("supportsReferenceImages", false));
-        var query = new GetGenerationModelCapabilitiesToolExecutor(models, capabilities, canvas, projectImageOptions);
+        var query = new GetGenerationModelCapabilitiesToolExecutor(models, capabilities, canvas, projectMediaOptions);
         var result = JSONUtil.parseObj(query.execute("{\"modelType\":\"image\"}", context));
         assertEquals(42, result.getJSONObject("image").getInt("modelId"));
         when(models.getById(99L)).thenReturn(AiModel.builder().id(99L).modelType(2).status(1).build());
@@ -151,16 +151,16 @@ class ProjectImageToolTests {
     @Test
     void assetRequestRejectsNonImageModelAndOptionsWithoutModelWhileLegacyRequestsStillWork() {
         when(models.getById(99L)).thenReturn(AiModel.builder().id(99L).modelType(3).status(1).build());
-        ProjectImageOptions.validateRequest(models, "asset_image_gen", Map.of("selectedAssetIds", List.of(23)));
-        assertThrows(BusinessException.class, () -> ProjectImageOptions.validateRequest(models, "asset_image_gen",
+        ProjectMediaOptions.validateRequest(models, "asset_image_gen", Map.of("selectedAssetIds", List.of(23)));
+        assertThrows(BusinessException.class, () -> ProjectMediaOptions.validateRequest(models, "asset_image_gen",
                 Map.of("assetImageModelId", 99)));
-        assertThrows(BusinessException.class, () -> ProjectImageOptions.validateRequest(models, "asset_image_gen",
+        assertThrows(BusinessException.class, () -> ProjectMediaOptions.validateRequest(models, "asset_image_gen",
                 Map.of("assetImageResolution", "720x1280")));
     }
 
     private GenerateImageToolExecutor generate() {
         return new GenerateImageToolExecutor(models, submissions, capabilities, json, canvas,
-                mock(GenerationReviewAdmission.class), completion, projectImageOptions, mock(StoryboardFrameInputs.class));
+                mock(GenerationReviewAdmission.class), completion, projectMediaOptions, mock(StoryboardFrameInputs.class));
     }
 
     private AiModel selection(String agent, String prefix, int status) {
