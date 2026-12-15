@@ -7,6 +7,7 @@ type JsonRecord = Record<string, unknown>;
 export interface GenerationCapabilities extends ImageOutputCapabilities {
   unavailable?: string | null;
   workflowInputs?: Record<string, ComfyUiInputCapability>;
+  comfyuiH3References?: boolean;
   supportsReferenceImages: boolean;
   referenceImageInputFormats: string[];
   supportsReferenceImageUrlInput: boolean;
@@ -159,6 +160,7 @@ export function resolveGenerationCapabilities(
   return {
     unavailable: generationCapabilityError(model),
     workflowInputs: config.comfyuiInputs as Record<string, ComfyUiInputCapability> | undefined,
+    comfyuiH3References: config.comfyuiH3References === true,
     supportsReferenceImages: bool(
       config,
       false,

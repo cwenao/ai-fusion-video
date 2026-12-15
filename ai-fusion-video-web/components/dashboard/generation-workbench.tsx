@@ -52,7 +52,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { generationReferenceUrls } from "./generation/generation-asset-inputs";
 import { GenerationReviewFields } from "@/components/generation-review/generation-review-fields";
 import { useGenerationReviewChoice } from "@/components/generation-review/use-generation-review-choice";
-import { appendResultReference, generationFormFromTask, removeGenerationReference } from "./generation/generation-reference-input";
+import { appendResultReference, editGenerationReference, generationFormFromTask } from "./generation/generation-reference-input";
 import { useGenerationForm } from "./generation/use-generation-form";
 
 interface GenerationWorkbenchProps {
@@ -196,7 +196,7 @@ function GenerationWorkbenchContent({ mode }: GenerationWorkbenchProps) {
     setForm((current) => {
       const nextCapabilities = resolveGenerationCapabilities(model, presets);
       const base = generationFormForModel(current, nextCapabilities);
-      return assets.isStoryboard ? storyboardVideoForm(base, current, nextCapabilities) : base;
+      return assets.isStoryboard ? storyboardVideoForm(base, current, nextCapabilities, assets.context?.shotDraft) : base;
     });
   };
 
@@ -239,33 +239,38 @@ function GenerationWorkbenchContent({ mode }: GenerationWorkbenchProps) {
     });
   };
 
-  const simpleAttachments = useMemo<SimpleAttachment[]>(
+  const simpleAttachments = useMemo<Array<SimpleAttachment & { position: number }>>(
     () => [
-      ...form.firstFrame.map((url) => ({
+      ...form.firstFrame.map((url, position) => ({
+        position,
         url,
         label: "首帧",
         kind: "firstFrame" as const,
         mediaType: "image" as const,
       })),
-      ...form.lastFrame.map((url) => ({
+      ...form.lastFrame.map((url, position) => ({
+        position,
         url,
         label: "尾帧",
         kind: "lastFrame" as const,
         mediaType: "image" as const,
       })),
-      ...form.referenceImages.map((url) => ({
+      ...form.referenceImages.map((url, position) => ({
+        position,
         url,
         label: "参考图",
         kind: "referenceImage" as const,
         mediaType: "image" as const,
       })),
-      ...form.referenceVideos.map((url) => ({
+      ...form.referenceVideos.map((url, position) => ({
+        position,
         url,
         label: "参考视频",
         kind: "referenceVideo" as const,
         mediaType: "video" as const,
       })),
-      ...form.referenceAudios.map((url) => ({
+      ...form.referenceAudios.map((url, position) => ({
+        position,
         url,
         label: "参考音频",
         kind: "referenceAudio" as const,
@@ -465,47 +470,16 @@ function GenerationWorkbenchContent({ mode }: GenerationWorkbenchProps) {
     }
     setForm((current) => {
       if (kind === "referenceVideo") {
-        return {
-          ...current,
-          referenceVideos: [...current.referenceVideos, ...urls].slice(
-            0,
-            parseLimit(capabilities.maxReferenceVideos, 3),
-          ),
-        };
+        return { ...current, referenceVideos: [...current.referenceVideos, ...urls] };
       }
       if (kind === "referenceAudio") {
-        return {
-          ...current,
-          referenceAudios: [...current.referenceAudios, ...urls].slice(
-            0,
-            parseLimit(capabilities.maxReferenceAudios, 3),
-          ),
-        };
+        return { ...current, referenceAudios: [...current.referenceAudios, ...urls] };
       }
-      if (mode === "image") {
-        return {
-          ...current,
-          referenceImages: [...current.referenceImages, ...urls].slice(
-            0,
-            maxSimpleImageAttachments,
-          ),
-        };
+      if (mode === "image" || kind === "referenceImage") {
+        return { ...current, referenceImages: [...current.referenceImages, ...urls] };
       }
-
-      if (kind === "firstFrame") {
-        return { ...current, firstFrame: urls.slice(0, 1) };
-      }
-      if (kind === "lastFrame") {
-        return { ...current, lastFrame: urls.slice(0, 1) };
-      }
-      if (kind === "referenceImage") {
-        return {
-          ...current,
-          referenceImages: [...current.referenceImages, ...urls].slice(
-            0,
-            parseLimit(capabilities.maxReferenceImages, 1),
-          ),
-        };
+      if (kind === "firstFrame" || kind === "lastFrame") {
+        return { ...current, [kind]: urls };
       }
 
       const remaining = [...urls];
@@ -527,34 +501,15 @@ function GenerationWorkbenchContent({ mode }: GenerationWorkbenchProps) {
         }
       }
       if (capabilities.supportsReferenceImages && remaining.length > 0) {
-        next.referenceImages = [...next.referenceImages, ...remaining].slice(
-          0,
-          parseLimit(capabilities.maxReferenceImages, 1),
-        );
+        next.referenceImages.push(...remaining);
       }
       return { ...current, ...next };
     });
   };
 
-  const attachmentFields = { firstFrame: "firstFrame", lastFrame: "lastFrame", referenceImage: "referenceImages", referenceVideo: "referenceVideos", referenceAudio: "referenceAudios" } as const;
-  const removeSimpleAttachment = (attachment: SimpleAttachment) => {
-    setForm((current) => removeGenerationReference(current, attachment));
-  };
-
-  const reorderSimpleAttachment = (index: number, direction: -1 | 1) => {
-    const attachment = simpleAttachments[index];
-    const neighbor = simpleAttachments[index + direction];
-    if (!neighbor || neighbor.kind !== attachment.kind) {
-      return;
-    }
-    const field = attachmentFields[attachment.kind];
-    setForm((current) => {
-      const values = [...current[field]];
-      const from = values.indexOf(attachment.url);
-      const to = from + direction;
-      [values[from], values[to]] = [values[to], values[from]];
-      return { ...current, [field]: values };
-    });
+  const editSimpleAttachment = (index: number, action: "remove" | -1 | 1) => {
+    const { kind, position } = simpleAttachments[index];
+    setForm((current) => editGenerationReference(current, kind, position, action));
   };
 
   const validate = () => {
@@ -856,8 +811,8 @@ function GenerationWorkbenchContent({ mode }: GenerationWorkbenchProps) {
                   onModelChange={changeModel}
                   onFormChange={updateForm}
                   onAddAttachments={addSimpleAttachments}
-                  onRemoveAttachment={removeSimpleAttachment}
-                  onReorderAttachment={reorderSimpleAttachment}
+                  onRemoveAttachment={(index) => editSimpleAttachment(index, "remove")}
+                  onReorderAttachment={editSimpleAttachment}
                   onChooseAssets={() => assets.openPicker("mixed")}
                   assetPickerDisabled={loadingModels || assets.busy || submitting || !capabilities || Boolean(capabilities.unavailable)}
                   onSubmit={() => void submit()}

@@ -32,11 +32,16 @@ export function parseStoryboardVideoIdentity(params: URLSearchParams): Storyboar
   return { projectId: integer("projectId"), shotId: integer("shotId"), shotVersion: integer("shotVersion", true) };
 }
 
-export function storyboardShotSources(projectId: number, shot: StoryboardItem, assets: AssetWithItems[]) {
+export function storyboardShotSources(
+  projectId: number,
+  shot: StoryboardItem,
+  assets: AssetWithItems[],
+  referenceImages: string[],
+) {
   const itemIds = new Set([
     ...(shot.characterIds ?? []),
-    ...(shot.sceneAssetItemId === null ? [] : [shot.sceneAssetItemId]),
     ...(shot.propIds ?? []),
+    ...(shot.sceneAssetItemId === null ? [] : [shot.sceneAssetItemId]),
   ]);
   const byId = new Map<number, AssetReference[]>();
   for (const asset of assets) {
@@ -60,9 +65,8 @@ export function storyboardShotSources(projectId: number, shot: StoryboardItem, a
   const unique = (values: Array<string | null>) => [...new Set(values.map((value) => value?.trim()).filter((value): value is string => !!value))];
   const firstFrame = unique([shot.firstFrameImageUrl]);
   const lastFrame = unique([shot.lastFrameImageUrl]);
-  const shotImages = unique([shot.referenceImageUrl, shot.imageUrl]).filter((url) => !firstFrame.includes(url) && !lastFrame.includes(url));
   const seen: Record<AssetReferenceMediaType, Set<string>> = {
-    image: new Set([...firstFrame, ...lastFrame, ...shotImages]),
+    image: new Set([...firstFrame, ...lastFrame]),
     video: new Set(),
     audio: new Set(),
   };
@@ -70,6 +74,9 @@ export function storyboardShotSources(projectId: number, shot: StoryboardItem, a
   for (const id of itemIds) {
     for (const source of byId.get(id)!) {
       if (!seen[source.mediaType].has(source.reference)) {
+        if (source.mediaType === "image" && !referenceImages.includes(source.reference)) {
+          throw new Error("镜头参考图已变化，请从分镜重新打开视频工具");
+        }
         seen[source.mediaType].add(source.reference);
         sources.push(source);
       }
@@ -79,7 +86,7 @@ export function storyboardShotSources(projectId: number, shot: StoryboardItem, a
     prompt: shot.videoPrompt ?? "",
     firstFrame,
     lastFrame,
-    referenceImages: [...shotImages, ...sources.filter((source) => source.mediaType === "image").map((source) => source.reference)],
+    referenceImages,
     referenceVideos: sources.filter((source) => source.mediaType === "video").map((source) => source.reference),
     referenceAudios: sources.filter((source) => source.mediaType === "audio").map((source) => source.reference),
     sources,

@@ -389,6 +389,10 @@ export const storyboardApi = {
     ),
   getItem: (id: number) =>
     http.get<never, StoryboardItem>("/api/storyboard/item/" + id),
+  videoInputs: (id: number) =>
+    http.get<never, { shot: StoryboardItem; referenceImages: string[]; h3ReferenceImages: string[] }>(
+      `/api/storyboard/item/${id}/video-inputs`,
+    ),
   listPromptHistory: (id: number, field: StoryboardPromptField, signal: AbortSignal) =>
     http.get<never, StoryboardPromptVersion[]>(`/api/storyboard/item/${id}/prompt-history`, { params: { field }, signal }),
   createItem: (

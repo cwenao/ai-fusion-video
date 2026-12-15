@@ -204,6 +204,9 @@ public class ComfyUiWorkflowDocumentService {
                     throw invalid("同一个节点输入不能重复绑定: " + nodeId + "." + inputName);
                 }
                 var input = new ComfyUiInputBinding(businessField, nodeId, inputName, valueType, index, optional);
+                if (input.isH3Reference(workflow) && !inputName.equals("ref_images.ref_image_" + (index == null ? 0 : index))) {
+                    throw invalid("H3 参考图的图号与节点输入不一致，请按图号从 0 开始设置索引");
+                }
                 if (optional) {
                     ComfyUiOptionalInputs.uploadTarget(workflow, input);
                 }

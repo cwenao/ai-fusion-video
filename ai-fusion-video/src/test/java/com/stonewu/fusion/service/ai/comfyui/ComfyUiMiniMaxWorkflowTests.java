@@ -2,6 +2,7 @@ package com.stonewu.fusion.service.ai.comfyui;
 
 import cn.hutool.json.JSONObject;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
@@ -28,7 +29,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/** Real MiniMax graph contract: required first picture, exact optional media, selector links and second-pass output. */
+/** 用真实 H3 图验证图号、加载文件、可选音视频和二采连线，防止图位正确但内容错序。 */
 class ComfyUiMiniMaxWorkflowTests {
     private final ObjectMapper json = new ObjectMapper();
     private final ComfyUiWorkflowDocumentService documents = new ComfyUiWorkflowDocumentService(json);
@@ -41,7 +42,7 @@ class ComfyUiMiniMaxWorkflowTests {
             resources, new ComfyUiOutputResolver(), client);
 
     @ParameterizedTest
-    @CsvSource({"1,0,0", "2,0,1", "3,1,0", "4,1,1", "5,0,2", "6,2,2", "1,2,0", "1,0,2"})
+    @CsvSource({"1,0,0", "2,0,1", "3,1,0", "4,1,1", "5,0,2", "6,2,2", "7,0,0", "8,1,2", "9,2,2", "1,2,0", "1,0,2"})
     void preservesExactlyProvidedMediaAndEverySelectorParameter(int pictures, int videos, int audios) throws IOException {
         when(resources.uploadMedia(any(), anyString(), anyString(), anyList(), any()))
                 .thenAnswer(call -> call.getArgument(3));
@@ -59,10 +60,16 @@ class ComfyUiMiniMaxWorkflowTests {
         values.put("prompt", "gentle motion");
         values.put("seed", 12345);
         var prompt = executor.prepare(context, "test", values).prompt();
-        for (int i = 0; i < 6; i++) {
-            assertThat(prompt.path("1").path("inputs").has("ref_images.ref_image_" + i)).isEqualTo(i < pictures);
-            assertThat(prompt.has(Integer.toString(18 + i))).isEqualTo(i < pictures);
+        var files = new ArrayList<String>();
+        for (int i = 0; i < 9; i++) {
+            var link = prompt.path("1").path("inputs").path("ref_images.ref_image_" + i);
+            assertThat(link.isMissingNode()).isEqualTo(i >= pictures);
+            if (i < pictures) {
+                files.add(prompt.path(link.get(0).asText()).path("inputs").path("image").asText());
+            }
         }
+        assertThat(files).containsExactlyElementsOf(names(pictures, ".png"));
+        assertThat(prompt.findValuesAsText("class_type")).filteredOn("LoadImage"::equals).hasSize(pictures);
         for (int i = 0; i < 2; i++) {
             assertThat(prompt.path("1").path("inputs").has("ref_videos.ref_video_" + i)).isEqualTo(i < videos);
             assertThat(prompt.has(Integer.toString(30 + i))).isEqualTo(i < videos);
@@ -108,21 +115,34 @@ class ComfyUiMiniMaxWorkflowTests {
 
     @Test
     void trialRendererRejectsUnmappedExtraInputsInsteadOfSilentlyIgnoringThem() throws IOException {
-        var values = Map.<String, Object>of("referenceImages", names(7, ".png"));
+        var values = Map.<String, Object>of("referenceImages", names(10, ".png"));
         var version = version();
         assertThatThrownBy(() -> renderer.render(3, version, values))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("索引 6").hasMessageContaining("未绑定");
+                .isInstanceOf(BusinessException.class).hasMessageContaining("第 10 项").hasMessageContaining("未绑定");
         assertThatThrownBy(() -> renderer.render(3, version, Map.of(
                 "referenceImages", names(1, ".png"), "referenceVideos", names(3, ".mp4"))))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("索引 2").hasMessageContaining("未绑定");
     }
 
     @Test
+    void rejectsCrossedPictureBindingsEvenWhenEverySlotIsPresent() throws IOException {
+        var version = version();
+        var bindings = json.readTree(version.getInputBindingsJson());
+        var images = bindings.path("referenceImages");
+        ((ObjectNode) images.get(6)).put("index", 8);
+        ((ObjectNode) images.get(8)).put("index", 6);
+        assertThatThrownBy(() -> documents.parseInputBindings(3, version.getApiWorkflowJson(), bindings.toString()))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("参考图").hasMessageContaining("图号");
+    }
+
+    @Test
     void reportsOneRequiredPictureAndZeroRequiredAvInputs() throws IOException {
         var capabilities = new ComfyUiWorkflowCapabilities(mock(ComfyUiWorkflowService.class), documents);
         var result = capabilities.describe(model, version(), new JSONObject().set("minImageInputs", 1));
+        assertThat(result.getBool("comfyuiH3References")).isTrue();
         assertThat(result.getInt("minReferenceImages")).isEqualTo(1);
-        assertThat(result.getInt("maxReferenceImages")).isEqualTo(6);
+        assertThat(result.getInt("maxReferenceImages")).isEqualTo(9);
+        assertThat(result.getInt("maxImageInputs")).isEqualTo(9);
         assertThat(result.getInt("maxReferenceVideos")).isEqualTo(2);
         assertThat(result.getInt("maxReferenceAudios")).isEqualTo(2);
         assertThat(result.getJSONObject("comfyuiResolutionSelector").getStr("nodeId")).isEqualTo("52");

@@ -7,6 +7,7 @@ import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
+import com.stonewu.fusion.service.generation.StoryboardVideoReferences;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.ResourceQueryService;
 import com.stonewu.fusion.service.resource.StoryboardResourceQueryService;
@@ -45,7 +46,8 @@ class StoryboardCommandControllerTests {
         compose = mock(VideoComposeService.class);
         CanvasActorResolver actors = mock(CanvasActorResolver.class);
         when(actors.current()).thenReturn(actor.actor());
-        mvc = MockMvcBuilders.standaloneSetup(new StoryboardController(commands, resources, mock(StoryboardResourceQueryService.class), actors, compose))
+        mvc = MockMvcBuilders.standaloneSetup(new StoryboardController(commands, resources,
+                        mock(StoryboardResourceQueryService.class), actors, compose, mock(StoryboardVideoReferences.class)))
                 .setControllerAdvice(new StoryboardCommandExceptionHandler(), new GlobalExceptionHandler()).build();
     }
 

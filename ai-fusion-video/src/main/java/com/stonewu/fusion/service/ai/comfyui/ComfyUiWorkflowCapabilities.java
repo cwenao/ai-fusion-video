@@ -20,6 +20,7 @@ import java.math.BigDecimal;
 public class ComfyUiWorkflowCapabilities {
     public static final String VERSION_KEY = "comfyuiWorkflowVersionId";
     public static final String INPUTS_KEY = "comfyuiInputs";
+    public static final String H3_REFERENCES_KEY = "comfyuiH3References";
     public static final String LIMITS_KEY = "comfyuiInputLimits";
     private static final List<String> MEDIA_FIELDS = List.of(
             "referenceImages", "firstFrame", "lastFrame", "referenceVideos", "referenceAudios");
@@ -174,8 +175,10 @@ public class ComfyUiWorkflowCapabilities {
         }
         result.set(VERSION_KEY, version.getId()).set("comfyuiWorkflowVersionNo", version.getVersionNo());
         result.set("comfyuiFields", fields).set(INPUTS_KEY, inputs);
-        ComfyUiResolutionSelector.describe(documents.parseApiWorkflow(version.getApiWorkflowJson()),
-                bindings, configured, result);
+        var graph = documents.parseApiWorkflow(version.getApiWorkflowJson());
+        boolean h3References = bindings.stream().anyMatch(binding -> binding.isH3Reference(graph));
+        result.set(H3_REFERENCES_KEY, h3References);
+        ComfyUiResolutionSelector.describe(graph, bindings, configured, result);
         return result;
     }
 

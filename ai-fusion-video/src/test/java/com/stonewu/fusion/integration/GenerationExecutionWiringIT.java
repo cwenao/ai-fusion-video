@@ -57,6 +57,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
@@ -165,6 +166,7 @@ class GenerationExecutionWiringIT {
         long project = mcpProject(fixture);
         VIDEO.set(sampleVideo());
         STORYBOARD_SUBMISSIONS.set(0);
+        STORYBOARD_VIDEO_REQUESTS.clear();
         STORYBOARD_READY_SUBMISSIONS.set(Integer.MAX_VALUE);
         jdbc.update("UPDATE afv_ai_model SET default_model=FALSE WHERE model_type=3");
         jdbc.update("""
@@ -173,7 +175,7 @@ class GenerationExecutionWiringIT {
                 VALUES (?, 'MCP 分镜视频生成桩', 'storyboard-multi-reference', 3, 'volcengine', ?, ?, 2,
                     JSON_ARRAY(), JSON_OBJECT(), JSON_ARRAY(), TRUE)
                 """, IDS.incrementAndGet(), fixture.id, """
-                {"pollIntervalMillis":1000,"supportReferenceImages":true,"maxReferenceImages":6,
+                {"pollIntervalMillis":1000,"supportReferenceImages":true,"maxReferenceImages":9,
                  "referenceImageInputFormats":["data_uri"]}
                 """);
         long model = IDS.incrementAndGet();
@@ -191,7 +193,19 @@ class GenerationExecutionWiringIT {
         var sceneAsset = videoAsset(fixture, project, "scene", "走廊", 0x0000ff);
         var shotFields = Map.<String, Object>of("content", "灯光穿过走廊", "videoPrompt", SAVED_STORYBOARD_PROMPT,
                 "sceneAssetItemId", sceneAsset.itemId());
-        var first = storyboardChild(fixture, "item", scene, shotFields);
+        // 同一批次的两个镜头分别用九图和一图，检查真实请求中的文件内容，防止跨镜头串图或图号错位。
+        var characters = new ArrayList<VideoAsset>();
+        for (int i = 1; i <= 7; i++) {
+            characters.add(videoAsset(fixture, project, "character", "旅人" + i, i));
+        }
+        var prop = videoAsset(fixture, project, "prop", "石案", 0xff0000);
+        String prompt = "图片1提供的走廊。旅人3，由 <Picture 9> 定义。图2：石案。\n沿用图片9的衣着。";
+        var first = storyboardChild(fixture, "item", scene, Map.of(
+                "content", "灯光穿过走廊", "videoPrompt", prompt,
+                "characterIds", characters.stream().map(VideoAsset::itemId).toList(),
+                "propIds", List.of(prop.itemId()), "sceneAssetItemId", sceneAsset.itemId()));
+        var expected = List.of(sceneAsset, prop, characters.get(0), characters.get(1), characters.get(3),
+                characters.get(4), characters.get(5), characters.get(6), characters.get(2));
         var second = storyboardChild(fixture, "item", ok(get(scenePath, fixture.headers)), shotFields);
         STORYBOARD_SHOTS.set(List.of(first, second));
         STORYBOARD_PROPOSED_REFERENCES.set(List.of());
@@ -211,6 +225,16 @@ class GenerationExecutionWiringIT {
                 .isEqualTo(VIDEO.get());
         assertThat(http.getForEntity(link, byte[].class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(STORYBOARD_SUBMISSIONS.get()).isEqualTo(2);
+        var byPrompt = new HashMap<String, List<String>>();
+        for (String raw : STORYBOARD_VIDEO_REQUESTS.values()) {
+            var content = JSON.readTree(raw).path("content");
+            byPrompt.put(content.get(0).path("text").asText(), content.findValuesAsText("url"));
+        }
+        assertThat(byPrompt.get(prompt)).containsExactlyElementsOf(expected.stream().map(VideoAsset::dataUri).toList());
+        assertThat(byPrompt.get(SAVED_STORYBOARD_PROMPT)).containsExactly(sceneAsset.dataUri());
+        var draft = ok(get("/api/storyboard/item/" + first.path("id").asText() + "/video-inputs", fixture.headers));
+        assertThat(draft.at("/shot/videoPrompt").asText()).isEqualTo(prompt);
+        assertThat(draft.path("referenceImages")).isEqualTo(JSON.valueToTree(expected.stream().map(VideoAsset::reference).toList()));
     }
 
     private long mcpProject(Fixture fixture) {
@@ -383,15 +407,15 @@ class GenerationExecutionWiringIT {
         var board = ok(get("/api/storyboard/project/" + projectId, f.headers));
         var episode = storyboardChild(f, "episode", board, Map.of("episodeNumber", 1));
         var scene = storyboardChild(f, "scene", episode, Map.of("sceneNumber", "1"));
+        var sceneAsset = videoAsset(f, projectId, "scene", "古庙", 0x00ff00);
         var shotFields = new HashMap<String, Object>(Map.of("content", "红色背景，固定镜头",
-                "videoPrompt", SAVED_STORYBOARD_PROMPT));
+                "videoPrompt", SAVED_STORYBOARD_PROMPT, "sceneAssetItemId", sceneAsset.itemId()));
         List<VideoAsset> references = List.of();
         if (disconnectBatch) {
             references = List.of(videoAsset(f, projectId, "character", "旅人", 0x0000ff),
-                    videoAsset(f, projectId, "prop", "石案", 0xff0000), videoAsset(f, projectId, "scene", "古庙", 0x00ff00));
+                    videoAsset(f, projectId, "prop", "石案", 0xff0000), sceneAsset);
             shotFields.put("characterIds", List.of(references.get(0).itemId()));
             shotFields.put("propIds", List.of(references.get(1).itemId()));
-            shotFields.put("sceneAssetItemId", references.get(2).itemId());
             STORYBOARD_PROPOSED_REFERENCES.set(List.of(references.get(2).reference()));
         }
         if (alignPictures) {
@@ -411,7 +435,8 @@ class GenerationExecutionWiringIT {
             // 其余九个镜头足以触发 AgentScope 对整场查询结果的截断。
             String longContent = "未选镜头的布景、人物动作和运镜构思。".repeat(550);
             for (int index = 0; index < 9; index++) {
-                storyboardChild(f, "item", ok(get(scenePath, f.headers)), Map.of("content", longContent));
+                storyboardChild(f, "item", ok(get(scenePath, f.headers)),
+                        Map.of("content", longContent, "sceneAssetItemId", sceneAsset.itemId()));
             }
         }
         STORYBOARD_SHOTS.set(shots);
@@ -540,8 +565,8 @@ class GenerationExecutionWiringIT {
         streamHeaders.setAccept(List.of(MediaType.TEXT_EVENT_STREAM));
         var replay = http.exchange(replayPath, HttpMethod.GET, new HttpEntity<>(streamHeaders), String.class);
         assertThat(replay.getBody()).contains("\"outputType\":\"DONE\"");
-        String firstPrompt = alignPictures ? SCENE_PICTURE_PROMPT.replace("图片1", "图片3") : SAVED_STORYBOARD_PROMPT;
-        String secondPrompt = alignPictures ? PROP_PICTURE_PROMPT.replace("Picture 1", "Picture 2") : DRAFT_STORYBOARD_PROMPT;
+        String firstPrompt = alignPictures ? SCENE_PICTURE_PROMPT : SAVED_STORYBOARD_PROMPT;
+        String secondPrompt = alignPictures ? PROP_PICTURE_PROMPT : DRAFT_STORYBOARD_PROMPT;
         for (int index = 0; index < shotIds.size(); index++) {
             var written = ok(get("/api/storyboard/item/" + shotIds.get(index), headers));
             assertThat(written.path("generatedVideoUrl").asText()).startsWith("media://");
@@ -561,9 +586,13 @@ class GenerationExecutionWiringIT {
         }
         assertThat(requests).containsOnlyKeys(firstPrompt, secondPrompt);
         var orderedImages = references.stream().map(VideoAsset::dataUri).toList();
-        assertThat(requests.get(firstPrompt)).containsExactlyElementsOf(orderedImages);
-        assertThat(requests.get(secondPrompt)).containsExactlyElementsOf(alignPictures ? orderedImages
-                : List.of(references.get(2).dataUri()));
+        if (alignPictures) {
+            assertThat(requests.get(firstPrompt)).containsExactly(orderedImages.get(2), orderedImages.get(0), orderedImages.get(1));
+            assertThat(requests.get(secondPrompt)).containsExactly(orderedImages.get(1), orderedImages.get(0), orderedImages.get(2));
+        } else {
+            assertThat(requests.get(firstPrompt)).containsExactlyElementsOf(orderedImages);
+            assertThat(requests.get(secondPrompt)).containsExactly(orderedImages.get(2));
+        }
         var duplicate = STORYBOARD_WRITEBACK_REPLAYS.get(shotIds.getFirst());
         assertThat(duplicate).as("自动回填后重复提交同一视频应返回原回执").isNotNull();
         assertThat(duplicate.path("status").asText()).isEqualTo("success");

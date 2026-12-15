@@ -158,6 +158,52 @@ export function formatComfyUiNodeLabel(node: ComfyUiNodeOption): string {
     : `${node.id} · ${node.classType}`;
 }
 
+/** 仅扩展标准 H3 六图连线，保留自定义工作流和已发布版本。 */
+export function expandH3References(apiWorkflowJson: string, bindings: ComfyUiInputBindings) {
+  const images = bindings.referenceImages;
+  if (images?.length !== 6) {
+    return null;
+  }
+  const graph: Record<string, { class_type: string; inputs: Record<string, unknown>; _meta?: { title: string } }> =
+    JSON.parse(apiWorkflowJson);
+  const nodeId = images[0].nodeId;
+  const node = graph[nodeId];
+  const prefix = "ref_images.ref_image_";
+  if (node?.class_type !== "MiniMaxH3ReferenceToVideo"
+      || Object.keys(node.inputs).filter((key) => key.startsWith("ref_images.")).length !== images.length) {
+    return null;
+  }
+  const ordered = [...images].sort((a, b) => Number(a.index) - Number(b.index));
+  const loaders = new Set<string>();
+  for (const [index, binding] of ordered.entries()) {
+    const link = node.inputs[binding.inputName];
+    if (binding.nodeId !== nodeId || binding.index !== index || binding.inputName !== prefix + index
+        || binding.valueType !== "uploaded_image" || Boolean(binding.optional) !== (index > 0)
+        || !Array.isArray(link) || link[1] !== 0 || graph[link[0]]?.class_type !== "LoadImage"
+        || loaders.has(link[0])) {
+      return null;
+    }
+    loaders.add(link[0]);
+  }
+  // API 图按数字节点编号展示，新增加载节点排在原有六张之后。
+  let nextId = Math.max(0, ...Object.keys(graph).map(Number).filter(Number.isSafeInteger)) + 1;
+  for (let index = ordered.length; index < 9; index++) {
+    const inputName = prefix + index;
+    graph[nextId] = {
+      class_type: "LoadImage",
+      inputs: { image: `h3-ref-${index + 1}.png` },
+      _meta: { title: `加载图像-${index + 1}` },
+    };
+    node.inputs[inputName] = [String(nextId), 0];
+    ordered.push({ nodeId, inputName, valueType: "uploaded_image", index, optional: true });
+    nextId++;
+  }
+  return {
+    apiWorkflowJson: JSON.stringify(graph),
+    inputBindings: { ...bindings, referenceImages: ordered },
+  };
+}
+
 export function flattenInputBindings(
   bindings: ComfyUiInputBindings,
 ): FlatComfyUiInputBinding[] {

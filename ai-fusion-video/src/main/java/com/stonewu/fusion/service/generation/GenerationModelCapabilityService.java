@@ -167,7 +167,8 @@ public class GenerationModelCapabilityService {
                 finalMaxImageInputs,
                 finalMaxReferenceImages,
                 finalMaxReferenceVideos,
-                finalMaxReferenceAudios
+                finalMaxReferenceAudios,
+                Boolean.TRUE.equals(config.getBool(ComfyUiWorkflowCapabilities.H3_REFERENCES_KEY))
         );
     }
 
@@ -712,6 +713,7 @@ public class GenerationModelCapabilityService {
                                        Integer maxImageInputs,
                                        Integer maxReferenceImages,
                                        Integer maxReferenceVideos,
-                                       Integer maxReferenceAudios) {
+                                       Integer maxReferenceAudios,
+                                       boolean comfyuiH3References) {
     }
 }

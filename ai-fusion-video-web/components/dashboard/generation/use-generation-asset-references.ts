@@ -41,6 +41,7 @@ interface ProjectContext {
   name: string;
   shot?: StoryboardItem;
   shotImages?: string[];
+  shotDraft?: Awaited<ReturnType<typeof loadStoryboardVideo>>["draft"];
 }
 
 async function projectContext(projectId: number | null): Promise<ProjectContext> {
@@ -192,7 +193,7 @@ export function useGenerationAssetReferences(options: Options) {
         snapshot.setForm(selected?.form ?? storyboardVideoForm(snapshot.form, draft));
         setSources(validated);
         importedStoryboard.current = query;
-        setContext({ ...nextContext, shot: loadedShot, shotImages });
+        setContext({ ...nextContext, shot: loadedShot, shotImages, shotDraft: draft });
         toast.success("已带入镜头提示词和参考素材");
         return;
       }

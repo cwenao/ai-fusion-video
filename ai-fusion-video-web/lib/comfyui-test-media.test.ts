@@ -23,7 +23,7 @@ function mediaBindings(type: ComfyUiInputBinding["valueType"], count: number, re
 }
 
 const minimaxBindings: ComfyUiInputBindings = {
-  referenceImages: mediaBindings("uploaded_image", 6, 1),
+  referenceImages: mediaBindings("uploaded_image", 9, 1),
   referenceVideos: mediaBindings("uploaded_video", 2, 0),
   referenceAudios: mediaBindings("uploaded_audio", 2, 0),
 };
@@ -58,11 +58,11 @@ test("exposes image and video selector fields and preserves typed trial paramete
   assert.throws(() => getComfyUiTestInputs(selector, { megapixels: "NaN" }), /数值/);
 });
 
-// 保存/再次编辑不得把 optional 元数据丢掉，否则 5 张可选图与视频/音频会变为必填。
+// 保存和再次编辑必须保留八张可选图及音视频的可选状态。
 test("preserves optional media flags through binding editing", () => {
   assert.deepEqual(groupInputBindings(flattenInputBindings(minimaxBindings)), minimaxBindings);
   assert.deepEqual(fields.map((field) => [field.name, field.requiredCount, field.maximumCount]), [
-    ["referenceImages", 1, 6], ["referenceVideos", 0, 2], ["referenceAudios", 0, 2],
+    ["referenceImages", 1, 9], ["referenceVideos", 0, 2], ["referenceAudios", 0, 2],
   ]);
 });
 
@@ -124,9 +124,11 @@ test("accepts exact upload limits and rejects wrong media kinds or oversized fil
 // 多次上传必须合计已填数量，而不是每次允许再上传完整上限；混合批次提前拒绝。
 test("enforces cumulative upload capacity before making storage requests", () => {
   const image = fields[0];
-  const files = Array.from({ length: 6 }, () => ({ type: "image/png", size: 1 }));
+  const files = Array.from({ length: 9 }, () => ({ type: "image/png", size: 1 }));
   assert.doesNotThrow(() => validateComfyUiTestUpload(image, "", files));
-  assert.throws(() => validateComfyUiTestUpload(image, "media://existing", files), /最多支持 6 项/);
+  assert.throws(() => validateComfyUiTestUpload(image, "media://existing", files), /最多支持 9 项/);
+  const images = [9, 1, 4, 3, 5, 2, 7, 6, 8].map((id) => `media://image-${id}`);
+  assert.deepEqual(getComfyUiTestInputs(fields, { referenceImages: images.join("\n") }).referenceImages, images);
   assert.throws(() => validateComfyUiTestUpload(image, "", [
     files[0], { type: "audio/wav", size: 1 },
   ]), /图片文件/);

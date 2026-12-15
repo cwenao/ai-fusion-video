@@ -106,8 +106,9 @@ test("分镜跳转只传版本和身份，生成请求保留原始提示词与�
       { id: 10, version: 1, assetId: 4, name: "无关变体", imageUrl: "/ignore.png" },
     ],
   }];
-  const draft = storyboardShotSources(17, shot, assets);
-  assert.throws(() => storyboardShotSources(18, shot, assets), /关联资产/);
+  const ordered = ["/shot.png", "/character.png"];
+  const draft = storyboardShotSources(17, shot, assets, ordered);
+  assert.throws(() => storyboardShotSources(18, shot, assets, ordered), /关联资产/);
   const form = storyboardVideoForm(forms.EMPTY_GENERATION_FORM, draft);
   const request = requests.generationSubmitRequest("video", form, 6, null, 17);
   assert.equal(request.projectId, 17);
@@ -124,6 +125,49 @@ test("分镜跳转只传版本和身份，生成请求保留原始提示词与�
   assert.match(storyboardReferenceIssue(switched, unsupported, { supported: true }), /不支持参考音频/);
   assert.deepEqual(switched.referenceAudios, ["/voice.wav"]);
   assert.equal(storyboardReferenceIssue(switched, { ...unsupported, supportsReferenceAudios: true, maxReferenceAudios: 1 }, { supported: true }), null);
+});
+
+test("H3 分镜预填遵循画布图号，其他视频模型保持原顺序", () => {
+  const draft = {
+    ...forms.EMPTY_GENERATION_FORM,
+    prompt: "<Campus setting> is defined by <Picture 1>.",
+    referenceImages: ["style", "a", "b", "c", "prop", "scene"],
+    h3ReferenceImages: ["scene", "a", "b", "c", "prop", "style"],
+  };
+  const model = resolveGenerationCapabilities({
+    modelType: 3, comfyuiWorkflowId: 8,
+    generationConfig: { comfyuiH3References: true, supportReferenceImages: true, maxReferenceImages: 9 },
+  }, []);
+  const h3 = storyboardVideoForm(forms.EMPTY_GENERATION_FORM, draft, model);
+  const request = requests.generationSubmitRequest("video", h3, 7, model, 17);
+  assert.deepEqual(JSON.parse(request.referenceImageUrls), ["scene", "a", "b", "c", "prop", "style"]);
+  assert.deepEqual(storyboardVideoForm(forms.EMPTY_GENERATION_FORM, draft).referenceImages, draft.referenceImages);
+  const other = storyboardVideoForm(forms.EMPTY_GENERATION_FORM, h3, { ...model, comfyuiH3References: false }, draft);
+  assert.deepEqual(other.referenceImages, draft.referenceImages);
+  const edited = { ...other, referenceImages: ["a", "scene", "b", "c", "prop", "style"] };
+  assert.deepEqual(storyboardVideoForm(forms.EMPTY_GENERATION_FORM, edited, model, draft).referenceImages, edited.referenceImages);
+});
+
+test("分镜带入九图时沿用服务端图号，资产列表顺序不影响提交结果", () => {
+  const shot = {
+    videoPrompt: "古庙由 <Picture 1> 定义，图9：石案。", characterIds: [7, 6, 5, 4, 3, 2, 1],
+    propIds: [8], sceneAssetItemId: 9,
+  };
+  const assets = Array.from({ length: 9 }, (_, i) => ({
+    id: i + 1, version: 1, projectId: 17, name: `资产${i}`,
+    items: [{ id: i + 1, version: 1, assetId: i + 1, imageUrl: `/${i + 1}.png` }],
+  }));
+  const ordered = [9, 7, 6, 5, 4, 3, 2, 1, 8].map((id) => `/${id}.png`);
+  const draft = storyboardShotSources(17, shot, assets, ordered);
+  const form = storyboardVideoForm(forms.EMPTY_GENERATION_FORM, draft);
+  const model = { supportsReferenceImages: true, maxReferenceImages: 9, maxImageInputs: 9 };
+  assert.equal(storyboardReferenceIssue(form, model, { supported: true }), null);
+  const request = requests.generationSubmitRequest("video", form, 7, model, 17);
+  assert.equal(request.prompt, shot.videoPrompt);
+  assert.deepEqual(JSON.parse(request.referenceImageUrls), ordered);
+  const ten = { ...form, referenceImages: [...ordered, "/10.png"] };
+  assert.match(storyboardReferenceIssue(ten, model, { supported: true }), /最多允许 9/);
+  assert.throws(() => storyboardShotSources(17, shot, assets, ordered.slice(1)), /已变化/);
 });
 
 const imageOutputs = load("lib/image-output-sizes.ts");
@@ -222,11 +266,65 @@ test("再次使用无引用的任务会清除当前草稿引用，图片任务�
 
 test("移除首帧不会同时移除使用同一图片的尾帧", () => {
   const form = { ...forms.EMPTY_GENERATION_FORM, firstFrame: [imageReference], lastFrame: [imageReference] };
-  const removed = references.removeGenerationReference(form,
-    { url: imageReference, kind: "firstFrame", mediaType: "image", label: "首帧" });
+  const removed = references.editGenerationReference(form, "firstFrame", 0, "remove");
   assert.deepEqual(removed.firstFrame, []);
   assert.deepEqual(removed.lastFrame, [imageReference]);
   assert.deepEqual(form.firstFrame, [imageReference]);
+});
+
+test("简洁模式按图位移动和移除重复图片，只修改选中的第九张", () => {
+  const original = ["a", "b", "c", "d", "e", "f", "g", "h", "a"];
+  const form = { ...forms.EMPTY_GENERATION_FORM, firstFrame: ["a"], referenceImages: original };
+  const moved = references.editGenerationReference(form, "referenceImage", 8, -1);
+  const request = requests.generationSubmitRequest("video", moved, 7, null, 17);
+  assert.deepEqual(JSON.parse(request.referenceImageUrls), ["a", "b", "c", "d", "e", "f", "g", "a", "h"]);
+  const removed = references.editGenerationReference(moved, "referenceImage", 7, "remove");
+  assert.deepEqual(removed.referenceImages, ["a", "b", "c", "d", "e", "f", "g", "h"]);
+  assert.deepEqual(removed.firstFrame, ["a"]);
+  assert.equal(form.referenceImages[8], "a");
+});
+
+test("九图并发上传按选择顺序提交，超出剩余图位时整组拒绝", async () => {
+  const pending = [];
+  const media = { uploadMedia: (file) => new Promise((resolve) => {
+    pending.push(() => resolve({ id: file.name, content: { kind: "IMAGE" } }));
+  }) };
+  const { uploadGenerationReferences } = load("components/dashboard/generation/generation-reference-upload.ts",
+    new Map([[path.resolve(root, "lib/api/media.ts"), media]]), new Map());
+  const files = ["9", "2", "1", "6", "3", "8", "7", "4", "5"].map((name) => ({ name, type: "image/png" }));
+  let values = ["old"];
+  const target = () => {
+    const current = values;
+    return {
+      remaining: 9 - current.length,
+      append: (urls) => {
+        values = [...current, ...urls];
+      },
+    };
+  };
+  await assert.rejects(uploadGenerationReferences(files, "image", target), /8/);
+  assert.equal(pending.length, 0);
+  values = [];
+  const result = uploadGenerationReferences(files, "image", target);
+  pending.splice(0).reverse().forEach((finish) => finish());
+  await result;
+  assert.deepEqual(values, files.map((file) => "media://" + file.name));
+
+  // 第九张还在上传时，用户可以移除或移动之前的图，上传回调不能覆盖新顺序。
+  values = values.slice(0, 8);
+  const last = uploadGenerationReferences(files.slice(-1), "image", target);
+  const edited = [...values].reverse();
+  values = edited;
+  pending.shift()();
+  await last;
+  assert.deepEqual(values, [...edited, "media://5"]);
+
+  values = edited;
+  const conflict = uploadGenerationReferences(files.slice(-1), "image", target);
+  values = [...edited, "media://other"];
+  pending.shift()();
+  await assert.rejects(conflict, /上限/);
+  assert.deepEqual(values, [...edited, "media://other"]);
 });
 
 test("引用记录损坏时不把再次使用变成没有参考素材的生成", () => {
