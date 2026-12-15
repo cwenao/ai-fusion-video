@@ -24,6 +24,7 @@ import {
   type PipelineEventLifecycle,
 } from "@/lib/store/pipeline-event-handler";
 import {
+  collectMissingPipelineTasks,
   PipelineStatusSynchronizer,
   type PipelineStatusSyncTarget,
 } from "@/lib/store/pipeline-status-sync";
@@ -78,11 +79,23 @@ function bindPipelineRunId(
   get: () => PipelineStoreState,
 ): void {
   const task = get().tasks.find((candidate) => candidate.id === id);
-  if (!task) return;
+  if (!task) {
+    return;
+  }
   if (task.state.runId && task.state.runId !== runId) {
     throw new Error("Pipeline stream switched to a different run");
   }
-  if (task.state.runId) return;
+  if (task.state.runId) {
+    return;
+  }
+
+  // 列表可能比本地首个 SSE 事件先到。保留本地任务、内容流和完成回调。
+  const restored = get().tasks.find(
+    (candidate) => candidate.state.reconnectOnSelect && candidate.state.runId === runId
+  );
+  if (restored) {
+    get().removePipeline(restored.id);
+  }
   set((state) => ({
     tasks: state.tasks.map((candidate) => candidate.id === id
       ? {
@@ -232,7 +245,6 @@ export const usePipelineStore = create<PipelineStoreState>()((set, get) => ({
   notificationOpen: false,
   panelExpanded: false,
   expandedTaskId: null,
-  runningPipelinesRestored: false,
 
   addSimpleTask: ({ label, projectId, initialNote, onComplete }) => {
     const id = generatePipelineTaskId();
@@ -780,52 +792,18 @@ export const usePipelineStore = create<PipelineStoreState>()((set, get) => ({
     schedulePipelineStatusSync(0);
   },
 
-  /** 页面加载时调用：只查询 durable root run 的元数据和状态，不建立 SSE。 */
-  restoreRunningPipelines: () => {
-    if (get().runningPipelinesRestored) return;
-    set({ runningPipelinesRestored: true });
+  restoreRunningPipelines: async (signal) => {
+    const runs = await listRunningPipelines(signal);
+    if (signal?.aborted || runs.length === 0) {
+      return;
+    }
 
-    void (async () => {
-      try {
-        const runningRuns = await listRunningPipelines();
-        for (const run of runningRuns) {
-          const id = `reconnect-${run.runId}`;
-          const existing = get().tasks.find(
-            (task) =>
-              task.state.runId === run.runId ||
-              task.state.conversationId === run.conversationId
-          );
-          if (existing) continue;
-
-          const placeholder: PipelineTask = {
-            id,
-            label: run.title || "AI 任务",
-            projectId: run.projectId,
-            status: "running",
-            state: {
-              status: "running",
-              reasoningText: "",
-              timeline: [],
-              runId: run.runId,
-              lastSequence: 0,
-              conversationId: run.conversationId,
-              contentLoaded: false,
-              contentLoading: false,
-              reconnectOnSelect: true,
-              runStatus: run.status,
-              cancelRequested: run.status === "CANCEL_REQUESTED",
-            },
-            createdAt: new Date(run.startedAt).getTime(),
-            cancellable: true,
-            continuable: true,
-          };
-          set((s) => ({ tasks: [...s.tasks, placeholder] }));
-        }
-        schedulePipelineStatusSync(0);
-      } catch (err) {
-        console.error("[Pipeline] 查询 durable runs 失败:", err);
-      }
-    })();
+    const { tasks } = get();
+    const added = collectMissingPipelineTasks(tasks, runs);
+    if (added.length > 0) {
+      set({ tasks: [...tasks, ...added] });
+      schedulePipelineStatusSync(0);
+    }
   },
 
   resumePipelineConnections: () => {

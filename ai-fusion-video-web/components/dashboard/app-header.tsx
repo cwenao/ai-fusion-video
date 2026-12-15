@@ -95,12 +95,6 @@ export function AppHeader() {
   const pathname = usePathname();
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
-  const restoreRunningPipelines = usePipelineStore(
-    (s) => s.restoreRunningPipelines
-  );
-  const resumePipelineConnections = usePipelineStore(
-    (s) => s.resumePipelineConnections
-  );
   const [mobileMenuRoute, setMobileMenuRoute] = useState<string | null>(null);
   const [displayMode, setDisplayMode] = useState<MenuDisplayMode>("full");
   const headerRef = useRef<HTMLDivElement>(null);
@@ -114,6 +108,8 @@ export function AppHeader() {
     setNotificationOpen,
     panelExpanded,
     setPanelExpanded,
+    restoreRunningPipelines,
+    resumePipelineConnections,
   } = usePipelineStore();
   const runningCount = tasks.filter((t) => t.status === "running").length;
   const hasAnyTasks = tasks.length > 0;
@@ -124,20 +120,46 @@ export function AppHeader() {
       pathname.startsWith(route)
     )?.[1] || "仪表盘";
 
-  // 页面加载时只恢复 running Pipeline 列表；SSE 由面板选中态管理。
+  // MCP 和其他标签页提交的任务没有本地事件流，空队列也要定期查询。
   useEffect(() => {
-    restoreRunningPipelines();
-  }, [restoreRunningPipelines]);
-
-  useEffect(() => {
+    if (!user?.id) {
+      return;
+    }
+    const controller = new AbortController();
+    let loading = false;
+    const refresh = async () => {
+      if (document.hidden || loading) {
+        return;
+      }
+      loading = true;
+      try {
+        await restoreRunningPipelines(controller.signal);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          console.error("[Pipeline] 查询运行中任务失败", error);
+        }
+      } finally {
+        loading = false;
+      }
+    };
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         resumePipelineConnections();
+        void refresh();
       }
     };
+
+    void refresh();
+    const timer = window.setInterval(refresh, panelExpanded ? 3000 : 10000);
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
-  }, [resumePipelineConnections]);
+    window.addEventListener("online", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("online", refresh);
+    };
+  }, [user?.id, panelExpanded, restoreRunningPipelines, resumePipelineConnections]);
 
   // 点击外部区域关闭移动端菜单
   useEffect(() => {

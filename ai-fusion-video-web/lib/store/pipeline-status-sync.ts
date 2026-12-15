@@ -1,7 +1,52 @@
 import {
   getPipelineStatus,
   type PipelineRunStatusResponse,
+  type RunningPipelineRun,
 } from "@/lib/api/ai-pipeline";
+import type { PipelineTask } from "./pipeline-types";
+
+/** 运行列表也包含助手会话。只补入任务面板缺少的运行，保留已有任务的事件游标。 */
+export function collectMissingPipelineTasks(tasks: PipelineTask[], runs: RunningPipelineRun[]): PipelineTask[] {
+  const knownRuns = new Set(tasks.map((task) => task.state.runId));
+  const activeConversations = new Set(
+    tasks.filter((task) => task.status === "running").map((task) => task.state.conversationId)
+  );
+  const added: PipelineTask[] = [];
+  for (const run of runs) {
+    if (
+      run.category === "assistant"
+      || knownRuns.has(run.runId)
+      || activeConversations.has(run.conversationId)
+    ) {
+      continue;
+    }
+    knownRuns.add(run.runId);
+    activeConversations.add(run.conversationId);
+    added.push({
+      id: `reconnect-${run.runId}`,
+      label: run.title || "AI 任务",
+      projectId: run.projectId,
+      status: "running",
+      state: {
+        status: "running",
+        reasoningText: "",
+        timeline: [],
+        runId: run.runId,
+        lastSequence: 0,
+        conversationId: run.conversationId,
+        contentLoaded: false,
+        contentLoading: false,
+        reconnectOnSelect: true,
+        runStatus: run.status,
+        cancelRequested: run.status === "CANCEL_REQUESTED",
+      },
+      createdAt: new Date(run.startedAt).getTime(),
+      cancellable: true,
+      continuable: true,
+    });
+  }
+  return added;
+}
 
 export interface PipelineStatusSyncTarget {
   taskId: string;
