@@ -73,6 +73,14 @@ export function ComfyUiInputLimits({ apiConfigId, modelType, workflowId, configJ
     };
   }, [apiConfigId, modelType, workflowId, configJson, capabilityPresetCode, requestKey, sourceKey, onValidityChange]);
 
+  const applyLimits = (changes: Record<string, number | null>) => {
+    setInputError(null);
+    const limits = isConfigRecord(config.comfyuiInputLimits) ? config.comfyuiInputLimits : {};
+    const nextConfig = stringifyConfigObject({ ...config, comfyuiInputLimits: { ...limits, ...changes } });
+    onValidityChange(nextConfig === configJson && Boolean(current?.data && !current.error));
+    onChange(nextConfig);
+  };
+
   const updateLimit = (field: string, raw: string) => {
     const value = raw.trim() ? Number(raw) : null;
     if (value !== null && (!Number.isSafeInteger(value) || value < 0)) {
@@ -80,15 +88,13 @@ export function ComfyUiInputLimits({ apiConfigId, modelType, workflowId, configJ
       setInputError("使用上限须为非负整数，留空表示跟随工作流。");
       return;
     }
-    setInputError(null);
-    const limits = isConfigRecord(config.comfyuiInputLimits) ? config.comfyuiInputLimits : {};
-    const nextConfig = stringifyConfigObject({ ...config, comfyuiInputLimits: { ...limits, [field]: value } });
-    if (nextConfig === configJson) {
-      onValidityChange(Boolean(current?.data && !current.error));
-    }
-    onChange(nextConfig);
+    applyLimits({ [field]: value });
   };
 
+  const references = workflow?.comfyuiInputs.referenceImages;
+  const capacity = references?.workflowMaximum;
+  const canExpand = modelType === 3 && !workflow?.comfyuiInputs.firstFrame && !workflow?.comfyuiInputs.lastFrame
+    && capacity != null && references?.maximum != null && references.maximum < capacity;
   const visible = INPUTS.filter((field) => {
     if (workflow) {
       return field.key === "imageInputs"
@@ -146,6 +152,18 @@ export function ComfyUiInputLimits({ apiConfigId, modelType, workflowId, configJ
                 {contract.workflowMaximum === null ? "工作流接收列表。" : `工作流可接收 ${contract.workflowMaximum} ${field.unit}。`}
                 {contract.minimumWhenProvided > 1 ? `提供此输入时，需传入 ${contract.minimumWhenProvided} ${field.unit}。` : ""}
               </p>
+            )}
+            {field.key === "referenceImages" && canExpand && (
+              <Button
+                type="button"
+                variant="outline"
+                className="self-start"
+                disabled={!current || Boolean(inputError || current.error)}
+                title={`参考图和图片输入总数将同时设为 ${capacity} 张`}
+                onClick={() => applyLimits({ referenceImages: capacity, imageInputs: capacity })}
+              >
+                启用 {capacity} 张参考图
+              </Button>
             )}
           </div>
         );

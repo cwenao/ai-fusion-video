@@ -202,7 +202,8 @@ export function ComfyUiBindingEditor({
                   </div>
                   <div className="flex min-w-0 flex-col gap-2">
                     <Label className="text-[11px] text-muted-foreground">
-                      索引
+                      {row.businessField === "referenceImages" && node?.classType === "MiniMaxH3ReferenceToVideo"
+                        && row.index != null ? `索引 · 图 ${row.index + 1}` : "索引"}
                     </Label>
                     <Input
                       type="number"

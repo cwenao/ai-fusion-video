@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 import { ComfyUiBindingEditor } from "./comfyui-binding-editor";
 import { ComfyUiVersionActions } from "./comfyui-version-actions";
 import {
+  expandH3References,
   formatComfyUiNodeLabel,
   parseComfyUiNodes,
   parseInputBindingsJson,
@@ -217,6 +218,9 @@ export function ComfyUiWorkflowEditor({
   };
 
   const versionLocked = Boolean(selectedVersion?.published && versionDraft.id === selectedVersion.id);
+  const h3Version = useMemo(() => versionLocked && metadata.modelType === 3 && !parsedNodes.error
+    ? expandH3References(versionDraft.apiWorkflowJson, versionDraft.inputBindings)
+    : null, [versionLocked, metadata.modelType, parsedNodes.error, versionDraft]);
   const versionOptions = versions.map(version => ({
     value: String(version.id),
     label: `v${version.versionNo}${workflow?.activeVersionId === version.id ? " · 当前发布" : version.published ? " · 历史发布" : " · 草稿"}`,
@@ -246,9 +250,23 @@ export function ComfyUiWorkflowEditor({
                   <SelectTrigger className="w-44 max-w-full text-xs"><SelectValue placeholder={versionsLoading ? "加载中" : versions.length === 0 ? "暂无版本" : "选择版本"} /></SelectTrigger>
                   <SelectContent className="text-xs"><SelectGroup>{versionOptions.map(option => <SelectItem key={option.value} value={option.value} className="text-xs">{option.label}</SelectItem>)}</SelectGroup></SelectContent>
                 </Select>
-                <Button variant="outline" onClick={() => { setSelectedVersion(null); setVersionDraft({ ...versionDraft, id: undefined }); setStep(1); }}>
+                <Button variant="outline" onClick={() => {
+                  setSelectedVersion(null);
+                  setVersionDraft({ ...versionDraft, id: undefined });
+                  setStep(1);
+                }}>
                   <Copy />{selectedVersion ? "复制为新版本" : "新建版本"}
                 </Button>
+                {h3Version && (
+                  <Button variant="outline" disabled={saving || versionsLoading} onClick={() => {
+                    setSelectedVersion(null);
+                    setVersionDraft({ ...h3Version, outputBindings: versionDraft.outputBindings, uiWorkflowJson: "" });
+                    setStep(3);
+                    toast.success("已创建九图草稿。请保存版本，校验并试运行后发布。");
+                  }}>
+                    <Copy />复制为 9 图版本
+                  </Button>
+                )}
                 {selectedVersion && !selectedVersion.published && (
                   <Button variant="destructive-ghost" size="icon" aria-label="删除工作流草稿" onClick={() => void deleteDraftVersion()}>
                     <Trash2 />

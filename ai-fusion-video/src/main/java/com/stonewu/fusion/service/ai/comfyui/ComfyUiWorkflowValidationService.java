@@ -182,12 +182,45 @@ public class ComfyUiWorkflowValidationService {
                 if (definition == null || definition.isMissingNode()) {
                     continue;
                 }
-                if (!definition.path("input").path("optional").has(target.inputName())
-                        || definition.path("input").path("required").has(target.inputName())) {
+                if (!isOptionalInput(definition.path("input"), target.inputName())) {
                     invalidInputs.add("可选媒体会断开必填或未声明的输入 " + target.label()
                             + "，请连接到节点的可选输入");
                 }
             }
+        }
+    }
+
+    // ComfyUI V3 在节点定义中返回动态组模板，API 工作流则保存展开后的组名和零基图位。
+    private boolean isOptionalInput(JsonNode inputs, String name) {
+        if (inputs.path("required").has(name)) {
+            return false;
+        }
+        var optional = inputs.path("optional");
+        if (optional.has(name)) {
+            return true;
+        }
+        int separator = name.indexOf('.');
+        if (separator < 1) {
+            return false;
+        }
+        var group = optional.path(name.substring(0, separator));
+        if (!"COMFY_AUTOGROW_V3".equals(group.path(0).textValue())) {
+            return false;
+        }
+        var template = group.path(1).path("template");
+        var prefix = template.path("prefix").textValue();
+        var min = template.path("min");
+        var max = template.path("max");
+        String field = name.substring(separator + 1);
+        if (prefix == null || !field.startsWith(prefix) || !min.isInt() || !max.isInt() || min.intValue() < 0) {
+            return false;
+        }
+        String suffix = field.substring(prefix.length());
+        try {
+            int index = Integer.parseInt(suffix);
+            return Integer.toString(index).equals(suffix) && index >= min.intValue() && index < max.intValue();
+        } catch (NumberFormatException invalidIndex) {
+            return false;
         }
     }
 

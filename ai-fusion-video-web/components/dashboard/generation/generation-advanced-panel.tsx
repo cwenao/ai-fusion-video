@@ -300,7 +300,10 @@ export function GenerationAdvancedPanel({
                 {(capabilities?.supportsReferenceImages || form.referenceImages.length > 0) && (
                   <GenerationReferenceField
                     field="referenceImages"
-                    hint="主体、构图、风格或场景参考"
+                    h3Pictures={capabilities?.comfyuiH3References}
+                    hint={capabilities?.comfyuiH3References
+                      ? "从左到右、从上到下编号，图号对应提示词中的 <Picture N>"
+                      : "主体、构图、风格或场景参考"}
                     values={form.referenceImages}
                     maxCount={capabilities?.supportsReferenceImages ? parseLimit(capabilities.maxReferenceImages, 12) : 0}
                     onChooseAssets={onChooseAssets}

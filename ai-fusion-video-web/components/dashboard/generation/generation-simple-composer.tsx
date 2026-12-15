@@ -13,7 +13,7 @@ import {
 import type { AiModel } from "@/lib/api/ai-model";
 import type { GenerationCapabilities } from "@/lib/generation-capabilities";
 import { videoInputState, videoPromptReady } from "@/lib/video-model-rules";
-import { uploadGenerationReference } from "./generation-reference-upload";
+import { useGenerationReferenceUpload } from "./use-generation-reference-upload";
 import { getApiErrorMessage } from "@/lib/api/api-error";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -57,7 +57,7 @@ interface GenerationSimpleComposerProps {
   onModelChange: (modelId: number) => void;
   onFormChange: (patch: Partial<GenerationFormState>) => void;
   onAddAttachments: (urls: string[], kind?: SimpleAttachmentKind) => void;
-  onRemoveAttachment: (attachment: SimpleAttachment) => void;
+  onRemoveAttachment: (index: number) => void;
   onReorderAttachment: (index: number, direction: -1 | 1) => void;
   onChooseAssets: () => void;
   assetPickerDisabled: boolean;
@@ -96,13 +96,19 @@ export function GenerationSimpleComposer({
   const selectedUploadOptionRef = useRef<SimpleAttachmentUploadOption | null>(
     null,
   );
-  const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
   const prompt = form.prompt;
   const imageAttachmentCount = attachments.filter(
     (attachment) => attachment.mediaType === "image",
   ).length;
+  const { uploading, upload } = useGenerationReferenceUpload((kind) => {
+    const option = attachmentOptions.find((item) => item.kind === kind);
+    const remaining = kind
+      ? option && !option.disabledReason ? option.remaining : 0
+      : Math.max(0, maxImageAttachments - imageAttachmentCount);
+    return { remaining, append: (urls) => onAddAttachments(urls, kind) };
+  });
   const canPasteImages = attachmentOptions.some(
     (option) =>
       option.mediaType === "image" &&
@@ -133,29 +139,19 @@ export function GenerationSimpleComposer({
     option?: SimpleAttachmentUploadOption,
   ) => {
     const mediaType = option?.mediaType || "image";
-    const remaining =
-      option?.remaining ??
-      Math.max(0, maxImageAttachments - imageAttachmentCount);
-    const selected = files
-      .filter((file) => file.type.startsWith(`${mediaType}/`))
-      .slice(0, remaining);
+    const selected = files.filter((file) => file.type.startsWith(`${mediaType}/`));
     if (!selected.length) {
       return;
     }
 
-    setUploading(true);
     setError("");
     try {
-      const urls = await Promise.all(
-        selected.map((file) => uploadGenerationReference(file, mediaType)),
-      );
-      onAddAttachments(urls, option?.kind);
+      await upload(selected, mediaType, option?.kind);
     } catch (error) {
       const message = getApiErrorMessage(error);
       setError(message);
       toast.error(message);
     } finally {
-      setUploading(false);
       if (inputRef.current) {
         inputRef.current.value = "";
       }
@@ -237,7 +233,7 @@ export function GenerationSimpleComposer({
           <div className="px-4 pr-32 pt-4">
             <GenerationReferenceStrip
               items={attachments.map((attachment) => ({ ...attachment, group: attachment.kind }))}
-              onRemove={(index) => onRemoveAttachment(attachments[index])}
+              onRemove={onRemoveAttachment}
               onMove={onReorderAttachment}
             />
           </div>

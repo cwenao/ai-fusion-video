@@ -12,7 +12,7 @@ import {
   Music2,
   Plus,
 } from "lucide-react";
-import { uploadGenerationReference } from "./generation-reference-upload";
+import { useGenerationReferenceUpload } from "./use-generation-reference-upload";
 import { getApiErrorMessage } from "@/lib/api/api-error";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +24,7 @@ type ReferenceMediaType = "image" | "video" | "audio";
 interface GenerationReferenceFieldProps {
   field: GenerationAssetReferenceField;
   hint?: string;
+  h3Pictures?: boolean;
   values: string[];
   maxCount: number;
   onChange: (values: string[]) => void;
@@ -54,6 +55,7 @@ const MEDIA_CONFIG: Record<
 export function GenerationReferenceField({
   field,
   hint,
+  h3Pictures,
   values,
   maxCount,
   onChange,
@@ -67,30 +69,23 @@ export function GenerationReferenceField({
   const inputRef = useRef<HTMLInputElement>(null);
   const [url, setUrl] = useState("");
   const [showUrl, setShowUrl] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const canAdd = values.length < maxCount;
   const canUpload = canAdd && !uploadDisabledReason;
+  const { uploading, upload } = useGenerationReferenceUpload(() => ({
+    remaining: canUpload ? maxCount - values.length : 0,
+    append: (urls) => onChange([...values, ...urls]),
+  }));
 
   const uploadFiles = async (files: File[]) => {
-    if (!canUpload || uploading) {
-      return;
-    }
-    const remaining = maxCount - values.length;
-    const selected = files.slice(0, remaining);
-    if (!selected.length) {
+    if (!canUpload || uploading || !files.length) {
       return;
     }
 
-    setUploading(true);
     try {
-      const urls = await Promise.all(
-        selected.map((file) => uploadGenerationReference(file, mediaType)),
-      );
-      onChange([...values, ...urls]);
+      await upload(files, mediaType);
     } catch (error) {
       toast.error(getApiErrorMessage(error));
     } finally {
-      setUploading(false);
       if (inputRef.current) {
         inputRef.current.value = "";
       }
@@ -125,6 +120,7 @@ export function GenerationReferenceField({
 
       <div className="mt-2 flex min-w-0 flex-col gap-2">
         <GenerationReferenceStrip
+          pictureGrid={h3Pictures}
           items={values.map((url) => ({ url, label, mediaType }))}
           onRemove={(index) => onChange(values.filter((_, itemIndex) => itemIndex !== index))}
           onMove={(index, direction) => {

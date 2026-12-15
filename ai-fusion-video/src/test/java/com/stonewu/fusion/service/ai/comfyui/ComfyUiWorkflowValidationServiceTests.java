@@ -92,6 +92,27 @@ class ComfyUiWorkflowValidationServiceTests {
     }
 
     @Test
+    void checksOptionalPicturePortsAgainstTheComfyAutogrowTemplate() throws Exception {
+        // H3 只声明输入组，不能把第九张误判为未声明，也不能放行超出实例能力的图位。
+        var optional = (ObjectNode) definitions.get("H3").at("/input/optional");
+        optional.set("ref_images", mapper.readTree("""
+                ["COMFY_AUTOGROW_V3",{"template":{"prefix":"ref_image_","min":0,"max":9,
+                 "input":{"required":{"ref_image":["IMAGE"]}}}}]
+                """));
+        version.setApiWorkflowJson(version.getApiWorkflowJson().replace("\"reference\"", "\"ref_images.ref_image_8\""));
+        assertThat(validator.validateVersion(12L).isValid()).isTrue();
+
+        var template = (ObjectNode) optional.at("/ref_images/1/template");
+        template.put("max", 6);
+        assertThat(validator.validateVersion(12L).getInvalidModelInputs())
+                .anyMatch(error -> error.contains("ref_images.ref_image_8"));
+        template.put("max", 9).put("min", 9);
+        assertThat(validator.validateVersion(12L).isValid()).isFalse();
+        template.put("min", 0).put("prefix", "different_");
+        assertThat(validator.validateVersion(12L).isValid()).isFalse();
+    }
+
+    @Test
     void sharedLoaderRetainsItsFileValidationWhenOnlyOneConsumerIsOptional() throws Exception {
         ObjectNode graph = (ObjectNode) mapper.readTree(version.getApiWorkflowJson());
         ((ObjectNode) graph.at("/20/inputs")).putArray("first").add("1").add(0);

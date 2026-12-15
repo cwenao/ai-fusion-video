@@ -34,9 +34,52 @@ const {
   flattenInputBindings,
   groupInputBindings,
   updateComfyUiInputBinding,
+  expandH3References,
 } = loadTs(
   "../app/(dashboard)/settings/ai-models/_components/comfyui-workflow-support.ts",
 );
+
+test("从已发布的六图 H3 创建九图草稿时按图位绑定，保留其他连线和原始版本", () => {
+  const graph = {
+    1: { class_type: "MiniMaxH3ReferenceToVideo", inputs: { width: ["52", 0] } },
+    52: { class_type: "ResolutionSelector", inputs: {} },
+  };
+  const referenceImages = [4, 1, 5, 3, 0, 2].map((index) => {
+    const inputName = `ref_images.ref_image_${index}`;
+    const loader = String(23 - index);
+    graph[1].inputs[inputName] = [loader, 0];
+    graph[loader] = { class_type: "LoadImage", inputs: { image: `source-${index}.png` } };
+    return { nodeId: "1", inputName, valueType: "uploaded_image", index, optional: index > 0 };
+  });
+  const bindings = { referenceImages, prompt: [{ nodeId: "101", inputName: "prompt", valueType: "string" }] };
+  const expanded = expandH3References(JSON.stringify(graph), bindings);
+  const updated = JSON.parse(expanded.apiWorkflowJson);
+  assert.equal(bindings.referenceImages.length, 6);
+  assert.deepEqual(updated[1].inputs.width, ["52", 0]);
+  assert.deepEqual(expanded.inputBindings.prompt, bindings.prompt);
+  const next = expanded.inputBindings.referenceImages;
+  assert.equal(next.length, 9);
+  const loaders = new Set();
+  for (const [index, entry] of next.entries()) {
+    assert.equal(entry.index, index);
+    assert.equal(entry.inputName, `ref_images.ref_image_${index}`);
+    assert.equal(entry.optional, index > 0);
+    const [id, port] = updated[entry.nodeId].inputs[entry.inputName];
+    assert.equal(port, 0);
+    assert.equal(updated[id].class_type, "LoadImage");
+    if (index < 6) {
+      assert.equal(updated[id].inputs.image, `source-${index}.png`);
+    }
+    loaders.add(id);
+  }
+  assert.equal(loaders.size, 9);
+  // Fusion 配置按图节点列表展示，后加的三张必须排在原有的六张之后。
+  const imageNodes = Object.values(updated).filter((node) => node.class_type === "LoadImage");
+  assert.deepEqual(imageNodes.slice(-3).map((node) => node._meta?.title), ["加载图像-7", "加载图像-8", "加载图像-9"]);
+  assert.equal(expandH3References(expanded.apiWorkflowJson, expanded.inputBindings), null);
+  graph[1].inputs["ref_images.ref_image_6"] = ["52", 0];
+  assert.equal(expandH3References(JSON.stringify(graph), bindings), null);
+});
 const scope = { userId: 7, teamId: null };
 const original = {
   schemaVersion: 1,

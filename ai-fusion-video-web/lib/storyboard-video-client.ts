@@ -5,9 +5,9 @@ import type { VideoGenerationItem } from "./api/generation";
 import { storyboardShotSources, type StoryboardVideoIdentity } from "./storyboard-video-source";
 
 export async function loadStoryboardVideo(identity: StoryboardVideoIdentity) {
-  const [storyboard, shot] = await Promise.all([
+  const [storyboard, { shot, referenceImages, h3ReferenceImages }] = await Promise.all([
     storyboardApi.getByProject(identity.projectId),
-    storyboardApi.getItem(identity.shotId),
+    storyboardApi.videoInputs(identity.shotId),
   ]);
   if (!storyboard || storyboard.projectId !== identity.projectId || shot.storyboardId !== storyboard.id) {
     throw new Error("镜头不属于当前项目，请从分镜重新打开视频工具");
@@ -17,7 +17,8 @@ export async function loadStoryboardVideo(identity: StoryboardVideoIdentity) {
   }
   const hasAssets = shot.characterIds?.length || shot.sceneAssetItemId !== null || shot.propIds?.length;
   const assets = hasAssets ? await assetApi.listWithItems(identity.projectId) : [];
-  return { shot, draft: storyboardShotSources(identity.projectId, shot, assets) };
+  const sources = storyboardShotSources(identity.projectId, shot, assets, referenceImages);
+  return { shot, draft: { ...sources, h3ReferenceImages } };
 }
 
 export async function writeStoryboardVideo(

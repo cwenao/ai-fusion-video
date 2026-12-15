@@ -123,9 +123,21 @@ export function appendResultReference(
   return { form: { ...form, [field]: [...form[field], source] }, label };
 }
 
-export function removeGenerationReference(form: GenerationFormState, attachment: SimpleAttachment): GenerationFormState {
-  const field = REFERENCE_FIELDS[attachment.kind];
-  return { ...form, [field]: form[field].filter((source) => source !== attachment.url) };
+export function editGenerationReference(
+  form: GenerationFormState,
+  kind: SimpleAttachmentKind,
+  position: number,
+  action: "remove" | -1 | 1,
+): GenerationFormState {
+  const field = REFERENCE_FIELDS[kind];
+  const values = [...form[field]];
+  if (action === "remove") {
+    values.splice(position, 1);
+  } else {
+    const target = position + action;
+    [values[position], values[target]] = [values[target], values[position]];
+  }
+  return { ...form, [field]: values };
 }
 
 export function taskReferences(mode: WorkbenchMode, task: GenerationTask): SimpleAttachment[] {
