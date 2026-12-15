@@ -29,6 +29,7 @@ import {
 import { AssetItemTabs } from "./_components/asset-item-tabs";
 import { AssetItemWorkspace } from "./_components/asset-item-workspace";
 import { AssetItemPreview } from "./_components/asset-item-preview";
+import { useAssetItemUpdate } from "./_components/use-asset-item-update";
 import { getApiErrorMessage } from "@/lib/api/api-error";
 import { assetItemProperties, type AssetItemDraft } from "./_components/asset-types";
 import { AssetPanelTransition } from "./_components/asset-panel-transition";
@@ -204,31 +205,7 @@ export default function ProjectAssetsPage() {
     }
   };
 
-  const saveItem = async (item: AssetItem, draft: AssetItemDraft) => {
-    if (!draft.name.trim()) {
-      throw new Error("名称不能为空");
-    }
-    setSaving(true);
-    try {
-      const data = {
-        id: item.id,
-        version: item.version,
-        assetVersion: item.assetVersion,
-        name: draft.name.trim(),
-        imageUrl: draft.imageUrl.trim() === (item.imageUrl ?? "") ? undefined : draft.imageUrl.trim() || null,
-        properties: assetItemProperties(item.properties, draft),
-      };
-      const updated = await assetApi.updateItem(
-        data,
-        requests.forPayload({ operation: "updateItem", ...data }),
-      );
-      requests.clear();
-      await loadAssets(true);
-      return updated;
-    } finally {
-      setSaving(false);
-    }
-  };
+  const { saveItem, deleteImage } = useAssetItemUpdate(setSaving, () => loadAssets(true, true));
 
   const deleteAsset = async (asset: Asset) => {
     const ok = await confirm({
@@ -469,6 +446,8 @@ export default function ProjectAssetsPage() {
                       disabled={saving || itemUploading}
                       onEdit={() => setEditingItem("details")}
                       onEditImage={() => setEditingItem("image")}
+                      onDeleteImage={() => deleteImage(selectedItem)}
+                      isCover={selectedItem.imageUrl === selectedAsset.coverUrl}
                       onEditPrompt={() => setEditingItem("prompt")}
                       onDelete={() =>
                         void deleteItem(selectedItem).catch((cause) =>

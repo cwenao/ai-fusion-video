@@ -208,6 +208,7 @@ export type StoryboardItemCreateReq = Partial<StoryboardItemFields> & {
 export type StoryboardItemUpdateReq = {
   id: number;
   version: number;
+  customDataChanges?: Record<string, unknown>;
 } & Partial<StoryboardItemFields>;
 export type StoryboardPromptField = "videoPrompt" | "firstFramePrompt" | "lastFramePrompt";
 export interface StoryboardPromptVersion {

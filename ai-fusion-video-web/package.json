@@ -17,6 +17,7 @@
     "start": "next start",
     "lint": "eslint",
     "test:asset-view": "node scripts/asset-view-switch.browser.mjs",
+    "test:media-delete": "node scripts/project-media-delete.browser.mjs",
     "test:storyboard": "node --test scripts/storyboard-refresh.test.mjs",
     "clean": "rimraf .next",
     "test:canvas": "node --test scripts/canvas-editor.test.mjs scripts/canvas-layout.test.mjs scripts/canvas-layout-worker.test.mjs scripts/canvas-generation.test.mjs",

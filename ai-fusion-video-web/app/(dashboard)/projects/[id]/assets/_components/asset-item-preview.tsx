@@ -3,6 +3,7 @@
 import { Edit3, Images, Trash2 } from "lucide-react";
 import type { AssetItem } from "@/lib/api/asset";
 import { SafeImage } from "@/components/media/managed-image";
+import { DeleteMediaButton } from "@/components/media/delete-media-button";
 import { Button } from "@/components/ui/button";
 import { ScriptSourcePreview } from "@/components/dashboard/script-source-preview";
 import { getAssetImagePrompt } from "@/lib/asset-image-prompt-source";
@@ -13,6 +14,8 @@ export function AssetItemPreview({
   disabled,
   onEdit,
   onEditImage,
+  onDeleteImage,
+  isCover,
   onEditPrompt,
   onDelete,
   onGenerate,
@@ -21,12 +24,15 @@ export function AssetItemPreview({
   disabled: boolean;
   onEdit: () => void;
   onEditImage: () => void;
+  onDeleteImage: () => Promise<void>;
+  isCover: boolean;
   onEditPrompt: () => void;
   onDelete: () => void;
   onGenerate: () => void;
 }) {
   const appearance = getAppearance(item);
   const imagePrompt = getAssetImagePrompt(item);
+  const coverNotice = isCover ? "主资产封面将同步清除。" : "";
   return (
     <section
       aria-label="子资产详情"
@@ -86,6 +92,14 @@ export function AssetItemPreview({
               <Images />
               生成图片
             </Button>
+            {item.imageUrl && (
+              <DeleteMediaButton
+                media="图片"
+                disabled={disabled}
+                description={`确定删除“${item.name || "未命名子资产"}”的图片吗？${coverNotice}子资产、提示词和原文件会保留。`}
+                onDelete={onDeleteImage}
+              />
+            )}
           </div>
         </div>
         <div className="flex min-w-0 flex-col gap-2">

@@ -1,22 +1,18 @@
 "use client";
-import { CopyMediaLinksButton } from "@/components/media/copy-media-links-button";
-import { storyboardVideoSource } from "../storyboard-data";
-import { StoryboardVideoToolLink } from "./storyboard-video-tool-link";
+import { storyboardImageSource, storyboardVideoSource } from "../storyboard-data";
+import { StoryboardCardActions } from "./storyboard-card-actions";
 import { ManagedVideo } from "@/components/media/managed-video";
 import React, { memo, useState } from "react";
 import {
   Clock,
   Camera,
   Image as ImageIcon,
-  PencilLine,
   GripHorizontal,
-  Video,
   Play,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { resolveMediaUrl } from "@/lib/api/client";
 import type { StoryboardFrameType, StoryboardItem } from "@/lib/api/storyboard";
 import { SafeImage } from "@/components/media/managed-image";
 import { useSortable } from "@dnd-kit/sortable";
@@ -30,14 +26,12 @@ export const CardItemUI = memo(
   React.forwardRef<
     HTMLDivElement,
     {
-      projectId?: number;
+      actions?: React.ReactNode;
       item: StoryboardItem;
       idx: number;
       isSelected: boolean;
       onSelect?: () => void;
       onDelete?: (itemId: number) => void;
-      onVideoGen?: (itemId: number) => void;
-      onEditPrompt?: (item: StoryboardItem) => void;
       onOpenFrameDialog?: (
         item: StoryboardItem,
         frameType: StoryboardFrameType,
@@ -52,14 +46,12 @@ export const CardItemUI = memo(
   >(
     (
       {
-        projectId,
+        actions,
         item,
         idx,
         isSelected,
         onSelect,
         onDelete,
-        onVideoGen,
-        onEditPrompt,
         onOpenFrameDialog,
         onPreviewVideo,
         attributes,
@@ -70,22 +62,9 @@ export const CardItemUI = memo(
       },
       ref,
     ) => {
-      const hasImage =
-        item.firstFrameImageUrl ||
-        item.imageUrl ||
-        item.referenceImageUrl ||
-        item.generatedImageUrl;
-      const hasVideo = storyboardVideoSource(item);
-      const hasBoth = hasImage && hasVideo;
-      // 有视频时默认展示视频，否则展示图片
-      const [mediaMode, setMediaMode] = useState<"image" | "video">(
-        hasVideo ? "video" : "image",
-      );
-      const videoSrc = resolveMediaUrl(hasVideo) || "";
-      const imageSrc = (item.firstFrameImageUrl ||
-        item.generatedImageUrl ||
-        item.imageUrl ||
-        item.referenceImageUrl) as string;
+      const imageSrc = storyboardImageSource(item);
+      const videoSource = storyboardVideoSource(item);
+      const [mediaMode, setMediaMode] = useState<"image" | "video">("video");
       return (
         <div
           ref={ref}
@@ -109,22 +88,22 @@ export const CardItemUI = memo(
           {/* 画面/视频区域 16:9 */}
           <div className="aspect-video relative bg-muted/40 overflow-hidden shrink-0 border-b border-border/50">
             {/* 视频模式 */}
-            {mediaMode === "video" && hasVideo ? (
+            {videoSource && (mediaMode === "video" || !imageSrc) ? (
               <>
                 <ManagedVideo
-                  src={videoSrc}
+                  src={videoSource}
                   className="w-full h-full object-cover"
                   muted
                   preload="metadata"
                   playsInline
                 />
-                {onPreviewVideo && hasVideo ? (
+                {onPreviewVideo ? (
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       onSelect?.();
-                      onPreviewVideo(hasVideo);
+                      onPreviewVideo(videoSource);
                     }}
                     className="absolute inset-0 flex items-center justify-center bg-black/20 transition-colors hover:bg-black/40"
                     title="预览视频"
@@ -133,10 +112,10 @@ export const CardItemUI = memo(
                   </button>
                 ) : null}
               </>
-            ) : hasImage ? (
+            ) : imageSrc ? (
               /* 图片模式 */
               <SafeImage
-                src={resolveMediaUrl(imageSrc) || undefined}
+                src={imageSrc}
                 alt={item.content || `镜头 ${item.shotNumber || idx + 1}`}
                 fallbackType="image"
                 className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
@@ -195,29 +174,10 @@ export const CardItemUI = memo(
               )}
             </div>
 
-            {!isOverlay && (
-              <div className="absolute bottom-2 left-2 z-20 flex items-center gap-2">
-                {onEditPrompt && (
-                  <Button type="button" variant="secondary" size="icon-xs" aria-label="编辑分镜提示词"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onEditPrompt(item);
-                    }}>
-                    <PencilLine />
-                  </Button>
-                )}
-                {projectId !== undefined && <StoryboardVideoToolLink projectId={projectId} item={item} compact />}
-                <CopyMediaLinksButton
-                  sources={[imageSrc, item.firstFrameImageUrl, item.lastFrameImageUrl, hasVideo].filter((source) => typeof source === "string")}
-                  label="复制镜头媒体链接"
-                />
-              </div>
-            )}
-
-            {/* 图片/视频切换 tab - 底部居中 */}
-            {hasBoth && (
+            {/* 图片/视频切换 */}
+            {imageSrc && videoSource && (
               <div
-                className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-0.5 p-0.5 rounded-md bg-black/50 backdrop-blur-sm z-20"
+                className="absolute bottom-2 right-2 flex items-center gap-0.5 p-0.5 rounded-md bg-black/50 backdrop-blur-sm z-20"
                 onClick={(e) => e.stopPropagation()}
               >
                 <button
@@ -287,35 +247,9 @@ export const CardItemUI = memo(
                 )}
               </div>
             )}
-
-            {!isOverlay && (hasVideo || (onVideoGen && !hasBoth)) && (
-              <div className="absolute bottom-2 right-2 z-20 flex items-center gap-2">
-                {hasVideo && (
-                  <CopyMediaLinksButton
-                    sources={[hasVideo]}
-                    label="复制视频链接"
-                    size="icon-sm"
-                    variant="secondary"
-                  />
-                )}
-                {onVideoGen && !hasBoth && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="icon-sm"
-                    aria-label="生成视频"
-                    title="生成视频"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onVideoGen(item.id);
-                    }}
-                  >
-                    <Video />
-                  </Button>
-                )}
-              </div>
-            )}
           </div>
+
+          {actions}
 
           {/* 信息区域 (固定高度: 确保所有卡片对齐并避免网格跳动) */}
           <div className="h-[140px] p-3 flex flex-col">
@@ -376,6 +310,7 @@ export function SortableCardItem({
   isSelected,
   onSelect,
   onDelete,
+  onDeleteVideo,
   onVideoGen,
   onEditPrompt,
   onOpenFrameDialog,
@@ -387,6 +322,7 @@ export function SortableCardItem({
   isSelected: boolean;
   onSelect: () => void;
   onDelete?: (itemId: number) => void;
+  onDeleteVideo: (item: StoryboardItem) => Promise<void>;
   onVideoGen?: (itemId: number) => void;
   onEditPrompt: (item: StoryboardItem) => void;
   onOpenFrameDialog?: (
@@ -409,7 +345,15 @@ export function SortableCardItem({
   };
   return (
     <CardItemUI
-      projectId={projectId}
+      actions={
+        <StoryboardCardActions
+          projectId={projectId}
+          item={item}
+          onDeleteVideo={onDeleteVideo}
+          onVideoGen={onVideoGen}
+          onEditPrompt={onEditPrompt}
+        />
+      }
       ref={setNodeRef}
       style={style}
       item={item}
@@ -417,8 +361,6 @@ export function SortableCardItem({
       isSelected={isSelected}
       onSelect={onSelect}
       onDelete={onDelete}
-      onVideoGen={onVideoGen}
-      onEditPrompt={onEditPrompt}
       onOpenFrameDialog={onOpenFrameDialog}
       onPreviewVideo={onPreviewVideo}
       attributes={attributes}
