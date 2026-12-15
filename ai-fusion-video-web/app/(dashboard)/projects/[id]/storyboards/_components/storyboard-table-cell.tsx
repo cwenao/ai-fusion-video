@@ -39,6 +39,7 @@ function getAssetDisplayName(
 
 type ViewProps = ComponentProps<typeof StoryboardTableView>;
 export function StoryboardTableCell({
+  projectId,
   item,
   idx,
   col,
@@ -54,7 +55,7 @@ export function StoryboardTableCell({
   setPreviewVideoUrl,
 }: Pick<
   ViewProps,
-  "onSelectItem" | "onUpdateItemField" | "onDeleteVideo" | "onOpenFrameDialog" | "onEditAssets"
+  "projectId" | "onSelectItem" | "onUpdateItemField" | "onDeleteVideo" | "onOpenFrameDialog" | "onEditAssets"
 > & {
   item: StoryboardItem;
   idx: number;
@@ -186,7 +187,7 @@ export function StoryboardTableCell({
             )}
           </div>
           {videoSource && (
-            <StoryboardVideoActions item={item} source={videoSource} compact onDeleteVideo={onDeleteVideo} />
+            <StoryboardVideoActions projectId={projectId} item={item} source={videoSource} compact onDeleteVideo={onDeleteVideo} />
           )}
         </div>
       ) : field === "assets" ? (

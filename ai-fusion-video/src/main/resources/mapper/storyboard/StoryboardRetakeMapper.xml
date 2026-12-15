@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.storyboard.StoryboardRetakeMapper">
+    <select id="history" resultType="com.stonewu.fusion.mapper.storyboard.StoryboardRetakeMapper$History">
+        SELECT version, COALESCE(generated_url, video_url) AS video, poster, generated_url IS NOT NULL AS `generated`
+        FROM (
+            SELECT CAST(before_json->>'$.version' AS UNSIGNED) AS version,
+                   NULLIF(NULLIF(before_json->>'$.generatedVideoUrl', 'null'), '') AS generated_url,
+                   NULLIF(before_json->>'$.videoUrl', 'null') AS video_url,
+                   NULLIF(before_json->>'$.customData.videoPosterUrl', 'null') AS poster
+            FROM afv_resource_revision
+            WHERE project_id = #{project} AND resource_type = 'shot' AND resource_id = #{shot}
+              AND (JSON_CONTAINS(changed_fields, '"generatedVideoUrl"') OR JSON_CONTAINS(changed_fields, '"videoUrl"'))
+        ) snapshots
+        WHERE COALESCE(generated_url, video_url) LIKE 'media://%'
+        ORDER BY version DESC
+    </select>
+</mapper>

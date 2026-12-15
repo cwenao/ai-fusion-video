@@ -12,13 +12,27 @@ import java.util.concurrent.TimeUnit;
 @Component
 public class MediaProcessRunner {
     public void run(List<String> command, Path work, Path output, Runnable active) throws IOException {
+        execute(command, work, output, active, false);
+    }
+
+    public void capture(List<String> command, Path work, Path output, Runnable active) throws IOException {
+        execute(command, work, output, active, true);
+    }
+
+    private void execute(List<String> command, Path work, Path output, Runnable active, boolean capture) throws IOException {
         Path log = Files.createTempFile(work, "process-", ".log");
         Process process = null;
         long until = System.nanoTime() + TimeUnit.MINUTES.toNanos(30);
         try {
             active.run();
             try {
-                process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+                var builder = new ProcessBuilder(command);
+                if (capture) {
+                    builder.redirectOutput(output.toFile()).redirectError(log.toFile());
+                } else {
+                    builder.redirectErrorStream(true).redirectOutput(log.toFile());
+                }
+                process = builder.start();
             } catch (IOException failure) {
                 throw new IOException("无法启动 FFmpeg，请检查 video.compose.ffmpeg-path", failure);
             }
@@ -36,7 +50,7 @@ public class MediaProcessRunner {
                 }
             }
             active.run();
-            if (process.exitValue() != 0) {
+            if (process.exitValue() != 0 || capture && Files.size(log) != 0) {
                 String error = Files.readString(log);
                 throw new IOException("FFmpeg 处理失败：" + error.substring(0, Math.min(error.length(), 1500)));
             }

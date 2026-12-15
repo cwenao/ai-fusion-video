@@ -9,7 +9,7 @@ const app = `http://127.0.0.1:${Number(process.argv[2] ?? 3000)}`;
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const model = (id, name, modelType, defaultModel = false) => ({ id, name, modelType, defaultModel, status: 1 });
 
-async function workspace(t) {
+async function workspace(t, video) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH });
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1550, height: 960 } });
@@ -26,6 +26,10 @@ async function workspace(t) {
     id, version: 4, storyboardId: 10, storyboardEpisodeId: 20, storyboardSceneId: 30,
     shotNumber: String(id), videoPrompt: "镜头拉远", characterIds: [], propIds: [],
   }));
+  if (video) {
+    shots[0].generatedVideoUrl = video;
+    shots[0].duration = 14;
+  }
   const catalog = {
     1: [model(11, "备用编排", 1), model(12, "常用编排", 1, true)],
     3: [model(31, "备用视频", 3), model(32, "常用视频", 3, true)],
@@ -172,4 +176,77 @@ test("不可用的默认视频模型不替换为第一项，批量可手选，�
   assert.equal(prompts.modelId, 11);
   assert.equal(prompts.generationReviewModelId, undefined);
   assert.deepEqual(prompts.context, { storyboardId: 10, selectedStoryboardItemIds: [41], promptOnly: true });
+});
+
+test("局部补拍只在确认后提交 6 帧选区的短片方案，保留预检参数与原分镜", async (t) => {
+  const base = { mediaId: "11111111-1111-4111-8111-111111111111", version: 1 };
+  const { page, dialog } = await workspace(t, `media://${base.mediaId}`);
+  const index = {
+    frames: 345, audio: null,
+    format: { width: 1216, height: 688, rate: { numerator: 24, denominator: 1 }, pixels: "yuv420p", aspect: "1:1" },
+  };
+  const draft = {
+    base, index, draftId: "22222222-2222-4222-8222-222222222222", draftVersion: 1, expectedVersion: 4,
+    cuts: [], edits: [], candidates: [], submittedSeconds: 0, generationMillis: 0, composeMillis: 0, adoptedFrames: 0,
+  };
+  const requests = [];
+  const confirmation = "a".repeat(64);
+  await page.route("**/api/ai/pipeline/run", (route) => {
+    requests.push("整条重跑");
+    return route.abort();
+  });
+  await page.route("**/api/storyboard/retakes/*", (route) => {
+    const operation = route.request().url().split("/").at(-1);
+    const args = route.request().postDataJSON();
+    const ok = (data) => route.fulfill({ json: { code: 0, data } });
+    if (operation === "INSPECT") {
+      return ok({ base, index, expectedVersion: 4, history: [], draftIds: [], planned: [],
+        models: [{ id: "7", name: "短片模型", defaultModel: true }] });
+    }
+    if (operation === "OPEN") {
+      draft.work = args.work;
+      return ok(draft);
+    }
+    if (operation === "OPTIONS") {
+      return ok({
+        model: "short", references: [], minDuration: 5, maxDuration: 15, defaultResolution: "720P",
+        supportedResolutions: ["720P"], supportSeed: true, capability: { supportsReferenceImages: true },
+        comfyuiWorkflowVersionId: 39, comfyuiWorkflowVersionNo: 5,
+      });
+    }
+    requests.push([operation, args]);
+    if (operation === "PLAN") {
+      return ok({ takes: [{ ...args, model: "short", guides: [59, 66], seconds: 5 }], totalSeconds: 5,
+        confirmation, noSaving: false });
+    }
+    return ok({ ...draft, draftVersion: 2 });
+  });
+
+  await button(page.locator('[data-shot-id="40"]'), "局部修订").click();
+  await button(dialog, "选前 336 帧").click();
+  await button(dialog, "确认工作区间").click();
+  await button(dialog, "标记切点").waitFor();
+  assert.deepEqual(draft.work, { start: 0, end: 336 });
+  await dialog.getByLabel("入点（含）").fill("60");
+  await dialog.getByLabel("出点（不含）").fill("66");
+  await button(dialog, "局部补拍").click();
+  await dialog.getByPlaceholder("描述选区内需要修正的动作和运镜").fill("食指轻轻蜷动");
+  await dialog.getByLabel("随机种子").fill("123");
+  await button(dialog, "查看补拍方案").click();
+  const confirm = button(dialog, "确认补拍 1 条 · 共 5 秒");
+  await confirm.waitFor();
+  assert.deepEqual(requests.map(([op]) => op), ["PLAN"]);
+  const planned = requests[0][1];
+  assert.deepEqual(planned.target, { start: 60, end: 66 });
+  assert.equal(planned.seed, 123);
+  assert.equal(planned.resolution, "720P");
+  assert.equal(planned.workflowVersionId, "39");
+  assert.equal(planned.shotId, "40");
+  const sent = page.waitForResponse("**/api/storyboard/retakes/GENERATE");
+  await confirm.click();
+  await sent;
+  assert.deepEqual(requests.map(([op]) => op), ["PLAN", "GENERATE"]);
+  const { requestId, ...actual } = requests[1][1];
+  assert.ok(requestId);
+  assert.deepEqual(actual, { ...planned, confirmation });
 });

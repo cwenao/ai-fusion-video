@@ -73,6 +73,7 @@ class MediaJobIT extends MediaResourceTestContext {
         context.getBeanFactory().registerSingleton("apiConfigService", configs);
         context.getBeanFactory().registerSingleton("soniloAudioClient", sonilo);
         context.getBeanFactory().registerSingleton("providerMediaFetcher", fetcher);
+        RetakeChecks.register(context);
         context.register(EpisodeBgmProperties.class, EpisodeBgmService.class, VideoComposeService.class,
                 MediaJobOutputs.class, MediaJobQueries.class, MediaJobCompletion.class,
                 ComposeClipNormalizer.class, ComposeVideoProcessor.class, ComposeBgmProcessor.class,
@@ -442,6 +443,16 @@ class MediaJobIT extends MediaResourceTestContext {
         verifyNoInteractions(sonilo, fetcher);
     }
 
+
+    @Test
+    void retakeUsesOnlyReviewedMasterAndRestoresOriginalWithOptimisticLocking() throws Exception {
+        var fixture = episode(false);
+        var take = directory.resolve("take.mp4");
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=size=96x64:rate=12:duration=1", "-c:v", "libx264",
+                "-pix_fmt", "yuv420p", take.toString());
+        var candidate = intake.result(take, "take.mp4", "video/mp4", id(), 71L, USER);
+        RetakeChecks.verify(context, fixture.shot(), silentMedia, candidate, worker);
+    }
 
     private void successfulAudio(ApiConfig config, String remote) throws Exception {
         var response = JSONUtil.parseObj("{\"status\":\"succeeded\"}");

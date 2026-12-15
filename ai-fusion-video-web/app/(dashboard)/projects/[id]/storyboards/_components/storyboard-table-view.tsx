@@ -398,6 +398,7 @@ export function StoryboardTableView({
                   {/* 数据列 */}
                   {COLUMNS.map((col) => (
                     <StoryboardTableCell
+                      projectId={projectId}
                       key={col.field}
                       item={item}
                       idx={idx}

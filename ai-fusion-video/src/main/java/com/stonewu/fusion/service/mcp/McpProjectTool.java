@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.storyboard.retake.RetakeOperation;
+
 import java.util.Locale;
 
 enum McpProjectTool {
@@ -30,6 +32,20 @@ enum McpProjectTool {
     STORYBOARD_VIDEO_BATCH_GENERATE(true, "为同一分镜场次中指定的多个镜头提交一次视频生成流水线，完成后自动回填。返回 runId"),
     STORYBOARD_VIDEO_GET(false, "读取指定分镜场次中一个镜头当前的视频链接和可用状态"),
     STORYBOARD_VIDEO_BATCH_GET(false, "读取同一分镜场次中指定镜头的视频链接，或分页读取全场镜头的视频链接和可用状态"),
+    STORYBOARD_RETAKE_INSPECT(RetakeOperation.INSPECT, "检查分镜底片、实际帧率、音轨、历史版本、草稿和视频模型，不生成"),
+    STORYBOARD_RETAKE_OPEN(RetakeOperation.OPEN, "按确认的原件区间建草稿。帧号从零开始，含入点不含出点，cuts 为实际硬切帧"),
+    STORYBOARD_RETAKE_STATUS(RetakeOperation.STATUS, "恢复草稿，查询候选任务、试剪、耗时、提交秒数及采用帧数"),
+    STORYBOARD_RETAKE_MARK(RetakeOperation.MARK, "保存实际切点，切点按升序排列，不含工作区间两端"),
+    STORYBOARD_RETAKE_BIND(RetakeOperation.BIND, "选择同分镜历史原件或已导入片段，按素材入点等长取帧，不生成"),
+    STORYBOARD_RETAKE_MEASURE(RetakeOperation.MEASURE, "核对候选原件的实际帧数、画幅、色彩和帧率，锁定素材版本"),
+    STORYBOARD_RETAKE_OPTIONS(RetakeOperation.OPTIONS, "读取模型时长、工作流、分辨率及按序参考图"),
+    STORYBOARD_RETAKE_PLAN(RetakeOperation.PLAN, "预检局部补拍，references 填选中的参考图索引并按图序排列，核对拆段及总秒数后再生成"),
+    STORYBOARD_RETAKE_GENERATE(RetakeOperation.GENERATE, "按已确认方案提交付费补拍，每段一条。需原预检参数及 confirmation，不回填分镜"),
+    STORYBOARD_RETAKE_PREVIEW(RetakeOperation.PREVIEW, "按全部启用区间试剪并核验无损母版，使用原声，不调用模型"),
+    STORYBOARD_RETAKE_UNDO(RetakeOperation.UNDO, "撤回指定区间并从底片重剪，核验后需显式应用"),
+    STORYBOARD_RETAKE_CANCEL(RetakeOperation.CANCEL, "取消本草稿的候选或试剪任务"),
+    STORYBOARD_RETAKE_APPLY(RetakeOperation.APPLY, "采用已验收的试剪，将无损母版和封面写回原分镜"),
+    STORYBOARD_RETAKE_RESTORE(RetakeOperation.RESTORE, "按历史分镜版本恢复视频和封面，不调用模型"),
     PROMPT_GET(false, "读取指定镜头或资产的提示词槽位和版本"),
     PROMPT_BATCH_GET(false, "批量读取同类镜头或资产的指定提示词槽位和版本"),
     PROMPT_SET(true, "按版本首次填写、修改或清空指定提示词槽位"),
@@ -52,8 +68,16 @@ enum McpProjectTool {
 
     final boolean write;
     final String description;
+    final RetakeOperation retake;
+
+    McpProjectTool(RetakeOperation retake, String description) {
+        this.retake = retake;
+        this.write = retake.write;
+        this.description = description;
+    }
 
     McpProjectTool(boolean write, String description) {
+        this.retake = null;
         this.write = write;
         this.description = description;
     }
@@ -68,7 +92,7 @@ enum McpProjectTool {
                  STORYBOARD_UPDATE, STORYBOARD_BATCH_UPDATE, STORYBOARD_DELETE, STORYBOARD_BATCH_DELETE, STORYBOARD_REORDER,
                  PROMPT_SET, PROMPT_BATCH_SET, ASSET_UPDATE, ASSET_BATCH_UPDATE, ASSET_BATCH_DELETE,
                  ASSET_IMAGE_GENERATE, ASSET_IMAGE_BATCH_GENERATE, STORYBOARD_VIDEO_GENERATE, STORYBOARD_VIDEO_BATCH_GENERATE,
-                 MEDIA_BIND, MEDIA_BATCH_BIND -> true;
+                 STORYBOARD_RETAKE_APPLY, STORYBOARD_RETAKE_RESTORE, MEDIA_BIND, MEDIA_BATCH_BIND -> true;
             default -> false;
         };
     }

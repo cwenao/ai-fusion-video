@@ -62,7 +62,7 @@ export function StoryboardCardActions({
           </Button>
         )}
       </div>
-      {video && <StoryboardVideoActions item={item} source={video} onDeleteVideo={onDeleteVideo} />}
+      {video && <StoryboardVideoActions projectId={projectId} item={item} source={video} onDeleteVideo={onDeleteVideo} />}
     </div>
   );
 }

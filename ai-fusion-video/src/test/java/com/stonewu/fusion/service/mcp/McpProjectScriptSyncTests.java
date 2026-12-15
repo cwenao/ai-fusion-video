@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -58,7 +59,8 @@ class McpProjectScriptSyncTests {
             mock(CanvasAccessPolicy.class));
     private final ResourceCommandService commands = mock(ResourceCommandService.class);
     private final McpProjectTools tools = new McpProjectTools(credentials, schemas, resources, media,
-            mock(McpProjectGeneration.class), mock(McpProjectVideos.class), commands, json);
+            mock(McpProjectGeneration.class), mock(McpProjectVideos.class),
+                mock(StoryboardRetakes.class), commands, json);
 
     @Test
     void syncsEachEpisodesSourceWithItsPageAndCanOmitItForDirectoryReads() {
