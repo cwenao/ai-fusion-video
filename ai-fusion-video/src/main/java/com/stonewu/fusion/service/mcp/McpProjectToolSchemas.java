@@ -216,6 +216,9 @@ class McpProjectToolSchemas {
     }
 
     private Map<String, Object> tool(McpProjectTool tool) {
+        if (tool.retake != null) {
+            return tool.retake.schema();
+        }
         Map<String, Object> params = properties("projectId", ID);
         var required = new ArrayList<>(List.of("projectId"));
         if (tool.write) {

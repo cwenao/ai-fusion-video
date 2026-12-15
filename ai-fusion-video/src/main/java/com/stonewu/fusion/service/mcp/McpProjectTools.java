@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.service.canvas.CanvasJson;
@@ -43,6 +44,7 @@ class McpProjectTools {
     private final McpProjectMedia media;
     private final McpProjectGeneration generation;
     private final McpProjectVideos videos;
+    private final StoryboardRetakes retakes;
     private final ResourceCommandService commands;
     private final CanvasJson json;
 
@@ -130,6 +132,12 @@ class McpProjectTools {
             }
             case ASSET_IMAGE_GENERATE, ASSET_IMAGE_BATCH_GENERATE, STORYBOARD_VIDEO_GENERATE,
                  STORYBOARD_VIDEO_BATCH_GENERATE -> new Outcome(generation.start(grant, tool, args, key), null);
+            case STORYBOARD_RETAKE_INSPECT, STORYBOARD_RETAKE_OPEN, STORYBOARD_RETAKE_STATUS,
+                 STORYBOARD_RETAKE_MARK, STORYBOARD_RETAKE_BIND, STORYBOARD_RETAKE_OPTIONS,
+                 STORYBOARD_RETAKE_PLAN, STORYBOARD_RETAKE_GENERATE, STORYBOARD_RETAKE_PREVIEW,
+                 STORYBOARD_RETAKE_UNDO, STORYBOARD_RETAKE_CANCEL, STORYBOARD_RETAKE_APPLY,
+                 STORYBOARD_RETAKE_MEASURE, STORYBOARD_RETAKE_RESTORE ->
+                    Outcome.read(retakes.execute(tool.retake, args, grant.actor()));
             case GENERATION_GET -> Outcome.read(generation.status(grant, args.path("runId").textValue()));
             case PROMPT_GET -> prompt(grant, args, null);
             case PROMPT_SET -> prompt(grant, args, key);
@@ -482,6 +490,9 @@ class McpProjectTools {
         }
         if (failure.getCode() == 403) {
             return McpProjectFailure.denied();
+        }
+        if (tool.retake != null && failure.getCode() == 409) {
+            return new McpProjectFailure(409, "RETAKE_CONFLICT", failure.getMessage(), Map.of());
         }
         if (failure instanceof CanvasException canvas) {
             return switch (canvas.getErrorCode()) {

@@ -39,7 +39,8 @@ public class MediaJobQueries {
     public List<MediaJob.View> list(long projectId, long episodeId, CanvasActor actor) {
         access.requireProject(projectId, actor);
         return mediaJobs.selectPage(new Page<MediaJobEntity>(1, 50, false), Wrappers.<MediaJobEntity>lambdaQuery()
-                        .select(MediaJobEntity::getId).eq(MediaJobEntity::getProjectId, projectId)
+                        .select(MediaJobEntity::getId).eq(MediaJobEntity::getKind, "EPISODE_COMPOSE")
+                        .eq(MediaJobEntity::getProjectId, projectId)
                         .eq(MediaJobEntity::getTargetId, episodeId)
                         .orderByDesc(MediaJobEntity::getCreatedAt, MediaJobEntity::getId)).getRecords().stream()
                 .map(row -> get(row.getId(), actor)).toList();

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -47,7 +48,8 @@ class McpProjectAssetBatchUpdateTests {
         when(credentials.authorizeProject(grant, 11L, true))
                 .thenReturn(new ProjectGrant(grant.credentialId(), 11L, actor, grant.scope()));
         var tools = new McpProjectTools(credentials, schemas, mock(McpProjectResources.class),
-                mock(McpProjectMedia.class), mock(McpProjectGeneration.class), mock(McpProjectVideos.class), commands, json);
+                mock(McpProjectMedia.class), mock(McpProjectGeneration.class), mock(McpProjectVideos.class),
+                mock(StoryboardRetakes.class), commands, json);
         endpoint = new McpProjectEndpoint(tools, schemas);
     }
 

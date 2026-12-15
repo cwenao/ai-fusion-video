@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.storyboard.retake.RetakeOperation;
+import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -62,6 +64,7 @@ class McpProjectGenerationTests {
     private final SystemConfigService settings = mock(SystemConfigService.class);
     private final AgentScopePipelineRunService pipelines = mock(AgentScopePipelineRunService.class);
     private final AgentRunRepository runs = mock(AgentRunRepository.class);
+    private final StoryboardRetakes retakes = mock(StoryboardRetakes.class);
     private final McpProjectEndpoint endpoint;
 
     McpProjectGenerationTests() {
@@ -72,7 +75,7 @@ class McpProjectGenerationTests {
         var videos = new McpProjectVideos(resources, boards, media, json);
         var generation = new McpProjectGeneration(pipelines, runs, resources, videos, json);
         var tools = new McpProjectTools(credentials, schemas, mock(McpProjectResources.class), media, generation,
-                videos, mock(ResourceCommandService.class), json);
+                videos, retakes, mock(ResourceCommandService.class), json);
         endpoint = new McpProjectEndpoint(tools, schemas);
     }
 
@@ -96,6 +99,48 @@ class McpProjectGenerationTests {
         rejected.put("assetItemIds", List.of("42", "42"));
         assertThat(call(writer, "fusion_asset_image_batch_generate", rejected).at("/error/code").asText())
                 .isEqualTo("INVALID_ARGUMENT");
+        verifyNoInteractions(pipelines, runs);
+    }
+
+    @Test
+    void retakeStatusAndPreviewShareProjectScopeAndNeverStartTheFullShotPipeline() throws Exception {
+        var args = new HashMap<String, Object>(Map.of("projectId", "11", "sceneId", "25", "shotId", "31",
+                "draftId", VIDEO_ID));
+        when(retakes.execute(RetakeOperation.STATUS, json.object(args), actor))
+                .thenReturn(json.object(Map.of("draftVersion", 3)));
+        assertThat(call(reader, "fusion_storyboard_retake_status", args).at("/data/draftVersion").asInt()).isEqualTo(3);
+        args.put("requestId", "cut-1");
+        args.put("draftVersion", 3);
+        args.put("edits", List.of(Map.of("candidateId", VIDEO_ID, "inFrame", 24,
+                "target", Map.of("start", 48, "end", 101))));
+        when(retakes.execute(RetakeOperation.PREVIEW, json.object(args), actor))
+                .thenReturn(json.object(Map.of("previewId", VIDEO_ID)));
+        assertThat(call(reader, "fusion_storyboard_retake_preview", args).at("/error/code").asText())
+                .isEqualTo("ACCESS_DENIED");
+        assertThat(call(writer, "fusion_storyboard_retake_preview", args).at("/data/previewId").asText())
+                .isEqualTo(VIDEO_ID);
+        verify(retakes).execute(RetakeOperation.PREVIEW, json.object(args), actor);
+        verifyNoInteractions(pipelines, runs);
+    }
+
+    @Test
+    void retakeConfirmationForwardsOnlyTheReviewedShortTakeAndOrderedReferences() throws Exception {
+        var args = new HashMap<String, Object>();
+        args.putAll(Map.of("projectId", "11", "sceneId", "25", "shotId", "31", "draftId", VIDEO_ID,
+                "draftVersion", 3, "target", Map.of("start", 60, "end", 66), "modelId", "7"));
+        args.putAll(Map.of("mode", "references", "guides", "both", "references", List.of(1, 0),
+                "workflowVersionId", "39", "resolution", "1216x688", "ratio", "16:9", "seed", 123, "prompt", "仅食指蜷动"));
+        var token = "a".repeat(64);
+        when(retakes.execute(RetakeOperation.PLAN, json.object(args), actor))
+                .thenReturn(json.object(Map.of("confirmation", token, "totalSeconds", 5)));
+        var plan = call(reader, "fusion_storyboard_retake_plan", args);
+        assertThat(plan.at("/data/totalSeconds").intValue()).isEqualTo(5);
+        args.put("confirmation", plan.at("/data/confirmation").textValue());
+        args.put("requestId", "six-frame-retake");
+        when(retakes.execute(RetakeOperation.GENERATE, json.object(args), actor))
+                .thenReturn(json.object(Map.of("draftVersion", 4)));
+        assertThat(call(writer, "fusion_storyboard_retake_generate", args).at("/data/draftVersion").intValue())
+                .isEqualTo(4);
         verifyNoInteractions(pipelines, runs);
     }
 

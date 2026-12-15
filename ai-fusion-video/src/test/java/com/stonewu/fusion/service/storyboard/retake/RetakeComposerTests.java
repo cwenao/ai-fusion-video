@@ -1,0 +1,145 @@
+package com.stonewu.fusion.service.storyboard.retake;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.service.media.job.MediaProcessRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static com.stonewu.fusion.service.storyboard.retake.RetakeTimeline.*;
+import static org.assertj.core.api.Assertions.*;
+
+class RetakeComposerTests {
+    private final Range work = new Range(0, 336);
+    private final List<Integer> cuts = List.of(44, 121, 169, 264);
+    private final MediaProcessRunner runner = new MediaProcessRunner();
+    private final RetakeFrames frames = new RetakeFrames(new ObjectMapper(), runner, "ffprobe", "ffmpeg");
+    private final RetakeComposer composer = new RetakeComposer(frames, runner, "ffmpeg");
+    private final Runnable active = () -> {
+    };
+
+    @Test
+    void splitsHardCutsAndRefusesOverlapsOverflowAndShortCandidates() {
+        var span = new Range(43, 45);
+        assertThat(split(work, cuts, span)).containsExactly(new Range(43, 44), new Range(44, 45));
+        for (var edits : List.of(List.of(new Edit("a", span, 0)),
+                List.of(new Edit("a", new Range(48, 51), 0), new Edit("a", new Range(50, 51), 0)),
+                List.of(new Edit("a", new Range(335, 337), 0)),
+                List.of(new Edit("a", new Range(60, 66), 1)),
+                List.of(new Edit("a", new Range(60, 66), Integer.MAX_VALUE)))) {
+            assertThatThrownBy(() -> layout("base", work, cuts, edits, Map.of("a", 6)))
+                    .isInstanceOf(BusinessException.class);
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RETAKE_FFMPEG_TEST", matches = "true")
+    void matchesAll336FramesAnd439OriginalAacPacketsAfterExplicitTrim(@TempDir Path dir) throws IOException {
+        Path original = dir.resolve("source.mp4");
+        runner.run(List.of("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=24:duration=14.375",
+                "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=32000:duration=14.375", "-c:v", "libx264",
+                "-c:a", "aac", original.toString()), dir, original, active);
+        Path take = candidate(dir, "testsrc", 120);
+        Path hand = candidate(dir, "rgbtestsrc", 72);
+        var a = new Edit("a", new Range(48, 101), 24);
+        var b = new Edit("b", new Range(264, 336), 0);
+        var output = composer.compose(original, Map.of("a", take, "b", hand), work, cuts, List.of(b, a), active);
+        assertThat(output.audioPackets()).isEqualTo(439);
+        var source = frames.hashes(original, active);
+        var result = frames.hashes(output.master(), active);
+        assertThat(source).hasSize(345);
+        assertThat(result).hasSize(336);
+        assertThat(result.subList(0, 48)).isEqualTo(source.subList(0, 48));
+        assertThat(result.subList(48, 101)).isEqualTo(frames.hashes(take, active).subList(24, 77));
+        assertThat(result.subList(101, 264)).isEqualTo(source.subList(101, 264));
+        assertThat(result.subList(264, 336)).isEqualTo(frames.hashes(hand, active));
+        assertThat(frames.inspect(output.preview(), active).frames()).isEqualTo(336);
+
+        // 分别撤销两个区间，最后清空。每次均从原件起剪，避免上一版画面残留。
+        var first = composer.compose(original, Map.of("a", take), work, cuts, List.of(a), active);
+        assertThat(frames.hashes(first.master(), active)).containsExactlyElementsOf(
+                joined(result.subList(0, 101), source.subList(101, 336)));
+        var last = composer.compose(original, Map.of("b", hand), work, cuts, List.of(b), active);
+        assertThat(frames.hashes(last.master(), active)).containsExactlyElementsOf(
+                joined(source.subList(0, 264), result.subList(264, 336)));
+        var none = composer.compose(original, Map.of(), work, cuts, List.of(), active);
+        assertThat(frames.hashes(none.master(), active)).isEqualTo(source.subList(0, 336));
+    }
+
+    private List<String> joined(List<String> left, List<String> right) {
+        var result = new ArrayList<>(left);
+        result.addAll(right);
+        return result;
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RETAKE_FFMPEG_TEST", matches = "true")
+    void fractionalRateKeepsExactPtsWhenSilentWorkStartsAfterZero(@TempDir Path dir) throws IOException {
+        Path original = candidate(dir, "testsrc2", 72, "24000/1001");
+        Path take = candidate(dir, "testsrc", 10, "24000/1001");
+        var output = composer.compose(original, Map.of("a", take), new Range(17, 55), List.of(),
+                List.of(new Edit("a", new Range(19, 25), 4)), active);
+        var index = frames.inspect(output.master(), active);
+        assertThat(index.format().rate()).isEqualTo(new Rate(24000, 1001));
+        var source = frames.hashes(original, active);
+        var result = frames.hashes(output.master(), active);
+        assertThat(result).hasSize(38);
+        assertThat(result.subList(0, 2)).isEqualTo(source.subList(17, 19));
+        assertThat(result.subList(2, 8)).isEqualTo(frames.hashes(take, active).subList(4, 10));
+        assertThat(result.subList(8, 38)).isEqualTo(source.subList(25, 55));
+        var wrongRate = frames.inspect(candidate(dir, "rgbtestsrc", 10), active);
+        assertThatThrownBy(() -> index.compatible(wrongRate)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RETAKE_FFMPEG_TEST", matches = "true")
+    void preservesSilentSixFrameBoundariesAndBothSingleFrameEdges(@TempDir Path dir) throws IOException {
+        Path base = candidate(dir, "testsrc2", 336);
+        Path take = candidate(dir, "testsrc", 120);
+        var edits = List.of(new Edit("a", new Range(0, 1), 0), new Edit("a", new Range(60, 66), 24),
+                new Edit("a", new Range(335, 336), 119));
+        var output = composer.compose(base, Map.of("a", take), work, cuts, edits, active);
+        assertThat(frames.inspect(output.master(), active).audio()).isNull();
+        var source = frames.hashes(base, active);
+        var chosen = frames.hashes(take, active);
+        var result = frames.hashes(output.master(), active);
+        assertThat(result.getFirst()).isEqualTo(chosen.getFirst());
+        assertThat(result.subList(1, 60)).isEqualTo(source.subList(1, 60));
+        assertThat(result.subList(60, 66)).isEqualTo(chosen.subList(24, 30));
+        assertThat(result.subList(66, 335)).isEqualTo(source.subList(66, 335));
+        assertThat(result.getLast()).isEqualTo(chosen.getLast());
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RETAKE_FFMPEG_TEST", matches = "true")
+    void refusesAGapInDecodedTimestampsAndPartialAudioSampleBoundaries(@TempDir Path dir) throws IOException {
+        Path variable = dir.resolve("gap.mp4");
+        runner.run(List.of("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=24",
+                "-vf", "setpts=PTS+gte(N\\,3)", "-fps_mode", "passthrough", "-frames:v", "10",
+                "-c:v", "libx264", variable.toString()), dir, variable, active);
+        assertThatThrownBy(() -> frames.inspect(variable, active)).hasMessageContaining("固定帧率");
+        var source = frames.inspect(candidate(dir, "testsrc2", 24), active);
+        var audio = new Index(source.format(), 24, source.timescale(), new Audio("aac", 32000, 0, 32000));
+        assertThatThrownBy(() -> audio.validateWork(new Range(0, 23))).hasMessageContaining("采样点");
+        assertThatThrownBy(() -> audio.validateWork(new Range(3, 24))).hasMessageContaining("音频起始包");
+    }
+
+    private Path candidate(Path dir, String name, int count) throws IOException {
+        return candidate(dir, name, count, "24");
+    }
+
+    private Path candidate(Path dir, String name, int count, String rate) throws IOException {
+        Path target = dir.resolve(name + ".mp4");
+        runner.run(List.of("ffmpeg", "-v", "error", "-f", "lavfi", "-i", name + "=size=96x64:rate=" + rate,
+                "-vf", "setsar=1", "-pix_fmt", "yuv420p", "-frames:v", String.valueOf(count),
+                "-c:v", "libx264", target.toString()), dir, target, active);
+        return target;
+    }
+}

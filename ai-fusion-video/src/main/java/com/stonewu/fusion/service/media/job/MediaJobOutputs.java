@@ -45,7 +45,11 @@ public class MediaJobOutputs {
             throw MediaException.invalid("媒体任务产物类型不符");
         }
         String name = switch (kind) {
-            case VIDEO -> "合成视频.mp4";
+            case VIDEO -> switch (slot) {
+                case "master" -> "无损母版.mp4";
+                case "preview" -> "试剪预览.mp4";
+                default -> "合成视频.mp4";
+            };
             case IMAGE -> "处理图片.png";
             case AUDIO -> "生成音轨";
             default -> throw MediaException.invalid("媒体任务产物类型未登记");
