@@ -130,6 +130,88 @@ test("HTTP 200 platform error envelopes are recognized as rejected starts", asyn
   await assert.rejects(receive(transport(response)), (error) => error.code === 500 && error.requestRejected === true);
 });
 
+function pipelineStore(api) {
+  return load("lib/store/pipeline-store.ts", {
+    zustand: { create },
+    "@/lib/api/ai-pipeline": api,
+    "@/lib/api/task-stream": {},
+  }).usePipelineStore;
+}
+
+const videoRun = {
+  runId: `mcp-${"a".repeat(60)}`,
+  conversationId: "video-conversation",
+  projectId: 23,
+  title: "生成分镜视频",
+  category: "pipeline",
+  status: "WAITING_EXTERNAL",
+  lastSequence: 8,
+  startedAt: "2026-12-15T08:43:00Z",
+};
+
+test("初始队列为空时也能发现后续 MCP 视频，重复同步保留一条记录，未选中时只跟踪状态", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let runs = [];
+  const replays = [];
+  const store = pipelineStore({
+    listRunningPipelines: async () => runs,
+    getPipelineStatus: async ({ runId }) => ({ runId, status: "COMPLETED", lastSequence: 9 }),
+    reconnectPipelineStream: (runId) => {
+      replays.push(runId);
+      return new AbortController();
+    },
+  });
+  await store.getState().restoreRunningPipelines();
+  await flush();
+  runs = [
+    videoRun,
+    { ...videoRun, category: "assistant", runId: "chat-run", conversationId: "chat", title: "助手对话" },
+  ];
+  await store.getState().restoreRunningPipelines();
+  await store.getState().restoreRunningPipelines();
+  const { tasks } = store.getState();
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].state.runId, videoRun.runId);
+  assert.equal(tasks[0].projectId, 23);
+  assert.equal(tasks[0].status, "running");
+  assert.equal(tasks[0].state.runStatus, "WAITING_EXTERNAL");
+  assert.deepEqual(replays, []);
+  t.mock.timers.tick(3000);
+  await flush();
+  assert.equal(store.getState().tasks.length, 0);
+});
+
+test("运行列表早于网页首个事件返回时，同一个视频保留本地任务和完成回调", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let stream;
+  let completions = 0;
+  const store = pipelineStore({
+    pipelineStream: (_, callbacks) => {
+      stream = callbacks;
+      return new AbortController();
+    },
+    listRunningPipelines: async () => [{ ...videoRun, runId: "run" }],
+    getPipelineStatus: async () => ({ runId: "run", status: "WAITING_EXTERNAL", lastSequence: 1 }),
+  });
+  const id = store.getState().addPipeline({
+    projectId: 23,
+    label: "生成视频 (镜头 #595)",
+    request: { agentType: "storyboard_video_gen" },
+    onComplete: () => {
+      completions++;
+    },
+  });
+  await store.getState().restoreRunningPipelines();
+  await flush();
+  stream.onEvent({ ...event(1), conversationId: videoRun.conversationId });
+  t.mock.timers.tick(16);
+  assert.equal(store.getState().tasks.length, 1);
+  assert.equal(store.getState().tasks[0].id, id);
+  stream.onEvent(event(2, "DONE"));
+  stream.onComplete();
+  assert.equal(completions, 1);
+});
+
 function pipelineStoreHarness(t, readStatus) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let initial;
@@ -145,11 +227,7 @@ function pipelineStoreHarness(t, readStatus) {
     },
     getPipelineStatus: readStatus,
   };
-  const { usePipelineStore: store } = load("lib/store/pipeline-store.ts", {
-    zustand: { create },
-    "@/lib/api/ai-pipeline": api,
-    "@/lib/api/task-stream": {},
-  });
+  const store = pipelineStore(api);
   let refreshes = 0;
   const id = store.getState().addPipeline({
     projectId: 1,

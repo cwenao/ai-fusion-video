@@ -459,6 +459,6 @@ export async function getPipelineStatus(
   return http.get(`/api/ai/pipeline/status?${targetQuery(target)}`);
 }
 
-export async function listRunningPipelines(): Promise<RunningPipelineRun[]> {
-  return http.get("/api/ai/pipeline/running");
+export async function listRunningPipelines(signal?: AbortSignal): Promise<RunningPipelineRun[]> {
+  return http.get("/api/ai/pipeline/running", { signal });
 }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { chromium } from "playwright-core";
 
@@ -37,16 +38,32 @@ async function workspace(t) {
     "/api/storyboard/episode/20/scenes": [{ id: 30, episodeId: 20, storyboardId: 10, version: 3, sceneNumber: "1" }],
     "/api/storyboard/scene/30/items": shots,
     "/api/generation/reviews/models": [{ id: 13, name: "专项审查" }, { id: 12, name: "常用编排" }],
+    "/api/ai/assistant/conversations": { list: [], total: 0 },
+    "/api/execution-records": { items: [], total: 0, matchedTotal: 0, hasMore: false },
   };
+  const running = [];
   let run = 0;
   await context.route("**/api/**", (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === "/api/resource-events") {
+      const data = {
+        cursor: 0, head: 0, scope: "fixture", reset: !searchParams.has("scope"), hasMore: false, events: [],
+      };
+      return route.fulfill({ json: { code: 0, data } });
+    }
     if (pathname === "/api/ai/pipeline/run") {
       const event = { runId: `run-${++run}`, sequence: 1, schemaVersion: 1, outputType: "DONE" };
       return route.fulfill({
         contentType: "text/event-stream",
         body: `id: ${event.runId}:1\ndata: ${JSON.stringify(event)}\n\n`,
       });
+    }
+    if (pathname === "/api/ai/pipeline/running") {
+      return route.fulfill({ json: { code: 0, data: running } });
+    }
+    if (pathname === "/api/ai/pipeline/status") {
+      const current = running.find((item) => item.runId === searchParams.get("runId"));
+      return route.fulfill({ json: { code: 0, data: current } });
     }
     const data = pathname === "/api/ai/model/list-by-type"
       ? catalog[searchParams.get("type")]
@@ -67,8 +84,45 @@ async function workspace(t) {
     await dialog.waitFor({ state: "hidden" });
     return request;
   };
-  return { page, dialog, catalog, choose, field, submit };
+  return { page, dialog, catalog, choose, field, submit, running, responses };
 }
+
+function mcpRun(title) {
+  return {
+    runId: `mcp-${randomBytes(30).toString("hex")}`,
+    conversationId: randomBytes(16).toString("hex"),
+    projectId: 2,
+    category: "pipeline",
+    title,
+    status: "WAITING_EXTERNAL",
+    lastSequence: 4,
+    startedAt: new Date().toISOString(),
+  };
+}
+
+test("MCP 单次和批量生图、生视频在同一队列按运行计数，同名任务互不覆盖", async (t) => {
+  const { page, dialog, running, responses } = await workspace(t);
+  await button(page.locator('[data-shot-id="40"]'), "生成镜头视频").waitFor();
+  const video = mcpRun("生成分镜视频");
+  running.push(video);
+  responses["/api/ai/assistant/conversations"] = {
+    list: [{ ...video, status: "running", agentType: "storyboard_video_gen" }],
+    total: 1,
+  };
+
+  const bell = page.getByTitle("运行与通知", { exact: true });
+  await bell.click();
+  await dialog.getByText("运行中 (1)", { exact: true }).waitFor({ timeout: 4000 });
+  await dialog.getByText(video.title, { exact: true }).waitFor();
+  assert.equal(await bell.getAttribute("aria-label"), "运行与通知，1 个任务进行中");
+
+  // 批量和单次请求的标题相同，后端每次只返回一个根运行。保持面板打开，等待下一次同步。
+  running.push(mcpRun("生成资产图片"), mcpRun("生成资产图片"), mcpRun("生成分镜视频"));
+  await dialog.getByText("运行中 (4)", { exact: true }).waitFor({ timeout: 6000 });
+  assert.equal(await dialog.getByText("生成资产图片", { exact: true }).count(), 2);
+  assert.equal(await dialog.getByText("生成分镜视频", { exact: true }).count(), 2);
+  assert.equal(await bell.getAttribute("aria-label"), "运行与通知，4 个任务进行中");
+});
 
 test("单镜头改选模型，批量重新使用系统默认项，并且只提交选中镜头", async (t) => {
   const { page, dialog, choose, field, submit } = await workspace(t);
