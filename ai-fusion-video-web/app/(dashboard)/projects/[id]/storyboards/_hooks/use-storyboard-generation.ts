@@ -8,7 +8,7 @@ import { toastApiError } from "@/lib/api/toast-api-error";
 import { buildBatchFrameContext } from "@/lib/storyboard/frame-prompts";
 import type { FrameImageOptions } from "../_components/storyboard-frame-model-fields";
 import type { BatchFrameGeneratePayload } from "../_components/storyboard-ref-panel";
-import type { SceneWithItems } from "../storyboard-types";
+import type { SceneWithItems, VideoGenerateHandler } from "../storyboard-types";
 
 interface StoryboardGenerationOptions {
   projectId: number;
@@ -255,11 +255,12 @@ const handleBatchGenerateSceneFrames = useCallback(
     ]
   );
 
-  const handleVideoGen = useCallback(
-    (itemIds: number[], promptOnly: boolean, reviewModelId?: number) => {
+  const handleVideoGen = useCallback<VideoGenerateHandler>(
+    (itemIds, options) => {
       if (!storyboard) {
         return;
       }
+      const { promptOnly, orchestrationModelId } = options;
       const action = promptOnly ? "生成视频提示词" : "生成视频";
       const title = itemIds.length === 1
         ? `${action} (镜头 #${itemIds[0]})`
@@ -269,15 +270,17 @@ const handleBatchGenerateSceneFrames = useCallback(
         projectId,
         request: {
           agentType: "storyboard_video_gen",
+          modelId: orchestrationModelId,
           toolExecutionMode: "FULL_ACCESS",
           category: "pipeline",
           title,
           projectId,
-          generationReviewModelId: reviewModelId,
+          generationReviewModelId: promptOnly ? undefined : options.reviewModelId,
           context: {
             selectedStoryboardItemIds: itemIds,
             storyboardId: storyboard.id,
             promptOnly,
+            videoModelId: promptOnly ? undefined : options.videoModelId,
           },
         },
         onComplete: () => {

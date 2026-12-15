@@ -8,7 +8,7 @@ import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.config.AgentScopeV2Properties;
 import com.stonewu.fusion.config.ai.AiAgentDefinition;
 import com.stonewu.fusion.controller.ai.vo.AiChatReqVO;
-import com.stonewu.fusion.service.generation.ProjectImageOptions;
+import com.stonewu.fusion.service.generation.ProjectMediaOptions;
 import com.stonewu.fusion.service.generation.ProjectGenerationScope;
 import com.stonewu.fusion.service.generation.review.GenerationReviewAdmission;
 import com.stonewu.fusion.controller.ai.vo.AiChatStreamRespVO;
@@ -245,7 +245,7 @@ public final class AgentScopePipelineRunService {
                                 ProjectGenerationScope generationScope) {
         CanvasActor actor = new CanvasActor(userId, actorTeamId);
         if (request.getProjectId() != null && request.getCanvasContext() == null) {
-            ProjectImageOptions.validateRequest(modelService, request.getAgentType(), request.getContext());
+            ProjectMediaOptions.validateRequest(modelService, request.getAgentType(), request.getContext());
         }
         String reviewPlan = reviews.pipeline(request, actor);
         var canvasScope = canvasScopes.capture(request.getCanvasContext(), request.getProjectId(), actor);

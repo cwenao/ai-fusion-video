@@ -5,6 +5,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.generation.VideoTask;
 import com.stonewu.fusion.service.ai.AiModelService;
@@ -14,13 +15,12 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.agent.node.CanvasAgentNodeGeneration;
 import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
+import com.stonewu.fusion.service.generation.ProjectMediaCompletion;
+import com.stonewu.fusion.service.generation.ProjectMediaOptions;
 import com.stonewu.fusion.service.generation.StoryboardVideoReferences;
 import com.stonewu.fusion.service.generation.job.GenerationSubmissionService;
 import com.stonewu.fusion.service.generation.review.GenerationReviewAdmission;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.stonewu.fusion.service.generation.video.VideoGenerationService;
 import com.stonewu.fusion.service.resource.ResourceToolRequests;
-import com.stonewu.fusion.service.generation.ProjectMediaCompletion;
 import io.agentscope.core.tool.ToolSuspendException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,13 +44,13 @@ public class GenerateVideoToolExecutor implements ToolExecutor {
 
 
     private final AiModelService aiModelService;
-    private final VideoGenerationService videoGenerationService;
     private final GenerationSubmissionService submissions;
     private final GenerationReviewAdmission reviews;
     private final GenerationModelCapabilityService generationModelCapabilityService;
     private final CanvasJson json;
     private final CanvasAgentNodeGeneration canvasModels;
     private final ProjectMediaCompletion projectMedia;
+    private final ProjectMediaOptions projectMediaOptions;
     private final StoryboardVideoReferences storyboardReferences;
 
     @Override
@@ -81,9 +81,9 @@ public class GenerateVideoToolExecutor implements ToolExecutor {
                 - 提供 referenceAudioUrls 可参考音色、音乐旋律、对话内容等
                 - 使用多模态参考时，提示词中用`图片1`/`视频1`/`音频1`等指代对应的参考素材
                 - 生成耗时较长（通常 1-5 分钟），请耐心等待
-                - 如果你打算传首帧、尾帧、参考图、参考视频或参考音频，或不确定当前默认模型是否支持这些字段，请先调用 get_generation_model_capabilities
-                
-                画布专业节点使用已明确选择的模型；其他对话使用配置的默认模型。实际限制请查询能力工具。
+                - 使用首尾帧、参考图、参考视频或参考音频前，请先调用 get_generation_model_capabilities
+
+                分镜视频和画布专业节点使用本次选定的模型，未指定模型的普通对话使用系统默认模型。
                 """;
     }
 
@@ -167,8 +167,7 @@ public class GenerateVideoToolExecutor implements ToolExecutor {
             // 解析参考音频列表
             String referenceAudioUrls = parseUrlArray(params, "referenceAudioUrls");
 
-            AiModel model = canvasModels.scoped(context) ? canvasModels.require(context,
-                    GenerationKind.VIDEO) : resolvePreferredModel();
+            AiModel model = resolveModel(context);
             var config = generationModelCapabilityService.getMergedModelConfig(model);
             var mutation = context.requireMutationContext();
             var input = json.read(toolInput, ObjectNode.class);
@@ -255,10 +254,14 @@ public class GenerateVideoToolExecutor implements ToolExecutor {
         }
     }
 
-    /**
-     * 获取默认视频生成模型的 ID
-     */
-    private AiModel resolvePreferredModel() {
+    private AiModel resolveModel(ToolExecutionContext context) {
+        if (canvasModels.scoped(context)) {
+            return canvasModels.require(context, GenerationKind.VIDEO);
+        }
+        var selection = projectMediaOptions.selected(context, GenerationKind.VIDEO);
+        if (selection != null) {
+            return selection.model();
+        }
         AiModel defaultModel = aiModelService.getDefaultByType(MODEL_TYPE_VIDEO);
         if (defaultModel != null) {
             return defaultModel;

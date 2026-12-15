@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { getAssetImagePrompt } from "@/lib/asset-image-prompt-source";
 import type { AssetItem } from "@/lib/api/asset";
 import { SafeImage } from "@/components/media/managed-image";
-import { AssetOrchestrationModelField, useAssetOrchestrationModel } from "@/components/assets/asset-orchestration-model-field";
+import { ProjectModelField, useProjectModel } from "@/components/dashboard/generation/project-model-field";
 import { ImageModelFields, useImageModelOptions } from "@/components/dashboard/generation/image-model-fields";
 import type { AssetImageGenerationOptions } from "@/lib/asset-image-generation";
 import { GenerationReviewFields } from "@/components/generation-review/generation-review-fields";
@@ -70,7 +70,7 @@ export function BatchGenDialog({
     selected.has(item.id) && !getAssetImagePrompt(item).trim()).length;
   const review = useGenerationReviewChoice("image");
   const image = useImageModelOptions(open, true);
-  const orchestration = useAssetOrchestrationModel(open);
+  const orchestration = useProjectModel(open, "text");
 
   if (!open) {
     return null;
@@ -153,7 +153,7 @@ export function BatchGenDialog({
             </p>
           )}
           <ImageModelFields choice={image} />
-          <AssetOrchestrationModelField choice={orchestration} />
+          <ProjectModelField choice={orchestration} title="用于安排子资产的生成顺序和参考图" />
           <GenerationReviewFields choice={review} />
           {assetItems.length === 0 ? (
             <div className="text-center py-8">

@@ -10,7 +10,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import type { AssetItemWithInfo, SelectedAssetItem } from "../batch-gen-dialog";
 import { BatchGenDialog } from "../batch-gen-dialog";
-import { VideoGenDialog, type VideoGenerateHandler } from "../video-gen-dialog";
+import type { VideoGenerateHandler } from "../../storyboard-types";
+import { VideoGenDialog } from "../video-gen-dialog";
 import { AssetItemGroup } from "./asset-item-group";
 import { BatchFrameGenerateControl } from "./batch-frame-generate";
 import {
