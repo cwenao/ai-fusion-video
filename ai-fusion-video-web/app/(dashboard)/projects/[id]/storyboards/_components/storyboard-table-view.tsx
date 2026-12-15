@@ -7,10 +7,7 @@ import { resolveMediaUrl } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
 import type { StoryboardFrameType, StoryboardItem, StoryboardItemFields } from "@/lib/api/storyboard";
 import { useStoryboardVirtualRows } from "./use-storyboard-virtual-rows";
-import {
-  StoryboardTableCell,
-  TABLE_TOOLTIP_CLASS,
-} from "./storyboard-table-cell";
+import { StoryboardTableCell } from "./storyboard-table-cell";
 import {
   useState,
   useRef,
@@ -19,8 +16,6 @@ import {
   useLayoutEffect,
   useMemo,
 } from "react";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
-import { FixedTooltipContent as TooltipContent } from "@/components/shared/fixed-tooltip-content";
 import { SafeImage } from "@/components/media/managed-image";
 import { attachStoryboardHorizontalScroll } from "./storyboard-horizontal-scroll";
 import {
@@ -28,7 +23,6 @@ import {
   loadSavedColWidths,
   saveColWidths,
 } from "./storyboard-table-columns";
-const TOOLTIP_CONTENT_CLASS = TABLE_TOOLTIP_CLASS;
 /** 固定列宽 */
 const DRAG_COL_W = 28;
 const ACTION_COL_W = 96;
@@ -40,6 +34,7 @@ export function StoryboardTableView({
   onUpdateItemField,
   onAddItem,
   onDeleteItem,
+  onDeleteVideo,
   onReorderItems,
   onVideoGen,
   onOpenFrameDialog,
@@ -57,6 +52,7 @@ export function StoryboardTableView({
   ) => Promise<void>;
   onAddItem: () => void;
   onDeleteItem: (id: number) => void;
+  onDeleteVideo: (item: StoryboardItem) => Promise<void>;
   onReorderItems?: (reorderedItems: StoryboardItem[]) => void;
   onVideoGen?: (itemId: number) => void;
   onOpenFrameDialog?: (
@@ -409,6 +405,7 @@ export function StoryboardTableView({
                       assetLookup={assetLookup}
                       onSelectItem={onSelectItem}
                       onUpdateItemField={onUpdateItemField}
+                      onDeleteVideo={onDeleteVideo}
                       onOpenFrameDialog={onOpenFrameDialog}
                       onEditAssets={onEditAssets}
                       onEditingChange={handleEditingChange}

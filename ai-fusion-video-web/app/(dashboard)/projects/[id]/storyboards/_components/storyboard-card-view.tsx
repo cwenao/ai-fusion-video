@@ -32,6 +32,7 @@ export function StoryboardCardView({
   onSelectItem,
   onAddItem,
   onDeleteItem,
+  onDeleteVideo,
   onReorderItems,
   onVideoGen,
   onOpenFrameDialog,
@@ -43,6 +44,7 @@ export function StoryboardCardView({
   onSelectItem: (id: number) => void;
   onAddItem: () => void;
   onDeleteItem: (id: number) => void;
+  onDeleteVideo: (item: StoryboardItem) => Promise<void>;
   onReorderItems?: (reordered: StoryboardItem[]) => void;
   onVideoGen?: (itemId: number) => void;
   onOpenFrameDialog?: (
@@ -187,6 +189,7 @@ export function StoryboardCardView({
                       isSelected={selectedItemId === item.id}
                       onSelect={() => onSelectItem(item.id)}
                       onDelete={onDeleteItem}
+                      onDeleteVideo={onDeleteVideo}
                       onVideoGen={onVideoGen}
                       onEditPrompt={onEditPrompt}
                       onOpenFrameDialog={onOpenFrameDialog}
@@ -206,7 +209,7 @@ export function StoryboardCardView({
                           <Plus className="h-6 w-6 text-muted-foreground/70 group-hover:text-primary" />
                         </div>
                       </div>
-                      <div className="h-[140px] p-3 flex flex-col items-center justify-center">
+                      <div className="flex h-44 flex-col items-center justify-center p-3">
                         <span className="text-sm font-medium">添加镜头</span>
                       </div>
                     </div>

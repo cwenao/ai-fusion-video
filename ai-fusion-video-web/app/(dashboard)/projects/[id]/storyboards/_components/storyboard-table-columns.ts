@@ -29,7 +29,7 @@ export const STORYBOARD_TABLE_COLUMNS: ColumnDef[] = [
   { label: "镜号", field: "shotNumber", initW: 80, minW: 72, singleLine: true },
   { label: "画面", field: "imageUrl", initW: 80, minW: 80, isImage: true },
   { label: "首尾帧", field: "frameReferences", initW: 96, minW: 88 },
-  { label: "视频", field: "generatedVideoUrl", initW: 80, minW: 80, isVideo: true },
+  { label: "视频", field: "generatedVideoUrl", initW: 144, minW: 144, isVideo: true },
   { label: "视频提示词", field: "videoPrompt", initW: 280, minW: 200, multiline: true },
   { label: "关联资产", field: "assets", initW: 200, minW: 144 },
   { label: "景别", field: "shotType", initW: 88, minW: 80, singleLine: true },

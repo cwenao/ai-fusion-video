@@ -984,6 +984,58 @@ class ResourceCommandIT {
     }
 
     @Test
+    void removingAnInitialImagePreservesAnIndependentlyChosenCoverAndPrompt() {
+        var draft = mapper.createObjectNode().put("type", "character").put("name", "主角");
+        var initial = draft.putObject("initialItem").put("imageUrl", "/media/initial.png")
+                .put("thumbnailUrl", "/media/thumb.png");
+        initial.putObject("properties").put("thumbnailUrl", "/media/thumb.png").put("imagePrompt", "蓝衣");
+        var asset = commands.execute(new ResourceCreateCommand(UUID.randomUUID().toString(), CanvasValueType.ASSET,
+                null, draft), USER).result();
+        long parent = asset.path("id").longValue();
+        long item = asset.at("/items/0/id").longValue();
+        commands.patch(new ResourcePatchCommand(UUID.randomUUID().toString(), CanvasValueType.ASSET, parent, 0,
+                mapper.createObjectNode().put("coverUrl", "/media/selected.png")), USER);
+
+        var patch = mapper.createObjectNode().putNull("imageUrl").putNull("thumbnailUrl");
+        patch.putObject("propertyChanges").putNull("thumbnailUrl");
+        var command = new ResourcePatchCommand(UUID.randomUUID().toString(), CanvasValueType.ASSET_ITEM, item, 0, patch, 1);
+        var removed = commands.patch(command, USER);
+        assertThat(commands.patch(command, USER)).isEqualTo(removed);
+        var current = queries.get(CanvasValueType.ASSET_ITEM, item, ACTOR).data();
+        assertThat(current.hasNonNull("imageUrl")).isFalse();
+        assertThat(current.hasNonNull("thumbnailUrl")).isFalse();
+        assertThat(current.at("/properties/thumbnailUrl").isMissingNode()).isTrue();
+        assertThat(current.at("/properties/imagePrompt").textValue()).isEqualTo("蓝衣");
+        assertThat(queries.get(CanvasValueType.ASSET, parent, ACTOR).data().path("coverUrl").textValue())
+                .isEqualTo("/media/selected.png");
+    }
+
+    @Test
+    void removingAVariantImageClearsItsMatchingCoverWithoutRemovingTheVariant() {
+        var draft = mapper.createObjectNode().put("type", "prop").put("name", "雨伞");
+        var items = draft.putArray("items");
+        items.addObject().put("name", "合起");
+        items.addObject().put("name", "撑开");
+        var asset = commands.execute(new ResourceCreateCommand(UUID.randomUUID().toString(), CanvasValueType.ASSET,
+                null, draft), USER).result();
+        long parent = asset.path("id").longValue();
+        long item = asset.at("/items/1/id").longValue();
+        commands.patch(new ResourcePatchCommand(UUID.randomUUID().toString(), CanvasValueType.ASSET_ITEM, item, 0,
+                mapper.createObjectNode().put("imageUrl", "/media/open.png"), 0), USER);
+        assertThat(queries.get(CanvasValueType.ASSET, parent, ACTOR).data().path("coverUrl").textValue())
+                .isEqualTo("/media/open.png");
+
+        commands.patch(new ResourcePatchCommand(UUID.randomUUID().toString(), CanvasValueType.ASSET_ITEM, item, 1,
+                mapper.createObjectNode().putNull("imageUrl").putNull("thumbnailUrl"), 1), USER);
+        var tree = context.getBean(AssetResourceQueryService.class).tree(parent, ACTOR);
+        assertThat(tree.hasNonNull("coverUrl")).isFalse();
+        assertThat(tree.path("items")).hasSize(2);
+        assertThat(tree.at("/items/1/name").textValue()).isEqualTo("撑开");
+        assertThat(tree.at("/items/1").hasNonNull("imageUrl")).isFalse();
+        assertThat(tree.at("/items/1/assetVersion").intValue()).isEqualTo(2);
+    }
+
+    @Test
     void assetCommandsValidateMediaPropertiesAndRollbackAllChildrenOnFailure() {
         for (ObjectNode fields : List.of(mapper.createObjectNode().put("type", "prop").put("name", "禁止内联")
                         .put("coverUrl", "data:image/png;base64,AA"),
@@ -1696,6 +1748,31 @@ class ResourceCommandIT {
                 .put("expectedVersion", 2).put("content", "取消后不可写")), storyboardInvocation(run, "late-write")), ObjectNode.class);
         assertThat(cancelled.path("errorCode").textValue()).isEqualTo("ACCESS_DENIED");
         assertThat(queries.get(CanvasValueType.SHOT, item, ACTOR).data().path("content").textValue()).isEqualTo("真实工具镜头");
+    }
+
+    @Test
+    void clearingShotVideoRemovesBothVideoSourcesAndOnlyThePosterFromCustomData() {
+        var draft = storyboardDraft(storyboard(), 0, 1);
+        var shot = (ObjectNode) draft.at("/scenes/0/shots/0");
+        shot.put("videoUrl", "/media/original.mp4").put("generatedVideoUrl", "/media/generated.mp4")
+                .put("firstFrameImageUrl", "/media/first.png").put("videoPrompt", "镜头拉远");
+        shot.putObject("customData").put("videoPosterUrl", "/media/poster.png").put("note", "保留");
+        var episode = commands.execute(new ResourceCreateCommand(UUID.randomUUID().toString(),
+                CanvasValueType.STORYBOARD_EPISODE, null, draft), USER).result();
+        long id = context.getBean(StoryboardResourceQueryService.class)
+                .tree(CanvasValueType.STORYBOARD_EPISODE, episode.path("id").longValue(), 2, ACTOR)
+                .at("/scenes/0/items/0/id").longValue();
+        var patch = mapper.createObjectNode().putNull("generatedVideoUrl").putNull("videoUrl");
+        patch.putObject("customDataChanges").putNull("videoPosterUrl");
+        commands.patch(new ResourcePatchCommand(UUID.randomUUID().toString(), CanvasValueType.SHOT, id, 0, patch), USER);
+
+        var current = queries.get(CanvasValueType.SHOT, id, ACTOR).data();
+        assertThat(current.hasNonNull("generatedVideoUrl")).isFalse();
+        assertThat(current.hasNonNull("videoUrl")).isFalse();
+        assertThat(current.at("/customData/videoPosterUrl").isMissingNode()).isTrue();
+        assertThat(current.at("/customData/note").textValue()).isEqualTo("保留");
+        assertThat(current.path("firstFrameImageUrl").textValue()).isEqualTo("/media/first.png");
+        assertThat(current.path("videoPrompt").textValue()).isEqualTo("镜头拉远");
     }
 
     @Test
