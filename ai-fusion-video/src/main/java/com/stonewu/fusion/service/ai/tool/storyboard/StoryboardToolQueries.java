@@ -10,6 +10,7 @@ import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.resource.ResourceQueryService;
 import com.stonewu.fusion.service.resource.StoryboardFields;
 import com.stonewu.fusion.service.resource.StoryboardResourceQueryService;
+import com.stonewu.fusion.service.storyboard.ShotVideoState;
 import com.stonewu.fusion.service.storyboard.StoryboardAssetReferences;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -28,7 +29,7 @@ public class StoryboardToolQueries {
             "storyboardEpisodeId", "storyboardSceneId", "shotNumber", "autoShotNumber", "content",
             "sceneExpectation", "dialogue", "sound", "soundEffect", "music", "shotType", "duration",
             "cameraMovement", "cameraAngle", "cameraEquipment", "focalLength", "transition", "videoPrompt",
-            "firstFrameImageUrl", "lastFrameImageUrl");
+            "firstFrameImageUrl", "lastFrameImageUrl", "videoReviewStatus", "videoLocked");
     private static final Set<String> SCENE_CONTEXT_FIELDS = Set.of("sceneNumber", "sceneHeading", "location",
             "timeOfDay", "intExt");
     private static final Set<String> VIDEO_REFERENCE_FIELDS = Set.of("assetItemId", "assetType", "assetName", "itemType", "name",
@@ -123,7 +124,10 @@ public class StoryboardToolQueries {
         var shot = resources.get(SHOT, id, actor);
         var result = shot.data();
         var references = assets.resolve(result, shot.header().projectId(), actor, new HashMap<>());
-        result.retain(VIDEO_SHOT_FIELDS).put("storyboardItemId", id);
+        boolean hasVideo = ShotVideoState.hasVideo(result);
+        result.retain(VIDEO_SHOT_FIELDS).put("storyboardItemId", id).put("hasVideo", hasVideo);
+        var changes = result.putArray("videoHistory");
+        boards.videoHistory(id, actor).forEach(event -> changes.add(json.object(event)));
         if (result.hasNonNull("storyboardSceneId")) {
             var scene = resources.get(STORYBOARD_SCENE, result.path("storyboardSceneId").longValue(), actor).data();
             result.setAll(scene.retain(SCENE_CONTEXT_FIELDS));

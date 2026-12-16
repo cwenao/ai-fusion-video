@@ -23,6 +23,7 @@ import com.stonewu.fusion.service.canvas.agent.CanvasAgentToolNames;
 import com.stonewu.fusion.service.canvas.agent.node.CanvasAgentNodeTypes;
 import com.stonewu.fusion.service.generation.ProjectGenerationScope;
 import com.stonewu.fusion.service.generation.ProjectGenerationToolScope;
+import com.stonewu.fusion.service.generation.ProjectVideoOutcome;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -116,6 +117,7 @@ public final class AgentKernelSpecFactory {
         String requestedType = normalize(request.getAgentType());
         String definitionKey = requestedType == null ? DEFAULT_AGENT_KEY : requestedType;
         Map<String, String> promptVariables = new LinkedHashMap<>(AgentPromptVariables.fromRequest(request));
+        ProjectVideoOutcome.freeze(request, generationScope, promptVariables, objectMapper);
         promptVariables.remove(ProjectGenerationScope.VARIABLE);
         if (generationScope != null) {
             promptVariables.put(ProjectGenerationScope.VARIABLE, objectMapper.valueToTree(generationScope).toString());

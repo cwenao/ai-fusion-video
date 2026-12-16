@@ -4,6 +4,7 @@ import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.generation.job.GenerationJobException;
@@ -124,6 +125,7 @@ class McpProjectTools {
             case STORYBOARD_REORDER -> reorder(grant, McpProjectValues.storyboard(args.path("parentKind").asText()), args, key);
             case STORYBOARD_APPEND_SHOTS -> appendShots(grant, args, key);
             case STORYBOARD_VIDEO_GET -> Outcome.read(videos.get(grant, id(args, "sceneId"), id(args, "shotId")));
+            case STORYBOARD_VIDEO_HISTORY -> Outcome.read(videos.history(grant, id(args, "sceneId"), id(args, "shotId")));
             case STORYBOARD_VIDEO_BATCH_GET -> {
                 long sceneId = id(args, "sceneId");
                 yield Outcome.read(args.has("shotIds")
@@ -490,6 +492,10 @@ class McpProjectTools {
         }
         if (failure.getCode() == 403) {
             return McpProjectFailure.denied();
+        }
+        if (failure instanceof CanvasException canvas && canvas.getErrorCode() == CanvasErrorCode.VIDEO_LOCKED) {
+            return new McpProjectFailure(409, "VIDEO_LOCKED", canvas.getMessage(),
+                    Map.of("shotId", canvas.getDetails().get("shotId").toString()));
         }
         if (tool.retake != null && failure.getCode() == 409) {
             return new McpProjectFailure(409, "RETAKE_CONFLICT", failure.getMessage(), Map.of());

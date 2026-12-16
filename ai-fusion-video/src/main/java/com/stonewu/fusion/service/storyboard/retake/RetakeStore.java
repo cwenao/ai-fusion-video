@@ -17,6 +17,7 @@ import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.ResourceQueryService;
 import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
 import com.stonewu.fusion.service.resource.model.ResourceSnapshot;
+import com.stonewu.fusion.service.storyboard.ShotVideoState;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
@@ -56,11 +57,23 @@ class RetakeStore {
         return shot;
     }
 
-    Source current(Scope scope, ResourceSnapshot shot, boolean lock) {
-        String video = shot.data().path("generatedVideoUrl").asText("");
-        if (video.isBlank()) {
-            video = shot.data().path("videoUrl").textValue();
+    void requireCurrent(Scope scope, ResourceSnapshot shot, RetakeDraft draft, boolean lock) {
+        ShotVideoState.requireEditable(shot.data());
+        if (draft.expectedVersion != shot.header().version() || !draft.current.equals(current(scope, shot, lock))) {
+            throw new BusinessException(409, "分镜或底片已更换，草稿已保留，请重新核对版本");
         }
+        media.check(scope, draft.base, MediaKind.VIDEO, lock);
+    }
+
+    void requirePreviewTarget(Scope scope, boolean publishing) {
+        if (publishing) {
+            projects.lock(scope.projectId());
+        }
+        ShotVideoState.requireEditable(shot(scope, false).data());
+    }
+
+    Source current(Scope scope, ResourceSnapshot shot, boolean lock) {
+        String video = shot.data().path(ShotVideoState.videoField(shot.data())).textValue();
         if (!MediaReference.managed(video)) {
             throw new BusinessException("请先将分镜视频原件导入项目");
         }
@@ -124,8 +137,7 @@ class RetakeStore {
         }
         var draft = prepared.draftVersion == 0 ? prepared : load(scope, request.input);
         if (request.operation != RetakeOperation.CANCEL) {
-            draft.requireCurrent(shot, current(scope, shot, true));
-            media.check(scope, draft.base, MediaKind.VIDEO, true);
+            requireCurrent(scope, shot, draft, true);
         }
         mutation.accept(draft);
         draft.draftVersion++;

@@ -84,6 +84,15 @@ public class UpdateStoryboardItemToolExecutor implements ToolExecutor {
                             ],
                             "description": "生成视频URL"
                         },
+                        "videoReviewStatus": {
+                            "type": "string",
+                            "enum": ["PENDING", "IN_REVIEW", "APPROVED"],
+                            "description": "当前视频的审核状态，依次为待审核、审核中、审核通过"
+                        },
+                        "videoLocked": {
+                            "type": "boolean",
+                            "description": "锁定后禁止补拍、剪辑、合成和替换。仅在明确要求时解锁"
+                        },
                         "videoPrompt": {
                             "type": [
                                 "string",

@@ -3,6 +3,7 @@ package com.stonewu.fusion.mapper.resource;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 
 import com.stonewu.fusion.entity.resource.ResourceRevisionEntity;
+import com.stonewu.fusion.service.storyboard.dto.ShotVideoChange;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -24,6 +25,8 @@ public interface ResourceRevisionMapper extends BaseMapper<ResourceRevisionEntit
 
     List<PromptRevision> shotPromptHistory(@Param("id") long id, @Param("field") String field,
                                          @Param("through") int through);
+
+    List<ShotVideoChange> shotVideoHistory(@Param("id") long id, @Param("through") int through);
 
     List<GenerationChange> generationChanges(@Param("type") String type, @Param("id") long id,
                                                @Param("after") int after, @Param("through") int through);

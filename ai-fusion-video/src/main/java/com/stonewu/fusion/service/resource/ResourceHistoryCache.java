@@ -41,6 +41,11 @@ public class ResourceHistoryCache {
                 json.read(row.getUndoJson(), ObjectNode.class), row.getCommittedAt()));
     }
 
+    @Cacheable(value = "resourceDocument", key = "'shot-video:v1:' + #id + ':' + #version")
+    public String shotVideoHistory(long id, int version) {
+        return json.write(revisions.shotVideoHistory(id, version));
+    }
+
     @Cacheable(value = "resourceDocument", key = "'shot-prompt:v1:' + #id + ':' + #field + ':' + #version")
     public String shotPromptHistory(long id, String field, int version) {
         return json.write(revisions.shotPromptHistory(id, field, version).stream()

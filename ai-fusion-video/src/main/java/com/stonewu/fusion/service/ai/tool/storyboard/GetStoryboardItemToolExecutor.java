@@ -29,6 +29,7 @@ public class GetStoryboardItemToolExecutor implements ToolExecutor {
     public String getToolDescription() {
         return """
                 按镜头 ID 查询单个分镜镜头。直接返回该镜头的 storyboardItemId、version、画面、对白、
+                是否有视频 hasVideo、审核状态 videoReviewStatus、锁定标记 videoLocked、最近 30 条视频变更 videoHistory、
                 已保存的视频提示词、首尾帧和角色、道具、场景参考图，以及所属场次的基本信息。
                 """;
     }

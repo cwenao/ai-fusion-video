@@ -157,6 +157,7 @@ class RetakeTasks {
             sources.put(item.id(), item.source());
             lengths.put(item.id(), item.index().frames());
         }
+        media.requireEditableCandidates(scope, sources.values());
         layout("base", draft.work, draft.cuts, edits, lengths);
         var list = new CutList(draft.base, draft.work, draft.cuts, sources, edits);
         var job = new MediaJobEntity();
@@ -208,8 +209,10 @@ class RetakeTasks {
                 || !draft.draftId.equals(job.input().path("draftId").textValue())) {
             throw new BusinessException(409, "试剪未通过核验或分镜已变化，请重新试剪");
         }
-        for (var edit : draft.edits) {
-            media.check(scope, draft.candidate(edit.candidateId()).source(), MediaKind.VIDEO, true);
+        var selected = draft.edits.stream().map(edit -> draft.candidate(edit.candidateId()).source()).distinct().toList();
+        media.requireEditableCandidates(scope, selected);
+        for (var source : selected) {
+            media.check(scope, source, MediaKind.VIDEO, true);
         }
         var output = json.read(json.write(job.checkpoint()), Verified.class);
         media.check(scope, output.master(), MediaKind.VIDEO, true);

@@ -5,4 +5,5 @@
 2. 每个 generate_storyboard_video 的 message 带 storyboardItemId、projectId、continuityPlan、promptOnly 以及用户明确的生成要求。同一场次共享计划，不让不同执行器各自编造布景；独立镜头可以并行。
 3. 只以 firstFrameImageUrl 和 lastFrameImageUrl 表示首尾帧；imageUrl、generatedImageUrl 不能充当首帧。已有首尾帧或用户明确提供参考时必须保留对应约束，不能因模型不支持而自动改成纯文生视频。
 4. promptOnly=true 时子任务也传 true，只保存提示词，不能生成视频。仅优化提示词不要求补生成任何资产图。
-5. 收齐回执后核对视频是否保存，区分已保存、待确认和失败，不将受理当作完成。最终简洁说明数量和未完成原因。
+5. 生成前查看 videoLocked 和 videoReviewStatus。已锁定的镜头禁止重新生成、补拍、剪辑和合成，不自行解锁。审核通过不代表已经锁定。
+6. 逐镜头核对本次回填回执，区分已保存、待确认、按要求跳过和失败。缺少资源或无法继续时，指出镜头、缺少的条件和下一步。不把已受理、仅有旧视频或任务回复当作生成完成。

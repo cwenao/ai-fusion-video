@@ -65,7 +65,9 @@ export function VideoGenDialog({
 
   const promptOptions: VideoGenerationOptions | null = selected.size > 0 && orchestration.modelId !== undefined
     ? { promptOnly: true, orchestrationModelId: orchestration.modelId } : null;
-  const videoOptions: VideoGenerationOptions | null = promptOptions && video.modelId !== undefined && review.ready
+  const videoIds = items.filter((item) => selected.has(item.id) && !item.videoLocked).map((item) => item.id);
+  const videoOptions: VideoGenerationOptions | null = promptOptions && videoIds.length > 0
+    && video.modelId !== undefined && review.ready
     ? {
         promptOnly: false,
         orchestrationModelId: promptOptions.orchestrationModelId,
@@ -78,7 +80,7 @@ export function VideoGenDialog({
     if (!options) {
       return;
     }
-    onConfirm(Array.from(selected), options);
+    onConfirm(options.promptOnly ? Array.from(selected) : videoIds, options);
     onClose();
   };
 
@@ -204,7 +206,8 @@ export function VideoGenDialog({
                           有首帧
                         </span>
                       )}
-                      {hasVideo && (
+                      {item.videoLocked && <span className="text-xs text-muted-foreground">已锁定，仅生成提示词</span>}
+                      {hasVideo && !item.videoLocked && (
                         <span className="text-[10px] text-green-400/70">
                           已有视频
                         </span>
@@ -244,7 +247,7 @@ export function VideoGenDialog({
             disabled={!videoOptions}
           >
             <Video className="hidden sm:block" />
-            生成视频 ({selected.size})
+            生成视频 ({videoIds.length})
           </Button>
         </div>
       </DialogContent>

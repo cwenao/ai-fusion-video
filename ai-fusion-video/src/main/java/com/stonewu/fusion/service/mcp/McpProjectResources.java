@@ -207,6 +207,9 @@ class McpProjectResources {
         var fields = result.putObject("fields");
         copy(source, fields, List.of("title", "name", "type", "itemType", "episodeNumber", "sceneNumber",
                 "sceneHeading", "shotNumber", "shotType", "duration", "sortOrder", "totalEpisodes", "totalScenes"));
+        if (summary && type == SHOT) {
+            copy(source, fields, List.of("videoReviewStatus", "videoLocked"));
+        }
         if (summary && type == ASSET_ITEM && source.get("properties") instanceof ObjectNode properties) {
             var labels = json.object(Map.of());
             copy(properties, labels, List.of(TIMELINE, APPEARANCE_STATE));

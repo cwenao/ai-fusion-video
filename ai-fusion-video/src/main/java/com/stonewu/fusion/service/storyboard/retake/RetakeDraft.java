@@ -6,7 +6,6 @@ import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.media.model.MediaResource;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
-import com.stonewu.fusion.service.resource.model.ResourceSnapshot;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -60,11 +59,5 @@ final class RetakeDraft {
     Candidate candidate(String id) {
         return candidates.stream().filter(c -> c.id().equals(id)).findFirst()
                 .orElseThrow(() -> new BusinessException("请选择当前草稿的候选"));
-    }
-
-    void requireCurrent(ResourceSnapshot shot, Source source) {
-        if (expectedVersion != shot.header().version() || !current.equals(source)) {
-            throw new BusinessException(409, "分镜或底片已更换，草稿已保留，请重新核对版本");
-        }
     }
 }

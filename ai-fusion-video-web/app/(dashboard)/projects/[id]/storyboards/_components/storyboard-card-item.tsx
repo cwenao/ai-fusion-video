@@ -1,4 +1,5 @@
 "use client";
+import type { VideoUpdateHandler } from "../storyboard-types";
 import { storyboardImageSource, storyboardVideoSource } from "../storyboard-data";
 import { StoryboardCardActions } from "./storyboard-card-actions";
 import { ManagedVideo } from "@/components/media/managed-video";
@@ -166,6 +167,7 @@ export const CardItemUI = memo(
                     event.stopPropagation();
                     onDelete(item.id);
                   }}
+                  disabled={item.videoLocked}
                   aria-label={`删除镜头 ${item.shotNumber || idx + 1}`}
                   title="删除镜头"
                 >
@@ -310,7 +312,7 @@ export function SortableCardItem({
   isSelected,
   onSelect,
   onDelete,
-  onDeleteVideo,
+  onUpdateVideo,
   onVideoGen,
   onEditPrompt,
   onOpenFrameDialog,
@@ -322,7 +324,7 @@ export function SortableCardItem({
   isSelected: boolean;
   onSelect: () => void;
   onDelete?: (itemId: number) => void;
-  onDeleteVideo: (item: StoryboardItem) => Promise<void>;
+  onUpdateVideo: VideoUpdateHandler;
   onVideoGen?: (itemId: number) => void;
   onEditPrompt: (item: StoryboardItem) => void;
   onOpenFrameDialog?: (
@@ -349,7 +351,7 @@ export function SortableCardItem({
         <StoryboardCardActions
           projectId={projectId}
           item={item}
-          onDeleteVideo={onDeleteVideo}
+          onUpdateVideo={onUpdateVideo}
           onVideoGen={onVideoGen}
           onEditPrompt={onEditPrompt}
         />

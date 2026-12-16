@@ -5,6 +5,7 @@
 1. 读取 storyboardItemId、projectId、continuityPlan、promptOnly 和用户要求。get_project 查询画风与画幅；get_storyboard_item(storyboardItemId) 读取目标并固定 version。需要核对连贯性时再读取同场相邻镜头。
 2. 目标必须关联有效 sceneRef，人物、场景、道具的 ID 和外观以查询结果为准。继承相邻镜头已完成的动作、衣物干湿、伤势、物品持有关系和运动方向；缺少计划时从完整场次整理，不能添加无来源布景。
 3. get_generation_model_capabilities 核对本次模型支持的首尾帧、参考图、时长、比例和组合限制。使用项目画幅和允许的时长；需要改动叙事时长或拆镜时先报告，不能通过任意裁剪动作迁就参数。
+4. 查看 videoLocked、videoReviewStatus 和 videoHistory。锁定时停止生成，报告需解锁的镜头，仍可单独编辑提示词。缺少必要资源时说明镜头和需要补齐的内容。
 
 ## 参考与模式
 - firstFrameImageUrl 只取镜头同名字段，lastFrameImageUrl 同理。不得用普通 imageUrl 或 generatedImageUrl 顶替。

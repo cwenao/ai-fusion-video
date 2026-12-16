@@ -295,6 +295,7 @@ export function StoryboardWorkspace({
             {/* 合成本集视频 */}
             <StoryboardComposeActions
               episode={currentEpisode}
+              lockedCount={allItems.filter((item) => item.videoLocked).length}
               submitting={
                 currentEpisodeId != null &&
                 submittingComposeEpisodeIds.includes(currentEpisodeId)

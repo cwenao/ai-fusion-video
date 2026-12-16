@@ -23,6 +23,17 @@
         AND lease_until &gt; UTC_TIMESTAMP(6) AND deadline_at &gt; UTC_TIMESTAMP(6)
         AND cancel_requested_at IS NULL AND (project_id IS NULL OR project_id = #{projectId}) FOR UPDATE
     </select>
+    <select id="videoWritebacks" resultType="long">
+        SELECT DISTINCT r.resource_id
+        FROM afv_agent_run a
+        JOIN afv_resource_command c ON c.agent_run_id = a.run_id AND c.actor_user_id = a.user_id
+        JOIN afv_resource_revision r ON r.command_id = c.id AND r.resource_type = 'shot'
+        WHERE (a.run_id = #{runId} OR a.parent_run_id = #{runId})
+          AND a.agent_type = 'storyboard_video_executor' AND a.user_id = #{userId}
+          AND a.project_id = #{projectId} AND r.project_id = #{projectId}
+          AND c.origin = 'system' AND c.request_id LIKE 'storyboard-video:%' AND c.committed_at IS NOT NULL
+          AND r.after_json->>'$.generatedVideoUrl' LIKE 'media://%'
+    </select>
     <select id="hasPendingCanvasNode" resultType="boolean">
         SELECT COUNT(*) &gt; 0 FROM afv_canvas_agent_node_job j JOIN afv_agent_run r
             ON j.node_run_id=JSON_UNQUOTE(JSON_EXTRACT(r.canvas_scope_json,'$.nodeRunId'))

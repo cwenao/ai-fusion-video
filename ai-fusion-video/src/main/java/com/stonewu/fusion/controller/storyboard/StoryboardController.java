@@ -12,6 +12,7 @@ import com.stonewu.fusion.service.resource.StoryboardFields;
 import com.stonewu.fusion.service.resource.StoryboardResourceQueryService;
 import com.stonewu.fusion.service.resource.model.*;
 import com.stonewu.fusion.service.storyboard.VideoComposeService;
+import com.stonewu.fusion.service.storyboard.dto.ShotVideoChange;
 import com.stonewu.fusion.service.storyboard.dto.StoryboardPromptVersion;
 import com.stonewu.fusion.service.storyboard.dto.StoryboardStatistics;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -162,6 +163,11 @@ public class StoryboardController {
     public CommonResult<StoryboardVideoReferences.Draft> videoInputs(@PathVariable long id) {
         var actor = actors.current();
         return CommonResult.success(videoReferences.draft(resources.get(SHOT, id, actor), actor));
+    }
+
+    @GetMapping("/item/{id}/video-history")
+    public CommonResult<List<ShotVideoChange>> videoHistory(@PathVariable long id) {
+        return CommonResult.success(boards.videoHistory(id, actors.current()));
     }
 
     @GetMapping("/item/{id}/prompt-history")

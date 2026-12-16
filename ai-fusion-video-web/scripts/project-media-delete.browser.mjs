@@ -95,7 +95,7 @@ test("删除图片可取消、失败可重试，保留同一子资产及提示�
 test("表格和卡片只删除目标视频，冲突后再次确认使用最新镜头版本", async (t) => {
   const base = {
     version: 4, storyboardId: 10, storyboardEpisodeId: 20, storyboardSceneId: 30, videoPrompt: "镜头拉远",
-    videoUrl: "/media/original.mp4", characterIds: [], propIds: [],
+    videoUrl: "/media/original.mp4", videoReviewStatus: "PENDING", videoLocked: false, characterIds: [], propIds: [],
   };
   const shots = [
     { ...base, id: 40, shotNumber: "01", generatedVideoUrl: "/media/new.mp4",

@@ -10,6 +10,7 @@ import com.stonewu.fusion.service.resource.StoryboardFields;
 import com.stonewu.fusion.service.resource.model.ResourceChange;
 import com.stonewu.fusion.service.resource.model.ResourceHeader;
 import com.stonewu.fusion.service.resource.model.ResourceMutation;
+import com.stonewu.fusion.service.storyboard.ShotVideoState;
 import lombok.RequiredArgsConstructor;
 import com.stonewu.fusion.mapper.resource.ResourceMutationMapper;
 import com.stonewu.fusion.mapper.resource.ResourceMutationMapper.NewResource;
@@ -118,6 +119,9 @@ public class StoryboardMutationRepository {
         public ObjectNode patch(ResourceHeader current, Map<String, Object> fields) {
             ResourceMutations.requireVersion(current, current.version());
             ObjectNode previous = data(current);
+            if (current.resourceType() == SHOT) {
+                fields = ShotVideoState.preparePatch(previous, fields);
+            }
             before.add(json.object(Map.of("header", current, "data", previous)));
             Map<String, Object> columns = new LinkedHashMap<>();
             fields.forEach((key, value) -> columns.put(StoryboardFields.column(key), value));

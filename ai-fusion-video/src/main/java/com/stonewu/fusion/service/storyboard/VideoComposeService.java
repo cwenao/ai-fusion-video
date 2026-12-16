@@ -122,7 +122,8 @@ public class VideoComposeService {
         for (long id : ids) {
             var item = resources.require(SHOT, id, true);
             ObjectNode data = resources.data(item);
-            String field = data.path("videoUrl").asText("").isBlank() ? "generatedVideoUrl" : "videoUrl";
+            ShotVideoState.requireEditable(data);
+            String field = ShotVideoState.videoField(data);
             if (data.path(field).asText("").isBlank()) {
                 throw MediaException.invalid(
                         "镜头 " + data.path("shotNumber").asText(Long.toString(id)) + " 缺少视频，请补齐后合成");
