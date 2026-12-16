@@ -15,12 +15,13 @@ import { EpisodeAudioReviewForm } from "./episode-audio-review";
 interface StoryboardComposeActionsProps {
   episode: StoryboardEpisode | null;
   submitting: boolean;
+  lockedCount: number;
   running: boolean;
   onCompose: (includeBgm: boolean) => Promise<void>;
   onPreview: (url: string) => void;
 }
 
-export function StoryboardComposeActions({ episode, submitting, running, onCompose, onPreview }: StoryboardComposeActionsProps) {
+export function StoryboardComposeActions({ episode, submitting, lockedCount, running, onCompose, onPreview }: StoryboardComposeActionsProps) {
   const [details, setDetails] = useState(false);
   const [includeBgm, setIncludeBgm] = useState(true);
   const [refresh, setRefresh] = useState(0);
@@ -57,7 +58,10 @@ export function StoryboardComposeActions({ episode, submitting, running, onCompo
         <Checkbox checked={includeBgm} onCheckedChange={(checked) => setIncludeBgm(checked === true)} disabled={busy} />
         配乐
       </label>
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => onCompose(includeBgm)}
+      {lockedCount > 0 && (
+        <span className="text-xs text-muted-foreground">合成前请先解锁 {lockedCount} 个镜头</span>
+      )}
+      <Button variant="outline" size="sm" disabled={busy || lockedCount > 0} onClick={() => onCompose(includeBgm)}
         title={includeBgm ? "按镜头顺序合成；启用 Sonilo 配置时生成配乐" : "按镜头顺序合成并保留原声"}>
         {busy ? <Loader2 className="animate-spin" /> : <Clapperboard />}
         {submitting ? "提交中" : job?.cancelRequested && busy ? "取消中" : busy ? "合成中" : episode.composeStatus === 3 ? "重试" : episode.composedVideoUrl ? "重新合成" : "合成"}

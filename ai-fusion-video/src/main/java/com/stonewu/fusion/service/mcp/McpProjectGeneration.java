@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.controller.ai.vo.AiChatReqVO;
 import com.stonewu.fusion.entity.ai.AgentRun;
 import com.stonewu.fusion.enums.ai.AgentRunStatus;
+import com.stonewu.fusion.enums.ai.AgentRuntimeErrorCode;
 import com.stonewu.fusion.repository.ai.AgentRunRepository;
 import com.stonewu.fusion.service.ai.agentscope.AgentScopePipelineRunService;
 import com.stonewu.fusion.service.ai.agentscope.permission.ToolExecutionMode;
@@ -80,7 +81,7 @@ class McpProjectGeneration {
     private AiChatReqVO request(ProjectGrant grant, ProjectGenerationScope scope, ObjectNode args) {
         boolean asset = scope.pipeline() == ProjectMediaPipeline.ASSET;
         Map<String, Object> context = asset ? assetContext(grant, scope.targetIds(), args)
-                : videoContext(grant, scope.sceneId(), scope.targetIds());
+                : videos.generationContext(grant, scope);
         String title = asset ? "生成资产图片" : "生成分镜视频";
         String message = asset ? "请按已保存的生图提示词为选中的子资产生成图片。"
                 : "请为指定场次中选中的镜头生成视频。";
@@ -115,12 +116,6 @@ class McpProjectGeneration {
         return context;
     }
 
-    private Map<String, Object> videoContext(ProjectGrant grant, long sceneId, List<Long> targetIds) {
-        long storyboardId = videos.generationStoryboard(grant, sceneId, targetIds);
-        return Map.of("selectedStoryboardItemIds", targetIds, "storyboardId", storyboardId, "storyboardSceneId", sceneId,
-                "promptOnly", false);
-    }
-
     private ProjectGenerationScope scope(ProjectGrant grant, AgentRun run) {
         if (!Objects.equals(run.getProjectId(), grant.projectId())
                 || !Objects.equals(run.getUserId(), grant.actor().userId())
@@ -138,6 +133,12 @@ class McpProjectGeneration {
                 "targetIds", scope.targetIds().stream().map(String::valueOf).toList()));
         if (scope.sceneId() != null) {
             output.put("sceneId", scope.sceneId().toString());
+        }
+        if (status == AgentRunStatus.FAILED) {
+            output.put("errorCode", run.getErrorCode());
+            if (AgentRuntimeErrorCode.VIDEO_GENERATION_INCOMPLETE.getCode().equals(run.getErrorCode())) {
+                output.put("errorMessage", run.getErrorMessage());
+            }
         }
         return output;
     }

@@ -13,6 +13,7 @@ import com.stonewu.fusion.service.media.job.MediaJob;
 import com.stonewu.fusion.service.media.job.MediaJobOutputs;
 import com.stonewu.fusion.service.media.job.MediaProcessRunner;
 import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -30,6 +31,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class CanvasLocalMediaProcessor {
     private final CanvasMediaJobs tasks;
+    private final VideoEditGuard guard;
     private final MediaJobOutputs outputs;
     private final MediaContentReader content;
     private final MediaResourceQueries resources;
@@ -116,10 +118,6 @@ public class CanvasLocalMediaProcessor {
     }
 
     private Ports compose(MediaJob job, CanvasMediaInput input, Path work) throws IOException {
-        var previous = existing(job, "video", MediaKind.VIDEO);
-        if (previous != null) {
-            return new Ports(Map.of("video", List.of(previous)));
-        }
         List<Value> clips = input.inputs().at("videos");
         if (!input.inputs().at("episode").isEmpty()) {
             var frozen = input.inputs().at("episode").getFirst().data().path("_canvasVideos");
@@ -133,6 +131,11 @@ public class CanvasLocalMediaProcessor {
         }
         if (clips.isEmpty() || clips.size() > 1000) {
             throw CanvasRunException.invalid("合成视频数量必须为 1 至 1000");
+        }
+        guard.requireEditableMedia(job.projectId(), clips.stream().map(Value::mediaId).distinct().toList());
+        var previous = existing(job, "video", MediaKind.VIDEO);
+        if (previous != null) {
+            return new Ports(Map.of("video", List.of(previous)));
         }
         var first = resources.get(clips.getFirst().mediaId(), job.context().actor()).content();
         int width, height;
@@ -189,11 +192,12 @@ public class CanvasLocalMediaProcessor {
     }
 
     private Ports mix(MediaJob job, CanvasMediaInput input, Path work) throws IOException {
+        var video = input.inputs().at("video").getFirst();
+        guard.requireEditableMedia(job.projectId(), List.of(video.mediaId()));
         var previous = existing(job, "video", MediaKind.VIDEO);
         if (previous != null) {
             return new Ports(Map.of("video", List.of(previous)));
         }
-        var video = input.inputs().at("video").getFirst();
         var facts = resources.get(video.mediaId(), job.context().actor()).content();
         if (facts.durationMs() == null || facts.durationMs() <= 0 || facts.durationMs() > 3_600_000L) {
             throw CanvasRunException.invalid("混音视频时长必须在一小时以内");

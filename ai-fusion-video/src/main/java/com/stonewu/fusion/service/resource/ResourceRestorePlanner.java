@@ -10,6 +10,7 @@ import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.*;
 import com.stonewu.fusion.service.media.MediaRestoreValidation;
+import com.stonewu.fusion.service.storyboard.ShotVideoState;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
@@ -118,6 +119,21 @@ public class ResourceRestorePlanner {
             if (current.path("deleted").asBoolean() && !entry.after().path("deleted").asBoolean()) {
                 conflicts.add(
                         new Conflict(entry.resourceType(), entry.resourceId(), "deleted", "对象已被后续操作删除"));
+            }
+            if (entry.resourceType() == CanvasValueType.SHOT) {
+                boolean replaced = !ShotVideoState.sameVideo(current, proposed);
+                if ((entry.fields().contains(ShotVideoState.REVIEW) || entry.fields().contains(ShotVideoState.LOCKED))
+                        && !ShotVideoState.sameVideo(current, entry.after())) {
+                    conflicts.add(new Conflict(entry.resourceType(), entry.resourceId(), ShotVideoState.REVIEW,
+                            "视频已更换，请重新查看并设置审核和锁定状态"));
+                }
+                if ((replaced || proposed.path("deleted").asBoolean()) && current.path(ShotVideoState.LOCKED).asBoolean()) {
+                    conflicts.add(new Conflict(entry.resourceType(), entry.resourceId(), ShotVideoState.LOCKED,
+                            "镜头视频已锁定，请先解锁"));
+                }
+                if (replaced) {
+                    proposed.put(ShotVideoState.REVIEW, ShotVideoState.PENDING);
+                }
             }
             proposed.put("version", version + 1);
             String runtimeField = switch (entry.resourceType()) {

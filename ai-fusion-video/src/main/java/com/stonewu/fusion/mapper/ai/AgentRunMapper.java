@@ -9,6 +9,7 @@ import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 
 @Mapper
 public interface AgentRunMapper extends BaseMapper<AgentRun> {
@@ -16,6 +17,9 @@ public interface AgentRunMapper extends BaseMapper<AgentRun> {
 
     AgentRun activeMediaScope(@Param("runId") String runId, @Param("userId") long userId,
                               @Param("owner") String owner, @Param("epoch") long epoch);
+
+    Set<Long> videoWritebacks(@Param("runId") String runId, @Param("projectId") long projectId,
+                              @Param("userId") long userId);
 
     boolean hasPendingCanvasNode(@Param("runId") String runId);
 

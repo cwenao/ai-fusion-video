@@ -4,6 +4,14 @@ import com.stonewu.fusion.service.generation.transport.GenerationProviderFailure
 
 import cn.hutool.json.JSONUtil;
 import com.stonewu.fusion.config.EpisodeBgmProperties;
+import com.stonewu.fusion.repository.resource.StoryboardReadRepository;
+import com.stonewu.fusion.service.resource.ResourceHistoryCache;
+import com.stonewu.fusion.service.resource.ResourceQueryService;
+import com.stonewu.fusion.service.resource.StoryboardResourceQueryService;
+import com.stonewu.fusion.service.resource.model.ResourceBindMediaCommand;
+import com.stonewu.fusion.service.storyboard.dto.ShotVideoChange;
+import com.stonewu.fusion.service.storyboard.retake.RetakeOperation;
+import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.ai.ApiConfigService;
 import com.stonewu.fusion.service.ai.sonilo.SoniloAudioClient;
@@ -26,6 +34,7 @@ import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import com.stonewu.fusion.service.storyboard.EpisodeBgmService;
 import com.stonewu.fusion.service.storyboard.VideoComposeService;
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,7 +83,8 @@ class MediaJobIT extends MediaResourceTestContext {
         context.getBeanFactory().registerSingleton("soniloAudioClient", sonilo);
         context.getBeanFactory().registerSingleton("providerMediaFetcher", fetcher);
         RetakeChecks.register(context);
-        context.register(EpisodeBgmProperties.class, EpisodeBgmService.class, VideoComposeService.class,
+        context.register(StoryboardReadRepository.class, ResourceHistoryCache.class, StoryboardResourceQueryService.class,
+                EpisodeBgmProperties.class, EpisodeBgmService.class, VideoComposeService.class, VideoEditGuard.class,
                 MediaJobOutputs.class, MediaJobQueries.class, MediaJobCompletion.class,
                 ComposeClipNormalizer.class, ComposeVideoProcessor.class, ComposeBgmProcessor.class,
                 EpisodeAudioJobs.class, MediaJobWorker.class,
@@ -103,6 +113,104 @@ class MediaJobIT extends MediaResourceTestContext {
         context.getBean(CacheManager.class).getCache("episodeBgmConfig").clear();
         reset(configs, sonilo, fetcher);
         when(configs.getListByPlatform("sonilo")).thenReturn(List.of());
+    }
+
+    /** 同一审核请求只记一次，锁定不可由换片、补拍或合成绕过。 */
+    @Test
+    void reviewAndLockProtectCurrentVideoAndResetOnlyOnReplacement() {
+        var fixture = episode(false);
+        long shot = fixture.shot();
+        var commands = context.getBean(ResourceCommandService.class);
+        var boards = context.getBean(StoryboardResourceQueryService.class);
+        var retakes = context.getBean(StoryboardRetakes.class);
+        var initial = context.getBean(ResourceQueryService.class).get(CanvasValueType.SHOT, shot, OWNER).data();
+        assertThat(initial.path("videoReviewStatus").asText()).isEqualTo("PENDING");
+        assertThat(initial.path("videoLocked").isBoolean()).isTrue();
+        assertThat(initial.path("videoLocked").booleanValue()).isFalse();
+        var scope = json.object(Map.of("projectId", "71", "sceneId", initial.get("storyboardSceneId").asText(),
+                "shotId", Long.toString(shot)));
+        commands.patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT, shot, 0,
+                json.object(Map.of("videoReviewStatus", "IN_REVIEW"))), USER);
+        var lock = new ResourcePatchCommand(id(), CanvasValueType.SHOT, shot, 1,
+                json.object(Map.of("videoReviewStatus", "APPROVED", "videoLocked", true)));
+        var receipt = commands.patch(lock, USER);
+        assertThat(commands.patch(lock, USER).commandId()).isEqualTo(receipt.commandId());
+        assertThatThrownBy(() -> commands.patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT,
+                shot, 1, json.object(Map.of("videoLocked", false))), USER)).isInstanceOf(CanvasException.class);
+        var changes = boards.videoHistory(shot, OWNER);
+        assertThat(changes).extracting(ShotVideoChange::version).containsExactly(2, 1);
+        assertThat(changes.getFirst().previousReviewStatus()).isEqualTo("IN_REVIEW");
+        assertThat(changes.getFirst().videoReviewStatus()).isEqualTo("APPROVED");
+        assertThat(changes.getFirst().videoLocked()).isTrue();
+        assertThat(changes.getFirst().previouslyLocked()).isFalse();
+        assertThat(changes.getFirst().actorUserId()).isEqualTo("71");
+        assertThatThrownBy(() -> boards.videoHistory(shot, OTHER)).isInstanceOf(CanvasException.class);
+
+        var inspect = retakes.execute(RetakeOperation.INSPECT, scope, OWNER);
+        assertThat(inspect.get("videoLocked").booleanValue()).isTrue();
+        var open = scope.deepCopy().put("baseId", silentMedia).put("expectedVersion", 2)
+                .put("baseVersion", inspect.at("/base/version").intValue()).put("requestId", id());
+        open.putObject("work").put("start", 0).put("end", 12);
+        open.putArray("cuts").add(6);
+        assertThatThrownBy(() -> retakes.execute(RetakeOperation.OPEN, open, OWNER)).hasMessageContaining("已锁定");
+        assertThatThrownBy(() -> compose.submitCompose(fixture.episode(), 2, id(), USER, false))
+                .hasMessageContaining("已锁定");
+        assertThatThrownBy(() -> commands.execute(new ResourceBindMediaCommand(id(), CanvasValueType.SHOT, shot,
+                2, null, Map.of("generatedVideoUrl", audioMedia)), USER)).hasMessageContaining("已锁定");
+        assertThatThrownBy(() -> commands.patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT, shot,
+                2, json.object(Map.of("videoLocked", false)).putNull("videoUrl")), USER)).hasMessageContaining("已锁定");
+        commands.patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT, shot, 2,
+                json.object(Map.of("videoLocked", false))), USER);
+        var edit = commands.patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT, shot, 3,
+                json.object(Map.of("videoPrompt", "调整运镜"))), USER);
+        assertThat(edit.result().get("videoReviewStatus").textValue()).isEqualTo("APPROVED");
+        commands.execute(new ResourceBindMediaCommand(id(), CanvasValueType.SHOT, shot,
+                4, null, Map.of("generatedVideoUrl", audioMedia)), USER);
+        var updated = boards.videoHistory(shot, OWNER);
+        assertThat(updated).extracting(ShotVideoChange::version).containsExactly(5, 3, 2, 1);
+        assertThat(updated.getFirst().videoChanged()).isTrue();
+        assertThat(updated.getFirst().videoReviewStatus()).isEqualTo("PENDING");
+        commands.patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT, shot, 5,
+                json.object(Map.of("videoLocked", true))), USER);
+        var guard = context.getBean(VideoEditGuard.class);
+        assertThatThrownBy(() -> guard.requireEditableMedia(71L, List.of(audioMedia))).hasMessageContaining("已锁定");
+        commands.patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT, shot, 6,
+                json.object(Map.of("videoLocked", false))), USER);
+        guard.requireEditableMedia(71L, List.of(audioMedia));
+    }
+
+    /** 清空视频后不能继续审批旧片，也不能给空镜头加锁。 */
+    @Test
+    void missingVideoCannotBeReviewedOrLocked() {
+        long shot = episode(false).shot();
+        var commands = context.getBean(ResourceCommandService.class);
+        commands.patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT, shot, 0,
+                json.object(Map.of()).putNull("videoUrl")), USER);
+        for (var patch : List.of(json.object(Map.of("videoReviewStatus", "APPROVED")),
+                json.object(Map.of("videoLocked", true)))) {
+            assertThatThrownBy(() -> commands.patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT, shot, 1,
+                    patch), USER)).hasMessageContaining("请先为镜头添加视频");
+        }
+        var history = context.getBean(StoryboardResourceQueryService.class).videoHistory(shot, OWNER);
+        assertThat(history).extracting(ShotVideoChange::version).containsExactly(1);
+    }
+
+    @Test
+    void videoTaskRequiresItsOwnCommittedWriteback() {
+        var fixture = episode(false);
+        VideoCompletionChecks.verify(fixture.shot(), audioMedia);
+    }
+
+    /** 入队后才锁定也不能发布合成结果。 */
+    @Test
+    void lockingAfterComposeAdmissionPreventsPublishing() {
+        var fixture = episode(false);
+        String job = compose.submitCompose(fixture.episode(), 0, id(), USER, false);
+        context.getBean(ResourceCommandService.class).patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT,
+                fixture.shot(), 0, json.object(Map.of("videoLocked", true))), USER);
+        assertThat(worker.runOne()).isTrue();
+        assertThat(jobs.get(job).status()).isEqualTo("FAILED");
+        assertThat(jobs.get(job).checkpoint().hasNonNull("video")).isFalse();
     }
 
     @Test void admissionIsAtomicVersionedIdempotentAndNeverSkipsAMissingShot() {

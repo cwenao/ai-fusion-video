@@ -10,6 +10,7 @@ import com.stonewu.fusion.service.resource.ResourceQueryService;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import com.stonewu.fusion.service.resource.model.ResourceSnapshot;
 import com.stonewu.fusion.service.script.ScriptContextProjection;
+import com.stonewu.fusion.service.storyboard.ShotVideoState;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -81,7 +82,7 @@ public class CanvasRunSources {
                 mediaField(output, "firstFrame", snapshot, "firstFrameImageUrl", usedPorts, actor,
                         document.projectId());
                 mediaField(output, "lastFrame", snapshot, "lastFrameImageUrl", usedPorts, actor, document.projectId());
-                mediaField(output, "video", snapshot, videoField(data), usedPorts, actor, document.projectId());
+                mediaField(output, "video", snapshot, ShotVideoState.videoField(data), usedPorts, actor, document.projectId());
             }
             case ASSET_ITEM -> {
                 mediaField(output, "image", snapshot, "imageUrl", usedPorts, actor, document.projectId());
@@ -100,7 +101,8 @@ public class CanvasRunSources {
                 output.put(node.kind() == CanvasNodeKind.ASSET ? "items" : "shots", values);
                 if (node.kind() == CanvasNodeKind.STORYBOARD_EPISODE && usedPorts.contains("_canvasVideos")) {
                     var videos = values.stream().map(shot -> {
-                        String field = videoField(shot.data());
+                        ShotVideoState.requireEditable(shot.data());
+                        String field = ShotVideoState.videoField(shot.data());
                         String reference = shot.data().path(field).asText("");
                         if (reference.isBlank()) {
                             throw CanvasRunException.invalid(
@@ -236,10 +238,6 @@ public class CanvasRunSources {
         var imported = media.imported(observed, actor).orElseThrow(() -> CanvasRunException.invalid(
                 "此节点的历史素材尚未导入，请在对象素材或素材面板中完成导入后重新预览运行计划"));
         return mediaValue(imported.id(), actor, projectId);
-    }
-
-    private String videoField(ObjectNode shot) {
-        return shot.path("videoUrl").asText("").isBlank() ? "generatedVideoUrl" : "videoUrl";
     }
 
     private String readText(String id, CanvasActor actor) {

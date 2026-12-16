@@ -1,4 +1,5 @@
 "use client";
+import type { VideoUpdateHandler } from "../storyboard-types";
 
 import { PencilLine, Video } from "lucide-react";
 import { CopyMediaLinksButton } from "@/components/media/copy-media-links-button";
@@ -13,13 +14,13 @@ export function StoryboardCardActions({
   item,
   onEditPrompt,
   onVideoGen,
-  onDeleteVideo,
+  onUpdateVideo,
 }: {
   projectId: number;
   item: StoryboardItem;
   onEditPrompt: (item: StoryboardItem) => void;
   onVideoGen?: (itemId: number) => void;
-  onDeleteVideo: (item: StoryboardItem) => Promise<void>;
+  onUpdateVideo: VideoUpdateHandler;
 }) {
   const image = storyboardImageSource(item);
   const video = storyboardVideoSource(item);
@@ -62,7 +63,7 @@ export function StoryboardCardActions({
           </Button>
         )}
       </div>
-      {video && <StoryboardVideoActions projectId={projectId} item={item} source={video} onDeleteVideo={onDeleteVideo} />}
+      {video && <StoryboardVideoActions projectId={projectId} item={item} source={video} onUpdateVideo={onUpdateVideo} />}
     </div>
   );
 }

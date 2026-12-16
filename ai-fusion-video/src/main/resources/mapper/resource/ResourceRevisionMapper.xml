@@ -13,6 +13,23 @@
         ORDER BY resource_version DESC
         LIMIT 3
     </select>
+    <select id="shotVideoHistory" resultType="com.stonewu.fusion.service.storyboard.dto.ShotVideoChange">
+        SELECT r.resource_version AS version, CAST(c.actor_user_id AS CHAR) AS actor_user_id,
+               CASE WHEN c.request_id LIKE 'mcp:%' THEN 'mcp' ELSE c.origin END AS origin,
+               DATE_FORMAT(r.create_time, '%Y-%m-%dT%H:%i:%s.%fZ') AS changed_at,
+               r.before_json->>'$.videoReviewStatus' AS previous_review_status,
+               r.after_json->>'$.videoReviewStatus' AS video_review_status,
+               r.before_json->>'$.videoLocked' = 'true' AS previously_locked,
+               r.after_json->>'$.videoLocked' = 'true' AS video_locked,
+               JSON_OVERLAPS(r.changed_fields, JSON_ARRAY('videoUrl', 'generatedVideoUrl')) AS video_changed
+        FROM afv_resource_revision r
+        JOIN afv_resource_command c ON c.id = r.command_id
+        WHERE r.resource_type = 'shot' AND r.resource_id = #{id} AND r.resource_version &lt;= #{through}
+          AND JSON_CONTAINS_PATH(r.before_json, 'one', '$.videoReviewStatus')
+          AND JSON_OVERLAPS(r.changed_fields, JSON_ARRAY('videoReviewStatus', 'videoLocked', 'videoUrl', 'generatedVideoUrl'))
+        ORDER BY r.resource_version DESC
+        LIMIT 30
+    </select>
     <select id="generationChanges" resultType="com.stonewu.fusion.mapper.resource.ResourceRevisionMapper$GenerationChange">
         SELECT a.agent_type, a.parent_run_id, a.user_id, a.actor_team_id AS team_id,
             CASE

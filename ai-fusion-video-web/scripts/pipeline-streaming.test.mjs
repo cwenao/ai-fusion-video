@@ -259,6 +259,18 @@ test("视频完成事件经重连送达后刷新分镜一次", (t) => {
   assert.equal(h.refreshes(), 1);
 });
 
+test("资源不齐时，重连收到生成失败事件后不触发视频完成回调", (t) => {
+  const h = pipelineStoreHarness(t, async () => ({ runId: "run", status: "FAILED" }));
+  t.mock.timers.tick(1000);
+  const replay = h.replays[0].callbacks;
+  const error = "镜头 #31 缺少参考图，请补齐后重试";
+  replay.onEvent({ ...event(2, "ERROR"), errorCode: "VIDEO_GENERATION_INCOMPLETE", error, finished: true });
+  replay.onComplete();
+  assert.equal(h.task().status, "error");
+  assert.equal(h.task().state.error, error);
+  assert.equal(h.refreshes(), 0);
+});
+
 test("视频已完成时，重连流即使仍在等待也能根据后台状态收尾", async (t) => {
   const h = pipelineStoreHarness(t, async () => ({ runId: "run", status: "COMPLETED", lastSequence: 2 }));
   t.mock.timers.tick(3000);

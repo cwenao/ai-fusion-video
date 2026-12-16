@@ -179,7 +179,8 @@ public class ResourceReadRepository {
             } else if (value instanceof TemporalAccessor time) {
                 value = time.toString();
             }
-            if (("deleted".equals(column) || "ai_generated".equals(column)) && value instanceof Number number) {
+            if (("deleted".equals(column) || "ai_generated".equals(column) || "video_locked".equals(column))
+                    && value instanceof Number number) {
                 if (number.intValue() != 0 && number.intValue() != 1) {
                     throw new IllegalStateException("业务布尔字段无效");
                 }

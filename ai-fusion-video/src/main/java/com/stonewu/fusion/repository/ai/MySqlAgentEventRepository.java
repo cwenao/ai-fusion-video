@@ -18,6 +18,7 @@ import com.stonewu.fusion.service.ai.run.model.AgentEventEnvelope;
 import com.stonewu.fusion.service.ai.run.model.CommittedAgentEvent;
 import com.stonewu.fusion.service.ai.run.model.RunTerminalRequest;
 import com.stonewu.fusion.service.ai.run.model.SystemTerminalActor;
+import com.stonewu.fusion.service.generation.ProjectVideoOutcome;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -198,6 +199,7 @@ public class MySqlAgentEventRepository implements AgentEventRepository {
             AgentRun run,
             RunTerminalRequest request,
             LocalDateTime databaseNow) {
+        request = ProjectVideoOutcome.verify(run, request, runMapper, objectMapper);
         AgentEventEnvelope safeEnvelope = sanitize(request.terminalEnvelope());
         validateTerminalIdentity(run, safeEnvelope);
         long sequence = requireNextSequence(run);

@@ -16,7 +16,7 @@ public class ResourceSnapshotCache {
     private final ResourceReadRepository resources;
     private final CanvasJson json;
 
-    @Cacheable(value = "resourceDocument", key = "#header.resourceType().code() + ':' + #header.resourceId() + ':' + #header.version()")
+    @Cacheable(value = "resourceDocument", key = "'v2:' + #header.resourceType().code() + ':' + #header.resourceId() + ':' + #header.version()")
     public String data(ResourceHeader header) {
         return json.write(resources.data(header));
     }

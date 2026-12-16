@@ -1,4 +1,5 @@
 "use client";
+import type { VideoUpdateHandler } from "../storyboard-types";
 import { useState, useMemo, useCallback, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import { Film, Plus } from "lucide-react";
@@ -32,7 +33,7 @@ export function StoryboardCardView({
   onSelectItem,
   onAddItem,
   onDeleteItem,
-  onDeleteVideo,
+  onUpdateVideo,
   onReorderItems,
   onVideoGen,
   onOpenFrameDialog,
@@ -44,7 +45,7 @@ export function StoryboardCardView({
   onSelectItem: (id: number) => void;
   onAddItem: () => void;
   onDeleteItem: (id: number) => void;
-  onDeleteVideo: (item: StoryboardItem) => Promise<void>;
+  onUpdateVideo: VideoUpdateHandler;
   onReorderItems?: (reordered: StoryboardItem[]) => void;
   onVideoGen?: (itemId: number) => void;
   onOpenFrameDialog?: (
@@ -189,7 +190,7 @@ export function StoryboardCardView({
                       isSelected={selectedItemId === item.id}
                       onSelect={() => onSelectItem(item.id)}
                       onDelete={onDeleteItem}
-                      onDeleteVideo={onDeleteVideo}
+                      onUpdateVideo={onUpdateVideo}
                       onVideoGen={onVideoGen}
                       onEditPrompt={onEditPrompt}
                       onOpenFrameDialog={onOpenFrameDialog}

@@ -83,8 +83,7 @@ public class StoryboardRetakes {
             draft = store.load(scope, args);
         }
         if (operation != CANCEL) {
-            draft.requireCurrent(shot, store.current(scope, shot, false));
-            media.check(scope, draft.base, MediaKind.VIDEO, false);
+            store.requireCurrent(scope, shot, draft, false);
         }
         if (operation == OPTIONS) {
             return generation.options(scope, shot, id(args, "modelId"));
@@ -109,6 +108,8 @@ public class StoryboardRetakes {
         var info = media.inspect(scope, base);
         var result = json.object(Map.of("base", base, "index", info, "expectedVersion", shot.header().version(),
                 "draftIds", store.drafts(scope)));
+        result.set("videoReviewStatus", shot.data().get("videoReviewStatus"));
+        result.set("videoLocked", shot.data().get("videoLocked"));
         var planned = result.putArray("planned");
         RetakeShots.planned(shot.data(), info).forEach(span -> planned.add(json.object(span)));
         var history = result.putArray("history");
@@ -147,6 +148,7 @@ public class StoryboardRetakes {
             case BIND -> {
                 var source = new Source(args.path("mediaId").asText(), args.path("mediaVersion").intValue());
                 media.check(scope, source, MediaKind.VIDEO, false);
+                media.requireEditableCandidates(scope, List.of(source));
                 var index = media.inspect(scope, source);
                 draft.index.compatible(index);
                 var selected = range(args.path("target"));
@@ -157,6 +159,7 @@ public class StoryboardRetakes {
                 }
                 yield saved -> {
                     media.check(scope, source, MediaKind.VIDEO, true);
+                    media.requireEditableCandidates(scope, List.of(source));
                     for (var target : parts) {
                         saved.candidates.add(new Candidate(UUID.randomUUID().toString(), target,
                                 inFrame + (target.start() - selected.start()), source, index, null, null, null));

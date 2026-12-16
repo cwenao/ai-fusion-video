@@ -7,6 +7,7 @@ import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.storyboard.ShotVideoState;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -33,7 +34,8 @@ public class StoryboardFields {
             "transition",
             "characterIds", "sceneAssetItemId", "propIds", "remark", "customData", "aiGenerated", "status", "sortOrder",
             "imageUrl", "referenceImageUrl", "videoUrl", "generatedImageUrl", "firstFrameImageUrl", "lastFrameImageUrl",
-            "firstFramePrompt", "lastFramePrompt", "generatedVideoUrl", "videoPrompt");
+            "firstFramePrompt", "lastFramePrompt", "generatedVideoUrl", "videoPrompt",
+            ShotVideoState.REVIEW, ShotVideoState.LOCKED);
     private static final Set<String> INTERNAL = Set.of("storyboardId", "episodeId", "storyboardEpisodeId",
             "storyboardSceneId",
             "deleted", "deletedId", "totalDuration", "autoShotNumber", "composeJobId", "composeStatus",
@@ -65,7 +67,22 @@ public class StoryboardFields {
             if (key.equals("sortOrder") && !creating) {
                 throw invalid("排序请使用有版本的集合命令");
             }
-            if (value.isNull()) {
+            if (key.equals(ShotVideoState.REVIEW) || key.equals(ShotVideoState.LOCKED)) {
+                if (creating) {
+                    throw invalid("请先保存镜头视频，再审核或锁定");
+                }
+                if (key.equals(ShotVideoState.REVIEW)) {
+                    if (!value.isTextual() || !ShotVideoState.STATUSES.contains(value.textValue())) {
+                        throw invalid("请选择待审核、审核中或审核通过");
+                    }
+                    result.put(key, value.textValue());
+                } else {
+                    if (!value.isBoolean()) {
+                        throw invalid("请选择锁定或解锁视频");
+                    }
+                    result.put(key, value.booleanValue());
+                }
+            } else if (value.isNull()) {
                 if (Set.of("status", "sortOrder", "episodeNumber", "aiGenerated", "characterIds", "propIds")
                         .contains(key)) {
                     throw invalid(key + " 不能为 null，清空关联请使用空数组");

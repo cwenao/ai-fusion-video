@@ -10,6 +10,15 @@ export function StoryboardVideoToolLink({ projectId, item, compact, className }:
   compact?: boolean;
   className?: string;
 }) {
+  if (item.videoLocked) {
+    return (
+      <Button variant={compact ? "ghost" : "outline"} size={compact ? "icon-xs" : "default"}
+        disabled aria-label="打开视频工具" title="请先解锁视频" className={className}>
+        <SquareArrowOutUpRight />
+        {!compact && "打开视频工具"}
+      </Button>
+    );
+  }
   return (
     <Button
       variant={compact ? "ghost" : "outline"}

@@ -173,6 +173,9 @@ class McpProjectToolSchemas {
     private void addOrderedChild(CanvasValueType type, Map<String, Object> fields, String required) {
         var input = new LinkedHashMap<>(fields);
         if (type == SHOT) {
+            fields.put("videoReviewStatus", described(choice("PENDING", "IN_REVIEW", "APPROVED"),
+                    "当前视频审核状态，依次为待审核、审核中、审核通过"));
+            fields.put("videoLocked", described(BOOLEAN, "锁定后禁止补拍、剪辑、合成和替换。仅在明确要求时解锁"));
             fields.put("customDataChanges", described(SHOT_CUSTOM_DATA, "只更新提交的自定义字段，null 删除单项；封面独立绑定"));
             input.put("customData", nullable(SHOT_CUSTOM_DATA));
         }
@@ -283,7 +286,7 @@ class McpProjectToolSchemas {
                 required(params, required, "sceneId", described(ID, "分镜场次 ID"));
                 generationTargets(params, required, tool == McpProjectTool.STORYBOARD_VIDEO_GENERATE, "shotId", "shotIds");
             }
-            case STORYBOARD_VIDEO_GET -> {
+            case STORYBOARD_VIDEO_GET, STORYBOARD_VIDEO_HISTORY -> {
                 required(params, required, "sceneId", described(ID, "分镜场次 ID"));
                 required(params, required, "shotId", ID);
             }

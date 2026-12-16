@@ -33,6 +33,7 @@ public class RetakeProcessor {
     private final MediaJobRepository jobs;
     private final MediaJobMapper rows;
     private final RetakeMedia media;
+    private final RetakeStore store;
     private final RetakeComposer composer;
     private final MediaJobOutputs outputs;
     private final PlatformTransactionManager transactions;
@@ -49,7 +50,9 @@ public class RetakeProcessor {
             }
             var scope = new Scope(job.projectId(), job.input().path("sceneId").longValue(), job.targetId(),
                     job.context().actor());
+            store.requirePreviewTarget(scope, false);
             var input = json.read(job.input().get("cutList").toString(), CutList.class);
+            media.requireEditableCandidates(scope, input.sources().values());
             Runnable active = () -> jobs.check(claim);
             Path base = copy(directory, "base", input.base(), scope, active);
             var unique = new HashMap<Source, Path>();
@@ -68,6 +71,8 @@ public class RetakeProcessor {
                     store(scope, claim, "poster", result.poster(), MediaKind.IMAGE),
                     result.verifiedFrames(), result.audioPackets(), elapsed(job, start));
             new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                store.requirePreviewTarget(scope, true);
+                media.requireEditableCandidates(scope, input.sources().values());
                 jobs.check(claim);
                 unique.keySet().forEach(source -> media.check(scope, source, MediaKind.VIDEO, true));
                 rows.checkpoint(json.write(verified), "核验通过", job.id());

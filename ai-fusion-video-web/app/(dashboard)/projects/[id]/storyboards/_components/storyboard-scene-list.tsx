@@ -34,7 +34,7 @@ export function StoryboardSceneList({
     handleSelectItem,
     handleAddItem,
     handleDeleteItem,
-    handleDeleteVideo,
+    handleUpdateVideo,
     handleUpdateItemField,
     handleOpenFrameDialog,
     handleReorderItems,
@@ -131,7 +131,7 @@ export function StoryboardSceneList({
                     onUpdateItemField={handleUpdateItemField}
                     onAddItem={() => handleAddItem(scene.id)}
                     onDeleteItem={handleDeleteItem}
-                    onDeleteVideo={handleDeleteVideo}
+                    onUpdateVideo={handleUpdateVideo}
                     onReorderItems={(reordered) =>
                       handleReorderItems(scene.id, reordered)
                     }
@@ -151,7 +151,7 @@ export function StoryboardSceneList({
                     onSelectItem={handleSelectItem}
                     onAddItem={() => handleAddItem(scene.id)}
                     onDeleteItem={handleDeleteItem}
-                    onDeleteVideo={handleDeleteVideo}
+                    onUpdateVideo={handleUpdateVideo}
                     onReorderItems={(reordered) =>
                       handleReorderItems(scene.id, reordered)
                     }

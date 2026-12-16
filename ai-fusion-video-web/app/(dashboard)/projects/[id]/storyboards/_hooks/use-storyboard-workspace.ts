@@ -676,14 +676,6 @@ export function useStoryboardWorkspace(projectId: number) {
     [field]: field === "duration" && value !== null ? (value === "" ? null : Number(value)) : value,
   }), [updateItem]);
 
-  const handleDeleteVideo = useCallback((item: StoryboardItem) => updateItem({
-    id: item.id,
-    version: item.version,
-    generatedVideoUrl: null,
-    videoUrl: null,
-    customDataChanges: item.customData?.videoPosterUrl ? { videoPosterUrl: null } : undefined,
-  }), [updateItem]);
-
   /** 手动更新镜头首尾帧 */
   const handleUpdateItemFrame = useCallback(
     async (item: StoryboardItem, frameType: StoryboardFrameType, imageUrl: string | null) => {
@@ -858,7 +850,7 @@ export function useStoryboardWorkspace(projectId: number) {
     handleDeleteScene,
     handleReorderScenes,
     handleDeleteItem,
-    handleDeleteVideo,
+    handleUpdateVideo: updateItem,
     handleUpdateItemField,
     handleUpdateItemFrame,
     handleOpenFrameDialog,

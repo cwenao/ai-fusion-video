@@ -1,4 +1,5 @@
 "use client";
+import type { VideoUpdateHandler } from "../storyboard-types";
 import { Film, GripVertical, Plus, Trash2, Video, X } from "lucide-react";
 import { StoryboardVideoToolLink } from "./storyboard-video-tool-link";
 import { VideoPreviewDialog } from "@/components/dashboard/video-preview-dialog";
@@ -34,7 +35,7 @@ export function StoryboardTableView({
   onUpdateItemField,
   onAddItem,
   onDeleteItem,
-  onDeleteVideo,
+  onUpdateVideo,
   onReorderItems,
   onVideoGen,
   onOpenFrameDialog,
@@ -52,7 +53,7 @@ export function StoryboardTableView({
   ) => Promise<void>;
   onAddItem: () => void;
   onDeleteItem: (id: number) => void;
-  onDeleteVideo: (item: StoryboardItem) => Promise<void>;
+  onUpdateVideo: VideoUpdateHandler;
   onReorderItems?: (reorderedItems: StoryboardItem[]) => void;
   onVideoGen?: (itemId: number) => void;
   onOpenFrameDialog?: (
@@ -406,7 +407,7 @@ export function StoryboardTableView({
                       assetLookup={assetLookup}
                       onSelectItem={onSelectItem}
                       onUpdateItemField={onUpdateItemField}
-                      onDeleteVideo={onDeleteVideo}
+                      onUpdateVideo={onUpdateVideo}
                       onOpenFrameDialog={onOpenFrameDialog}
                       onEditAssets={onEditAssets}
                       onEditingChange={handleEditingChange}
@@ -429,7 +430,7 @@ export function StoryboardTableView({
                         <Video />
                       </Button>
                     )}
-                    <Button type="button" variant="destructive-ghost" size="icon-xs" aria-label="删除镜头"
+                    <Button type="button" variant="destructive-ghost" size="icon-xs" aria-label="删除镜头" disabled={item.videoLocked}
                       onClick={(event) => {
                         event.stopPropagation();
                         onDeleteItem(item.id);

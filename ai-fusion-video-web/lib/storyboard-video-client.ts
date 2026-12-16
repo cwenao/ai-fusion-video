@@ -12,6 +12,9 @@ export async function loadStoryboardVideo(identity: StoryboardVideoIdentity) {
   if (!storyboard || storyboard.projectId !== identity.projectId || shot.storyboardId !== storyboard.id) {
     throw new Error("镜头不属于当前项目，请从分镜重新打开视频工具");
   }
+  if (shot.videoLocked) {
+    throw new Error("镜头视频已锁定，请先在分镜中解锁");
+  }
   if (shot.version !== identity.shotVersion) {
     throw new Error("镜头已更新，请从分镜重新打开视频工具");
   }

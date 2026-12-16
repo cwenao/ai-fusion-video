@@ -46,7 +46,7 @@ export function StoryboardTableCell({
   assetLookup,
   onSelectItem,
   onUpdateItemField,
-  onDeleteVideo,
+  onUpdateVideo,
   onOpenFrameDialog,
   onEditAssets,
   onEditingChange,
@@ -55,7 +55,7 @@ export function StoryboardTableCell({
   setPreviewVideoUrl,
 }: Pick<
   ViewProps,
-  "projectId" | "onSelectItem" | "onUpdateItemField" | "onDeleteVideo" | "onOpenFrameDialog" | "onEditAssets"
+  "projectId" | "onSelectItem" | "onUpdateItemField" | "onUpdateVideo" | "onOpenFrameDialog" | "onEditAssets"
 > & {
   item: StoryboardItem;
   idx: number;
@@ -187,7 +187,7 @@ export function StoryboardTableCell({
             )}
           </div>
           {videoSource && (
-            <StoryboardVideoActions projectId={projectId} item={item} source={videoSource} compact onDeleteVideo={onDeleteVideo} />
+            <StoryboardVideoActions projectId={projectId} item={item} source={videoSource} compact onUpdateVideo={onUpdateVideo} />
           )}
         </div>
       ) : field === "assets" ? (

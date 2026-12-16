@@ -10,6 +10,7 @@ import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.media.MediaResourceQueries;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.media.model.MediaResource;
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
@@ -19,6 +20,7 @@ import org.springframework.util.FileSystemUtils;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +39,13 @@ class RetakeMedia {
     private final MediaContentReader reader;
     private final MediaIntakeService intake;
     private final RetakeFrames frames;
+    private final VideoEditGuard guard;
+
+    void requireEditableCandidates(Scope scope, Collection<Source> sources) {
+        if (!sources.isEmpty()) {
+            guard.requireEditableMedia(scope.projectId(), sources.stream().map(Source::mediaId).distinct().toList());
+        }
+    }
 
     Optional<Source> available(Scope scope, String id, MediaKind kind) {
         return media.visible(id, scope.actor()).filter(item -> Objects.equals(item.projectId(), scope.projectId())

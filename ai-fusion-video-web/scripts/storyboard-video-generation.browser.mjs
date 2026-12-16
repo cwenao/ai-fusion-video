@@ -24,6 +24,7 @@ async function workspace(t, video) {
   const episode = { id: 20, storyboardId: 10, version: 2, episodeNumber: 1, title: "第一幕", composeStatus: 0 };
   const shots = [40, 41, 42].map((id) => ({
     id, version: 4, storyboardId: 10, storyboardEpisodeId: 20, storyboardSceneId: 30,
+    videoReviewStatus: "PENDING", videoLocked: false,
     shotNumber: String(id), videoPrompt: "镜头拉远", characterIds: [], propIds: [],
   }));
   if (video) {
@@ -176,6 +177,58 @@ test("不可用的默认视频模型不替换为第一项，批量可手选，�
   assert.equal(prompts.modelId, 11);
   assert.equal(prompts.generationReviewModelId, undefined);
   assert.deepEqual(prompts.context, { storyboardId: 10, selectedStoryboardItemIds: [41], promptOnly: true });
+});
+
+test("审核和锁定按版本保存，表格与卡片共用记录，批量生成排除锁定镜头", async (t) => {
+  const { page, dialog, responses, submit } = await workspace(t, "/media/source.mp4");
+  const shot = responses["/api/storyboard/scene/30/items"][0];
+  const log = [];
+  responses["/api/storyboard/item/40/video-history"] = log;
+  const writes = [];
+  await page.route("**/api/storyboard/item", (route) => {
+    const { id, version, patch } = route.request().postDataJSON();
+    writes.push({ id, version, patch });
+    log.unshift({
+      version: version + 1, actorUserId: "1", origin: "user", changedAt: "2026-12-16T00:00:00Z",
+      previousReviewStatus: shot.videoReviewStatus, previouslyLocked: shot.videoLocked,
+      videoReviewStatus: shot.videoReviewStatus, videoLocked: shot.videoLocked, videoChanged: false,
+      ...patch,
+    });
+    Object.assign(shot, patch, { version: version + 1 });
+    return route.fulfill({ json: { code: 0, data: shot } });
+  });
+  const row = page.locator('[data-shot-id="40"]');
+  await button(row, "视频审核，待审核，未锁定").click();
+  await dialog.getByText("暂无操作记录").waitFor();
+  await button(dialog, "审核中").click();
+  await dialog.getByText("待审核 → 审核中").waitFor();
+  await button(dialog, "审核通过").click();
+  await dialog.getByText("审核中 → 审核通过").waitFor();
+  await button(dialog, "锁定视频").click();
+  await button(dialog, "解锁视频").waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await button(row, "局部修订").isDisabled(), true);
+  assert.equal(await button(row, "删除视频").isDisabled(), true);
+  assert.equal(await button(page, "合成").isDisabled(), true);
+  await button(page, "批量生视频").click();
+  const batch = await submit("生成视频 (2)");
+  assert.deepEqual(batch.context.selectedStoryboardItemIds, [41, 42]);
+  await button(page, "关闭任务中心").click();
+  await page.getByTitle("卡片视图").click();
+  await button(row, "视频审核，审核通过，已锁定").click();
+  await dialog.getByText("审核中 → 审核通过").waitFor();
+  await button(dialog, "解锁视频").click();
+  await button(dialog, "锁定视频").waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await button(row, "局部修订").isEnabled(), true);
+  assert.deepEqual(writes, [
+    { id: 40, version: 4, patch: { videoReviewStatus: "IN_REVIEW" } },
+    { id: 40, version: 5, patch: { videoReviewStatus: "APPROVED" } },
+    { id: 40, version: 6, patch: { videoLocked: true } },
+    { id: 40, version: 7, patch: { videoLocked: false } },
+  ]);
 });
 
 test("局部补拍只在确认后提交 6 帧选区的短片方案，保留预检参数与原分镜", async (t) => {
