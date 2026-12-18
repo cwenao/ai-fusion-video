@@ -6,12 +6,16 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials.ProjectGrant;
 import com.stonewu.fusion.service.mcp.McpProjectResources.PageRequest;
 import com.stonewu.fusion.service.resource.ResourceQueryService;
+import com.stonewu.fusion.service.generation.ProjectGenerationScope;
+import com.stonewu.fusion.service.resource.StoryboardResourceQueryService;
+import com.stonewu.fusion.service.storyboard.ShotVideoState;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -26,15 +30,33 @@ class McpProjectVideos {
     private final ResourceQueryService resources;
     private final StoryboardReadRepository storyboards;
     private final McpProjectMedia media;
+    private final StoryboardResourceQueryService queries;
     private final CanvasJson json;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public long generationStoryboard(ProjectGrant grant, long sceneId, List<Long> ids) {
-        var scene = scene(grant, sceneId);
-        for (long id : ids) {
-            shot(grant, sceneId, id);
+    public Map<String, Object> generationContext(ProjectGrant grant, ProjectGenerationScope scope) {
+        var scene = scene(grant, scope.sceneId());
+        var existing = new ArrayList<Long>();
+        for (long id : scope.targetIds()) {
+            var data = shot(grant, scope.sceneId(), id);
+            if (!scope.regenerate() && ShotVideoState.hasVideo(data)) {
+                existing.add(id);
+            } else {
+                ShotVideoState.requireEditable(data);
+            }
         }
-        return scene.path("storyboardId").longValue();
+        return Map.of("selectedStoryboardItemIds", scope.targetIds(), "storyboardId", scene.path("storyboardId").longValue(),
+                "storyboardSceneId", scope.sceneId(), "promptOnly", false, "existingStoryboardItemIds", existing);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ObjectNode history(ProjectGrant grant, long sceneId, long shotId) {
+        scene(grant, sceneId);
+        var current = shot(grant, sceneId, shotId);
+        var result = state(sceneId, current).put("hasVideo", ShotVideoState.hasVideo(current));
+        var events = result.putArray("videoHistory");
+        queries.videoHistory(shotId, grant.actor()).forEach(event -> events.add(json.object(event)));
+        return result;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -77,15 +99,22 @@ class McpProjectVideos {
         return shot.data();
     }
 
+    private ObjectNode state(long sceneId, ObjectNode shot) {
+        var result = json.object(Map.of("shotId", shot.path("id").asText(), "sceneId", Long.toString(sceneId)));
+        result.set("version", shot.get("version"));
+        result.set("videoReviewStatus", shot.get("videoReviewStatus"));
+        result.set("videoLocked", shot.get("videoLocked"));
+        return result;
+    }
+
     private ObjectNode link(ProjectGrant grant, long sceneId, ObjectNode shot) {
-        var result = json.object(Map.of("shotId", shot.path("id").asText(), "sceneId", Long.toString(sceneId)))
-                .putNull("videoUrl");
-        String generated = shot.path("generatedVideoUrl").asText("");
-        String reference = generated.isBlank() ? shot.path("videoUrl").asText("") : generated;
+        var result = state(sceneId, shot).putNull("videoUrl");
+        String field = ShotVideoState.videoField(shot);
+        String reference = shot.path(field).asText("");
         if (reference.isBlank()) {
             return result.put("state", "not_generated");
         }
-        result.put("slot", generated.isBlank() ? "video" : "generatedVideo");
+        result.put("slot", field.equals("videoUrl") ? "video" : "generatedVideo");
         media.readVideoUrl(grant, reference, result);
         return result;
     }

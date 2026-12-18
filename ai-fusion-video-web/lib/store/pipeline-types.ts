@@ -49,8 +49,6 @@ export interface PipelineStoreState {
   panelExpanded: boolean;
   /** 当前展开详情的 pipeline id */
   expandedTaskId: string | null;
-  /** 是否已恢复过运行中 Pipeline 列表 */
-  runningPipelinesRestored: boolean;
 
   // actions
   addPipeline: (config: {
@@ -103,8 +101,8 @@ export interface PipelineStoreState {
   loadPipelineContent: (id: string) => void;
   /** 仅终止前端内容流；不会取消后端 Pipeline。 */
   disconnectPipelineContent: (id: string) => void;
-  /** 页面加载时调用：查询 running 对话并轮询状态，不建立 SSE。 */
-  restoreRunningPipelines: () => void;
+  /** 补入其他客户端启动的运行，只跟踪状态，选中详情后再连接内容流。 */
+  restoreRunningPipelines: (signal?: AbortSignal) => Promise<void>;
   /** 页面重新可见时，从 durable cursor 恢复本地实时内容流。 */
   resumePipelineConnections: () => void;
 }

@@ -5,6 +5,15 @@
         SELECT CEILING(COALESCE(SUM(duration), 0)) FROM afv_storyboard_item
         WHERE storyboard_id = #{storyboardId} AND deleted = FALSE
     </select>
+    <select id="lockedVideoSource" resultType="Long">
+        SELECT i.id FROM afv_media_binding m
+        JOIN afv_storyboard_item i ON i.id = m.resource_id
+        JOIN afv_storyboard b ON b.id = i.storyboard_id
+        WHERE m.resource_type = 'shot' AND m.field_name IN ('generatedVideoUrl', 'videoUrl')
+          AND m.media_id IN <foreach collection="mediaIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+          AND b.project_id = #{projectId} AND b.deleted = FALSE AND i.deleted = FALSE AND i.video_locked = TRUE
+        ORDER BY i.id LIMIT 1
+    </select>
     <select id="composeClipIds" resultType="Long">
         SELECT i.id FROM afv_storyboard_item i
         LEFT JOIN afv_storyboard_scene s ON s.id = i.storyboard_scene_id AND s.deleted = FALSE

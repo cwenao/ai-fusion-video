@@ -21,7 +21,7 @@ import { SceneAssetPanel } from "./storyboard-reference/scene-asset-panel";
 import { StoryboardPromptCards } from "./storyboard-prompt-cards";
 import { StoryboardOverview } from "./storyboard-reference/storyboard-overview";
 import { StoryboardVideoToolLink } from "./storyboard-video-tool-link";
-import type { VideoGenerateHandler } from "./video-gen-dialog";
+import type { VideoGenerateHandler } from "../storyboard-types";
 
 // ========== 主面板 ==========
 

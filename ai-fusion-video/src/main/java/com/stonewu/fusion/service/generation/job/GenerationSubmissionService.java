@@ -28,7 +28,7 @@ import com.stonewu.fusion.service.generation.review.GenerationReviewAdmission;
 import com.stonewu.fusion.service.generation.video.VideoGenerationService;
 import com.stonewu.fusion.service.generation.video.strategy.VideoGenerationStrategyRouter;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
-import com.stonewu.fusion.service.media.ManagedStorageConfiguration;
+import com.stonewu.fusion.service.generation.GenerationStorage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
@@ -67,7 +67,7 @@ public class GenerationSubmissionService {
     private final CanvasAgentNodeGeneration agentNodes;
     private final GenerationReviewAdmission reviews;
     private final AssetImageReferencePolicy assetImageReferences;
-    private final ManagedStorageConfiguration storage;
+    private final GenerationStorage storage;
 
     @CacheEvict(value = {"imageTask", "imageItems"}, allEntries = true)
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -108,7 +108,7 @@ public class GenerationSubmissionService {
         }
         task.setWorkflowVersionId(version(model, task.getWorkflowVersionId()));
         capabilities.validateImageTask(model, task);
-        storage.requireDefault();
+        storage.require(GenerationKind.IMAGE, context);
         nodeRunId = agentNodes.admit(context, GenerationKind.IMAGE, model, task.getCount(), null, nodeRunId);
         assetImageReferences.enforce(task, context);
         inputVersions.freeze(task, context.actor());
@@ -183,7 +183,7 @@ public class GenerationSubmissionService {
                     rules != null && rules.defaultGenerateAudio() != null ? rules.defaultGenerateAudio() : true);
         }
         capabilities.validateVideoTask(model, task);
-        storage.requireDefault();
+        storage.require(GenerationKind.VIDEO, context);
         Integer budgetDuration = rules == null ? task.getDuration() : Integer.valueOf(
                 VideoModelRules.budgetSeconds(modelConfig, task.getDuration()));
         nodeRunId = agentNodes.admit(context, GenerationKind.VIDEO, model, task.getCount(), budgetDuration, nodeRunId);

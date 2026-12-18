@@ -35,12 +35,14 @@ export function CanvasMediaPicker({
   kind,
   value,
   onSelect,
+  assetImage,
   disabled = false,
   surface = "default",
 }: {
   kind?: ManagedMedia["content"]["kind"];
   value?: string;
   onSelect: (media: ManagedMedia) => void;
+  assetImage?: boolean;
   disabled?: boolean;
   /** 画布悬浮面板与抽屉内使用画布紧凑圆角控件；弹窗沿用默认共享控件。 */
   surface?: "default" | "canvas";
@@ -133,6 +135,7 @@ export function CanvasMediaPicker({
     try {
       const media = await uploadMedia(canvasUploadFile(file), {
         requestId: currentRequest.id,
+        assetImage,
         canvasId,
         projectId: projectId ?? undefined,
       });

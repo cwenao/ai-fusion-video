@@ -3,7 +3,12 @@ package com.stonewu.fusion.service.ai.codex;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.controller.ai.LocalAgentController;
+import com.stonewu.fusion.controller.system.SystemConfigController;
+import com.stonewu.fusion.entity.system.SystemConfig;
+import com.stonewu.fusion.mapper.system.SystemConfigMapper;
 import com.stonewu.fusion.security.SecurityUserDetails;
+import com.stonewu.fusion.service.system.PresetArtStyleResourceResolver;
+import com.stonewu.fusion.service.system.SystemConfigService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,11 +28,15 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @EnabledOnOs({OS.LINUX, OS.MAC})
 class CodexLoginServiceTests {
@@ -79,7 +88,7 @@ class CodexLoginServiceTests {
                 read -r end
                 """);
         Files.setPosixFilePermissions(cli, PosixFilePermissions.fromString("rwx------"));
-        runtime = new CodexCliRuntime(true, cli.toString(), home);
+        runtime = new CodexCliRuntime(() -> true, cli.toString(), home);
         service = new CodexLoginService(runtime, new ObjectMapper());
     }
 
@@ -100,7 +109,7 @@ class CodexLoginServiceTests {
         Files.createFile(home.resolve("approve"));
         Files.createFile(home.resolve("finish"));
         awaitStatus(code, "ready");
-        var restarted = new CodexCliRuntime(true, cli.toString(), home);
+        var restarted = new CodexCliRuntime(() -> true, cli.toString(), home);
         assertThat(restarted.discover().status()).isEqualTo("ready");
         assertThatThrownBy(service::start).isInstanceOf(BusinessException.class).hasMessageContaining("已登录");
         assertThat(service.logout().status()).isEqualTo("login_required");
@@ -160,7 +169,7 @@ class CodexLoginServiceTests {
     /** 关闭开关后，直接请求登录和退出接口也不能创建或修改凭据。 */
     @Test
     void disabledDeploymentDoesNotTouchTheLoginDirectory() {
-        service = new CodexLoginService(new CodexCliRuntime(false, cli.toString(), home), new ObjectMapper());
+        service = new CodexLoginService(new CodexCliRuntime(() -> false, cli.toString(), home), new ObjectMapper());
         assertThatThrownBy(service::start).isInstanceOf(BusinessException.class).hasMessageContaining("启用");
         assertThatThrownBy(service::logout).isInstanceOf(BusinessException.class).hasMessageContaining("启用");
         assertThat(home).doesNotExist();
@@ -169,6 +178,41 @@ class CodexLoginServiceTests {
     @Configuration
     @EnableMethodSecurity
     static class MethodSecurity {
+    }
+
+    /** 从通用设置关闭时，正在等待授权的进程必须退出，之后也不能复用尚未过期的设备码。 */
+    @Test
+    void onlyAdminCanEnableDiscoveryAndDisablingCancelsPendingLogin() throws Exception {
+        var mapper = mock(SystemConfigMapper.class);
+        var saved = new AtomicReference<SystemConfig>();
+        when(mapper.selectOne(any())).thenAnswer(call -> saved.get());
+        when(mapper.insert(any(SystemConfig.class))).thenAnswer(call -> {
+            saved.set(call.getArgument(0));
+            return 1;
+        });
+        var settings = new SystemConfigService(mapper, new PresetArtStyleResourceResolver(), null);
+        runtime = new CodexCliRuntime(settings::isLocalAgentEnabled, cli.toString(), home);
+        service = new CodexLoginService(runtime, new ObjectMapper());
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.register(MethodSecurity.class, SystemConfigController.class);
+            context.registerBean(SystemConfigService.class, () -> settings);
+            context.registerBean(CodexLoginService.class, () -> service);
+            context.refresh();
+            var controller = context.getBean(SystemConfigController.class);
+            var enable = Map.of("local_agent_enabled", "true");
+            signIn(23L, "USER");
+            assertThatThrownBy(() -> controller.save(enable)).isInstanceOf(AccessDeniedException.class);
+            assertThat(runtime.discover().status()).isEqualTo("disabled");
+            signIn(11L, "ADMIN");
+            controller.save(enable);
+            assertThat(runtime.discover().status()).isEqualTo("login_required");
+            var code = service.start();
+            long pid = Long.parseLong(Files.readString(home.resolve("pid")).trim());
+            controller.save(Map.of("local_agent_enabled", "false"));
+            assertThat(ProcessHandle.of(pid).filter(ProcessHandle::isAlive)).isEmpty();
+            assertThat(service.status(code.loginId()).status()).isEqualTo("canceled");
+            assertThatThrownBy(service::start).isInstanceOf(BusinessException.class).hasMessageContaining("通用设置");
+        }
     }
 
     /** 使用 Spring 权限代理验证普通用户无法从登录管理接口获得设备码或更改共享账号。 */

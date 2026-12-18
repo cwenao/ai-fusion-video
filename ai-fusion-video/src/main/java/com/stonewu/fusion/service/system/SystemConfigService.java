@@ -6,53 +6,120 @@ import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.system.SystemConfig;
 import com.stonewu.fusion.mapper.system.SystemConfigMapper;
 import com.stonewu.fusion.service.media.MediaReference;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 系统配置服务
  */
 @Service
-@RequiredArgsConstructor
-@Slf4j
 public class SystemConfigService {
 
     public static final String SITE_BASE_URL_KEY = "site_base_url";
     public static final String RESOURCE_BASE_URL_KEY = "resource_base_url";
+    public static final String LOCAL_AGENT_ENABLED_KEY = "local_agent_enabled";
+    private static final String PRESET_URL_PREFIX = "art_preset_url:";
+
+    public record LocalAgentDisabled() {
+    }
 
     private final SystemConfigMapper systemConfigMapper;
     private final PresetArtStyleResourceResolver presetArtStyleResourceResolver;
+    private final Boolean codexDeployment;
+
+    public SystemConfigService(SystemConfigMapper systemConfigMapper,
+                               PresetArtStyleResourceResolver presetArtStyleResourceResolver,
+                               @Value("${fusion.local-agent.codex.enabled:}") Boolean codexDeployment) {
+        this.systemConfigMapper = systemConfigMapper;
+        this.presetArtStyleResourceResolver = presetArtStyleResourceResolver;
+        this.codexDeployment = codexDeployment;
+    }
 
     /**
      * 获取配置值
      */
-    @Cacheable(value = "systemConfig", key = "#key", unless = "#result == null")
+    @Cacheable(value = "systemConfig", key = "#key", unless = "#result == null",
+            condition = "#key != '" + LOCAL_AGENT_ENABLED_KEY + "'")
     public String getValue(String key) {
-        SystemConfig config = systemConfigMapper.selectOne(
-                new LambdaQueryWrapper<SystemConfig>()
-                        .eq(SystemConfig::getConfigKey, key));
+        if (LOCAL_AGENT_ENABLED_KEY.equals(key)) {
+            return Boolean.toString(isLocalAgentEnabled());
+        }
+        SystemConfig config = findByKey(key);
         return config != null ? config.getConfigValue() : null;
+    }
+
+    // 不把部署限制和实时开关合成的结果写入跨进程、跨重启共享的缓存。
+    public boolean isLocalAgentEnabled() {
+        return !localAgentLocked() && localAgentEnabled(findByKey(LOCAL_AGENT_ENABLED_KEY));
+    }
+
+    private boolean localAgentLocked() {
+        return Boolean.FALSE.equals(codexDeployment);
+    }
+
+    private boolean localAgentEnabled(SystemConfig stored) {
+        if (stored == null) {
+            return Boolean.TRUE.equals(codexDeployment);
+        }
+        return parseLocalAgentEnabled(stored.getConfigValue());
+    }
+
+    private boolean parseLocalAgentEnabled(String value) {
+        return switch (value) {
+            case "true" -> true;
+            case "false" -> false;
+            case null, default -> throw new BusinessException(400, "请为本地 Agent 发现选择开启或关闭");
+        };
+    }
+
+    private SystemConfig findByKey(String key) {
+        return systemConfigMapper.selectOne(new LambdaQueryWrapper<SystemConfig>().eq(SystemConfig::getConfigKey, key));
+    }
+
+    @Cacheable("artPresetUrls")
+    public Map<String, String> getArtPresetUrls(List<String> presetKeys) {
+        List<String> keys = presetKeys.stream().map(key -> PRESET_URL_PREFIX + key).toList();
+        var rows = systemConfigMapper.selectList(new LambdaQueryWrapper<SystemConfig>()
+                .select(SystemConfig::getConfigKey, SystemConfig::getConfigValue)
+                .in(SystemConfig::getConfigKey, keys));
+        Map<String, String> urls = new HashMap<>();
+        for (SystemConfig row : rows) {
+            urls.put(row.getConfigKey().substring(PRESET_URL_PREFIX.length()), row.getConfigValue());
+        }
+        return urls;
+    }
+
+    /** 同次保存中的任意一项无效时，也不能提前启用本地 Agent。 */
+    @Transactional
+    @CacheEvict(value = {"systemConfig", "artPresetUrls"}, allEntries = true)
+    public void setValues(Map<String, String> configs) {
+        configs.forEach(this::setValue);
     }
 
     /**
      * 设置配置值（不存在则创建）
      */
-    @CacheEvict(value = "systemConfig", key = "#key")
+    @Caching(evict = {
+            @CacheEvict(value = "systemConfig", key = "#key"),
+            @CacheEvict(value = "artPresetUrls", allEntries = true, condition = "#key.startsWith('" + PRESET_URL_PREFIX + "')")
+    })
     public void setValue(String key, String value) {
         if (PromptTemplateService.ownsKey(key)) {
             throw new BusinessException(400, "请在提示词模板管理中保存模板");
         }
         String normalizedValue = normalizeConfigValue(key, value);
-        SystemConfig existing = systemConfigMapper.selectOne(
-                new LambdaQueryWrapper<SystemConfig>()
-                        .eq(SystemConfig::getConfigKey, key));
+        SystemConfig existing = findByKey(key);
         if (existing != null) {
             existing.setConfigValue(normalizedValue);
             systemConfigMapper.updateById(existing);
@@ -69,10 +136,20 @@ public class SystemConfigService {
      * 获取所有配置
      */
     public List<SystemConfig> getAll() {
-        return systemConfigMapper.selectList(
+        var configs = new ArrayList<>(systemConfigMapper.selectList(
                 new LambdaQueryWrapper<SystemConfig>()
                         .notLikeRight(SystemConfig::getConfigKey, PromptTemplateService.KEY_PREFIX)
-                        .orderByAsc(SystemConfig::getConfigKey));
+                        .orderByAsc(SystemConfig::getConfigKey)));
+        SystemConfig agent = configs.stream().filter(config -> LOCAL_AGENT_ENABLED_KEY.equals(config.getConfigKey()))
+                .findFirst().orElse(null);
+        boolean enabled = !localAgentLocked() && localAgentEnabled(agent);
+        if (agent == null) {
+            agent = SystemConfig.builder().configKey(LOCAL_AGENT_ENABLED_KEY).build();
+            configs.add(agent);
+        }
+        agent.setConfigValue(Boolean.toString(enabled));
+        agent.setReadOnly(localAgentLocked());
+        return configs;
     }
 
     /**
@@ -151,6 +228,12 @@ public class SystemConfigService {
     }
 
     private String normalizeConfigValue(String key, String value) {
+        if (LOCAL_AGENT_ENABLED_KEY.equals(key)) {
+            if (localAgentLocked()) {
+                throw new BusinessException(409, "当前部署已禁用本地 Agent 发现，请联系部署管理员");
+            }
+            return Boolean.toString(parseLocalAgentEnabled(value));
+        }
         if (!SITE_BASE_URL_KEY.equals(key) && !RESOURCE_BASE_URL_KEY.equals(key)) {
             return value;
         }

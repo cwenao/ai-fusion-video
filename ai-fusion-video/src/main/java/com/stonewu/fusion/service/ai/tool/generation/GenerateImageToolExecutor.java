@@ -15,7 +15,7 @@ import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.generation.ProjectMediaCompletion;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
-import com.stonewu.fusion.service.generation.ProjectImageOptions;
+import com.stonewu.fusion.service.generation.ProjectMediaOptions;
 import com.stonewu.fusion.service.generation.StoryboardFrameInputs;
 import com.stonewu.fusion.service.generation.job.GenerationJobException;
 import com.stonewu.fusion.service.generation.job.GenerationSubmissionService;
@@ -52,7 +52,7 @@ public class GenerateImageToolExecutor implements ToolExecutor {
     private final CanvasAgentNodeGeneration canvasModels;
     private final GenerationReviewAdmission reviews;
     private final ProjectMediaCompletion projectMedia;
-    private final ProjectImageOptions projectImageOptions;
+    private final ProjectMediaOptions projectMediaOptions;
     private final StoryboardFrameInputs frameInputs;
 
     @Override
@@ -164,7 +164,7 @@ public class GenerateImageToolExecutor implements ToolExecutor {
                 prompt = saved;
             }
 
-            var selection = projectImageOptions.selected(context);
+            var selection = projectMediaOptions.selected(context, GenerationKind.IMAGE);
             int width = selection == null ? params.getInt("width", 0) : 0;
             int height = selection == null ? params.getInt("height", 0) : 0;
 

@@ -7,6 +7,7 @@ import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
+import com.stonewu.fusion.service.storyboard.dto.ShotVideoChange;
 import com.stonewu.fusion.service.storyboard.dto.StoryboardPromptVersion;
 import com.stonewu.fusion.service.storyboard.dto.StoryboardStatistics;
 import lombok.RequiredArgsConstructor;
@@ -46,6 +47,11 @@ public class StoryboardResourceQueryService {
         resources.get(STORYBOARD, board, actor);
         return new StoryboardStatistics(boards.count(STORYBOARD_EPISODE, board), boards.count(STORYBOARD_SCENE, board),
                 boards.count(SHOT, board));
+    }
+
+    public List<ShotVideoChange> videoHistory(long shotId, CanvasActor actor) {
+        var shot = resources.authorizedHeader(SHOT, shotId, actor);
+        return List.of(json.read(history.shotVideoHistory(shotId, shot.version()), ShotVideoChange[].class));
     }
 
     public List<StoryboardPromptVersion> promptHistory(long shotId, String field, CanvasActor actor) {

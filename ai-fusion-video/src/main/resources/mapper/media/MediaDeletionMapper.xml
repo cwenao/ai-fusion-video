@@ -19,6 +19,10 @@
         SELECT 'BUSINESS_SOURCE', CONCAT(source_type,':',source_id,':',source_version,':',source_field), NULL, 'HISTORY'
         FROM afv_media_source WHERE resource_id=#{mediaId}
         UNION ALL
+        SELECT 'STORYBOARD_RETAKE', draft_id, NULL, 'HISTORY' FROM afv_storyboard_retake
+        WHERE JSON_CONTAINS(JSON_EXTRACT(snapshot_json,'$**.mediaId'),JSON_QUOTE(#{mediaId}))
+        GROUP BY draft_id
+        UNION ALL
         SELECT 'PRESET', preset_key, NULL, 'LIVE' FROM afv_media_preset_binding WHERE media_id=#{mediaId}
         UNION ALL
         SELECT 'AUDIO_GENERATION_TASK_OUTPUT',t.id,NULL,'HISTORY'

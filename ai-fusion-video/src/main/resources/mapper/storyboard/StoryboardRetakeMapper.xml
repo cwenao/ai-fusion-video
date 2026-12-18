@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.storyboard.StoryboardRetakeMapper">
+    <select id="history" resultType="com.stonewu.fusion.mapper.storyboard.StoryboardRetakeMapper$History">
+        SELECT version, COALESCE(generated_url, video_url) AS video, poster, generated_url IS NOT NULL AS `generated`
+        FROM (
+            SELECT CAST(before_json->>'$.version' AS UNSIGNED) AS version,
+                   NULLIF(NULLIF(before_json->>'$.generatedVideoUrl', 'null'), '') AS generated_url,
+                   NULLIF(before_json->>'$.videoUrl', 'null') AS video_url,
+                   NULLIF(before_json->>'$.customData.videoPosterUrl', 'null') AS poster
+            FROM afv_resource_revision
+            WHERE project_id = #{project} AND resource_type = 'shot' AND resource_id = #{shot}
+              AND (JSON_CONTAINS(changed_fields, '"generatedVideoUrl"') OR JSON_CONTAINS(changed_fields, '"videoUrl"'))
+        ) snapshots
+        WHERE COALESCE(generated_url, video_url) LIKE 'media://%'
+        ORDER BY version DESC
+    </select>
+    <!-- 每个补拍任务只有一个结果。轮询只读状态和实际提交次数，避免逐项加载模型快照和远端响应。 -->
+    <select id="tasks" resultType="com.stonewu.fusion.mapper.storyboard.StoryboardRetakeMapper$TaskStatus">
+        SELECT s.id, s.state, s.cancel_requested AS cancelled, j.state AS job_state, j.permit_held, j.updated_at,
+               COUNT(a.submitted_at) AS attempts, MIN(a.submitted_at) AS submitted_at, v.video_url AS video
+        FROM afv_generation_submission s
+        JOIN afv_remote_generation_job j ON j.submission_id = s.id AND j.item_index = 0
+        LEFT JOIN afv_generation_attempt a ON a.job_id = j.id
+        LEFT JOIN afv_video_item v ON v.id = j.item_id AND v.task_id = s.task_id AND v.deleted = 0
+            AND NOT EXISTS (SELECT 1 FROM afv_video_item other
+                WHERE other.task_id = s.task_id AND other.deleted = 0 AND other.id != v.id)
+        WHERE s.kind = 'VIDEO' AND s.project_id = #{project} AND s.actor_user_id = #{actor}
+          AND s.id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        GROUP BY s.id, s.state, s.cancel_requested, j.state, j.permit_held, j.updated_at, v.video_url
+    </select>
+    <select id="composeMillis" resultType="long">
+        SELECT COALESCE(SUM(CAST(checkpoint_json->>'$.composeMillis' AS UNSIGNED)), 0)
+        FROM afv_media_job
+        WHERE kind = 'SHOT_RETAKE' AND project_id = #{project} AND actor_user_id = #{actor}
+          AND id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </select>
+</mapper>

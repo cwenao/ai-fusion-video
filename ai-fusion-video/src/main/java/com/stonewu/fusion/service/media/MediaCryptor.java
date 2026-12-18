@@ -8,6 +8,7 @@ import com.google.crypto.tink.subtle.Hkdf;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
@@ -41,8 +42,14 @@ public class MediaCryptor {
     }
 
     public void encrypt(Path source, OutputStream destination, byte[] keyset, String resourceId) throws IOException {
+        try (var input = Files.newInputStream(source)) {
+            encrypt(input, destination, keyset, resourceId);
+        }
+    }
+
+    void encrypt(InputStream source, OutputStream destination, byte[] keyset, String resourceId) throws IOException {
         try (var output = primitive(keyset).newEncryptingStream(destination, context(resourceId))) {
-            Files.copy(source, output);
+            source.transferTo(output);
         } catch (GeneralSecurityException failure) {
             throw new IOException("媒体加密失败", failure);
         }

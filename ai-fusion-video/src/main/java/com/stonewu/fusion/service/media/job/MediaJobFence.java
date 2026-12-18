@@ -89,7 +89,8 @@ public class MediaJobFence {
                     throw lost();
                 }
             }
-        } else if (scope.kind().equals("EPISODE_COMPOSE") && scope.projectId() != null) {
+        } else if ((scope.kind().equals("EPISODE_COMPOSE") || scope.kind().equals("SHOT_RETAKE"))
+                && scope.projectId() != null) {
             projects.lock(scope.projectId());
             access.requireProjectEditor(scope.projectId(), expected.actor());
         } else {

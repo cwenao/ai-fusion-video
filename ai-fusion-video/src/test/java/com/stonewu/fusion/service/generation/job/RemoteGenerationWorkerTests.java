@@ -3,7 +3,7 @@ package com.stonewu.fusion.service.generation.job;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.generation.image.strategy.ImageGenerationStrategyRouter;
 import com.stonewu.fusion.service.generation.video.strategy.VideoGenerationStrategyRouter;
-import com.stonewu.fusion.service.media.ManagedStorageConfiguration;
+import com.stonewu.fusion.service.generation.GenerationStorage;
 import com.stonewu.fusion.service.media.model.MediaException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,7 +34,7 @@ class RemoteGenerationWorkerTests {
     private final RemoteGenerationJob.Claim claim = new RemoteGenerationJob.Claim("job", "worker", 1);
     private final RemoteGenerationWorker worker = new RemoteGenerationWorker(jobs, attempts, lifecycle, identity,
             models, mock(GenerationProviderInputs.class), intake, mock(ImageGenerationStrategyRouter.class),
-            mock(VideoGenerationStrategyRouter.class), mock(ManagedStorageConfiguration.class));
+            mock(VideoGenerationStrategyRouter.class), mock(GenerationStorage.class));
 
     @BeforeEach
     void prepare() {

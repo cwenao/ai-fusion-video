@@ -7,7 +7,7 @@ type Options =
   | { state: "loading" | "error" }
   | { state: "ready"; items: GenerationReviewModel[] };
 
-export function useGenerationReviewChoice(mode: "image" | "video") {
+export function useGenerationReviewChoice(mode: "image" | "video", defaultModelId?: number) {
   const [checked, setChecked] = useState(false);
   const [options, setOptions] = useState<Options>({ state: "loading" });
   const [selected, select] = useState<number>();
@@ -42,8 +42,9 @@ export function useGenerationReviewChoice(mode: "image" | "video") {
     setOptions({ state: "loading" });
     setAttempt((value) => value + 1);
   };
-  const modelId = checked && options.state === "ready" && options.items.some((item) => item.id === selected)
-    ? selected : undefined;
+  const modelId = checked && options.state === "ready"
+    ? options.items.find((item) => item.id === (selected ?? defaultModelId))?.id
+    : undefined;
   return { checked, setEnabled, options, modelId, select, ready: !checked || modelId !== undefined, retry };
 }
 

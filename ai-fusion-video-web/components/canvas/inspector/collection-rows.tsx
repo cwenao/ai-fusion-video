@@ -197,6 +197,7 @@ export function CanvasCollectionRows({
                       className="rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <SafeImage
+                        asset={item.asset}
                         src={item.source}
                         alt={item.title}
                         className="aspect-video w-full rounded-lg object-contain"

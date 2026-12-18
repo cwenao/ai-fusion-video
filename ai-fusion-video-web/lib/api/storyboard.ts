@@ -71,6 +71,20 @@ export interface StoryboardScene {
   updateTime: string;
 }
 
+export type VideoReviewStatus = "PENDING" | "IN_REVIEW" | "APPROVED";
+
+export interface ShotVideoChange {
+  version: number;
+  actorUserId: string;
+  origin: "user" | "agent" | "mcp" | "system";
+  changedAt: string;
+  previousReviewStatus: VideoReviewStatus;
+  videoReviewStatus: VideoReviewStatus;
+  previouslyLocked: boolean;
+  videoLocked: boolean;
+  videoChanged: boolean;
+}
+
 /** 分镜条目 */
 export interface StoryboardItem {
   storyboardVersion: number;
@@ -93,6 +107,8 @@ export interface StoryboardItem {
   firstFramePrompt: string | null;
   lastFramePrompt: string | null;
   generatedVideoUrl: string | null;
+  videoReviewStatus: VideoReviewStatus;
+  videoLocked: boolean;
   videoPrompt: string | null;
   shotType: string | null;
   duration: number | null;
@@ -208,6 +224,9 @@ export type StoryboardItemCreateReq = Partial<StoryboardItemFields> & {
 export type StoryboardItemUpdateReq = {
   id: number;
   version: number;
+  videoReviewStatus?: VideoReviewStatus;
+  videoLocked?: boolean;
+  customDataChanges?: Record<string, unknown>;
 } & Partial<StoryboardItemFields>;
 export type StoryboardPromptField = "videoPrompt" | "firstFramePrompt" | "lastFramePrompt";
 export interface StoryboardPromptVersion {
@@ -389,6 +408,12 @@ export const storyboardApi = {
     ),
   getItem: (id: number) =>
     http.get<never, StoryboardItem>("/api/storyboard/item/" + id),
+  videoInputs: (id: number) =>
+    http.get<never, { shot: StoryboardItem; referenceImages: string[]; h3ReferenceImages: string[] }>(
+      `/api/storyboard/item/${id}/video-inputs`,
+    ),
+  videoHistory: (id: number, signal: AbortSignal) =>
+    http.get<never, ShotVideoChange[]>(`/api/storyboard/item/${id}/video-history`, { signal }),
   listPromptHistory: (id: number, field: StoryboardPromptField, signal: AbortSignal) =>
     http.get<never, StoryboardPromptVersion[]>(`/api/storyboard/item/${id}/prompt-history`, { params: { field }, signal }),
   createItem: (

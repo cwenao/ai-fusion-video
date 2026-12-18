@@ -22,6 +22,10 @@ public record RemoteGenerationJob(String id, String submissionId, long itemId, i
     }
 
     public boolean terminal() {
+        return terminal(state, permitHeld);
+    }
+
+    public static boolean terminal(String state, boolean permitHeld) {
         return state.equals("SUCCEEDED") || state.equals("PARTIAL_FAILED") || state.equals("FAILED") || state.equals(
                 "CANCELLED") || state.equals("UNKNOWN_SUBMISSION") && !permitHeld;
     }

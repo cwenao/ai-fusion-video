@@ -1,33 +1,28 @@
 "use client";
 
-import { useEffect, useState, useMemo, type ComponentType } from "react";
+import type { ComponentType } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/lib/store/auth-store";
-import { projectApi, type Project } from "@/lib/api/project";
-import { assetApi, type Asset, type AssetPageResp } from "@/lib/api/asset";
-import { aiModelApi, type AiModel } from "@/lib/api/ai-model";
-import { storageConfigApi, type StorageConfig } from "@/lib/api/storage";
-import { http, resolveMediaUrl } from "@/lib/api/client";
+import { projectApi } from "@/lib/api/project";
+import { assetApi, type Asset } from "@/lib/api/asset";
+import { ExternalAccessStatus, ModelStatus } from "./_components/configuration-status";
+import { DashboardQueryStatus } from "./_components/dashboard-query-status";
+import { useDashboardQuery } from "./_components/use-dashboard-query";
 import {
   FolderKanban,
   Images,
   Film,
-  Loader2,
   ArrowRight,
   Plus,
   Package,
-  Users,
-  MapPin,
   Wrench,
   ChevronRight,
-  Cpu,
-  Globe,
 } from "lucide-react";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
-import { toastApiError } from "@/lib/api/toast-api-error";
 import { AssistantBrandIcon } from "@/components/dashboard/assistant/assistant-brand-icon";
 import { requestAssistantOpen } from "@/components/dashboard/assistant/open-assistant";
+import { getOverviewAssetType } from "@/components/assets/asset-overview-types";
 import { SafeImage } from "@/components/media/managed-image";
 
 // ============================================================
@@ -38,7 +33,7 @@ const containerVariants = {
   hidden: { opacity: 0 },
   visible: {
     opacity: 1,
-    transition: { staggerChildren: 0.06, delayChildren: 0.08 },
+    transition: { staggerChildren: 0.04 },
   },
 };
 
@@ -47,19 +42,13 @@ const itemVariants = {
   visible: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.45, ease: [0.25, 0.46, 0.45, 0.94] as [number, number, number, number] },
+    transition: { duration: 0.32, ease: [0.25, 0.46, 0.45, 0.94] as [number, number, number, number] },
   },
 };
 
 // ============================================================
 // 配置
 // ============================================================
-
-const ASSET_TYPE_CONFIG: Record<string, { label: string; icon: typeof Users; color: string; bg: string }> = {
-  character: { label: "角色", icon: Users, color: "text-blue-400", bg: "bg-blue-500/10" },
-  scene: { label: "场景", icon: MapPin, color: "text-green-400", bg: "bg-green-500/10" },
-  prop: { label: "道具", icon: Wrench, color: "text-amber-400", bg: "bg-amber-500/10" },
-};
 
 function DashboardAssistantIcon({ className }: { className?: string }) {
   return <AssistantBrandIcon className={className} loading="eager" />;
@@ -74,21 +63,37 @@ function formatTime(iso: string) {
   const now = new Date();
   const diff = now.getTime() - d.getTime();
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "刚刚";
-  if (mins < 60) return `${mins} 分钟前`;
+  if (mins < 1) {
+    return "刚刚";
+  }
+  if (mins < 60) {
+    return `${mins} 分钟前`;
+  }
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} 小时前`;
+  if (hours < 24) {
+    return `${hours} 小时前`;
+  }
   const days = Math.floor(hours / 24);
-  if (days < 30) return `${days} 天前`;
+  if (days < 30) {
+    return `${days} 天前`;
+  }
   return d.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
 }
 
 function getGreeting() {
   const hour = new Date().getHours();
-  if (hour < 6) return "夜深了";
-  if (hour < 12) return "早上好";
-  if (hour < 14) return "中午好";
-  if (hour < 18) return "下午好";
+  if (hour < 6) {
+    return "夜深了";
+  }
+  if (hour < 12) {
+    return "早上好";
+  }
+  if (hour < 14) {
+    return "中午好";
+  }
+  if (hour < 18) {
+    return "下午好";
+  }
   return "晚上好";
 }
 
@@ -96,90 +101,21 @@ function getGreeting() {
 // 页面
 // ============================================================
 
+const recentProjectPage = () => projectApi.page(1, 6);
+const recentAssetPage = () => assetApi.listAll({ page: 1, size: 10 });
+
 export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const router = useRouter();
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [assetData, setAssetData] = useState<AssetPageResp | null>(null);
-  const [models, setModels] = useState<AiModel[]>([]);
-  const [resourceBaseUrl, setResourceBaseUrl] = useState<string | null>(null);
-  const [storageConfigs, setStorageConfigs] = useState<StorageConfig[]>([]);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const [list, assets, aiModels, resUrl, storages] = await Promise.all([
-          projectApi.list(),
-          assetApi.listAll({ page: 1, size: 10 }),
-          aiModelApi.list().catch(() => []),
-          http.get<never, string | null>("/api/system/config/resource_base_url").catch(() => null),
-          storageConfigApi.list().catch(() => []),
-        ]);
-        setProjects(list);
-        setAssetData(assets);
-        setModels(aiModels);
-        setResourceBaseUrl(resUrl);
-        setStorageConfigs(storages);
-      } catch (err) {
-        console.error("加载仪表盘数据失败:", err);
-        toastApiError(err, "加载仪表盘数据失败");
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
-
-  const recentProjects = useMemo(
-    () =>
-      [...projects]
-        .sort((a, b) => new Date(b.updateTime).getTime() - new Date(a.updateTime).getTime())
-        .slice(0, 6),
-    [projects]
-  );
-
-  const totalAssetCount = useMemo(() => {
-    if (!assetData?.typeCounts) return 0;
-    return Object.values(assetData.typeCounts).reduce((s, c) => s + c, 0);
-  }, [assetData]);
-
-  const recentAssets = assetData?.records ?? [];
-
-  // 模型配置状态 (modelType: 1-文本/对话, 2-图像生成, 3-视频生成)
-  const hasTextModel = useMemo(
-    () => models.some((m) => (m.status === 1 || m.status === undefined) && m.modelType === 1),
-    [models]
-  );
-  const hasImageModel = useMemo(
-    () => models.some((m) => (m.status === 1 || m.status === undefined) && m.modelType === 2),
-    [models]
-  );
-  const hasVideoModel = useMemo(
-    () => models.some((m) => (m.status === 1 || m.status === undefined) && m.modelType === 3),
-    [models]
-  );
-  const configuredModelCount = useMemo(
-    () => (hasTextModel ? 1 : 0) + (hasImageModel ? 1 : 0) + (hasVideoModel ? 1 : 0),
-    [hasTextModel, hasImageModel, hasVideoModel]
-  );
-
-  const hasStorage = useMemo(() => storageConfigs.filter((c) => c.isDefault && c.status === 1).length === 1, [storageConfigs]);
-  const hasResourceUrl = Boolean(resourceBaseUrl?.trim());
-  const isExternalReady = hasStorage && hasResourceUrl;
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-32">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
+  const reduceMotion = useReducedMotion();
+  const projects = useDashboardQuery(recentProjectPage);
+  const assets = useDashboardQuery(recentAssetPage);
 
   return (
     <motion.div
       className="max-w-[1200px]"
       variants={containerVariants}
-      initial="hidden"
+      initial={reduceMotion ? false : "hidden"}
       animate="visible"
     >
       {/* ========== 问候 ========== */}
@@ -200,7 +136,7 @@ export default function DashboardPage() {
         {/* 项目 */}
         <StatCard
           label="项目"
-          value={String(projects.length)}
+          value={projects.data?.total.toString() ?? "—"}
           icon={Film}
           iconColor="text-blue-400"
           iconBg="bg-blue-500/10"
@@ -209,94 +145,14 @@ export default function DashboardPage() {
         {/* 资产 */}
         <StatCard
           label="素材资产"
-          value={String(totalAssetCount)}
+          value={assets.data?.total.toString() ?? "—"}
           icon={Package}
           iconColor="text-orange-400"
           iconBg="bg-orange-500/10"
           onClick={() => router.push("/assets")}
         />
-        {/* 模型配置状态 */}
-        <div
-          onClick={() => router.push("/settings/ai-models")}
-          className={cn(
-            "rounded-xl border border-border/30 bg-card/50 backdrop-blur-sm p-4",
-            "hover:border-border/50 transition-colors cursor-pointer flex flex-col justify-between"
-          )}
-        >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="h-7 w-7 rounded-lg bg-purple-500/10 flex items-center justify-center">
-                <Cpu className="h-3.5 w-3.5 text-purple-400" />
-              </div>
-              <span className="text-xs text-muted-foreground">模型配置状态</span>
-            </div>
-            <span
-              className={cn(
-                "text-[10px] px-1.5 py-0.5 rounded-full font-medium border",
-                configuredModelCount === 3
-                  ? "bg-green-500/10 text-green-400 border-green-500/20"
-                  : "bg-amber-500/10 text-amber-400 border-amber-500/20"
-              )}
-            >
-              {configuredModelCount}/3 已配置
-            </span>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5 mt-2.5">
-            <div className="flex flex-col items-center py-1 px-1 rounded-md bg-background/40 border border-border/15">
-              <span className="text-[10px] text-muted-foreground/70 mb-0.5">文本</span>
-              <span className={cn("text-[11px] font-medium", hasTextModel ? "text-green-400" : "text-muted-foreground/40")}>
-                {hasTextModel ? "已配置" : "未配置"}
-              </span>
-            </div>
-            <div className="flex flex-col items-center py-1 px-1 rounded-md bg-background/40 border border-border/15">
-              <span className="text-[10px] text-muted-foreground/70 mb-0.5">图片</span>
-              <span className={cn("text-[11px] font-medium", hasImageModel ? "text-green-400" : "text-muted-foreground/40")}>
-                {hasImageModel ? "已配置" : "未配置"}
-              </span>
-            </div>
-            <div className="flex flex-col items-center py-1 px-1 rounded-md bg-background/40 border border-border/15">
-              <span className="text-[10px] text-muted-foreground/70 mb-0.5">视频</span>
-              <span className={cn("text-[11px] font-medium", hasVideoModel ? "text-green-400" : "text-muted-foreground/40")}>
-                {hasVideoModel ? "已配置" : "未配置"}
-              </span>
-            </div>
-          </div>
-        </div>
-        {/* URL 媒体输入状态 */}
-        <div
-          onClick={() => router.push("/settings/storage")}
-          className={cn(
-            "rounded-xl border border-border/30 bg-card/50 backdrop-blur-sm p-4",
-            "hover:border-border/50 transition-colors cursor-pointer flex flex-col justify-between"
-          )}
-        >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="h-7 w-7 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-                <Globe className="h-3.5 w-3.5 text-emerald-400" />
-              </div>
-              <span className="text-xs text-muted-foreground">外部访问就绪</span>
-            </div>
-            <span
-              className={cn(
-                "text-[10px] px-1.5 py-0.5 rounded-full font-medium border",
-                isExternalReady
-                  ? "bg-green-500/10 text-green-400 border-green-500/20"
-                  : "bg-amber-500/10 text-amber-400 border-amber-500/20"
-              )}
-            >
-              {isExternalReady ? "已配置" : "待配置"}
-            </span>
-          </div>
-          <div className="mt-2.5">
-            <p className={cn("text-base font-bold tracking-tight", isExternalReady ? "text-foreground" : "text-amber-400/90")}>
-              {isExternalReady ? "已配置" : "待配置"}
-            </p>
-            <p className="text-[11px] text-muted-foreground/70 mt-0.5 truncate">
-              {isExternalReady ? "已配置默认存储和资源访问地址" : !hasStorage ? "需配置默认媒体存储" : "URL 输入需配置后端资源公网地址"}
-            </p>
-          </div>
-        </div>
+        <ModelStatus />
+        <ExternalAccessStatus />
       </motion.div>
 
       {/* ========== 快捷操作 ========== */}
@@ -342,16 +198,18 @@ export default function DashboardPage() {
         <SectionHeader
           title="最近项目"
           icon={<Film className="h-4 w-4 text-primary" />}
-          action={projects.length > 0 ? { label: "全部项目", onClick: () => router.push("/projects") } : undefined}
+          action={projects.data?.total ? { label: "全部项目", onClick: () => router.push("/projects") } : undefined}
         />
 
-        {recentProjects.length === 0 ? (
+        {projects.status !== "ready" ? (
+          <DashboardQueryStatus label="最近项目" loading={projects.status === "loading"} retry={projects.retry} />
+        ) : projects.data.total === 0 ? (
           <div
             onClick={() => router.push("/projects")}
             className={cn(
               "rounded-xl border border-dashed border-border/40 p-10",
               "flex flex-col items-center justify-center text-center",
-              "bg-card/20 cursor-pointer hover:border-primary/40 hover:bg-primary/5 transition-all"
+              "bg-card/20 cursor-pointer hover:border-primary/40 hover:bg-primary/5 transition-colors motion-reduce:transition-none"
             )}
           >
             <div className="h-12 w-12 rounded-xl bg-primary/10 flex items-center justify-center mb-3">
@@ -364,7 +222,7 @@ export default function DashboardPage() {
           </div>
         ) : (
           <div className="rounded-xl border border-border/30 bg-card/50 backdrop-blur-sm overflow-hidden divide-y divide-border/15">
-            {recentProjects.map((proj) => (
+            {projects.data.list.map((proj) => (
               <div
                 key={proj.id}
                 onClick={() => router.push(`/projects/${proj.id}`)}
@@ -394,7 +252,9 @@ export default function DashboardPage() {
       </motion.div>
 
       {/* ========== 最近资产 ========== */}
-      {recentAssets.length > 0 && (
+      {assets.status !== "ready" ? (
+        <DashboardQueryStatus label="最近资产" loading={assets.status === "loading"} retry={assets.retry} />
+      ) : assets.data.total > 0 && (
         <motion.div variants={itemVariants}>
           <SectionHeader
             title="最近资产"
@@ -403,7 +263,7 @@ export default function DashboardPage() {
           />
 
           <div className="flex gap-3 overflow-x-auto pb-2 -mx-1 px-1 scrollbar-none">
-            {recentAssets.map((asset) => (
+            {assets.data.records.map((asset) => (
               <AssetCard key={asset.id} asset={asset} onClick={() =>
                 router.push(`/projects/${asset.projectId}/assets?highlight=${asset.id}`)
               } />
@@ -479,7 +339,7 @@ function QuickAction({
       className={cn(
         "group rounded-xl border border-border/30 bg-card/50 backdrop-blur-sm",
         "px-4 py-3.5 cursor-pointer",
-        "hover:border-border/50 hover:bg-card/80 transition-all"
+        "hover:border-border/50 hover:bg-card/80 transition-colors motion-reduce:transition-none"
       )}
     >
       <div className="flex items-center gap-3">
@@ -528,8 +388,8 @@ function SectionHeader({
 
 /** 资产卡片 */
 function AssetCard({ asset, onClick }: { asset: Asset; onClick: () => void }) {
-  const coverSrc = resolveMediaUrl(asset.coverUrl);
-  const typeConf = ASSET_TYPE_CONFIG[asset.type];
+  const coverSrc = asset.coverUrl;
+  const typeConf = getOverviewAssetType(asset.type);
   const TypeIcon = typeConf?.icon || Package;
 
   return (
@@ -538,21 +398,14 @@ function AssetCard({ asset, onClick }: { asset: Asset; onClick: () => void }) {
       className={cn(
         "group rounded-xl border border-border/30 bg-card/50 backdrop-blur-sm",
         "w-36 shrink-0 cursor-pointer overflow-hidden",
-        "hover:border-border/50 hover:shadow-lg hover:shadow-black/5 transition-all duration-200"
+        "hover:border-border/50 hover:shadow-lg hover:shadow-black/5 transition-colors motion-reduce:transition-none duration-200"
       )}
     >
       <div className="aspect-[3/4] relative overflow-hidden bg-muted/5">
         <SafeImage
+          asset
           src={coverSrc}
-          fallbackType={
-            asset.type === "character"
-              ? "avatar"
-              : asset.type === "scene"
-              ? "scene"
-              : asset.type === "prop"
-              ? "prop"
-              : "image"
-          }
+          fallbackType={typeConf?.imageType ?? "image"}
           alt={asset.name}
           className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
         />

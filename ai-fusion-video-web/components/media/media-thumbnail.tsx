@@ -11,6 +11,7 @@ import { SafeImage } from "./managed-image";
 
 export function MediaThumbnail({
   source,
+  asset,
   kind,
   alt,
   fit = "contain",
@@ -19,6 +20,7 @@ export function MediaThumbnail({
   className,
 }: {
   source: string;
+  asset?: boolean;
   kind: "image" | "video";
   alt: string;
   fit?: "contain" | "cover";
@@ -32,7 +34,7 @@ export function MediaThumbnail({
   const preview = useMediaPreview(source, visible && managed);
   const access = useMediaUrl(
     preview.view?.previewId ? `media://${preview.view.previewId}` : null,
-    "playback",
+    asset ? "asset" : "playback",
   );
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const error =
@@ -66,6 +68,7 @@ export function MediaThumbnail({
     >
       {!managed && kind === "image" ? (
         <SafeImage
+          asset={asset}
           src={source}
           alt={alt}
           draggable={false}

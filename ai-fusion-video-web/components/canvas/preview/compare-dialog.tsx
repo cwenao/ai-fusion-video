@@ -60,6 +60,7 @@ function CompareItem({ node }: { node: CanvasNode }) {
       <h3 className="text-sm font-semibold">{node.title}</h3>
       {media?.kind === "image" && (
         <SafeImage
+          asset={media.asset}
           src={media.source}
           alt={node.title}
           className="max-h-80 w-full object-contain"
@@ -67,6 +68,7 @@ function CompareItem({ node }: { node: CanvasNode }) {
       )}
       {media?.kind === "video" && (
         <ManagedVideo
+          asset={media.asset}
           src={media.source}
           controls
           playsInline
@@ -76,6 +78,7 @@ function CompareItem({ node }: { node: CanvasNode }) {
       )}
       {media?.kind === "audio" && (
         <ManagedAudio
+          asset={media.asset}
           src={media.source}
           controls
           preload="metadata"

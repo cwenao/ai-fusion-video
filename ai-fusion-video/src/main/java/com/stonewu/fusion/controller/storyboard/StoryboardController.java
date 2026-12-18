@@ -5,12 +5,14 @@ import com.stonewu.fusion.common.CommonResult;
 import com.stonewu.fusion.controller.storyboard.vo.*;
 import com.stonewu.fusion.service.canvas.CanvasActorResolver;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
+import com.stonewu.fusion.service.generation.StoryboardVideoReferences;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.ResourceQueryService;
 import com.stonewu.fusion.service.resource.StoryboardFields;
 import com.stonewu.fusion.service.resource.StoryboardResourceQueryService;
 import com.stonewu.fusion.service.resource.model.*;
 import com.stonewu.fusion.service.storyboard.VideoComposeService;
+import com.stonewu.fusion.service.storyboard.dto.ShotVideoChange;
 import com.stonewu.fusion.service.storyboard.dto.StoryboardPromptVersion;
 import com.stonewu.fusion.service.storyboard.dto.StoryboardStatistics;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -33,6 +35,7 @@ public class StoryboardController {
     private final StoryboardResourceQueryService boards;
     private final CanvasActorResolver actors;
     private final VideoComposeService videoComposeService;
+    private final StoryboardVideoReferences videoReferences;
 
     @GetMapping("/{id}")
     public CommonResult<ObjectNode> get(@PathVariable long id) {
@@ -154,6 +157,17 @@ public class StoryboardController {
     @GetMapping("/item/{id}")
     public CommonResult<ObjectNode> getItem(@PathVariable long id) {
         return read(SHOT, id);
+    }
+
+    @GetMapping("/item/{id}/video-inputs")
+    public CommonResult<StoryboardVideoReferences.Draft> videoInputs(@PathVariable long id) {
+        var actor = actors.current();
+        return CommonResult.success(videoReferences.draft(resources.get(SHOT, id, actor), actor));
+    }
+
+    @GetMapping("/item/{id}/video-history")
+    public CommonResult<List<ShotVideoChange>> videoHistory(@PathVariable long id) {
+        return CommonResult.success(boards.videoHistory(id, actors.current()));
     }
 
     @GetMapping("/item/{id}/prompt-history")

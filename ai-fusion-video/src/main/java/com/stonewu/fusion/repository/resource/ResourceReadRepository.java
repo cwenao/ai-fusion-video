@@ -53,6 +53,14 @@ public class ResourceReadRepository {
         return scriptSummaries.episodes(scriptId).stream().map(this::data).toList();
     }
 
+    public List<ObjectNode> episodeScenes(long episodeId) {
+        return rows(records.episodeScenes(episodeId));
+    }
+
+    public List<ObjectNode> scriptScenes(long scriptId) {
+        return rows(records.scriptScenes(scriptId));
+    }
+
     public List<ObjectNode> rows(List<Map<String, Object>> rows) {
         return rows.stream().map(this::data).toList();
     }
@@ -65,6 +73,12 @@ public class ResourceReadRepository {
         ResourceTables.of(type);
         return Optional.ofNullable(records.header(type, id, false, includeDeleted, lock))
                 .map(row -> new ResourceHeader(type, row.id(), row.projectId(), row.version(), row.deleted()));
+    }
+
+    public List<ResourceHeader> eventHeaders(CanvasValueType type, Set<Long> ids) {
+        ResourceTables.of(type);
+        return records.eventHeaders(type, ids).stream()
+                .map(row -> new ResourceHeader(type, row.id(), row.projectId(), row.version(), row.deleted())).toList();
     }
 
     public ResourceHeader require(CanvasValueType type, long id, boolean lock) {
@@ -116,7 +130,7 @@ public class ResourceReadRepository {
         return switch (type) {
             case SCRIPT_EPISODE -> episodes.selectList(scriptEpisodes(parentId))
                     .stream().map(ScriptEpisode::getId).toList();
-            case SCRIPT_SCENE -> scenes.selectList(scriptScenes(parentId))
+            case SCRIPT_SCENE -> scenes.selectList(scriptSceneIds(parentId))
                     .stream().map(ScriptSceneItem::getId).toList();
             default -> throw new CanvasException(CanvasErrorCode.INVALID_RESOURCE_REFERENCE, "不是剧本子对象");
         };
@@ -126,7 +140,7 @@ public class ResourceReadRepository {
         return switch (type) {
             case SCRIPT_EPISODE -> episodes.selectPage(new Page<>(page, size), scriptEpisodes(parentId))
                     .convert(ScriptEpisode::getId);
-            case SCRIPT_SCENE -> scenes.selectPage(new Page<>(page, size), scriptScenes(parentId))
+            case SCRIPT_SCENE -> scenes.selectPage(new Page<>(page, size), scriptSceneIds(parentId))
                     .convert(ScriptSceneItem::getId);
             default -> throw new CanvasException(CanvasErrorCode.INVALID_RESOURCE_REFERENCE, "不是剧本子对象");
         };
@@ -137,7 +151,7 @@ public class ResourceReadRepository {
                 .eq(ScriptEpisode::getScriptId, parentId).orderByAsc(ScriptEpisode::getSortOrder, ScriptEpisode::getId);
     }
 
-    private LambdaQueryWrapper<ScriptSceneItem> scriptScenes(long parentId) {
+    private LambdaQueryWrapper<ScriptSceneItem> scriptSceneIds(long parentId) {
         return new LambdaQueryWrapper<ScriptSceneItem>().select(ScriptSceneItem::getId)
                 .eq(ScriptSceneItem::getEpisodeId, parentId)
                 .orderByAsc(ScriptSceneItem::getSortOrder, ScriptSceneItem::getId);
@@ -165,7 +179,8 @@ public class ResourceReadRepository {
             } else if (value instanceof TemporalAccessor time) {
                 value = time.toString();
             }
-            if (("deleted".equals(column) || "ai_generated".equals(column)) && value instanceof Number number) {
+            if (("deleted".equals(column) || "ai_generated".equals(column) || "video_locked".equals(column))
+                    && value instanceof Number number) {
                 if (number.intValue() != 0 && number.intValue() != 1) {
                     throw new IllegalStateException("业务布尔字段无效");
                 }

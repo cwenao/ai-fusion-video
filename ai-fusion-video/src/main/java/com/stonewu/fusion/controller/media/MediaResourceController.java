@@ -43,9 +43,14 @@ public class MediaResourceController {
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public CommonResult<MediaResource> upload(@RequestParam MultipartFile file, @RequestParam String requestId,
                                               @RequestParam(required = false) Long projectId,
-                                              @RequestParam(required = false) String canvasId) throws IOException {
+                                              @RequestParam(required = false) String canvasId,
+                                              @RequestParam(defaultValue = "false") boolean assetImage) throws IOException {
         var context = ResourceCommandContext.user(actors.current(), canvasId);
         try (var stream = file.getInputStream()) {
+            if (assetImage) {
+                return CommonResult.success(intake.uploadAssetImage(stream, file.getOriginalFilename(),
+                        file.getContentType(), requestId, projectId, context));
+            }
             return CommonResult.success(intake.upload(stream, file.getOriginalFilename(), file.getContentType(),
                     requestId, projectId, context));
         }

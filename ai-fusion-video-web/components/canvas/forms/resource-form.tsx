@@ -49,6 +49,7 @@ export function CanvasResourceForm({
             {fields.map((field) => (
               <CanvasResourceFieldControl
                 key={field.key}
+                asset={type === "asset" || type === "assetItem"}
                 field={field}
                 value={data[field.key]}
                 disabled={disabled}

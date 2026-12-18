@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.function.BiFunction;
 
 /**
  * 用户上传及内部产物接收的共同入口；只有完成探测、存储和提交之后才提供可用资源。
@@ -31,7 +32,8 @@ public class MediaIntakeService {
     public MediaResource upload(InputStream source, String name, String declaredMime, String requestId,
                                 Long projectId, ResourceCommandContext context) throws IOException {
         MediaIoBoundary.requireOutsideTransaction();
-        return receive(source, name, declaredMime, requestId, projectId, context, MAX_UPLOAD_BYTES, null, null, null);
+        return receive(source, name, declaredMime, projectId, context, MAX_UPLOAD_BYTES, null,
+                (safeName, facts) -> registry.admit(requestId, projectId, safeName, facts, context));
     }
 
     @CacheEvict(value = "mediaResource", allEntries = true)
@@ -39,8 +41,8 @@ public class MediaIntakeService {
                                 Long projectId, ResourceCommandContext context) throws IOException {
         MediaIoBoundary.requireOutsideTransaction();
         try (var stream = Files.newInputStream(source)) {
-            return receive(stream, name, declaredMime, requestId, projectId, context, MAX_RESULT_BYTES, null, null,
-                    null);
+            return receive(stream, name, declaredMime, projectId, context, MAX_RESULT_BYTES, null,
+                    (safeName, facts) -> registry.admit(requestId, projectId, safeName, facts, context));
         }
     }
 
@@ -49,7 +51,8 @@ public class MediaIntakeService {
                                     ResourceCommandContext context, MediaGenerationOrigin origin) throws IOException {
         MediaIoBoundary.requireOutsideTransaction();
         try (var stream = Files.newInputStream(source)) {
-            return receive(stream, name, declaredMime, slot, projectId, context, MAX_RESULT_BYTES, origin, null, null);
+            return receive(stream, name, declaredMime, projectId, context, MAX_RESULT_BYTES, null,
+                    (safeName, facts) -> registry.admitGeneration(origin, slot, safeName, facts, context));
         }
     }
 
@@ -58,7 +61,8 @@ public class MediaIntakeService {
                              ResourceCommandContext context, MediaJobOrigin origin) throws IOException {
         MediaIoBoundary.requireOutsideTransaction();
         try (var stream = Files.newInputStream(source)) {
-            return receive(stream, name, declaredMime, slot, projectId, context, MAX_RESULT_BYTES, null, origin, null);
+            return receive(stream, name, declaredMime, projectId, context, MAX_RESULT_BYTES, null,
+                    (safeName, facts) -> registry.admitJob(origin, slot, projectId, safeName, facts, context));
         }
     }
 
@@ -70,14 +74,21 @@ public class MediaIntakeService {
         if (allowed == null || allowed.isEmpty()) {
             throw MediaException.invalid("必须指定上传允许的媒体类型");
         }
-        return receive(source, name, declaredMime, requestId, projectId, context, MAX_UPLOAD_BYTES, null, null,
-                Set.copyOf(allowed));
+        return receive(source, name, declaredMime, projectId, context, MAX_UPLOAD_BYTES, Set.copyOf(allowed),
+                (safeName, facts) -> registry.admit(requestId, projectId, safeName, facts, context));
     }
 
-    private MediaResource receive(InputStream source, String name, String declaredMime, String requestId,
-                                  Long projectId, ResourceCommandContext context, long limit,
-                                  MediaGenerationOrigin generation, MediaJobOrigin job,
-                                  Set<MediaKind> allowed) throws IOException {
+    @CacheEvict(value = "mediaResource", allEntries = true)
+    public MediaResource uploadAssetImage(InputStream source, String name, String declaredMime, String requestId,
+                                          Long projectId, ResourceCommandContext context) throws IOException {
+        MediaIoBoundary.requireOutsideTransaction();
+        return receive(source, name, declaredMime, projectId, context, MAX_UPLOAD_BYTES, Set.of(MediaKind.IMAGE),
+                (safeName, facts) -> registry.admitAssetImage(requestId, projectId, safeName, facts, context));
+    }
+
+    private MediaResource receive(InputStream source, String name, String declaredMime, Long projectId,
+                                  ResourceCommandContext context, long limit, Set<MediaKind> allowed,
+                                  BiFunction<String, MediaFacts, MediaIngestClaim> admit) throws IOException {
         access.creation(projectId, context);
         String safeName = safeName(name);
         Path staging = Files.createTempFile("afv-media-intake-", ".input");
@@ -98,9 +109,7 @@ public class MediaIntakeService {
             if (allowed != null && !allowed.contains(facts.kind())) {
                 throw MediaException.invalid("实际媒体类型不适合此上传入口");
             }
-            claim = job != null ? registry.admitJob(job, requestId, projectId, safeName, facts, context)
-                    : generation != null ? registry.admitGeneration(generation, requestId, safeName, facts, context)
-                    : registry.admit(requestId, projectId, safeName, facts, context);
+            claim = admit.apply(safeName, facts);
             if (claim.replay()) {
                 return claim.resource();
             }

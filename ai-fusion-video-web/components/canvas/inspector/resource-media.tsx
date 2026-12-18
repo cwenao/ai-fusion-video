@@ -93,6 +93,7 @@ export function CanvasResourceMedia({
               />
               {item.kind === "image" && (
                 <SafeImage
+                  asset={item.asset}
                   src={item.source}
                   alt={item.title}
                   className="size-12 rounded-lg object-contain"

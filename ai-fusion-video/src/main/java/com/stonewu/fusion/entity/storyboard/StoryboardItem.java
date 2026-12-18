@@ -112,6 +112,12 @@ public class StoryboardItem extends BaseEntity {
      */
     private String generatedVideoUrl;
 
+    /** 当前成片的审核状态 */
+    private String videoReviewStatus;
+
+    /** 禁止剪辑或替换当前成片 */
+    private Boolean videoLocked;
+
     /**
      * AI生成视频时使用的提示词（保存以便复用和手动调整）
      */

@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.storyboard.retake.RetakeOperation;
+
 import java.util.Locale;
 
 enum McpProjectTool {
@@ -20,7 +22,7 @@ enum McpProjectTool {
     STORYBOARD_BATCH_GET(false, "按 ID 批量读取同类分镜对象的完整详情"),
     STORYBOARD_CREATE(true, "在分镜父对象下追加分集、场景或镜头"),
     STORYBOARD_BATCH_CREATE(true, "在同一父对象下批量创建分镜分集、场景或镜头，整批提交"),
-    STORYBOARD_UPDATE(true, "按版本更新分镜内容"),
+    STORYBOARD_UPDATE(true, "按版本更新分镜内容。shot 可设置视频审核 videoReviewStatus 和锁定 videoLocked，必须先解锁才能剪辑"),
     STORYBOARD_BATCH_UPDATE(true, "按目标版本批量更新同类分镜对象，整批提交"),
     STORYBOARD_REORDER(true, "按父对象版本调整直属分集、场次或镜头的顺序，须传完整 ID 列表"),
     STORYBOARD_DELETE(true, "按版本删除镜头或删除场次及场次内镜头"),
@@ -28,8 +30,23 @@ enum McpProjectTool {
     STORYBOARD_APPEND_SHOTS(true, "在同一场景内原子追加一批镜头"),
     STORYBOARD_VIDEO_GENERATE(true, "为指定分镜场次中的一个镜头提交视频生成。使用系统默认视频模型，完成后自动回填。返回 runId"),
     STORYBOARD_VIDEO_BATCH_GENERATE(true, "为同一分镜场次中指定的多个镜头提交一次视频生成流水线，完成后自动回填。返回 runId"),
-    STORYBOARD_VIDEO_GET(false, "读取指定分镜场次中一个镜头当前的视频链接和可用状态"),
-    STORYBOARD_VIDEO_BATCH_GET(false, "读取同一分镜场次中指定镜头的视频链接，或分页读取全场镜头的视频链接和可用状态"),
+    STORYBOARD_VIDEO_GET(false, "读取指定分镜场次中一个镜头的视频链接、版本、审核和锁定状态"),
+    STORYBOARD_VIDEO_HISTORY(false, "读取当前镜头的审核、锁定状态及最近 30 条视频变更，按版本倒序，含操作者和时间"),
+    STORYBOARD_VIDEO_BATCH_GET(false, "读取同一分镜场次中指定镜头的视频链接，或分页读取全场镜头的视频链接、版本、审核和锁定状态"),
+    STORYBOARD_RETAKE_INSPECT(RetakeOperation.INSPECT, "检查分镜底片、实际帧率、音轨、历史版本、草稿和视频模型，不生成"),
+    STORYBOARD_RETAKE_OPEN(RetakeOperation.OPEN, "按确认的原件区间建草稿。帧号从零开始，含入点不含出点，cuts 为实际硬切帧"),
+    STORYBOARD_RETAKE_STATUS(RetakeOperation.STATUS, "恢复草稿，查询候选任务、试剪、耗时、提交秒数及采用帧数"),
+    STORYBOARD_RETAKE_MARK(RetakeOperation.MARK, "保存实际切点，切点按升序排列，不含工作区间两端"),
+    STORYBOARD_RETAKE_BIND(RetakeOperation.BIND, "选择同分镜历史原件或已导入片段，按素材入点等长取帧，不生成"),
+    STORYBOARD_RETAKE_MEASURE(RetakeOperation.MEASURE, "核对候选原件的实际帧数、画幅、色彩和帧率，锁定素材版本"),
+    STORYBOARD_RETAKE_OPTIONS(RetakeOperation.OPTIONS, "读取模型时长、工作流、分辨率及按序参考图"),
+    STORYBOARD_RETAKE_PLAN(RetakeOperation.PLAN, "预检局部补拍。单段传 target 等，或用 segments 一次列出多处不重叠的选区及各自动作、引导、种子和图序。references 按顺序填参考图索引，核对拆段与总秒数"),
+    STORYBOARD_RETAKE_GENERATE(RetakeOperation.GENERATE, "按已确认方案一次提交单段或多段付费补拍，每段一条。需原预检参数及 confirmation，不回填分镜"),
+    STORYBOARD_RETAKE_PREVIEW(RetakeOperation.PREVIEW, "按全部启用区间试剪并核验无损母版，使用原声，不调用模型"),
+    STORYBOARD_RETAKE_UNDO(RetakeOperation.UNDO, "撤回指定区间并从底片重剪，核验后需显式应用"),
+    STORYBOARD_RETAKE_CANCEL(RetakeOperation.CANCEL, "取消本草稿的候选或试剪任务"),
+    STORYBOARD_RETAKE_APPLY(RetakeOperation.APPLY, "采用已验收的试剪，将无损母版和封面写回原分镜"),
+    STORYBOARD_RETAKE_RESTORE(RetakeOperation.RESTORE, "按历史分镜版本恢复视频和封面，不调用模型"),
     PROMPT_GET(false, "读取指定镜头或资产的提示词槽位和版本"),
     PROMPT_BATCH_GET(false, "批量读取同类镜头或资产的指定提示词槽位和版本"),
     PROMPT_SET(true, "按版本首次填写、修改或清空指定提示词槽位"),
@@ -52,8 +69,16 @@ enum McpProjectTool {
 
     final boolean write;
     final String description;
+    final RetakeOperation retake;
+
+    McpProjectTool(RetakeOperation retake, String description) {
+        this.retake = retake;
+        this.write = retake.write;
+        this.description = description;
+    }
 
     McpProjectTool(boolean write, String description) {
+        this.retake = null;
         this.write = write;
         this.description = description;
     }
@@ -68,7 +93,7 @@ enum McpProjectTool {
                  STORYBOARD_UPDATE, STORYBOARD_BATCH_UPDATE, STORYBOARD_DELETE, STORYBOARD_BATCH_DELETE, STORYBOARD_REORDER,
                  PROMPT_SET, PROMPT_BATCH_SET, ASSET_UPDATE, ASSET_BATCH_UPDATE, ASSET_BATCH_DELETE,
                  ASSET_IMAGE_GENERATE, ASSET_IMAGE_BATCH_GENERATE, STORYBOARD_VIDEO_GENERATE, STORYBOARD_VIDEO_BATCH_GENERATE,
-                 MEDIA_BIND, MEDIA_BATCH_BIND -> true;
+                 STORYBOARD_RETAKE_APPLY, STORYBOARD_RETAKE_RESTORE, MEDIA_BIND, MEDIA_BATCH_BIND -> true;
             default -> false;
         };
     }

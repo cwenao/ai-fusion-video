@@ -5,7 +5,7 @@ import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.generation.image.strategy.ImageGenerationStrategyRouter;
 import com.stonewu.fusion.service.generation.video.strategy.VideoGenerationStrategyRouter;
 import com.stonewu.fusion.service.media.model.MediaException;
-import com.stonewu.fusion.service.media.ManagedStorageConfiguration;
+import com.stonewu.fusion.service.generation.GenerationStorage;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,7 +38,7 @@ public class RemoteGenerationWorker {
     private final GenerationResultIntake intake;
     private final ImageGenerationStrategyRouter imageProtocols;
     private final VideoGenerationStrategyRouter videoProtocols;
-    private final ManagedStorageConfiguration storage;
+    private final GenerationStorage storage;
     private final String instance = "generation-" + UUID.randomUUID();
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final Semaphore slots = new Semaphore(16);
@@ -225,7 +225,7 @@ public class RemoteGenerationWorker {
         }
         models.forExecution(submission);
         // 排队期间配置可能改变，发送付费请求前再次检查当前存储。
-        storage.requireDefault();
+        storage.require(submission.kind(), submission.context());
     }
 
     private RemoteGenerationResult query(RemoteGenerationJob job, GenerationSubmission submission, ApiConfig api) {

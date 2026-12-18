@@ -172,16 +172,29 @@ public class AssetMutationRepository {
             patch(header, Map.of("deleted", true));
         }
 
+        public ObjectNode patchItem(Map<String, Object> values) {
+            if (values.containsKey("imageUrl") && values.get("imageUrl") == null) {
+                return patchAndClearMatchingCover(values);
+            }
+            ObjectNode item = patch(target, values);
+            syncParent(item, values.containsKey("imageUrl") || values.containsKey("itemType"));
+            return item;
+        }
+
         public ObjectNode detachItem() {
+            return patchAndClearMatchingCover(Map.of("deleted", true));
+        }
+
+        private ObjectNode patchAndClearMatchingCover(Map<String, Object> itemValues) {
             ObjectNode item = data(target);
             ObjectNode root = data(asset);
-            ObjectNode deleted = patch(target, Map.of("deleted", true));
+            ObjectNode updated = patch(target, itemValues);
             Map<String, Object> values = new LinkedHashMap<>();
             if (item.hasNonNull("imageUrl") && Objects.equals(item.get("imageUrl"), root.get("coverUrl"))) {
                 values.put("coverUrl", null);
             }
             patch(asset, values);
-            return deleted;
+            return updated;
         }
 
         public ResourceMutation result(ObjectNode value) {

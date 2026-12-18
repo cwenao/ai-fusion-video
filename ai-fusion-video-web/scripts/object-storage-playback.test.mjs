@@ -3,12 +3,7 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import test from "node:test";
 import { streamObjectMedia } from "../public/media-playback-stream.mjs";
 
-const origin = "https://fusion.example";
-const playback = new URL("/_afv/media-playback", origin);
-const grantUrl = new URL("/api/media-content/12345678-1234-1234-1234-123456789012/playback", origin);
-grantUrl.searchParams.set("ticket", "a".repeat(43));
-playback.searchParams.set("grant", grantUrl.href);
-const storageUrl = "https://objects.example.test/media-bucket/cipher?X-Amz-Signature=test";
+const storageUrl = "https://objects.example.test/media-bucket/cipher.afvblob?X-Amz-Signature=test";
 const size = 1024 * 1024 + 181;
 const firstPayload = 1024 * 1024 - 40;
 const plain = randomBytes(size);
@@ -34,12 +29,9 @@ const grant = {
   expiresAt: new Date(Date.now() + 60_000).toISOString(),
 };
 
-function mockFetch(t, { denied, incorrectRange, corrupt } = {}) {
+function mockFetch(t, { incorrectRange, corrupt } = {}) {
   const reads = [];
   t.mock.method(globalThis, "fetch", async (input, options) => {
-    if (input.toString() === grantUrl.href) {
-      return denied ? new Response(null, { status: 403 }) : Response.json(grant);
-    }
     assert.equal(input, storageUrl);
     assert.equal(options.credentials, "omit");
     const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(options.headers.Range);
@@ -64,9 +56,9 @@ test("streaming range across the first segment returns authenticated plaintext i
   const reads = mockFetch(t);
   const start = firstPayload - 7;
   const end = firstPayload + 17;
-  const response = await streamObjectMedia(new Request(playback, {
+  const response = await streamObjectMedia(new Request(storageUrl, {
     headers: { Range: `bytes=${start}-${end}` },
-  }), origin);
+  }), grant);
   assert.equal(response.status, 206);
   assert.equal(response.headers.get("Content-Range"), `bytes ${start}-${end}/${size}`);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), plain.subarray(start, end + 1));
@@ -75,29 +67,31 @@ test("streaming range across the first segment returns authenticated plaintext i
 
 test("a suffix seek reads only the final ciphertext segment", async (t) => {
   const reads = mockFetch(t);
-  const response = await streamObjectMedia(new Request(playback, {
+  const response = await streamObjectMedia(new Request(storageUrl, {
     headers: { Range: "bytes=-18" },
-  }), origin);
+  }), grant);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), plain.subarray(-18));
   assert.deepEqual(reads, [[1024 * 1024, encrypted.length - 1]]);
 });
 
 test("expired authorization never requests the storage object", async (t) => {
-  const reads = mockFetch(t, { denied: true });
-  assert.equal((await streamObjectMedia(new Request(playback), origin)).status, 403);
+  const reads = mockFetch(t);
+  for (const invalid of [null, { ...grant, expiresAt: new Date(0).toISOString() }, { ...grant, url: storageUrl + "other" }]) {
+    assert.equal((await streamObjectMedia(new Request(storageUrl), invalid)).status, 403);
+  }
   assert.deepEqual(reads, []);
 });
 
 test("mismatched Range response is rejected before any plaintext is returned", async (t) => {
   mockFetch(t, { incorrectRange: true });
-  const response = await streamObjectMedia(new Request(playback), origin);
+  const response = await streamObjectMedia(new Request(storageUrl), grant);
   assert.equal(response.status, 502);
   assert.equal(await response.text(), "");
 });
 
 test("a damaged GCM segment is rejected before any plaintext is returned", async (t) => {
   mockFetch(t, { corrupt: true });
-  const response = await streamObjectMedia(new Request(playback), origin);
+  const response = await streamObjectMedia(new Request(storageUrl), grant);
   assert.equal(response.status, 502);
   assert.equal(await response.text(), "");
 });

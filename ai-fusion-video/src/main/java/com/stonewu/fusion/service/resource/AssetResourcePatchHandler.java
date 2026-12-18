@@ -76,22 +76,18 @@ public class AssetResourcePatchHandler implements ResourceCommandHandler {
         var values = fields.values(command.resourceType(), patch, false);
         if (command.resourceType() == ASSET_ITEM) {
             change.requireParentVersion(command.expectedParentVersion());
-        } else {
-            if (command.expectedParentVersion() != null) {
-                throw AssetFields.invalid("主资产没有父级版本");
-            }
+            var result = change.patchItem(values);
+            return change.result(result.put("assetVersion", change.asset.version() + 1));
+        }
+        if (command.expectedParentVersion() != null) {
+            throw AssetFields.invalid("主资产没有父级版本");
+        }
+        if (patch.has("properties") || patch.has("type")) {
             var existing = change.data(change.asset);
             String type = patch.has("type") ? patch.path("type").textValue() : existing.path("type").textValue();
-            if (patch.has("properties") || patch.has("type")) {
-                fields.validateProperties(type,
-                        patch.has("properties") ? patch.get("properties") : existing.get("properties"));
-            }
+            fields.validateProperties(type,
+                    patch.has("properties") ? patch.get("properties") : existing.get("properties"));
         }
-        var result = change.patch(change.target, values);
-        if (command.resourceType() == ASSET_ITEM) {
-            change.syncParent(result, values.containsKey("imageUrl") || values.containsKey("itemType"));
-            result.put("assetVersion", change.asset.version() + 1);
-        }
-        return change.result(result);
+        return change.result(change.patch(change.target, values));
     }
 }

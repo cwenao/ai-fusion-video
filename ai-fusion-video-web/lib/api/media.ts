@@ -22,7 +22,29 @@ export interface MediaAccess {
   url: string;
   expiresAt: string;
   download: boolean;
-  playbackUrl?: string;
+}
+
+export interface ObjectMediaGrant {
+  url: string;
+  key: string;
+  noncePrefix: string;
+  mimeType: string;
+  size: number;
+  ciphertextSize: number;
+  expiresAt: string;
+}
+
+type MediaDisplay = { expiresAt: string } & (
+  | { object: ObjectMediaGrant; localUrl?: never }
+  | { object?: never; localUrl: string }
+);
+
+export function displayMedia(id: string, asset: boolean, signal: AbortSignal) {
+  return http.post<never, MediaDisplay>(
+    `/api/media-resources/${id}/display`,
+    null,
+    { params: { asset }, timeout: 240_000, signal },
+  );
 }
 
 export function mediaId(reference: string | null | undefined): string | null {
@@ -82,15 +104,22 @@ export async function uploadMedia(
     requestId: string;
     projectId?: number;
     canvasId?: string;
+    assetImage?: boolean;
     signal?: AbortSignal;
   },
 ) {
   const data = new FormData();
   data.append("file", file);
   data.append("requestId", options.requestId);
-  if (options.projectId !== undefined)
+  if (options.projectId !== undefined) {
     data.append("projectId", String(options.projectId));
-  if (options.canvasId !== undefined) data.append("canvasId", options.canvasId);
+  }
+  if (options.canvasId !== undefined) {
+    data.append("canvasId", options.canvasId);
+  }
+  if (options.assetImage) {
+    data.append("assetImage", "true");
+  }
   return http.post<never, ManagedMedia>("/api/media-resources/upload", data, {
     timeout: 0,
     signal: options.signal,

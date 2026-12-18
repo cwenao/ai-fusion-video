@@ -6,7 +6,7 @@ import {
   ImageModelFields,
   useImageModelOptions,
 } from "@/components/dashboard/generation/image-model-fields";
-import { AssetOrchestrationModelField, useAssetOrchestrationModel } from "./asset-orchestration-model-field";
+import { ProjectModelField, useProjectModel } from "@/components/dashboard/generation/project-model-field";
 import { DialogScrollBody } from "@/components/shared/dialog-scroll-body";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -29,7 +29,7 @@ export function AssetImageGenerationDialog({
   onConfirm,
 }: AssetImageGenerationDialogProps) {
   const image = useImageModelOptions(!blockedReason, true);
-  const orchestration = useAssetOrchestrationModel(!blockedReason);
+  const orchestration = useProjectModel(!blockedReason, "text");
   const submittingRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -70,7 +70,7 @@ export function AssetImageGenerationDialog({
           ) : (
             <>
               <ImageModelFields choice={image} disabled={submitting} />
-              <AssetOrchestrationModelField choice={orchestration} disabled={submitting} />
+              <ProjectModelField choice={orchestration} title="用于安排子资产的生成顺序和参考图" disabled={submitting} />
             </>
           )}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

@@ -95,7 +95,7 @@ video:
 fusion:
   local-agent:
     codex:
-      enabled: ${FUSION_CODEX_ENABLED:false}
+      enabled: ${FUSION_CODEX_ENABLED:}
       executable: ${FUSION_CODEX_EXECUTABLE:}
   agentscope:
     v2:

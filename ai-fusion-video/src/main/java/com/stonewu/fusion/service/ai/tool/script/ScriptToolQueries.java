@@ -43,14 +43,14 @@ public class ScriptToolQueries {
             if (result == null) {
                 return json.write(Map.of("status", "empty", "message", "项目暂无剧本"));
             }
+            if (result.has("episodes")) {
+                paginate(result, params);
+            }
             aliases(result);
             if (operation.equals("get_script_episode")) {
                 contentReads(result);
-            } else {
+            } else if (!operation.equals("get_script_episode_source")) {
                 ScriptToolContent.omitSource(result);
-            }
-            if (result.has("episodes")) {
-                paginate(result, params);
             }
             String detail = params.path("detailLevel")
                     .asText("summary");

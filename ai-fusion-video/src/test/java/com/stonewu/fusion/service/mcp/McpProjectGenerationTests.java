@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.storyboard.retake.RetakeOperation;
+import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -9,6 +11,8 @@ import com.stonewu.fusion.mapper.project.McpProjectCredentialMapper;
 import com.stonewu.fusion.repository.ai.AgentRunRepository;
 import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.repository.media.MediaResourceRepository.Row;
+import com.stonewu.fusion.repository.resource.AssetReadRepository;
+import com.stonewu.fusion.repository.resource.ResourceReadRepository;
 import com.stonewu.fusion.repository.resource.StoryboardReadRepository;
 import com.stonewu.fusion.security.McpProjectSecurity;
 import com.stonewu.fusion.service.ai.agentscope.AgentScopePipelineRunService;
@@ -27,6 +31,11 @@ import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.media.model.MediaResource;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.ResourceQueryService;
+import com.stonewu.fusion.service.resource.StoryboardResourceQueryService;
+import com.stonewu.fusion.service.storyboard.dto.ShotVideoChange;
+import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
+import com.stonewu.fusion.service.resource.model.ResourceCommandReceipt;
+import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
 import com.stonewu.fusion.service.resource.model.ResourceHeader;
 import com.stonewu.fusion.service.resource.model.ResourceSnapshot;
 import com.stonewu.fusion.service.system.SystemConfigService;
@@ -41,6 +50,7 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static com.stonewu.fusion.service.canvas.model.CanvasValueType.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -62,6 +72,10 @@ class McpProjectGenerationTests {
     private final SystemConfigService settings = mock(SystemConfigService.class);
     private final AgentScopePipelineRunService pipelines = mock(AgentScopePipelineRunService.class);
     private final AgentRunRepository runs = mock(AgentRunRepository.class);
+    private final StoryboardRetakes retakes = mock(StoryboardRetakes.class);
+    private final StoryboardResourceQueryService queries = mock(StoryboardResourceQueryService.class);
+    private final ResourceReadRepository rows = mock(ResourceReadRepository.class);
+    private final ResourceCommandService commands = mock(ResourceCommandService.class);
     private final McpProjectEndpoint endpoint;
 
     McpProjectGenerationTests() {
@@ -69,10 +83,11 @@ class McpProjectGenerationTests {
         var credentials = new McpProjectCredentials(mock(McpProjectCredentialMapper.class), mock(CanvasAccessPolicy.class));
         var media = new McpProjectMedia(mediaRows, mock(MediaAccessPolicy.class), mock(MediaIntakeService.class),
                 credentials, json, settings);
-        var videos = new McpProjectVideos(resources, boards, media, json);
+        var videos = new McpProjectVideos(resources, boards, media, queries, json);
         var generation = new McpProjectGeneration(pipelines, runs, resources, videos, json);
-        var tools = new McpProjectTools(credentials, schemas, mock(McpProjectResources.class), media, generation,
-                videos, mock(ResourceCommandService.class), json);
+        var projects = new McpProjectResources(rows, boards, mock(AssetReadRepository.class), resources, schemas, media, json);
+        var tools = new McpProjectTools(credentials, schemas, projects, media, generation,
+                videos, retakes, commands, json);
         endpoint = new McpProjectEndpoint(tools, schemas);
     }
 
@@ -96,6 +111,80 @@ class McpProjectGenerationTests {
         rejected.put("assetItemIds", List.of("42", "42"));
         assertThat(call(writer, "fusion_asset_image_batch_generate", rejected).at("/error/code").asText())
                 .isEqualTo("INVALID_ARGUMENT");
+        verifyNoInteractions(pipelines, runs);
+    }
+
+    @Test
+    void retakeStatusAndPreviewShareProjectScopeAndNeverStartTheFullShotPipeline() throws Exception {
+        var args = new HashMap<String, Object>(Map.of("projectId", "11", "sceneId", "25", "shotId", "31",
+                "draftId", VIDEO_ID));
+        when(retakes.execute(RetakeOperation.STATUS, json.object(args), actor))
+                .thenReturn(json.object(Map.of("draftVersion", 3)));
+        assertThat(call(reader, "fusion_storyboard_retake_status", args).at("/data/draftVersion").asInt()).isEqualTo(3);
+        args.put("requestId", "cut-1");
+        args.put("draftVersion", 3);
+        args.put("edits", List.of(Map.of("candidateId", VIDEO_ID, "inFrame", 24,
+                "target", Map.of("start", 48, "end", 101))));
+        when(retakes.execute(RetakeOperation.PREVIEW, json.object(args), actor))
+                .thenReturn(json.object(Map.of("previewId", VIDEO_ID)));
+        assertThat(call(reader, "fusion_storyboard_retake_preview", args).at("/error/code").asText())
+                .isEqualTo("ACCESS_DENIED");
+        assertThat(call(writer, "fusion_storyboard_retake_preview", args).at("/data/previewId").asText())
+                .isEqualTo(VIDEO_ID);
+        verify(retakes).execute(RetakeOperation.PREVIEW, json.object(args), actor);
+        verifyNoInteractions(pipelines, runs);
+    }
+
+    @Test
+    void retakeConfirmationForwardsOnlyTheReviewedShortTakeAndOrderedReferences() throws Exception {
+        var args = new HashMap<String, Object>();
+        args.putAll(Map.of("projectId", "11", "sceneId", "25", "shotId", "31", "draftId", VIDEO_ID,
+                "draftVersion", 3, "target", Map.of("start", 60, "end", 66), "modelId", "7"));
+        args.putAll(Map.of("mode", "references", "guides", "both", "references", List.of(1, 0),
+                "workflowVersionId", "39", "resolution", "1216x688", "ratio", "16:9", "seed", 123, "prompt", "仅食指蜷动"));
+        var token = "a".repeat(64);
+        when(retakes.execute(RetakeOperation.PLAN, json.object(args), actor))
+                .thenReturn(json.object(Map.of("confirmation", token, "totalSeconds", 5)));
+        var plan = call(reader, "fusion_storyboard_retake_plan", args);
+        assertThat(plan.at("/data/totalSeconds").intValue()).isEqualTo(5);
+        args.put("confirmation", plan.at("/data/confirmation").textValue());
+        args.put("requestId", "six-frame-retake");
+        when(retakes.execute(RetakeOperation.GENERATE, json.object(args), actor))
+                .thenReturn(json.object(Map.of("draftVersion", 4)));
+        assertThat(call(writer, "fusion_storyboard_retake_generate", args).at("/data/draftVersion").intValue())
+                .isEqualTo(4);
+        verifyNoInteractions(pipelines, runs);
+    }
+
+    @Test
+    void retakeBatchRequiresCompleteSegmentsAndRejectsMixedSelectionFormsBeforeDispatch() throws Exception {
+        var args = new HashMap<String, Object>(Map.of("projectId", "11", "sceneId", "25", "shotId", "31",
+                "draftId", VIDEO_ID, "draftVersion", 3, "modelId", "7", "workflowVersionId", "39",
+                "resolution", "1216x688", "ratio", "16:9"));
+        var first = Map.of("target", Map.of("start", 60, "end", 66), "prompt", "探鼻息", "mode", "references",
+                "guides", "both", "references", List.of(0), "seed", 125);
+        var second = Map.of("target", Map.of("start", 264, "end", 336), "prompt", "蜷动食指", "mode", "references",
+                "guides", "none", "references", List.of(1), "seed", 128);
+        var tool = "fusion_storyboard_retake_plan";
+        args.put("segments", List.of());
+        assertThat(call(reader, tool, args).at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+        args.put("segments", List.of(first, Map.of("prompt", "缺失选区")));
+        assertThat(call(reader, tool, args).at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+        args.put("segments", List.of(first, second));
+        args.put("prompt", "歧义动作");
+        assertThat(call(reader, tool, args).at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+        verifyNoInteractions(retakes);
+        args.remove("prompt");
+        when(retakes.execute(RetakeOperation.PLAN, json.object(args), actor))
+                .thenReturn(json.object(Map.of("totalSeconds", 10)));
+        assertThat(call(reader, tool, args).at("/data/totalSeconds").asInt()).isEqualTo(10);
+        args.put("requestId", "two-actions");
+        args.put("confirmation", "a".repeat(64));
+        String generate = "fusion_storyboard_retake_generate";
+        assertThat(call(reader, generate, args).at("/error/code").asText()).isEqualTo("ACCESS_DENIED");
+        when(retakes.execute(RetakeOperation.GENERATE, json.object(args), actor))
+                .thenReturn(json.object(Map.of("draftVersion", 4)));
+        assertThat(call(writer, generate, args).at("/data/draftVersion").intValue()).isEqualTo(4);
         verifyNoInteractions(pipelines, runs);
     }
 
@@ -191,6 +280,56 @@ class McpProjectGenerationTests {
                 Map.of("projectId", "11", "sceneId", "25", "shotId", "31")).path("data");
         assertThat(unavailable.path("state").asText()).isEqualTo("unavailable");
         assertThat(unavailable.path("videoUrl").isNull()).isTrue();
+    }
+
+    @Test
+    void reviewPatchRequiresWriteAccessAndReturnsTheNewShotState() throws Exception {
+        var update = "fusion_storyboard_update";
+        var fields = Map.of("videoReviewStatus", "APPROVED", "videoLocked", true);
+        var args = new HashMap<String, Object>(Map.of("projectId", "11", "kind", "shot", "id", "31",
+                "requestId", "approval-1", "expectedVersion", 6, "patch", fields));
+        assertThat(call(reader, update, args).at("/error/code").asText()).isEqualTo("ACCESS_DENIED");
+        args.put("patch", Map.of("videoReviewStatus", "DONE"));
+        assertThat(call(writer, update, args).at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+        args.put("patch", Map.of("videoLocked", "true"));
+        assertThat(call(writer, update, args).at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+        verifyNoInteractions(commands);
+
+        args.put("patch", fields);
+        when(rows.find(SHOT, 31L, false, false)).thenReturn(Optional.of(new ResourceHeader(SHOT, 31, PROJECT, 6, false)));
+        var saved = json.object(fields).put("id", 31).put("version", 7).put("storyboardSceneId", SCENE);
+        when(commands.execute(any(ResourcePatchCommand.class), eq(ResourceCommandContext.user(actor, null))))
+                .thenReturn(new ResourceCommandReceipt("cmd", "approval-1", saved, List.of()));
+        var result = call(writer, update, args).at("/data/resource");
+        assertThat(result.path("version").intValue()).isEqualTo(7);
+        assertThat(result.at("/fields/videoLocked").booleanValue()).isTrue();
+        assertThat(result.at("/fields/videoReviewStatus").asText()).isEqualTo("APPROVED");
+        var command = ArgumentCaptor.forClass(ResourcePatchCommand.class);
+        verify(commands).execute(command.capture(), any());
+        assertThat(command.getValue().expectedVersion()).isEqualTo(6);
+        assertThat(command.getValue().patch()).isEqualTo(json.object(fields));
+    }
+
+    @Test
+    void exposesReadOnlyVideoHistoryAndBlocksRegenerationOfLockedShotsBeforeAdmission() throws Exception {
+        resource(STORYBOARD_SCENE, SCENE, PROJECT, Map.of("storyboardId", 13L));
+        resource(SHOT, 31L, PROJECT, Map.of("storyboardSceneId", SCENE, "videoLocked", true,
+                "videoReviewStatus", "APPROVED", "version", 6, "generatedVideoUrl", "media://" + VIDEO_ID));
+        when(queries.videoHistory(31L, actor)).thenReturn(List.of(new ShotVideoChange(6, "8", "mcp",
+                "2026-12-16T01:00:00Z", "IN_REVIEW", "APPROVED", false, true, false)));
+        var args = Map.of("projectId", "11", "sceneId", "25", "shotId", "31");
+        var data = call(reader, "fusion_storyboard_video_history", args).path("data");
+        assertThat(data.path("version").asInt()).isEqualTo(6);
+        assertThat(data.path("videoLocked").booleanValue()).isTrue();
+        assertThat(data.path("videoReviewStatus").textValue()).isEqualTo("APPROVED");
+        assertThat(data.at("/videoHistory/0/previousReviewStatus").textValue()).isEqualTo("IN_REVIEW");
+        assertThat(data.toString()).doesNotContain(VIDEO_ID);
+        var start = new HashMap<String, Object>(args);
+        start.put("requestId", "locked-regeneration");
+        start.put("regenerate", true);
+        assertThat(call(writer, "fusion_storyboard_video_generate", start).at("/error/code").asText())
+                .isEqualTo("VIDEO_LOCKED");
+        verifyNoInteractions(pipelines);
     }
 
     private void stubAdmission() {

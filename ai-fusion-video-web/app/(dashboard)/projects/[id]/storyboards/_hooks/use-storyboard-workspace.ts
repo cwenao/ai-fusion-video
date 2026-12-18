@@ -8,7 +8,16 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { getApiErrorStatus } from "@/lib/api/api-error";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import { scriptApi, type ScriptEpisode } from "@/lib/api/script";
-import { storyboardApi, type Storyboard, type StoryboardEpisode, type StoryboardFrameType, type StoryboardItem, type StoryboardItemFields, type StoryboardScene } from "@/lib/api/storyboard";
+import {
+  storyboardApi,
+  type Storyboard,
+  type StoryboardEpisode,
+  type StoryboardFrameType,
+  type StoryboardItem,
+  type StoryboardItemFields,
+  type StoryboardItemUpdateReq,
+  type StoryboardScene,
+} from "@/lib/api/storyboard";
 import { assetApi } from "@/lib/api/asset";
 import { useProject } from "../../project-context";
 import { useStoryboardGeneration } from "./use-storyboard-generation";
@@ -643,16 +652,7 @@ export function useStoryboardWorkspace(projectId: number) {
     }
   }, []);
 
-  const handleUpdateItemField = useCallback(async (
-    item: StoryboardItem,
-    field: keyof StoryboardItemFields,
-    value: string | number | null,
-  ) => {
-    const payload = {
-      id: item.id,
-      version: item.version,
-      [field]: field === "duration" && value !== null ? (value === "" ? null : Number(value)) : value,
-    };
+  const updateItem = useCallback(async (payload: StoryboardItemUpdateReq) => {
     try {
       const updated = await storyboardApi.updateItem(payload, requests.forPayload(payload));
       requests.clear();
@@ -660,11 +660,21 @@ export function useStoryboardWorkspace(projectId: number) {
       await refreshStoryboardData();
     } catch (cause) {
       if (getApiErrorStatus(cause) === 409) {
-        await refreshStoryboardItems([item.id]);
+        await refreshStoryboardItems([payload.id]);
       }
       throw cause;
     }
   }, [refreshStoryboardData, refreshStoryboardItems, requests, updateItemInSceneGroups]);
+
+  const handleUpdateItemField = useCallback((
+    item: StoryboardItem,
+    field: keyof StoryboardItemFields,
+    value: string | number | null,
+  ) => updateItem({
+    id: item.id,
+    version: item.version,
+    [field]: field === "duration" && value !== null ? (value === "" ? null : Number(value)) : value,
+  }), [updateItem]);
 
   /** 手动更新镜头首尾帧 */
   const handleUpdateItemFrame = useCallback(
@@ -840,6 +850,7 @@ export function useStoryboardWorkspace(projectId: number) {
     handleDeleteScene,
     handleReorderScenes,
     handleDeleteItem,
+    handleUpdateVideo: updateItem,
     handleUpdateItemField,
     handleUpdateItemFrame,
     handleOpenFrameDialog,

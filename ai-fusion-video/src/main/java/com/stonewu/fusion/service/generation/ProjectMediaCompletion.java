@@ -25,6 +25,7 @@ import com.stonewu.fusion.service.resource.StoryboardFields;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import com.stonewu.fusion.service.resource.model.ResourceCommandReceipt;
 import com.stonewu.fusion.service.resource.model.ResourceSnapshot;
+import com.stonewu.fusion.service.storyboard.ShotVideoState;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
@@ -63,6 +64,9 @@ public class ProjectMediaCompletion {
         }
         var binding = binding(run, pipeline, input);
         var resource = requireResource(run, binding, context.actor());
+        if (pipeline == ProjectMediaPipeline.VIDEO) {
+            ShotVideoState.requireEditable(resource.data());
+        }
         versions.check(run, binding, resource);
         return resource;
     }

@@ -14,7 +14,7 @@ public interface AssetMapper extends BaseMapper<Asset> {
     record AccessFilter(long userId, Long teamId, List<Long> projects, Long projectId, String type, String keyword) {
     }
 
-    record TypeCount(String type, long total) {
+    record TypeCount(String type, long total, long selectedTotal) {
     }
 
     List<Map<String, Object>> accessibleDetails(IPage<?> page, @Param("filter") AccessFilter filter);
@@ -27,7 +27,7 @@ public interface AssetMapper extends BaseMapper<Asset> {
 
     long countAccessible(@Param("filter") AccessFilter filter);
 
-    List<TypeCount> countAccessibleTypes(@Param("filter") AccessFilter filter);
+    List<TypeCount> countAccessibleTypes(@Param("filter") AccessFilter filter, @Param("selectedType") String selectedType);
 
     Asset selectOwnerRecord(@Param("id") long id, @Param("includeDeleted") boolean includeDeleted);
 

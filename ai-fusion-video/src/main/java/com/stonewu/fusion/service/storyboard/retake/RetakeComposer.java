@@ -1,0 +1,141 @@
+package com.stonewu.fusion.service.storyboard.retake;
+
+import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.service.media.MediaIoBoundary;
+import com.stonewu.fusion.service.media.job.MediaProcessRunner;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static com.stonewu.fusion.service.storyboard.retake.RetakeTimeline.*;
+
+@Component
+class RetakeComposer {
+    private final RetakeFrames frames;
+    private final MediaProcessRunner runner;
+    private final String ffmpeg;
+
+    RetakeComposer(RetakeFrames frames, MediaProcessRunner runner,
+                   @Value("${video.compose.ffmpeg-path:ffmpeg}") String ffmpeg) {
+        this.frames = frames;
+        this.runner = runner;
+        this.ffmpeg = ffmpeg;
+    }
+
+    record Output(Path master, Path preview, Path poster, int verifiedFrames, int audioPackets) {
+    }
+
+    Output compose(Path base, Map<String, Path> sources, Range work, List<Integer> cuts,
+                   List<Edit> edits, Runnable active) throws IOException {
+        MediaIoBoundary.requireOutsideTransaction();
+        var index = frames.inspect(base, active);
+        index.validateWork(work);
+        var files = new ArrayList<>(List.of(base));
+        var ids = new HashMap<String, Integer>();
+        var lengths = new HashMap<String, Integer>();
+        ids.put("base", 0);
+        var inputs = new HashMap<Path, Integer>();
+        inputs.put(base, 0);
+        var counts = new ArrayList<>(List.of(index.frames()));
+        for (var source : sources.entrySet()) {
+            var file = source.getValue();
+            if (!inputs.containsKey(file)) {
+                var actual = frames.inspect(file, active);
+                index.compatible(actual);
+                inputs.put(file, files.size());
+                files.add(file);
+                counts.add(actual.frames());
+            }
+            int input = inputs.get(file);
+            lengths.put(source.getKey(), counts.get(input));
+            ids.put(source.getKey(), input);
+        }
+        var pieces = layout("base", work, cuts, edits, lengths);
+        Path directory = base.getParent();
+        Path master = directory.resolve("master.mp4");
+        Path preview = directory.resolve("preview.mp4");
+        runner.run(command(index, work, files, ids, pieces, master), directory, master, active);
+        var result = frames.inspect(master, active);
+        index.compatible(result);
+        if (result.frames() != work.length() || result.timescale() != index.timescale()) {
+            throw new BusinessException("母版总帧数或时间戳与底片不符，请检查素材");
+        }
+        var hashes = new ArrayList<List<String>>();
+        for (var file : files) {
+            hashes.add(frames.hashes(file, active));
+        }
+        var actual = frames.hashes(master, active);
+        int cursor = 0;
+        for (var piece : pieces) {
+            var expected = hashes.get(ids.get(piece.source())).subList(piece.start(), piece.end());
+            if (!actual.subList(cursor, cursor + expected.size()).equals(expected)) {
+                throw new BusinessException("母版与所选素材的解码画面不一致，请检查素材后重试");
+            }
+            cursor += expected.size();
+        }
+        int packets = checkSound(base, master, index, result, work, active);
+        runner.run(List.of(ffmpeg, "-v", "error", "-xerror", "-y", "-i", master.toString(),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-fps_mode", "passthrough",
+                "-c:a", "copy", "-movflags", "+faststart", preview.toString()), directory, preview, active);
+        return new Output(master, preview, frames.extract(master, List.of(0), active).get(0), cursor, packets);
+    }
+
+    private int checkSound(Path base, Path master, Index index, Index result, Range work,
+                           Runnable active) throws IOException {
+        if (index.audio() == null && result.audio() == null) {
+            return 0;
+        }
+        var audio = index.audio();
+        if (audio != null) {
+            long until = index.format().rate().ticks(work.end(), audio.timescale());
+            var expected = new Audio(audio.codec(), audio.timescale(), 0, until);
+            if (expected.equals(result.audio())) {
+                var packets = frames.audio(base, until, active);
+                if (packets.equals(frames.audio(master, until, active))) {
+                    return packets.size();
+                }
+            }
+        }
+        throw new BusinessException("原声包、有效长度或时间戳不一致，无法无损应用");
+    }
+
+    private List<String> command(Index index, Range work, List<Path> files, Map<String, Integer> ids,
+                                 List<Piece> pieces, Path master) {
+        var args = new ArrayList<>(List.of(ffmpeg, "-v", "error", "-xerror", "-y"));
+        for (var file : files) {
+            args.addAll(List.of("-protocol_whitelist", "file", "-i", file.toString()));
+        }
+        var chain = new StringBuilder();
+        var inputs = new StringBuilder();
+        int i = 0;
+        for (var piece : pieces) {
+            String label = "[part" + i++ + "]";
+            chain.append("[").append(ids.get(piece.source())).append(":v:0]trim=start_frame=")
+                    .append(piece.start()).append(":end_frame=").append(piece.end())
+                    .append(",setpts=PTS-STARTPTS").append(label).append(';');
+            inputs.append(label);
+        }
+        var rate = index.format().rate();
+        chain.append(inputs).append("concat=n=").append(pieces.size()).append(":v=1:a=0,settb=1/")
+                .append(index.timescale()).append(",setpts=N*").append(rate.ticks(1, index.timescale())).append("[out]");
+        args.addAll(List.of("-filter_complex", chain.toString(), "-map", "[out]", "-c:v", "libx264",
+                "-crf", "0", "-preset", "veryfast", "-fps_mode", "passthrough", "-video_track_timescale", String.valueOf(index.timescale())));
+        if (index.audio() != null) {
+            long ticks = rate.ticks(work.end(), index.audio().timescale());
+            String seconds = BigDecimal.valueOf(ticks).divide(BigDecimal.valueOf(index.audio().timescale()),
+                    6, RoundingMode.HALF_UP).toPlainString();
+            args.addAll(List.of("-map", "0:a:0", "-c:a", "copy", "-t", seconds,
+                    "-bsf:a", "setts=duration=min(DURATION\\," + ticks + "-PTS)"));
+        }
+        args.addAll(List.of("-movflags", "+faststart", master.toString()));
+        return args;
+    }
+}

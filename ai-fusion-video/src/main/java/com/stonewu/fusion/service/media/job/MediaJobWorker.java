@@ -4,6 +4,7 @@ import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.media.model.MediaException;
+import com.stonewu.fusion.service.storyboard.retake.RetakeProcessor;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @Slf4j
 public class MediaJobWorker {
     private final MediaJobRepository jobs;
+    private final RetakeProcessor retakes;
     private final ComposeVideoProcessor video;
     private final ComposeBgmProcessor bgm;
     private final MediaJobCompletion completion;
@@ -72,6 +74,10 @@ public class MediaJobWorker {
         var claim = job.claim();
         active.set(claim);
         try (var directory = new WorkDirectory()) {
+            if (RetakeProcessor.KIND.equals(job.kind())) {
+                retakes.run(job, directory.path);
+                return true;
+            }
             if (!job.cancelRequested()) {
                 try {
                     jobs.check(claim);
@@ -93,6 +99,10 @@ public class MediaJobWorker {
         } catch (Exception failure) {
             if (Thread.currentThread().isInterrupted()) {
                 return true; // 关闭进程后由新租约恢复。
+            }
+            if (RetakeProcessor.KIND.equals(job.kind())) {
+                log.warn("试剪任务将由下一次租约恢复 {}", job.id(), failure);
+                return true;
             }
             if (failure instanceof MediaException media && media.getErrorCode().equals("MEDIA_INGEST_IN_PROGRESS")) {
                 jobs.waitForProvider(claim, 10);

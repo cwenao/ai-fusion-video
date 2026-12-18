@@ -1,6 +1,10 @@
 import type { StoryboardItem } from "@/lib/api/storyboard";
 import type { SceneWithItems } from "./storyboard-types";
 
+export function storyboardImageSource(item: StoryboardItem): string | null {
+  return item.firstFrameImageUrl || item.generatedImageUrl || item.imageUrl || item.referenceImageUrl;
+}
+
 export function storyboardVideoSource(item: StoryboardItem): string | null {
   return item.generatedVideoUrl || item.videoUrl || null;
 }

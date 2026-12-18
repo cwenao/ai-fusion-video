@@ -52,12 +52,14 @@ export function CanvasMediaPreviewDialog({
         >
           {media.kind === "image" ? (
             <SafeImage
+              asset={media.asset}
               src={media.source}
               alt={media.title}
               className="max-h-[70vh] w-full object-contain"
             />
           ) : media.kind === "video" ? (
             <ManagedVideo
+              asset={media.asset}
               src={media.source}
               controls
               playsInline
@@ -65,7 +67,7 @@ export function CanvasMediaPreviewDialog({
             />
           ) : media.kind === "audio" ? (
             <div className="p-6">
-              <ManagedAudio src={media.source} controls className="w-full" />
+              <ManagedAudio asset={media.asset} src={media.source} controls className="w-full" />
             </div>
           ) : (
             <CanvasDocumentPreview

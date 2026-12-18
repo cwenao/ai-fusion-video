@@ -47,7 +47,7 @@
     </insert>
     <select id="nextCompose" resultType="com.stonewu.fusion.entity.media.MediaJobEntity">
         SELECT j.* FROM afv_media_job j LEFT JOIN afv_episode_audio_job a ON a.job_id = j.id
-        WHERE j.kind = 'EPISODE_COMPOSE' AND
+        WHERE j.kind IN ('EPISODE_COMPOSE', 'SHOT_RETAKE') AND
             ((j.status IN ('QUEUED', 'WAITING') AND j.next_run_at &lt;= UTC_TIMESTAMP(6))
             OR (j.status = 'RUNNING' AND j.lease_until &lt;= UTC_TIMESTAMP(6))
             OR j.status = 'NEEDS_REVIEW' OR (j.status = 'UNKNOWN_SUBMISSION' AND a.permit_held = TRUE))

@@ -1,28 +1,17 @@
 "use client";
-import { useResourceInvalidation } from "@/hooks/use-resource-invalidation";
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { useRouter } from "next/navigation";
-import {
-  Check,
-  Grid3X3,
-  List,
-  Loader2,
-  Package,
-  Users,
-  MapPin,
-  Wrench,
-  ExternalLink,
-} from "lucide-react";
+import { Check, Grid3X3, List, Loader2, Package } from "lucide-react";
 import { motion } from "framer-motion";
+import { useResourceInvalidation } from "@/hooks/use-resource-invalidation";
 import { cn } from "@/lib/utils";
+import { assetOverviewTypes } from "@/components/assets/asset-overview-types";
 import { SearchInput } from "@/components/shared/search-input";
 import { SegmentedControl } from "@/components/shared/segmented-control";
 import { assetApi, type Asset } from "@/lib/api/asset";
 import { projectApi, type Project } from "@/lib/api/project";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { toastApiError } from "@/lib/api/toast-api-error";
-import { SafeImage } from "@/components/media/managed-image";
+import { AssetResults, type AssetViewMode } from "./_components/asset-results";
 import {
   Select,
   SelectContent,
@@ -55,22 +44,11 @@ const itemVariants = {
   },
 };
 
-/** 资产类型配置 */
-const ASSET_TYPES = [
-  { value: "character", label: "角色", icon: Users, color: "text-blue-400", bg: "bg-blue-500/10" },
-  { value: "scene", label: "场景", icon: MapPin, color: "text-green-400", bg: "bg-green-500/10" },
-  { value: "prop", label: "道具", icon: Wrench, color: "text-amber-400", bg: "bg-amber-500/10" },
-] as const;
-
-const typeMap = Object.fromEntries(ASSET_TYPES.map((t) => [t.value, t]));
-
 // ============================================================
 // 页面
 // ============================================================
 
 export default function AssetsPage() {
-  const router = useRouter();
-
   // 数据
   const [assets, setAssets] = useState<Asset[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -84,16 +62,14 @@ export default function AssetsPage() {
   const [selectedProjectId, setSelectedProjectId] = useState<string>("all");
   const [selectedType, setSelectedType] = useState<string>("all");
   const [keyword, setKeyword] = useState("");
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [viewMode, setViewMode] = useState<AssetViewMode>("grid");
 
   // 搜索防抖
   const [debouncedKeyword, setDebouncedKeyword] = useState("");
-  const debounceTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
-    if (debounceTimer.current) clearTimeout(debounceTimer.current);
-    debounceTimer.current = setTimeout(() => setDebouncedKeyword(keyword), 300);
-    return () => { if (debounceTimer.current) clearTimeout(debounceTimer.current); };
+    const timer = setTimeout(() => setDebouncedKeyword(keyword), 300);
+    return () => clearTimeout(timer);
   }, [keyword]);
 
   // 滚动加载 sentinel
@@ -105,7 +81,9 @@ export default function AssetsPage() {
   // 项目名称映射
   const projectMap = useMemo(() => {
     const map: Record<number, string> = {};
-    projects.forEach((p) => { map[p.id] = p.name; });
+    projects.forEach((p) => {
+      map[p.id] = p.name;
+    });
     return map;
   }, [projects]);
 
@@ -126,16 +104,24 @@ export default function AssetsPage() {
 
   // 加载第一页（筛选改变时重置）
   const loadFirstPage = useCallback(async (background = false) => {
-    if (!background) setLoading(true);
+    if (!background) {
+      setLoading(true);
+    }
     setCurrentPage(1);
     try {
       const params: { projectId?: number; type?: string; keyword?: string; page: number; size: number } = {
         page: 1,
         size: PAGE_SIZE,
       };
-      if (selectedProjectId !== "all") params.projectId = Number(selectedProjectId);
-      if (selectedType !== "all") params.type = selectedType;
-      if (debouncedKeyword.trim()) params.keyword = debouncedKeyword.trim();
+      if (selectedProjectId !== "all") {
+        params.projectId = Number(selectedProjectId);
+      }
+      if (selectedType !== "all") {
+        params.type = selectedType;
+      }
+      if (debouncedKeyword.trim()) {
+        params.keyword = debouncedKeyword.trim();
+      }
       const resp = await assetApi.listAll(params);
       setAssets(resp.records || []);
       setTotal(resp.total);
@@ -158,7 +144,9 @@ export default function AssetsPage() {
 
   // 加载更多
   const loadMore = useCallback(async () => {
-    if (loadingMore || !hasMore) return;
+    if (loadingMore || !hasMore) {
+      return;
+    }
     setLoadingMore(true);
     try {
       const nextPage = currentPage + 1;
@@ -166,9 +154,15 @@ export default function AssetsPage() {
         page: nextPage,
         size: PAGE_SIZE,
       };
-      if (selectedProjectId !== "all") params.projectId = Number(selectedProjectId);
-      if (selectedType !== "all") params.type = selectedType;
-      if (debouncedKeyword.trim()) params.keyword = debouncedKeyword.trim();
+      if (selectedProjectId !== "all") {
+        params.projectId = Number(selectedProjectId);
+      }
+      if (selectedType !== "all") {
+        params.type = selectedType;
+      }
+      if (debouncedKeyword.trim()) {
+        params.keyword = debouncedKeyword.trim();
+      }
       const resp = await assetApi.listAll(params);
       setAssets((prev) => [...prev, ...(resp.records || [])]);
       setTotal(resp.total);
@@ -183,7 +177,9 @@ export default function AssetsPage() {
   // IntersectionObserver 滚动加载
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el) return;
+    if (!el) {
+      return;
+    }
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting && hasMore && !loading && !loadingMore) {
@@ -201,11 +197,6 @@ export default function AssetsPage() {
     { value: "all", label: "全部项目" },
     ...projects.map((p) => ({ value: String(p.id), label: p.name })),
   ], [projects]);
-
-  // 点击资产卡片
-  const handleAssetClick = (asset: Asset) => {
-    router.push(`/projects/${asset.projectId}/assets?highlight=${asset.id}`);
-  };
 
   return (
     <motion.div
@@ -243,23 +234,23 @@ export default function AssetsPage() {
             </div>
           </div>
           {/* 各类型 */}
-          {ASSET_TYPES.map((t) => {
+          {assetOverviewTypes.map((t) => {
             const Icon = t.icon;
-            const count = typeCounts[t.value] || 0;
+            const count = typeCounts[t.key] || 0;
             return (
               <button
                 type="button"
-                key={t.value}
-                aria-pressed={selectedType === t.value}
-                onClick={() => setSelectedType(selectedType === t.value ? "all" : t.value)}
+                key={t.key}
+                aria-pressed={selectedType === t.key}
+                onClick={() => setSelectedType(selectedType === t.key ? "all" : t.key)}
                 className={cn(
                   "relative rounded-xl border border-input p-3.5 text-left outline-none backdrop-blur-sm transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 motion-reduce:transition-none",
-                  selectedType === t.value
+                  selectedType === t.key
                     ? "bg-primary/10"
                     : "bg-card/50 hover:bg-muted/50"
                 )}
               >
-                {selectedType === t.value && <Check aria-hidden="true" className="absolute right-2 top-2 size-3.5 text-primary" />}
+                {selectedType === t.key && <Check aria-hidden="true" className="absolute right-2 top-2 size-3.5 text-primary" />}
                 <div className="flex items-center gap-2">
                   <div className={cn("h-7 w-7 rounded-lg flex items-center justify-center shrink-0", t.bg)}>
                     <Icon className={cn("h-3.5 w-3.5", t.color)} />
@@ -338,143 +329,8 @@ export default function AssetsPage() {
                 : "在项目中创建角色、场景、道具等资产后，这里会集中展示"}
             </p>
           </div>
-        ) : viewMode === "grid" ? (
-          /* 网格视图 */
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-            {assets.map((asset) => {
-              const typeInfo = typeMap[asset.type];
-              const TypeIcon = typeInfo?.icon || Package;
-              const coverSrc = resolveMediaUrl(asset.coverUrl);
-
-              return (
-                <motion.div
-                  key={asset.id}
-                  whileHover={{ y: -4, transition: { duration: 0.2 } }}
-                  onClick={() => handleAssetClick(asset)}
-                  className={cn(
-                    "group relative rounded-xl border border-border/30 overflow-hidden cursor-pointer",
-                    "bg-card/50 backdrop-blur-sm",
-                    "hover:border-border/50 hover:shadow-lg hover:shadow-black/5 transition-all duration-300"
-                  )}
-                >
-                  {/* 封面 / 占位 */}
-                  <div className="aspect-[4/3] relative overflow-hidden bg-muted/5">
-                    <SafeImage
-                      src={coverSrc}
-                      fallbackType={
-                        asset.type === "character"
-                          ? "avatar"
-                          : asset.type === "scene"
-                          ? "scene"
-                          : asset.type === "prop"
-                          ? "prop"
-                          : "image"
-                      }
-                      alt={asset.name}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    />
-
-                    {/* 类型标签 */}
-                    <div
-                      className={cn(
-                        "absolute top-2 left-2 flex items-center gap-1 px-2 py-0.5 rounded-lg",
-                        "bg-black/40 backdrop-blur-sm text-white/90 text-[10px] font-medium"
-                      )}
-                    >
-                      <TypeIcon className="h-3 w-3" />
-                      {typeInfo?.label || asset.type}
-                    </div>
-
-                    {/* 悬浮跳转提示 */}
-                    <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center">
-                      <div className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white/20 backdrop-blur text-white text-xs font-medium opacity-0 group-hover:opacity-100 transition-opacity">
-                        <ExternalLink className="h-3 w-3" />
-                        查看详情
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 信息 */}
-                  <div className="p-3.5">
-                    <p className="text-sm font-medium truncate mb-1">{asset.name}</p>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] text-muted-foreground truncate">
-                        {asset.projectId === null ? "独立素材" : projectMap[asset.projectId] || `项目 ${asset.projectId}`}
-                      </span>
-                      <span className="text-[10px] text-muted-foreground/60 whitespace-nowrap">
-                        {formatDate(asset.updateTime)}
-                      </span>
-                    </div>
-                  </div>
-                </motion.div>
-              );
-            })}
-          </div>
         ) : (
-          /* 列表视图 */
-          <div className="flex flex-col gap-2">
-            {assets.map((asset) => {
-              const typeInfo = typeMap[asset.type];
-              const coverSrc = resolveMediaUrl(asset.coverUrl);
-
-              return (
-                <div
-                  key={asset.id}
-                  onClick={() => handleAssetClick(asset)}
-                  className={cn(
-                    "group flex items-center gap-4 px-4 py-3 rounded-xl cursor-pointer",
-                    "border border-border/30 bg-card/50",
-                    "hover:border-border/50 hover:bg-card/80 transition-all"
-                  )}
-                >
-                  {/* 缩略图 */}
-                  <div className="h-12 w-12 rounded-lg overflow-hidden bg-muted/10 shrink-0">
-                    <SafeImage
-                      src={coverSrc}
-                      fallbackType={
-                        asset.type === "character"
-                          ? "avatar"
-                          : asset.type === "scene"
-                          ? "scene"
-                          : asset.type === "prop"
-                          ? "prop"
-                          : "image"
-                      }
-                      alt={asset.name}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-
-                  {/* 信息 */}
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate">{asset.name}</p>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <span
-                        className={cn(
-                          "px-1.5 py-0.5 rounded-md text-[10px] font-medium",
-                          typeInfo?.bg || "bg-muted/10",
-                          typeInfo?.color || "text-muted-foreground"
-                        )}
-                      >
-                        {typeInfo?.label || asset.type}
-                      </span>
-                      <span className="text-xs text-muted-foreground truncate">
-                        {asset.projectId === null ? "独立素材" : projectMap[asset.projectId] || `项目 ${asset.projectId}`}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* 时间 */}
-                  <span className="text-xs text-muted-foreground whitespace-nowrap shrink-0">
-                    {formatDate(asset.updateTime)}
-                  </span>
-
-                  {/* 跳转指示 */}
-                  <ExternalLink className="h-3.5 w-3.5 text-muted-foreground/30 group-hover:text-muted-foreground/70 transition-colors shrink-0" />
-                </div>
-              );
-            })}
-          </div>
+          <AssetResults assets={assets} projectMap={projectMap} viewMode={viewMode} />
         )}
 
         {/* 滚动加载 sentinel */}
@@ -500,24 +356,4 @@ export default function AssetsPage() {
       </motion.div>
     </motion.div>
   );
-}
-
-// ============================================================
-// 工具函数
-// ============================================================
-
-function formatDate(dateStr: string): string {
-  if (!dateStr) return "";
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMin = Math.floor(diffMs / 60000);
-  const diffHour = Math.floor(diffMs / 3600000);
-  const diffDay = Math.floor(diffMs / 86400000);
-
-  if (diffMin < 1) return "刚刚";
-  if (diffMin < 60) return `${diffMin} 分钟前`;
-  if (diffHour < 24) return `${diffHour} 小时前`;
-  if (diffDay < 7) return `${diffDay} 天前`;
-  return date.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
 }

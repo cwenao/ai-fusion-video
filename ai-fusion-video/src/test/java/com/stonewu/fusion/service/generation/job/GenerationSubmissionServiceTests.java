@@ -33,6 +33,9 @@ import com.stonewu.fusion.service.generation.video.VideoGenerationService;
 import com.stonewu.fusion.service.generation.video.strategy.VideoGenerationStrategy;
 import com.stonewu.fusion.service.generation.video.strategy.VideoGenerationStrategyRouter;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
+import com.stonewu.fusion.entity.ai.AgentRun;
+import com.stonewu.fusion.mapper.ai.AgentRunMapper;
+import com.stonewu.fusion.service.generation.GenerationStorage;
 import com.stonewu.fusion.service.media.ManagedStorageConfiguration;
 import com.stonewu.fusion.service.media.model.MediaException;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,6 +69,7 @@ class GenerationSubmissionServiceTests {
     final VideoGenerationStrategy videoProtocol = mock(VideoGenerationStrategy.class);
     final GenerationModelCapabilityService capabilities = mock(GenerationModelCapabilityService.class);
     final AssetImageReferencePolicy assetReferences = mock(AssetImageReferencePolicy.class);
+    final AgentRunMapper runs = mock(AgentRunMapper.class);
     final ManagedStorageConfiguration storage = mock(ManagedStorageConfiguration.class);
     final ResourceCommandContext actor = ResourceCommandContext.user(new CanvasActor(9, null), null);
     final AiModel model = AiModel.builder().id(5L).apiConfigId(7L).comfyuiWorkflowId(12L).build();
@@ -75,12 +79,17 @@ class GenerationSubmissionServiceTests {
             mock(GenerationExecutionContexts.class), models, capabilities, workflows,
             images, videos, mock(GenerationJobRepository.class), mock(GenerationOutbox.class),
             mock(GenerationRequestRepository.class), imageProtocols, videoProtocols,
-            mock(GenerationInputVersions.class), mock(CanvasAgentNodeGeneration.class), mock(GenerationReviewAdmission.class), assetReferences, storage);
+            mock(GenerationInputVersions.class), mock(CanvasAgentNodeGeneration.class), mock(GenerationReviewAdmission.class),
+            assetReferences, new GenerationStorage(runs, storage));
 
     @BeforeEach
     void configure() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 GenerationSubmissionEntity.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), AgentRun.class);
+        var run = new AgentRun();
+        run.setAgentType("asset_image_executor");
+        when(runs.selectOne(any())).thenReturn(run);
         when(models.freeze(5L, GenerationKind.IMAGE)).thenReturn(model);
         when(models.freeze(eq(5L), eq(GenerationKind.IMAGE), any(Long.class))).thenReturn(model);
         when(models.freeze(5L, GenerationKind.VIDEO)).thenReturn(model);
@@ -114,6 +123,17 @@ class GenerationSubmissionServiceTests {
         service.image(task, UUID.randomUUID().toString(), actor, null);
         assertThat(task.getWorkflowVersionId()).isEqualTo(21L);
         verify(images).create(task);
+    }
+
+    // 本地默认存储可用时也必须在创建付费任务前拒绝无可用对象存储的资产出图。
+    @Test
+    void assetImageRequiresObjectStorageBeforeCreatingPaidTasks() {
+        var context = new ResourceCommandContext(actor.actor(), "agent", null, "asset-run", "tool", "node", 1L);
+        when(storage.requireAssetStorage()).thenThrow(MediaException.storageConfiguration("请启用对象存储"));
+        var task = ImageTask.builder().modelId(5L).prompt("资产图").count(1).build();
+        assertThatThrownBy(() -> service.image(task, UUID.randomUUID().toString(), context, null))
+                .isInstanceOf(MediaException.class).hasMessage("请启用对象存储");
+        verifyNoInteractions(images, remoteJobs, imageProtocols);
     }
 
     @Test

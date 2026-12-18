@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -30,13 +31,19 @@ class CodexCliRuntimeTests {
                   -c) test -e "$0.ready" ;;
                 esac
                 """);
-        assertThat(new CodexCliRuntime(false, executable).discover().status()).isEqualTo("disabled");
-        assertThat(new CodexCliRuntime(true, work.resolve("missing").toString()).discover().status())
+        var enabled = new AtomicBoolean(false);
+        var runtime = new CodexCliRuntime(enabled::get, executable, work);
+        assertThat(runtime.discover().status()).isEqualTo("disabled");
+        enabled.set(true);
+        assertThat(new CodexCliRuntime(enabled::get, work.resolve("missing").toString(), work).discover().status())
                 .isEqualTo("missing");
-        var runtime = new CodexCliRuntime(true, executable);
         assertThat(runtime.discover().status()).isEqualTo("login_required");
         Files.createFile(Path.of(executable + ".ready"));
         assertThat(runtime.discover()).isEqualTo(new CodexCliRuntime.Discovery("ready", "0.176.0", "可添加为文本模型"));
+        enabled.set(false);
+        assertThat(runtime.discover().status()).isEqualTo("disabled");
+        assertThatThrownBy(() -> runtime.complete("prompt", null)).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("通用设置");
     }
 
     /** 提示词包含 CLI 参数和换行时仍通过 stdin 传递；非零退出不能伪装为文本结果。 */
@@ -54,7 +61,7 @@ class CodexCliRuntimeTests {
                 cat
                 test ! -e "$0.fail"
                 """);
-        var runtime = new CodexCliRuntime(true, executable);
+        var runtime = new CodexCliRuntime(() -> true, executable, work);
         assertThat(runtime.complete("--UNTRUSTED\n第二行", null)).isEqualTo("--UNTRUSTED\n第二行");
         Files.createFile(Path.of(executable + ".fail"));
         assertThatThrownBy(() -> runtime.complete("prompt", null))
@@ -69,7 +76,7 @@ class CodexCliRuntimeTests {
                 exec sleep 30
                 """);
         var pidFile = Path.of(executable + ".pid");
-        var runtime = new CodexCliRuntime(true, executable);
+        var runtime = new CodexCliRuntime(() -> true, executable, work);
         try (var worker = Executors.newSingleThreadExecutor()) {
             var call = worker.submit(() -> runtime.complete("prompt", null));
             try {

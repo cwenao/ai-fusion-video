@@ -3,9 +3,9 @@
 import { Edit3, Images, Trash2 } from "lucide-react";
 import type { AssetItem } from "@/lib/api/asset";
 import { SafeImage } from "@/components/media/managed-image";
+import { DeleteMediaButton } from "@/components/media/delete-media-button";
 import { Button } from "@/components/ui/button";
 import { ScriptSourcePreview } from "@/components/dashboard/script-source-preview";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { getAssetImagePrompt } from "@/lib/asset-image-prompt-source";
 import { getAppearance } from "./asset-types";
 
@@ -14,6 +14,8 @@ export function AssetItemPreview({
   disabled,
   onEdit,
   onEditImage,
+  onDeleteImage,
+  isCover,
   onEditPrompt,
   onDelete,
   onGenerate,
@@ -22,12 +24,15 @@ export function AssetItemPreview({
   disabled: boolean;
   onEdit: () => void;
   onEditImage: () => void;
+  onDeleteImage: () => Promise<void>;
+  isCover: boolean;
   onEditPrompt: () => void;
   onDelete: () => void;
   onGenerate: () => void;
 }) {
   const appearance = getAppearance(item);
   const imagePrompt = getAssetImagePrompt(item);
+  const coverNotice = isCover ? "主资产封面将同步清除。" : "";
   return (
     <section
       aria-label="子资产详情"
@@ -66,7 +71,8 @@ export function AssetItemPreview({
           <div className="flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-lg border border-border/20 bg-background/70">
             {item.imageUrl ? (
               <SafeImage
-                src={resolveMediaUrl(item.imageUrl) || undefined}
+                asset
+                src={item.imageUrl}
                 alt={item.name || "子资产"}
                 className="h-full w-full object-contain p-3"
                 fallbackType="image"
@@ -86,6 +92,14 @@ export function AssetItemPreview({
               <Images />
               生成图片
             </Button>
+            {item.imageUrl && (
+              <DeleteMediaButton
+                media="图片"
+                disabled={disabled}
+                description={`确定删除“${item.name || "未命名子资产"}”的图片吗？${coverNotice}子资产、提示词和原文件会保留。`}
+                onDelete={onDeleteImage}
+              />
+            )}
           </div>
         </div>
         <div className="flex min-w-0 flex-col gap-2">

@@ -1,21 +1,19 @@
 "use client";
 import { useCallback, type ComponentProps } from "react";
 import { Plus, Video, Play, ZoomIn } from "lucide-react";
-import { CopyMediaLinksButton } from "@/components/media/copy-media-links-button";
-import { storyboardVideoSource } from "../storyboard-data";
+import { StoryboardVideoActions } from "./storyboard-video-actions";
+import { storyboardImageSource, storyboardVideoSource } from "../storyboard-data";
 import { ManagedVideo } from "@/components/media/managed-video";
 import { SafeImage } from "@/components/media/managed-image";
 import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { FixedTooltipContent as TooltipContent } from "@/components/shared/fixed-tooltip-content";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import type { StoryboardItem, StoryboardFrameType } from "@/lib/api/storyboard";
 import { EditableCell } from "./editable-cell";
 import type { StoryboardTableView } from "./storyboard-table-view";
 import { STORYBOARD_TABLE_COLUMNS } from "./storyboard-table-columns";
-export const TABLE_TOOLTIP_CLASS =
+const TOOLTIP_CONTENT_CLASS =
   "flex max-w-[220px] flex-col items-start gap-0.5 text-left text-[11px]";
-const TOOLTIP_CONTENT_CLASS = TABLE_TOOLTIP_CLASS;
 /** 安全解析 ID 数组 */
 function parseIds(raw: number[] | null | undefined): number[] {
   return raw ?? [];
@@ -41,12 +39,14 @@ function getAssetDisplayName(
 
 type ViewProps = ComponentProps<typeof StoryboardTableView>;
 export function StoryboardTableCell({
+  projectId,
   item,
   idx,
   col,
   assetLookup,
   onSelectItem,
   onUpdateItemField,
+  onUpdateVideo,
   onOpenFrameDialog,
   onEditAssets,
   onEditingChange,
@@ -55,7 +55,7 @@ export function StoryboardTableCell({
   setPreviewVideoUrl,
 }: Pick<
   ViewProps,
-  "onSelectItem" | "onUpdateItemField" | "onOpenFrameDialog" | "onEditAssets"
+  "projectId" | "onSelectItem" | "onUpdateItemField" | "onUpdateVideo" | "onOpenFrameDialog" | "onEditAssets"
 > & {
   item: StoryboardItem;
   idx: number;
@@ -72,11 +72,7 @@ export function StoryboardTableCell({
     (editing: boolean) => onEditingChange(item.id, field, editing),
     [item.id, field, onEditingChange],
   );
-  const framePreviewUrl =
-    item.firstFrameImageUrl ||
-    item.generatedImageUrl ||
-    item.imageUrl ||
-    item.referenceImageUrl;
+  const framePreviewUrl = storyboardImageSource(item);
   return (
     <div
       key={field}
@@ -101,7 +97,7 @@ export function StoryboardTableCell({
           )}
         >
           <SafeImage
-            src={resolveMediaUrl(framePreviewUrl)}
+            src={framePreviewUrl}
             alt="画面"
             fallbackType="image"
             className="w-full h-full object-cover transition-transform group-hover/img:scale-105"
@@ -153,46 +149,45 @@ export function StoryboardTableCell({
           })}
         </div>
       ) : col.isVideo ? (
-        <div className="flex items-center justify-center h-11 w-16 rounded-md bg-muted/20 border border-border/10 overflow-hidden shrink-0 relative group/video">
-          {videoSource ? (
-            <>
-              <ManagedVideo
-                src={
-                  resolveMediaUrl(videoSource) || ""
-                }
-                className="w-full h-full object-cover"
-                muted
-                preload="metadata"
-                playsInline
-              />
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectItem(item.id);
-                        if (videoSource) {
-                          setPreviewVideoUrl(videoSource);
-                        }
-                      }}
-                      className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover/video:bg-black/40 transition-colors"
-                    >
-                      <Play className="h-3.5 w-3.5 text-white/90 fill-white/90" />
-                    </button>
-                  }
+        <div className="flex items-center gap-2">
+          <div className="group/video relative flex h-11 w-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border/20 bg-muted/20">
+            {videoSource ? (
+              <>
+                <ManagedVideo
+                  src={videoSource}
+                  className="w-full h-full object-cover"
+                  muted
+                  preload="metadata"
+                  playsInline
                 />
-                <TooltipContent className={TOOLTIP_CONTENT_CLASS}>
-                  预览视频
-                </TooltipContent>
-              </Tooltip>
-              <div className="absolute right-0 top-0">
-                <CopyMediaLinksButton sources={[videoSource]} label="复制视频链接" />
-              </div>
-            </>
-          ) : (
-            <Video className="h-3.5 w-3.5 text-muted-foreground/30" />
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label="预览视频"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectItem(item.id);
+                          setPreviewVideoUrl(videoSource);
+                        }}
+                        className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover/video:bg-black/40 transition-colors"
+                      >
+                        <Play className="h-3.5 w-3.5 text-white/90 fill-white/90" />
+                      </button>
+                    }
+                  />
+                  <TooltipContent className={TOOLTIP_CONTENT_CLASS}>
+                    预览视频
+                  </TooltipContent>
+                </Tooltip>
+              </>
+            ) : (
+              <Video className="h-3.5 w-3.5 text-muted-foreground/30" />
+            )}
+          </div>
+          {videoSource && (
+            <StoryboardVideoActions projectId={projectId} item={item} source={videoSource} compact onUpdateVideo={onUpdateVideo} />
           )}
         </div>
       ) : field === "assets" ? (
@@ -235,7 +230,8 @@ export function StoryboardTableCell({
                           <div className="flex flex-col items-center gap-1 group/asset cursor-pointer select-none shrink-0">
                             <div className="relative">
                               <SafeImage
-                                src={resolveMediaUrl(ci.item.imageUrl)}
+                                asset
+                                src={ci.item.imageUrl}
                                 alt="avatar"
                                 fallbackType="avatar"
                                 onClick={(e) => {
@@ -277,7 +273,8 @@ export function StoryboardTableCell({
                           <div className="flex flex-col items-center gap-1 group/asset cursor-pointer select-none shrink-0">
                             <div className="relative">
                               <SafeImage
-                                src={resolveMediaUrl(sceneItem.item.imageUrl)}
+                                asset
+                                src={sceneItem.item.imageUrl}
                                 alt="scene"
                                 fallbackType="scene"
                                 onClick={(e) => {
@@ -325,7 +322,8 @@ export function StoryboardTableCell({
                           <div className="flex flex-col items-center gap-1 group/asset cursor-pointer select-none shrink-0">
                             <div className="relative">
                               <SafeImage
-                                src={resolveMediaUrl(pi.item.imageUrl)}
+                                asset
+                                src={pi.item.imageUrl}
                                 alt="prop"
                                 fallbackType="prop"
                                 onClick={(e) => {

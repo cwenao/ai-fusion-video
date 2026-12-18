@@ -5,13 +5,14 @@
 1. 读取 storyboardItemId、projectId、continuityPlan、promptOnly 和用户要求。get_project 查询画风与画幅；get_storyboard_item(storyboardItemId) 读取目标并固定 version。需要核对连贯性时再读取同场相邻镜头。
 2. 目标必须关联有效 sceneRef，人物、场景、道具的 ID 和外观以查询结果为准。继承相邻镜头已完成的动作、衣物干湿、伤势、物品持有关系和运动方向；缺少计划时从完整场次整理，不能添加无来源布景。
 3. get_generation_model_capabilities 核对本次模型支持的首尾帧、参考图、时长、比例和组合限制。使用项目画幅和允许的时长；需要改动叙事时长或拆镜时先报告，不能通过任意裁剪动作迁就参数。
+4. 查看 videoLocked、videoReviewStatus 和 videoHistory。锁定时停止生成，报告需解锁的镜头，仍可单独编辑提示词。缺少必要资源时说明镜头和需要补齐的内容。
 
 ## 参考与模式
 - firstFrameImageUrl 只取镜头同名字段，lastFrameImageUrl 同理。不得用普通 imageUrl 或 generatedImageUrl 顶替。
 - 已有首帧用作开头约束，已有首尾帧用作起止状态；只存在尾帧且协议要求首帧时报告需先完成首帧。模型不支持所需首帧、尾帧或组合时说明条件，不自动删图换模式。
 - referenceImageUrls 用于身份、场景、道具一致性，不承载首尾帧。优先场景、可见人物与关键道具，按实际能力安排数量，不固定为 5 张。画风图不能挤掉必要资产图。首帧已清晰覆盖的环境可由首帧保持，不重复占用同一图的参考位。
 - 无首尾帧时，用场景及所需人物、道具图保持一致性；确需纯文生视频须符合用户任务条件，不能以缺图或接口不支持为由自动降级。
-- 有效图按数组顺序编号，说明各自用途；设定图白底不进入影片，保留对应主体外观。未实际传参考数组时用名称，不编造“图片N”。
+- 项目镜头按提示词中明确的图号排列参考图，例如“图片1：古庙。旅人，由 <Picture 2> 定义。”。使用绑定的资产名或子资产名，同一图号只定义一张图。H3 多参工作流按画布从左到右、从上到下连续编号，图 1 对应 <Picture 1>。未指定图号的素材按场景、角色、道具、画风依次填空。其他模型按画风、角色、道具、场景填空。同类按镜头绑定顺序。画布按传入数组顺序编号。设定图白底不进入影片，保留对应主体外观。未实际传参考数组时用名称，不编造“图片N”。
 
 ## 视频提示词
 用中文交代开头状态、主要动作、结束状态、机位与一次明确的运镜，保持时间因果。首尾帧之间只推进当前镜头的变化，不提前演下一镜头。固定机位就不要同时写环绕，俯视和景别按分镜执行，不把每种景别都转成特写。
@@ -21,6 +22,6 @@
 
 ## 提交与保存
 - promptOnly=true：只调用 update_storyboard_item_video(storyboardItemId, videoPrompt, expectedVersion)，省略 videoUrl；不提交生成，不改现有视频。
-- 生成模式优先使用镜头已保存的 videoPrompt；没有时按上述要求编写。generate_video 必须传 reviewTargetId=storyboardItemId、expectedVersion 和已核对参数。项目流程由后端按实际绑定读取首尾帧和参考图、校正图号并自动回填。画布节点仍显式传参考素材，用 await_generation_task 等待原 submissionId。未知或待确认时不重提。
+- 生成模式优先使用镜头已保存的 videoPrompt，没有时按上述要求编写。generate_video 必须传 reviewTargetId=storyboardItemId、expectedVersion 和已核对参数。项目流程由后端读取首尾帧、按图号排列绑定素材并自动回填。画布节点仍显式传参考素材，用 await_generation_task 等待原 submissionId。未知或待确认时不重提。
 - 项目流水线收到 autoBackfilled、commandId 和 version 后直接报告已保存。画布节点在生成成功后用 update_storyboard_item_video 按原版本回填。版本冲突保留候选，不查询新版本强制覆盖。
 - 只报告回执确认的保存结果，不因视频有 URL 就宣称影视效果已目视验收。

@@ -29,6 +29,7 @@ import {
 import { AssetItemTabs } from "./_components/asset-item-tabs";
 import { AssetItemWorkspace } from "./_components/asset-item-workspace";
 import { AssetItemPreview } from "./_components/asset-item-preview";
+import { useAssetItemUpdate } from "./_components/use-asset-item-update";
 import { getApiErrorMessage } from "@/lib/api/api-error";
 import { assetItemProperties, type AssetItemDraft } from "./_components/asset-types";
 import { AssetPanelTransition } from "./_components/asset-panel-transition";
@@ -66,8 +67,6 @@ export default function ProjectAssetsPage() {
   const [editingItem, setEditingItem] = useState<"details" | "image" | "prompt" | null>(
     null,
   );
-  const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState("all");
   const [detailOpen, setDetailOpen] = useState(false);
   const [error, setError] = useState("");
   const [batchPromptOpen, setBatchPromptOpen] = useState(false);
@@ -206,31 +205,7 @@ export default function ProjectAssetsPage() {
     }
   };
 
-  const saveItem = async (item: AssetItem, draft: AssetItemDraft) => {
-    if (!draft.name.trim()) {
-      throw new Error("名称不能为空");
-    }
-    setSaving(true);
-    try {
-      const data = {
-        id: item.id,
-        version: item.version,
-        assetVersion: item.assetVersion,
-        name: draft.name.trim(),
-        imageUrl: draft.imageUrl.trim() === (item.imageUrl ?? "") ? undefined : draft.imageUrl.trim() || null,
-        properties: assetItemProperties(item.properties, draft),
-      };
-      const updated = await assetApi.updateItem(
-        data,
-        requests.forPayload({ operation: "updateItem", ...data }),
-      );
-      requests.clear();
-      await loadAssets(true);
-      return updated;
-    } finally {
-      setSaving(false);
-    }
-  };
+  const { saveItem, deleteImage } = useAssetItemUpdate(setSaving, () => loadAssets(true, true));
 
   const deleteAsset = async (asset: Asset) => {
     const ok = await confirm({
@@ -414,10 +389,6 @@ export default function ProjectAssetsPage() {
           disabled={saving || itemUploading}
           assets={assets}
           selectedAssetId={selectedAssetId}
-          search={search}
-          typeFilter={typeFilter}
-          onSearchChange={setSearch}
-          onTypeFilterChange={setTypeFilter}
           onSelect={selectAsset}
           onBatchGenerate={() => setBatchGeneration({
             assetIds: assets.map((asset) => asset.id),
@@ -475,6 +446,8 @@ export default function ProjectAssetsPage() {
                       disabled={saving || itemUploading}
                       onEdit={() => setEditingItem("details")}
                       onEditImage={() => setEditingItem("image")}
+                      onDeleteImage={() => deleteImage(selectedItem)}
+                      isCover={selectedItem.imageUrl === selectedAsset.coverUrl}
                       onEditPrompt={() => setEditingItem("prompt")}
                       onDelete={() =>
                         void deleteItem(selectedItem).catch((cause) =>

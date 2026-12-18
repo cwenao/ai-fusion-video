@@ -54,8 +54,9 @@
         SELECT COUNT(*) FROM afv_asset a WHERE <include refid="accessScope"/>
     </select>
     <select id="countAccessibleTypes" resultType="com.stonewu.fusion.mapper.asset.AssetMapper$TypeCount">
-        SELECT a.type, COUNT(*) AS total FROM afv_asset a
-        WHERE <include refid="accessScope"/> AND a.type IS NOT NULL GROUP BY a.type
+        SELECT a.type, COUNT(*) AS total,
+               CASE WHEN #{selectedType} IS NULL OR a.type = #{selectedType} THEN COUNT(*) ELSE 0 END AS selected_total
+        FROM afv_asset a WHERE <include refid="accessScope"/> GROUP BY a.type
     </select>
     <select id="lockNamed" resultType="Long">
         SELECT id FROM afv_asset WHERE

@@ -5,7 +5,9 @@ import { GENERATION_ASSET_REFERENCE_FIELDS, type GenerationAssetReferenceField }
 import type { GenerationFormState } from "./generation-types";
 
 const fields = Object.keys(GENERATION_ASSET_REFERENCE_FIELDS) as GenerationAssetReferenceField[];
-type VideoDraft = Pick<GenerationFormState, GenerationAssetReferenceField | "prompt">;
+type VideoDraft = Pick<GenerationFormState, GenerationAssetReferenceField | "prompt"> & {
+  h3ReferenceImages?: string[];
+};
 
 export function storyboardReferenceIssue(
   form: GenerationFormState,
@@ -65,10 +67,16 @@ export function storyboardVideoForm(
   base: GenerationFormState,
   draft: VideoDraft,
   capabilities?: GenerationCapabilities,
+  original: VideoDraft = draft,
 ): GenerationFormState {
   const result = { ...base, prompt: draft.prompt };
   for (const field of fields) {
     result[field] = draft[field];
+  }
+  // 仅自动带入的两组原始数组随模型切换。用户移动、删除或追加后，保留其手动顺序。
+  if (original.h3ReferenceImages &&
+      (draft.referenceImages === original.referenceImages || draft.referenceImages === original.h3ReferenceImages)) {
+    result.referenceImages = capabilities?.comfyuiH3References ? original.h3ReferenceImages : original.referenceImages;
   }
   if (capabilities) {
     const ratios = videoRatioOptions(capabilities.supportedAspectRatios, capabilities.videoRules, videoInputState(result));

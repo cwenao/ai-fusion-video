@@ -9,6 +9,8 @@ import com.stonewu.fusion.service.media.MediaSourceImportService;
 import com.stonewu.fusion.service.media.model.MediaException;
 import com.stonewu.fusion.service.media.model.MediaJobOrigin;
 import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.media.model.MediaSourceReference;
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -34,6 +36,7 @@ public class ComposeVideoProcessor {
     private final MediaContentReader content;
     private final MediaProcessRunner processes;
     private final ComposeClipNormalizer clips;
+    private final VideoEditGuard guard;
     @Value("${video.compose.ffmpeg-path:ffmpeg}")
     private String ffmpeg = "ffmpeg";
 
@@ -41,6 +44,7 @@ public class ComposeVideoProcessor {
         var job = jobs.check(claim);
         var checkpoint = job.checkpoint().deepCopy();
         var input = json.read(json.write(job.input()), ComposeSnapshot.class);
+        guard.requireEditableShots(input.clips().stream().map(MediaSourceReference::id).toList());
         ArrayNode ids = checkpoint.has("inputs") ? (ArrayNode) checkpoint.get("inputs") : checkpoint.putArray("inputs");
         for (int index = ids.size(); index < input.clips().size(); index++) {
             jobs.check(claim);

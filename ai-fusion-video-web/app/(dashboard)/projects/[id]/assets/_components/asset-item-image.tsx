@@ -5,7 +5,6 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ImagePlus, Images, Loader2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SafeImage } from "@/components/media/managed-image";
-import { resolveMediaUrl } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import { AssetItemMessage } from "./asset-item-feedback";
 
@@ -133,7 +132,8 @@ export function AssetItemImage({
           >
             {imageUrl ? (
               <SafeImage
-                src={resolveMediaUrl(imageUrl) || undefined}
+                asset
+                src={imageUrl}
                 alt={name || "子资产"}
                 className="h-full w-full object-contain p-3"
                 fallbackType={fallbackType}
