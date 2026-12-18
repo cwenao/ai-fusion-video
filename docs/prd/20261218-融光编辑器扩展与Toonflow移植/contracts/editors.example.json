@@ -1,0 +1,241 @@
+[
+  {
+    "editorId": "fusion.previs",
+    "editorVersion": "0.1.0",
+    "protocol": 1,
+    "runtime": "isolated",
+    "bundleKey": "fusion.previs.demo.0.1.0",
+    "bundleSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "schema": {
+      "kind": "previs",
+      "read": [
+        1
+      ],
+      "write": 1
+    },
+    "entries": [
+      "scene",
+      "shot",
+      "review",
+      "project"
+    ],
+    "subjects": [
+      "storyboardScene",
+      "shot",
+      "concept"
+    ],
+    "capabilities": [
+      "document.read",
+      "object.read",
+      "draft.save",
+      "artifact.stage",
+      "proposal.create",
+      "media.preview",
+      "ai.suggest",
+      "analysis.request"
+    ],
+    "effects": [
+      "previs.change"
+    ],
+    "features": [
+      "webgl2",
+      "worker"
+    ]
+  },
+  {
+    "editorId": "fusion.cuts",
+    "editorVersion": "0.1.0",
+    "protocol": 1,
+    "runtime": "native",
+    "bundleKey": "fusion.cuts.demo.0.1.0",
+    "bundleSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "schema": {
+      "kind": "cutmap",
+      "read": [
+        1
+      ],
+      "write": 1
+    },
+    "entries": [
+      "scene",
+      "shot",
+      "review",
+      "canvas"
+    ],
+    "subjects": [
+      "take",
+      "shot"
+    ],
+    "capabilities": [
+      "document.read",
+      "object.read",
+      "draft.save",
+      "artifact.stage",
+      "proposal.create",
+      "media.preview",
+      "analysis.request"
+    ],
+    "effects": [
+      "cut.suggest"
+    ],
+    "features": [
+      "worker"
+    ]
+  },
+  {
+    "editorId": "fusion.art",
+    "editorVersion": "0.1.0",
+    "protocol": 1,
+    "runtime": "isolated",
+    "bundleKey": "fusion.art.demo.0.1.0",
+    "bundleSha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "schema": {
+      "kind": "art",
+      "read": [
+        1
+      ],
+      "write": 1
+    },
+    "entries": [
+      "asset",
+      "shot",
+      "canvas",
+      "project"
+    ],
+    "subjects": [
+      "assetItem",
+      "shot",
+      "concept"
+    ],
+    "capabilities": [
+      "document.read",
+      "object.read",
+      "draft.save",
+      "artifact.stage",
+      "proposal.create",
+      "media.preview",
+      "analysis.request",
+      "ai.suggest"
+    ],
+    "effects": [
+      "asset.variant"
+    ],
+    "features": [
+      "worker"
+    ]
+  },
+  {
+    "editorId": "fusion.sequence",
+    "editorVersion": "0.1.0",
+    "protocol": 1,
+    "runtime": "native",
+    "bundleKey": "fusion.sequence.demo.0.1.0",
+    "bundleSha256": "4444444444444444444444444444444444444444444444444444444444444444",
+    "schema": {
+      "kind": "sequence",
+      "read": [
+        1
+      ],
+      "write": 1
+    },
+    "entries": [
+      "scene",
+      "review",
+      "project"
+    ],
+    "subjects": [
+      "storyboardScene",
+      "timeline"
+    ],
+    "capabilities": [
+      "document.read",
+      "object.read",
+      "draft.save",
+      "artifact.stage",
+      "proposal.create",
+      "media.preview",
+      "analysis.request"
+    ],
+    "effects": [
+      "sequence.arrange"
+    ],
+    "features": [
+      "audio"
+    ]
+  },
+  {
+    "editorId": "fusion.sound",
+    "editorVersion": "0.1.0",
+    "protocol": 1,
+    "runtime": "native",
+    "bundleKey": "fusion.sound.demo.0.1.0",
+    "bundleSha256": "5555555555555555555555555555555555555555555555555555555555555555",
+    "schema": {
+      "kind": "audio",
+      "read": [
+        1
+      ],
+      "write": 1
+    },
+    "entries": [
+      "shot",
+      "scene",
+      "review"
+    ],
+    "subjects": [
+      "take",
+      "timeline",
+      "shot"
+    ],
+    "capabilities": [
+      "document.read",
+      "object.read",
+      "draft.save",
+      "artifact.stage",
+      "proposal.create",
+      "media.preview",
+      "analysis.request"
+    ],
+    "effects": [
+      "audio.mix"
+    ],
+    "features": [
+      "audio",
+      "worker"
+    ]
+  },
+  {
+    "editorId": "fusion.script",
+    "editorVersion": "0.1.0",
+    "protocol": 1,
+    "runtime": "native",
+    "bundleKey": "fusion.script.demo.0.1.0",
+    "bundleSha256": "6666666666666666666666666666666666666666666666666666666666666666",
+    "schema": {
+      "kind": "writing",
+      "read": [
+        1
+      ],
+      "write": 1
+    },
+    "entries": [
+      "project",
+      "scene"
+    ],
+    "subjects": [
+      "scriptScene"
+    ],
+    "capabilities": [
+      "document.read",
+      "object.read",
+      "draft.save",
+      "artifact.stage",
+      "proposal.create",
+      "ai.suggest"
+    ],
+    "effects": [
+      "script.revise"
+    ],
+    "features": []
+  }
+]

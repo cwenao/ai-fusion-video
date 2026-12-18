@@ -1,0 +1,155 @@
+[
+  {
+    "kind": "previs.change",
+    "schema": 1,
+    "scene": {
+      "kind": "storyboardScene",
+      "id": "demo81",
+      "version": 3
+    },
+    "timing": "locked",
+    "previsObjectId": "obj_scene",
+    "shots": [
+      {
+        "shot": {
+          "kind": "shot",
+          "id": "demo430",
+          "version": 4
+        },
+        "startMs": 0,
+        "endMs": 3000,
+        "cameraId": "cam0",
+        "action": "握锄",
+        "screenDirection": "left"
+      },
+      {
+        "shot": {
+          "kind": "shot",
+          "id": "demo431",
+          "version": 4
+        },
+        "startMs": 3000,
+        "endMs": 6000,
+        "cameraId": "cam1",
+        "action": "问话",
+        "screenDirection": "left"
+      },
+      {
+        "shot": {
+          "kind": "shot",
+          "id": "demo432",
+          "version": 4
+        },
+        "startMs": 6000,
+        "endMs": 10000,
+        "cameraId": "cam2",
+        "action": "落锄",
+        "screenDirection": "left"
+      }
+    ]
+  },
+  {
+    "kind": "cut.suggest",
+    "schema": 1,
+    "take": {
+      "kind": "take",
+      "id": "take_A",
+      "version": 1
+    },
+    "source": {
+      "mediaId": "demo_original",
+      "version": 1,
+      "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+    },
+    "frameCount": 240,
+    "fpsNum": 24,
+    "fpsDen": 1,
+    "timeBaseNum": 1,
+    "timeBaseDen": 12288,
+    "firstPts": "0",
+    "cutFrames": [
+      74,
+      145
+    ],
+    "detector": "adaptive-v1"
+  },
+  {
+    "kind": "asset.variant",
+    "schema": 1,
+    "item": {
+      "kind": "assetItem",
+      "id": "asset_671",
+      "version": 7
+    },
+    "parentVersion": 8,
+    "derivedObjectId": "obj_img",
+    "layerObjectId": "obj_layers",
+    "original": {
+      "mediaId": "demo_original",
+      "version": 1,
+      "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+    },
+    "aspect": "16:9"
+  },
+  {
+    "kind": "sequence.arrange",
+    "schema": 1,
+    "target": {
+      "kind": "storyboardScene",
+      "id": "demo81",
+      "version": 3
+    },
+    "segments": [
+      {
+        "shot": {
+          "kind": "shot",
+          "id": "demo430",
+          "version": 4
+        },
+        "media": {
+          "mediaId": "demo_original",
+          "version": 1,
+          "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+        },
+        "durationMs": 3000,
+        "style": "still",
+        "order": 1
+      }
+    ]
+  },
+  {
+    "kind": "audio.mix",
+    "schema": 1,
+    "target": {
+      "kind": "take",
+      "id": "take_A",
+      "version": 1
+    },
+    "tracks": [
+      {
+        "source": {
+          "mediaId": "demo_original",
+          "version": 1,
+          "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+        },
+        "rate": 48000,
+        "srcIn": 0,
+        "srcOut": 480000,
+        "at": 0,
+        "gainDb": 0
+      }
+    ]
+  },
+  {
+    "kind": "script.revise",
+    "schema": 1,
+    "target": {
+      "kind": "scriptScene",
+      "id": "script_scene_demo",
+      "version": 7
+    },
+    "draftTextId": "obj_text",
+    "baseTextDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "reason": "分句，保留原文对白"
+  }
+]

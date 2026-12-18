@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>融光 · 三镜返修演示</title>
+  <style>
+    :root { color-scheme:light; --ink:#192928; --muted:#506761; --sea:#146554; --line:#d5e0db; --paper:#fff; --bg:#f2f5f1; --tint:#e1eee7; --warn:#924918; --warnbg:#fff0dc; }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif }
+    main { max-width:1000px; padding:32px 26px 64px; margin:auto }
+    header, .between, .actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+    header, .between { justify-content:space-between }
+    header { padding-bottom:14px; border-bottom:1px solid var(--line); color:var(--sea); font-weight:650 }
+    header small, p, dt, footer { color:var(--muted) }
+    h1 { font-size:clamp(24px,4vw,36px); line-height:1.3; letter-spacing:-.03em; margin:26px 0 10px }
+    p { margin:0 0 20px; max-width:52em }
+    h2 { font-size:18px; margin:20px 0 8px }
+    article { padding:24px; border-radius:16px; border:1px solid var(--line); background:var(--paper) }
+    .track { margin:16px 0; display:grid; grid-template-columns:74fr 71fr 95fr; gap:4px; text-align:center; font-weight:600; font-variant-numeric:tabular-nums }
+    .track span { display:grid; align-content:center; background:var(--tint); padding:12px 0; border-radius:6px }
+    .track small { display:block; font-size:13px; font-weight:450 }
+    .track span:last-child { background:var(--sea); color:white }
+    dl { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:0 0 20px }
+    dt { font-size:13px }
+    dd { margin:0; font-size:19px; font-weight:bold; font-variant-numeric:tabular-nums }
+    label { display:block; font-weight:600 }
+    output { color:var(--sea) }
+    input { width:100%; accent-color:var(--sea); margin:10px 0 18px; cursor:pointer }
+    button { background:var(--paper); color:var(--ink); border:1px solid var(--line); border-radius:9px; padding:9px 15px; font:inherit; font-size:14px; cursor:pointer }
+    button:hover:enabled { border-color:var(--sea) }
+    button:disabled { cursor:default; opacity:.48 }
+    button:focus-visible, input:focus-visible { outline:3px solid #388ad2; outline-offset:3px }
+    #steps button:enabled { background:var(--sea); border-color:var(--sea); color:white }
+    #hint { padding:12px 14px; color:var(--sea); background:var(--tint); margin:20px 0 0; border-radius:8px }
+    #hint.alert { color:var(--warn); background:var(--warnbg) }
+    #logs { padding-left:24px; font-size:15px; max-height:235px; overflow:auto }
+    #logs li { padding:4px 0 }
+    footer { font-size:14px; padding-top:12px; border-top:1px solid var(--line) }
+    @media (max-width:620px) {
+      main { padding:18px 14px 38px }
+      article { padding:14px }
+      dl { grid-template-columns:1fr 1fr }
+      .actions { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+      button { padding:10px 4px }
+      .track { font-size:14px }
+      .track small { font-size:11px }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header><span>融光　/　返修交互原型</span><small>离线演示 · 数据仅保留在当前页面</small></header>
+  <h1>三镜共用一条原片，只改 M06</h1>
+  <p>先保存、送审并批准，再模拟他人修改。尝试应用时，确认旧批准能否覆盖新稿。重新核对后再走一次送审流程。</p>
+  <article aria-label="试改动作和检查版本">
+    <div class="between"><strong>第 007 集　/　H3-02</strong><small>示例原片 240 帧 · 24 fps</small></div>
+    <div class="track">
+      <span>M04 已批<small>[0, 74)</small></span>
+      <span>M05 已批<small>[74, 145)</small></span>
+      <span>M06 返修<small>[145, 240)</small></span>
+    </div>
+    <dl>
+      <div><dt>正式镜头</dt><dd id="ver"></dd></div>
+      <div><dt>工程修订</dt><dd id="rev"></dd></div>
+      <div><dt>当前状态</dt><dd id="status"></dd></div>
+      <div><dt>本端应用次数</dt><dd id="times"></dd></div>
+    </dl>
+    <label for="timing" class="between">松开锄柄的计划时间 <output id="timecode" for="timing"></output></label>
+    <input id="timing" type="range" min="6200" max="7800" value="6700" step="100">
+    <div class="actions" id="steps">
+      <button id="save">1　保存草稿</button><button id="propose">2　提交提案</button>
+      <button id="sign">3　人工批准</button><button id="apply">4　应用修订</button>
+    </div>
+    <div role="status" id="hint" aria-live="polite"></div>
+    <h2>模拟协作与异常</h2>
+    <div class="actions">
+      <button id="other">模拟他人修改</button><button id="stale">模拟旧任务回片</button>
+      <button id="restore">核对并更新基线</button><button id="reset">重置演示</button>
+    </div>
+  </article>
+  <h2>操作记录</h2>
+  <ol id="logs" reversed></ol>
+  <footer>演示只改变页面内的模拟状态，不读取项目、保存文件或调用模型。正式应用后，仍须按需授权生成，复审 M06 并检查与 M07 的接镜。</footer>
+</main>
+<script>
+  const byId = id => document.getElementById(id)
+  const slider = byId('timing')
+  let state
+
+  function timeText() {
+    return (Number(slider.value) / 1000).toFixed(1) + ' 秒'
+  }
+
+  function show(message) {
+    byId('ver').textContent = 'v' + state.version
+    byId('rev').textContent = 'r' + state.revision
+    byId('times').textContent = String(state.applied)
+    byId('status').textContent = state.step
+    byId('timecode').textContent = timeText()
+    byId('hint').textContent = message
+    byId('hint').classList.toggle('alert', state.base !== state.version)
+    byId('save').disabled = state.step !== '未保存'
+    byId('propose').disabled = state.step !== '已保存'
+    byId('sign').disabled = state.step !== '待审'
+    byId('apply').disabled = state.step !== '已批准'
+    byId('restore').disabled = state.base === state.version
+    slider.disabled = ['待审', '已批准', '基线冲突'].includes(state.step)
+    const item = document.createElement('li')
+    item.textContent = message
+    byId('logs').prepend(item)
+    byId('logs').scrollTop = 0
+  }
+
+  function reset() {
+    state = { version: 4, base: 4, applied: 0, revision: 0, step: '未保存' }
+    slider.value = '6700'
+    byId('logs').replaceChildren()
+    show('当前 M06 为 v4。可以调整松手时间或直接保存示例改动。')
+  }
+
+  function advance(next, message) {
+    if (state.version !== state.base) {
+      state.step = '基线冲突'
+      show('已阻止操作。原基线 v' + state.base + '，当前 v' + state.version + '。保留本地修改，核对后重新送审。')
+      return
+    }
+    if (next === '已应用') {
+      state.version += 1
+      state.base = state.version
+      state.applied += 1
+    }
+    state.step = next
+    show(message)
+  }
+
+  slider.oninput = () => {
+    state.step = '未保存'
+    byId('timecode').textContent = timeText()
+    byId('status').textContent = state.step
+    byId('save').disabled = false
+    byId('propose').disabled = true
+    byId('hint').textContent = '已调整松手时间，保存后可提交提案。'
+  }
+  byId('save').onclick = () => {
+    state.revision += 1
+    state.step = '已保存'
+    show('草稿 r' + state.revision + ' 已保存，松手时间为 ' + timeText() + '。正式版本未改变。')
+  }
+  byId('propose').onclick = () => advance('待审', '提交了 r' + state.revision + '，依据 M06 v' + state.base + '。')
+  byId('sign').onclick = () => advance('已批准', '同意该版本的改动，尚未应用。可模拟他人修改后再点击应用。')
+  byId('apply').onclick = () => advance('已应用', '只更新 M06。M04 和 M05 保持已批版，请复核 M07 接镜。H3 新增提交为 0。')
+  byId('other').onclick = () => {
+    state.version += 1
+    show('其他成员把 M06 更新到 v' + state.version + '。本地仍基于 v' + state.base + '。')
+  }
+  byId('restore').onclick = () => {
+    state.base = state.version
+    state.step = '未保存'
+    show('模拟已核对最新版本并保留本地松手时间。请重新保存、送审和批准。')
+  }
+  byId('stale').onclick = () => {
+    show('旧任务回片进入历史候选。没有覆盖当前选段、镜头版本或审批。')
+  }
+  byId('reset').onclick = reset
+  reset()
+</script>
+</body>
+</html>

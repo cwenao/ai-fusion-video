@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "融光编辑器清单 v1，设计稿",
+  "type": "object",
+  "properties": {
+    "editorId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[a-z][a-z0-9]*(?:[.][a-z][a-z0-9-]*)+$"
+    },
+    "editorVersion": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$"
+    },
+    "protocol": {
+      "type": "integer",
+      "const": 1
+    },
+    "runtime": {
+      "type": "string",
+      "enum": [
+        "native",
+        "isolated"
+      ]
+    },
+    "bundleKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9.-]+$"
+    },
+    "bundleSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "previs",
+            "cutmap",
+            "art",
+            "audio",
+            "sequence",
+            "writing"
+          ]
+        },
+        "read": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true
+        },
+        "write": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "read",
+        "write"
+      ]
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "project",
+          "asset",
+          "scene",
+          "shot",
+          "review",
+          "canvas"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 6,
+      "uniqueItems": true
+    },
+    "subjects": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "scriptScene",
+          "storyboardScene",
+          "shot",
+          "assetItem",
+          "take",
+          "selection",
+          "timeline",
+          "canvas",
+          "concept"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 9,
+      "uniqueItems": true
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "document.read",
+          "object.read",
+          "draft.save",
+          "media.preview",
+          "artifact.stage",
+          "analysis.request",
+          "proposal.create",
+          "ai.suggest"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true
+    },
+    "effects": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "previs.change",
+          "asset.variant",
+          "cut.suggest",
+          "sequence.arrange",
+          "audio.mix",
+          "script.revise"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 6,
+      "uniqueItems": true
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "webgl2",
+          "worker",
+          "wasm",
+          "audio"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 4,
+      "uniqueItems": true
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "editorId",
+    "editorVersion",
+    "protocol",
+    "runtime",
+    "bundleKey",
+    "bundleSha256",
+    "schema",
+    "entries",
+    "subjects",
+    "capabilities",
+    "effects",
+    "features"
+  ]
+}
