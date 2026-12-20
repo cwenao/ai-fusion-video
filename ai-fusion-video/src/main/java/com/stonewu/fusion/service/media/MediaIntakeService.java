@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Supplier;
 
 /**
  * 用户上传及内部产物接收的共同入口；只有完成探测、存储和提交之后才提供可用资源。
@@ -36,13 +37,25 @@ public class MediaIntakeService {
                 (safeName, facts) -> registry.admit(requestId, projectId, safeName, facts, context));
     }
 
+    // 文件传输结束后，由调用方在绑定业务对象的同一短事务内确认媒体。重放也须重新核对业务租约。
+    @FunctionalInterface
+    public interface ResultCommit {
+        MediaResource commit(Supplier<MediaResource> register);
+    }
+
     @CacheEvict(value = "mediaResource", allEntries = true)
     public MediaResource result(Path source, String name, String declaredMime, String requestId,
                                 Long projectId, ResourceCommandContext context) throws IOException {
+        return result(source, name, declaredMime, requestId, projectId, context, Supplier::get);
+    }
+
+    @CacheEvict(value = "mediaResource", allEntries = true)
+    public MediaResource result(Path source, String name, String declaredMime, String requestId,
+                                Long projectId, ResourceCommandContext context, ResultCommit binding) throws IOException {
         MediaIoBoundary.requireOutsideTransaction();
         try (var stream = Files.newInputStream(source)) {
             return receive(stream, name, declaredMime, projectId, context, MAX_RESULT_BYTES, null,
-                    (safeName, facts) -> registry.admit(requestId, projectId, safeName, facts, context));
+                    (safeName, facts) -> registry.admit(requestId, projectId, safeName, facts, context), binding);
         }
     }
 
@@ -89,6 +102,12 @@ public class MediaIntakeService {
     private MediaResource receive(InputStream source, String name, String declaredMime, Long projectId,
                                   ResourceCommandContext context, long limit, Set<MediaKind> allowed,
                                   BiFunction<String, MediaFacts, MediaIngestClaim> admit) throws IOException {
+        return receive(source, name, declaredMime, projectId, context, limit, allowed, admit, Supplier::get);
+    }
+
+    private MediaResource receive(InputStream source, String name, String declaredMime, Long projectId,
+                                  ResourceCommandContext context, long limit, Set<MediaKind> allowed,
+                                  BiFunction<String, MediaFacts, MediaIngestClaim> admit, ResultCommit binding) throws IOException {
         access.creation(projectId, context);
         String safeName = safeName(name);
         Path staging = Files.createTempFile("afv-media-intake-", ".input");
@@ -111,10 +130,11 @@ public class MediaIntakeService {
             }
             claim = admit.apply(safeName, facts);
             if (claim.replay()) {
-                return claim.resource();
+                return binding.commit(claim::resource);
             }
             long bytes = blobs.write(resources.blob(claim.blobId()), staging);
-            return registry.finish(claim, bytes, context);
+            var stored = claim;
+            return binding.commit(() -> registry.finish(stored, bytes, context));
         } catch (IOException | RuntimeException failure) {
             if (claim != null && !claim.replay()) {
                 try {

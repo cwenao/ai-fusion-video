@@ -51,5 +51,7 @@ public interface ResourceReadMapper {
 
     List<ShotCount> storyboardShotCounts(@Param("storyboardId") long storyboardId);
 
+    List<Header> stageResources(@Param("type") CanvasValueType type, @Param("projectId") long projectId);
+
     List<Header> lockProjectResources(@Param("type") CanvasValueType type, @Param("projectId") long projectId);
 }

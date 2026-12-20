@@ -48,6 +48,7 @@ class McpProjectTools {
     private final StoryboardRetakes retakes;
     private final ResourceCommandService commands;
     private final CanvasJson json;
+    private final McpProjectProduction production;
 
     private record Outcome(ObjectNode data, ResourceCommandReceipt receipt) {
         static Outcome read(ObjectNode data) {
@@ -99,6 +100,10 @@ class McpProjectTools {
     private Outcome execute(McpProjectTool tool, ProjectGrant grant, ObjectNode args, String key) {
         String kind = args.path("kind").asText();
         return switch (tool) {
+            case PRODUCTION_SCENE, PRODUCTION_CAPABILITIES, PRODUCTION_PLAN, PRODUCTION_TAKE,
+                 PRODUCTION_PROPOSE, PRODUCTION_EXECUTE, EDITOR_CAMERA_LIST, EDITOR_CAMERA_SUGGEST,
+                 EDITOR_DOCUMENT_LIST, EDITOR_DOCUMENT_GET,
+                 EDITOR_PROPOSAL_GET -> Outcome.read(production.execute(tool, grant, args, key));
             case WORKSPACE_GET -> Outcome.read(resources.workspace(grant, credentials.canWrite(grant)));
             case WORKSPACE_INITIALIZE -> initialize(grant, args, key);
             case SCRIPT_LIST -> list(grant, McpProjectValues.script(kind), args, null);

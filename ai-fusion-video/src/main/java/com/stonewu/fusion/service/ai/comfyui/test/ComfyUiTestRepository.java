@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.comfyui.test;
 
+import com.stonewu.fusion.service.production.DeviceGroups;
 import com.stonewu.fusion.mapper.ai.ComfyUiTestRunMapper;
 import com.stonewu.fusion.entity.ai.ComfyUiTestRunEntity;
 import com.stonewu.fusion.mapper.media.MediaJobMapper;
@@ -40,6 +41,7 @@ public class ComfyUiTestRepository {
     private final UserMapper users;
     private final ComfyUiWorkflowMapper workflows;
     private final ComfyUiWorkflowVersionMapper versions;
+    private final DeviceGroups devices;
     private final ExecutionCoordinationMapper coordination;
     private final CanvasJson json;
     private final MediaJobRepository jobs;
@@ -79,7 +81,7 @@ public class ComfyUiTestRepository {
                 long active = testRuns.selectCount(Wrappers.<ComfyUiTestRunEntity>lambdaQuery()
                         .eq(ComfyUiTestRunEntity::getApiConfigId, run.apiConfigId())
                         .eq(ComfyUiTestRunEntity::getPermitHeld, true));
-                if (active >= 1) {
+                if (active >= 1 || devices.occupied(run.apiConfigId())) {
                     continue;
                 }
                 testRuns.update(Wrappers.<ComfyUiTestRunEntity>lambdaUpdate().eq(ComfyUiTestRunEntity::getJobId, id)

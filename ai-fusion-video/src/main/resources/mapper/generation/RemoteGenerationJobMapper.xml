@@ -9,7 +9,7 @@
             TIMESTAMPADD(HOUR, 2, UTC_TIMESTAMP(6)), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
     </insert>
     <select id="selectClaimCandidates" resultType="com.stonewu.fusion.entity.generation.RemoteGenerationJobEntity">
-        SELECT id, model_id, actor_user_id, project_id, phase, permit_held, cancel_requested
+        SELECT id, submission_id, model_id, actor_user_id, project_id, state, phase, permit_held, cancel_requested
         FROM afv_remote_generation_job
         WHERE ((state IN ('READY', 'WAITING') AND next_poll_at &lt;= UTC_TIMESTAMP(6))
             OR (state = 'RUNNING' AND lease_until &lt;= UTC_TIMESTAMP(6))
@@ -88,7 +88,8 @@
             j.error_code = NULL, j.error_message = NULL, j.revision = j.revision + 1 WHERE j.id = #{id}
     </update>
     <update id="recheck">
-        UPDATE afv_remote_generation_job SET state = 'WAITING', phase = 'SUBMITTING',
+        <!-- 未知提交原本就阻塞所属设备组。核对期间继续持有许可，禁止在切换状态时插入新任务。 -->
+        UPDATE afv_remote_generation_job SET state = 'WAITING', phase = 'SUBMITTING', permit_held = TRUE,
             next_poll_at = UTC_TIMESTAMP(6), deadline_at = TIMESTAMPADD(HOUR, 2, UTC_TIMESTAMP(6)),
             consecutive_errors = 0, error_code = NULL, error_message = NULL, revision = revision + 1 WHERE id = #{id}
     </update>

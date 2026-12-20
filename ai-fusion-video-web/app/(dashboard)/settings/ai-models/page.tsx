@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { AudioGenerationDialog } from "@/components/generation/audio/audio-generation-dialog";
 import { invalidateAssistantModels } from "@/components/dashboard/assistant/catalog-cache";
 import { containerVariants, itemVariants, settingsTypography } from "../_shared";
+import { DeviceQueues } from "./_components/device-queues";
 import { useProviderCatalog } from "./_hooks/use-provider-catalog";
 import { useCardMasonryLayout } from "./_hooks/use-card-masonry-layout";
 import { AiModelDialog } from "./_components/ai-model-dialog";
@@ -474,6 +475,8 @@ export default function AiModelsPage() {
           管理模型服务商连接、能力协议与全局默认模型。
         </p>
       </motion.div>
+
+      <DeviceQueues />
 
       {!isLoadingView && !Object.values(loadErrors).some(Boolean) && configs.length > 0 && (
         <motion.div variants={itemVariants}>

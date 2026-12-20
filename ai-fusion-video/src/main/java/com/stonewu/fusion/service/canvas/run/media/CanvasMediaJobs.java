@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.canvas.run.media;
 
+import com.stonewu.fusion.mapper.project.ProjectMapper;
+import com.stonewu.fusion.service.editor.EditorEditPolicy;
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
+
 import com.stonewu.fusion.mapper.canvas.CanvasMediaJobMapper;
 import com.stonewu.fusion.entity.canvas.CanvasMediaJobEntity;
 import com.stonewu.fusion.mapper.media.MediaJobMapper;
@@ -30,6 +34,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -48,6 +53,32 @@ public class CanvasMediaJobs {
     private final GenerationModelSnapshot apis;
     private final MediaAccessPolicy access;
     private final CanvasRunSources sources;
+    private final VideoEditGuard guard;
+    private final ProjectMapper projects;
+    private final EditorEditPolicy editors;
+
+    // 项目制片暂停时阻断本地新作业。个人画布没有项目锁，已有远端回执仍可核对。
+    void requireLocalEdit(Long project, CanvasMediaInput input) {
+        if (project == null) {
+            return;
+        }
+        editors.requireActive(project);
+        switch (input.operation()) {
+            case VIDEO_COMPOSE -> guard.requireEditableMedia(project,
+                    input.clips(json).stream().map(clip -> clip.mediaId()).distinct().toList());
+            case AUDIO_MIX -> guard.requireEditableMedia(project, List.of(input.inputs().at("video").getFirst().mediaId()));
+            default -> {
+                // 抽帧和图片处理不修改原视频。
+            }
+        }
+    }
+
+    private void lockEdit(Long project, CanvasMediaInput input) {
+        if (project != null) {
+            projects.lock(project);
+            requireLocalEdit(project, input);
+        }
+    }
 
     @Transactional(propagation = Propagation.MANDATORY)
     @CacheEvict(value = "canvasMediaJob", allEntries = true)
@@ -57,6 +88,8 @@ public class CanvasMediaJobs {
         input.inputs().all().forEach(value -> sources.authorize(value, run.actor(), true));
         var context = ResourceCommandContext.user(run.actor(), run.canvasId());
         access.creation(run.plan().graph().projectId(), context);
+        CanvasMediaRules.inputs(input.operation(), input.inputs());
+        lockEdit(run.plan().graph().projectId(), input);
         String id = UUID.randomUUID().toString();
         mediaJobs.insertCanvasMedia(id, run.plan().graph().projectId(), run.actor().userId(),
                 "canvas-media:" + node.id(), json.hash(input), json.write(context), json.write(input));
@@ -116,7 +149,9 @@ public class CanvasMediaJobs {
     @CacheEvict(value = "canvasMediaJob", key = "#claim.id()")
     public MediaJobRepository.Submission beginAudio(MediaJob.Claim claim) {
         var job = check(claim, false);
-        api(input(job));
+        var input = input(job);
+        lockEdit(job.projectId(), input);
+        api(input);
         canvasJobs.update(Wrappers.<CanvasMediaJobEntity>lambdaUpdate().eq(CanvasMediaJobEntity::getJobId, job.id())
                 .set(CanvasMediaJobEntity::getPermitHeld, true));
         return jobs.prepareSubmission(claim, "audio");
@@ -143,7 +178,11 @@ public class CanvasMediaJobs {
         var job = jobs.get(claim.id());
         if (output != null) {
             check(claim, false);
-            input(job).inputs().all().forEach(value -> sources.authorize(value, job.context().actor(), true));
+            var input = input(job);
+            if (!CanvasMediaExecutor.AUDIO.contains(input.operation())) {
+                lockEdit(job.projectId(), input);
+            }
+            input.inputs().all().forEach(value -> sources.authorize(value, job.context().actor(), true));
             output.all().forEach(value -> sources.authorize(value, job.context().actor(), true));
         }
         var checkpoint = job.checkpoint().deepCopy();

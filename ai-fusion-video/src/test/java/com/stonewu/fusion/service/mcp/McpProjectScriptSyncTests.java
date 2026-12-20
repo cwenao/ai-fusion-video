@@ -60,7 +60,7 @@ class McpProjectScriptSyncTests {
     private final ResourceCommandService commands = mock(ResourceCommandService.class);
     private final McpProjectTools tools = new McpProjectTools(credentials, schemas, resources, media,
             mock(McpProjectGeneration.class), mock(McpProjectVideos.class),
-                mock(StoryboardRetakes.class), commands, json);
+                mock(StoryboardRetakes.class), commands, json, mock(McpProjectProduction.class));
 
     @Test
     void syncsEachEpisodesSourceWithItsPageAndCanOmitItForDirectoryReads() {

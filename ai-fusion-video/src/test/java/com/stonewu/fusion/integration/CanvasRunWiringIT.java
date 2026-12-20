@@ -1,5 +1,10 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.entity.storage.StorageConfig;
+import com.stonewu.fusion.mapper.storage.StorageConfigMapper;
+import com.stonewu.fusion.service.storage.ObjectStorageConfigResolver;
+import com.stonewu.fusion.service.storage.S3ClientFactory;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.security.TokenService;
@@ -83,6 +88,7 @@ import static com.stonewu.fusion.service.canvas.model.CanvasValueType.PROJECT;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CanvasRunWiringIT {
+    @Container static final TestObjectStorage S3 = new TestObjectStorage();
     @Container static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.6")
             .withDatabaseName("ai_fusion_video").withUsername("afv").withPassword("afv-test");
     @Container static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4.5-alpine").withExposedPorts(6379);
@@ -106,6 +112,9 @@ class CanvasRunWiringIT {
         p.add("app.storage.local-base-path", FILES::toString);
         p.add("app.agent-workspace.local-base-path", () -> FILES.resolve("workspace").toString());
     }
+    @Autowired StorageConfigMapper stores;
+    @Autowired S3ClientFactory s3Clients;
+    @Autowired ObjectStorageConfigResolver storageResolver;
     @Autowired TestRestTemplate http;
     @Autowired TokenService tokens;
     @Autowired JdbcTemplate jdbc;
@@ -455,10 +464,12 @@ class CanvasRunWiringIT {
         assertThat(jdbc.queryForObject("SELECT compose_job_id FROM afv_storyboard_episode WHERE id = ?", String.class, f.id)).isNull();
     }
 
-    @Test void writebackKeepsFrozenEpisodeClipsForAnExplicitDownstreamComposition() throws Exception {
+    // 分镜有原视频和生成视频时，分集合成与单镜端口都须冻结审片页实际使用的生成视频。
+    @Test
+    void writebackKeepsFrozenEpisodeClipsForAnExplicitDownstreamComposition() throws Exception {
         var f = fixture();
-        String media = upload(f, video(f, "green", false), "shot-clip.mp4", "video/mp4");
-        String generated = upload(f, video(f, "red", false), "unselected-generation.mp4", "video/mp4");
+        String media = upload(f, video(f, "green", false), "original-shot.mp4", "video/mp4");
+        String generated = upload(f, video(f, "red", false), "reviewed-generation.mp4", "video/mp4");
         jdbc.update("INSERT INTO afv_storyboard(id, project_id, title) VALUES (?, ?, '可合成分镜')", f.id, f.id);
         jdbc.update("INSERT INTO afv_storyboard_episode(id, storyboard_id, episode_number, title) VALUES (?, ?, 1, '带镜头视频')", f.id, f.id);
         jdbc.update("INSERT INTO afv_storyboard_scene(id, storyboard_id, episode_id) VALUES (?, ?, ?)", f.id, f.id, f.id);
@@ -475,8 +486,10 @@ class CanvasRunWiringIT {
         ok(post(f, "/api/canvas-runs/" + run + "/nodes/" + pending.path("id").asText() + "/writeback", decision(f, pending, "APPROVE")));
         var done = awaitState(f, run, "SUCCEEDED");
         assertThat(nodeResult(done, compose).at("/outputs/values/video/0/mediaId").asText()).isNotBlank();
-        assertThat(nodeResult(done, compose).at("/inputs/values/episode/0/data/_canvasVideos/0/mediaId").asText()).isEqualTo(media);
-        assertThat(nodeResult(done, selectedVideo).at("/outputs/values/items/0/mediaId").asText()).isEqualTo(media);
+        assertThat(generated).isNotEqualTo(media);
+        assertThat(nodeResult(done, compose).at("/inputs/values/episode/0/data/_canvasVideos/0/mediaId").asText())
+                .isEqualTo(generated);
+        assertThat(nodeResult(done, selectedVideo).at("/outputs/values/items/0/mediaId").asText()).isEqualTo(generated);
     }
 
     @Test void writebackDoesNotAdoptEpisodeMediaWhileOriginalCompositionIsActive() throws Exception {
@@ -1494,8 +1507,17 @@ class CanvasRunWiringIT {
         long id = IDS.incrementAndGet();
         jdbc.update("INSERT INTO sys_user(id, username, password) VALUES (?, ?, 'test-only')", id, "canvas-run-" + id);
         jdbc.update("INSERT INTO afv_project(id, name, owner_type, owner_id) VALUES (?, '运行测试项目', 1, ?)", id, id);
-        if (jdbc.queryForObject("SELECT COUNT(*) FROM afv_storage_config", Integer.class) == 0)
-            jdbc.update("INSERT INTO afv_storage_config(name, type, base_path, is_default) VALUES ('运行测试存储', 'local', ?, TRUE)", FILES.toString());
+        // 画布导入历史造型和生成资产图片必须通过对象存储，普通媒体仍按默认本地存储验收。
+        if (stores.selectCount(null) == 0) {
+            stores.insert(StorageConfig.builder().name("运行测试存储").type("local").basePath(FILES.toString())
+                    .isDefault(true).build());
+            var assets = StorageConfig.builder().name("资产测试存储").type("s3").provider("minio")
+                    .endpoint(S3.endpoint()).bucketName("canvas-assets").region("us-east-1")
+                    .accessKey(TestObjectStorage.USER).secretKey(TestObjectStorage.PASSWORD).basePath("assets").build();
+            stores.insert(assets);
+            s3Clients.getClient(storageResolver.resolve(assets))
+                    .createBucket(request -> request.bucket(assets.getBucketName()));
+        }
         var headers = new HttpHeaders();
         headers.setBearerAuth(tokens.createToken(id, "canvas-run-" + id, null).getAccessToken());
         headers.setContentType(MediaType.APPLICATION_JSON);

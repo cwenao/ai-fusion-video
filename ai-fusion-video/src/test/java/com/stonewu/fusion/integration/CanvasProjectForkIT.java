@@ -6,6 +6,10 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.stonewu.fusion.security.TokenService;
 import com.stonewu.fusion.service.canvas.model.CanvasNodeKind;
 import org.junit.jupiter.api.Test;
+import com.stonewu.fusion.mapper.storage.StorageConfigMapper;
+import com.stonewu.fusion.service.storage.ObjectStorageConfigResolver;
+import com.stonewu.fusion.service.storage.S3ClientFactory;
+import org.junit.jupiter.api.BeforeAll;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -57,6 +61,14 @@ class CanvasProjectForkIT {
         properties.add("spring.data.redis.host",REDIS::getHost); properties.add("spring.data.redis.port",()->REDIS.getMappedPort(6379)); properties.add("spring.data.redis.password",()->"");
         properties.add("app.storage.local-base-path",FILES::toString); properties.add("app.agent-workspace.local-base-path",()->FILES.resolve("workspace").toString());
     }
+    @Container static final TestObjectStorage S3 = new TestObjectStorage();
+
+    @BeforeAll
+    static void storage(@Autowired StorageConfigMapper stores, @Autowired ObjectStorageConfigResolver resolver,
+                        @Autowired S3ClientFactory clients) {
+        S3.installCanvasStorage(FILES, stores, resolver, clients);
+    }
+
     @Autowired TestRestTemplate http;
     @Autowired TokenService tokens;
     @Autowired JdbcTemplate jdbc;
@@ -259,8 +271,6 @@ class CanvasProjectForkIT {
         if (project) id=ok(http.postForEntity("/api/project",new HttpEntity<>(Map.of("requestId",UUID.randomUUID().toString(),"fields",Map.of("name","副本来源")),headers),JsonNode.class)).path("id").asLong();
         String canvas=UUID.randomUUID().toString(); var body=new HashMap<String,Object>(); body.put("id",canvas); body.put("title","副本测试"); body.put("projectId",id);
         ok(http.postForEntity("/api/canvases",new HttpEntity<>(body,headers),JsonNode.class));
-        if (one("SELECT COUNT(*) FROM afv_storage_config WHERE is_default=TRUE AND deleted=FALSE")==0)
-            jdbc.update("INSERT INTO afv_storage_config(name,type,base_path,is_default) VALUES('副本测试存储','local',?,TRUE)",FILES.toString());
         return new Fixture(user,id,canvas,headers);
     }
 

@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -52,6 +53,7 @@ public class RetakeProcessor {
                     job.context().actor());
             store.requirePreviewTarget(scope, false);
             var input = json.read(job.input().get("cutList").toString(), CutList.class);
+            media.requireEditableCandidates(scope, List.of(input.base()));
             media.requireEditableCandidates(scope, input.sources().values());
             Runnable active = () -> jobs.check(claim);
             Path base = copy(directory, "base", input.base(), scope, active);
@@ -72,7 +74,7 @@ public class RetakeProcessor {
                     result.verifiedFrames(), result.audioPackets(), elapsed(job, start));
             new TransactionTemplate(transactions).executeWithoutResult(status -> {
                 store.requirePreviewTarget(scope, true);
-                media.requireEditableCandidates(scope, input.sources().values());
+                media.requireEditableCandidates(scope, unique.keySet());
                 jobs.check(claim);
                 unique.keySet().forEach(source -> media.check(scope, source, MediaKind.VIDEO, true));
                 rows.checkpoint(json.write(verified), "核验通过", job.id());

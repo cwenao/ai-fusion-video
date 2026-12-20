@@ -10,7 +10,7 @@ public final class GenerationContentReview {
     }
 
     public enum Target {
-        ASSET, SHOT_VIDEO, SHOT_FIRST_FRAME, SHOT_LAST_FRAME
+        ASSET, SHOT_VIDEO, SHOT_FIRST_FRAME, SHOT_LAST_FRAME, TAKE
     }
 
     public enum Verdict {
@@ -24,9 +24,12 @@ public final class GenerationContentReview {
                        Long sceneId, List<Long> targetIds, String framePrompt) {
     }
 
-    public record Selection(long modelId, Plan plan, Long targetId) {
+    public record TakeScope(long projectId, ObjectNode settings) {
+    }
+
+    public record Selection(long modelId, Plan plan, Long targetId, TakeScope take) {
         public static Selection manual(Long modelId) {
-            return modelId == null ? null : new Selection(modelId, null, null);
+            return modelId == null ? null : new Selection(modelId, null, null, null);
         }
     }
 

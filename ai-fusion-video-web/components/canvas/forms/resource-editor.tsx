@@ -18,6 +18,7 @@ import type { DialogueElement } from "@/lib/api/script";
 import { useCanvas } from "../canvas-provider";
 import { useResourceChangeStore } from "@/lib/store/resource-change-store";
 import { useCanvasResourceDraft } from "./use-resource-draft";
+import { CanvasEditorActions } from "./editor-actions";
 import { CanvasResourceForm } from "./resource-form";
 import { CanvasResourceConflicts } from "./resource-conflicts";
 
@@ -103,6 +104,8 @@ export function CanvasResourceEditor({
           ]}
         />
       </div>
+      {currentEntry && <CanvasEditorActions entry={currentEntry} resource={resource} library={library}
+        blocked={dirty || !!form.pending || form.saving} />}
       {(dirty || form.pending) && (
         <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border/20 bg-card py-3">
           <Button

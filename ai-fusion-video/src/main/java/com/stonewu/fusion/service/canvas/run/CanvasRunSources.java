@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.canvas.run;
 
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
+
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.CanvasResourceCollectionService;
@@ -31,6 +33,7 @@ public class CanvasRunSources {
     private final ResourceQueryService resources;
     private final CanvasResourceCollectionService collections;
     private final CanvasJson json;
+    private final VideoEditGuard guard;
 
     public Ports freeze(CanvasDocument document, CanvasNode node, CanvasActor actor, Set<String> usedPorts) {
         if (node.kind() == CanvasNodeKind.TEXT || node.kind() == CanvasNodeKind.STORY) {
@@ -100,6 +103,9 @@ public class CanvasRunSources {
                         .map(entry -> business(new ResourceSnapshot(entry.header(), entry.data()))).toList();
                 output.put(node.kind() == CanvasNodeKind.ASSET ? "items" : "shots", values);
                 if (node.kind() == CanvasNodeKind.STORYBOARD_EPISODE && usedPorts.contains("_canvasVideos")) {
+                    if (!values.isEmpty()) {
+                        guard.requireUnlockedSelections(values.stream().map(shot -> shot.resource().id()).toList());
+                    }
                     var videos = values.stream().map(shot -> {
                         ShotVideoState.requireEditable(shot.data());
                         String field = ShotVideoState.videoField(shot.data());

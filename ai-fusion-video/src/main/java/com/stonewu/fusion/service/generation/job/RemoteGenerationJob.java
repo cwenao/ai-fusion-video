@@ -21,6 +21,10 @@ public record RemoteGenerationJob(String id, String submissionId, long itemId, i
         return new Claim(id, owner, epoch);
     }
 
+    public boolean received() {
+        return result != null && result.state() == RemoteGenerationResult.State.SUCCEEDED;
+    }
+
     public boolean terminal() {
         return terminal(state, permitHeld);
     }

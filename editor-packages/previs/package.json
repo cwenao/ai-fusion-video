@@ -1,0 +1,26 @@
+{
+  "name": "@fusion/previs",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc && node build.mjs",
+    "test": "node --test verify.test.mjs camera-take.test.mjs performance.test.mjs",
+    "dev": "node serve.mjs --local",
+    "release:restore": "node restore.mjs",
+    "release:archive": "node release.mjs archive",
+    "release:sign": "node release.mjs sign",
+    "release:verify": "node release.mjs verify",
+    "start": "node serve.mjs"
+  },
+  "dependencies": {
+    "mp4-muxer": "5.2.2",
+    "three": "0.183.2",
+    "vue": "3.5.22"
+  },
+  "devDependencies": {
+    "@types/three": "0.183.1",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}

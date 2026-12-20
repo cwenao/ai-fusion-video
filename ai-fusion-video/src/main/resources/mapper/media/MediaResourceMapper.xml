@@ -14,6 +14,8 @@
     </select>
     <select id="directRetention" resultType="String">
         SELECT 'BUSINESS_SOURCE' AS anchor_kind FROM afv_media_source WHERE resource_id=#{mediaId}
+        UNION ALL SELECT 'EDITOR_REVISION' FROM afv_ed_pin WHERE media_id=#{mediaId}
+        UNION ALL SELECT 'PRODUCTION_RECORD' FROM afv_prod_pin WHERE media_id=#{mediaId}
         UNION ALL SELECT 'BUSINESS_BINDING' FROM afv_media_binding WHERE media_id=#{mediaId}
         UNION ALL SELECT 'STORYBOARD_RETAKE' FROM afv_storyboard_retake
             WHERE JSON_CONTAINS(JSON_EXTRACT(snapshot_json,'$**.mediaId'),JSON_QUOTE(#{mediaId}))

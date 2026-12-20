@@ -139,6 +139,8 @@ public class MediaDeletionService {
         String blocked = null;
         if (!resource.state().equals("READY")) {
             blocked = "素材当前状态不允许永久删除";
+        } else if (found.stream().anyMatch(item -> item.kind().equals("EDITOR_REVISION") || item.kind().equals("PRODUCTION_RECORD"))) {
+            blocked = "工程历史版本仍在使用此素材，无法永久删除";
         } else if (deletionTargets(resource.id()).stream().anyMatch(deletions::activeUse)) {
             blocked = "仍有任务正在使用此素材，请等待任务结束或停止任务后再删除";
         } else if (found.stream().anyMatch(item -> item.kind().equals("PRESET"))) {
@@ -158,6 +160,8 @@ public class MediaDeletionService {
             String label = reference.kind().equals("BUSINESS_BINDING") ? "项目内容"
                     : reference.kind().equals("CANVAS_NODE") && reference.retention().equals("LIVE") ? "画布节点"
                     : reference.kind().equals("AGENT_WORKSPACE") ? "助手工作空间"
+                    : reference.kind().equals("PRODUCTION_RECORD") ? "整场制作"
+                    : reference.kind().equals("EDITOR_REVISION") ? "编辑器工程"
                     : reference.kind().equals("PRESET") ? "系统预设" : "历史记录与任务";
             counts.merge(label, 1L, Long::sum);
         }

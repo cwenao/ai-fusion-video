@@ -21,6 +21,9 @@ export function getApiErrorMessage(error: unknown): string {
 function rawApiErrorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
     if (error.response) {
+      if (error.config?.url?.startsWith("/api/production/v1/") && typeof error.response.data?.detail === "string") {
+        return error.response.data.detail;
+      }
       const responseMessage = getApiPayloadMessage(error.response.data);
       if (responseMessage) return responseMessage;
       return "请求失败";

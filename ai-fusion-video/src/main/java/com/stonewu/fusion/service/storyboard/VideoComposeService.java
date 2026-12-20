@@ -59,6 +59,7 @@ public class VideoComposeService {
     private final EpisodeBgmService bgm;
     private final EpisodeBgmProperties properties;
     private final EpisodeComposeGuard activeJobs;
+    private final VideoEditGuard guard;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @CacheEvict(value = {"storyboard", "storyboardEpisode", "resourceDocument"}, allEntries = true)
@@ -85,9 +86,6 @@ public class VideoComposeService {
         ResourceMutations.requireVersion(changes.target, expectedVersion);
         activeJobs.requireIdle(episodeId, changes.data(changes.target));
         List<MediaSourceReference> clips = clips(episodeId);
-        if (clips.isEmpty()) {
-            throw MediaException.invalid("本集没有镜头，请先添加分镜并生成视频");
-        }
         ComposeSnapshot.Bgm settings = null;
         var config = includeBgm ? bgm.resolveApiConfig() : null;
         if (config != null) {
@@ -115,9 +113,14 @@ public class VideoComposeService {
 
     private List<MediaSourceReference> clips(long episodeId) {
         List<Long> ids = items.composeClipIds(episodeId);
+        if (ids.isEmpty()) {
+            throw MediaException.invalid("本集没有镜头，请先添加分镜并生成视频");
+        }
         if (ids.size() > 500) {
             throw MediaException.invalid("单次分集合成最多支持 500 个镜头");
         }
+        // 工作台选片锁独立于原镜头的视频锁，排队前先核对整集。
+        guard.requireUnlockedSelections(ids);
         List<MediaSourceReference> result = new ArrayList<>();
         for (long id : ids) {
             var item = resources.require(SHOT, id, true);

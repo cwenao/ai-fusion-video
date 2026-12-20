@@ -110,6 +110,7 @@ public class SecurityConfig {
         configuration.setAllowedOriginPatterns(allowedOriginPatterns);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
         configuration.setAllowedHeaders(List.of("*"));
+        configuration.setExposedHeaders(List.of("Content-Range", "ETag"));
         // 前端使用 Authorization Bearer Token，不依赖跨域 Cookie。
         // CORS 规范禁止将通配来源与凭证请求组合，因此全局放行时关闭凭证模式。
         configuration.setAllowCredentials(!allowsAllOrigins);

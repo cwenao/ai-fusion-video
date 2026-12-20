@@ -1,6 +1,11 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
+import com.stonewu.fusion.entity.generation.VideoTask;
+import com.stonewu.fusion.service.generation.GenerationKind;
+import com.stonewu.fusion.service.generation.video.strategy.VideoGenerationStrategy;
+import com.stonewu.fusion.service.production.ProductionPlans;
 import com.stonewu.fusion.service.generation.image.strategy.ImageGenerationStrategyRouter;
 import com.stonewu.fusion.service.generation.video.strategy.VideoGenerationStrategyRouter;
 import com.stonewu.fusion.service.generation.GenerationStorage;
@@ -32,9 +37,11 @@ class RemoteGenerationWorkerTests {
     private final GenerationSubmission submission = mock(GenerationSubmission.class);
     private final ApiConfig api = ApiConfig.builder().id(1L).build();
     private final RemoteGenerationJob.Claim claim = new RemoteGenerationJob.Claim("job", "worker", 1);
+    private final GenerationProviderInputs inputs = mock(GenerationProviderInputs.class);
+    private final VideoGenerationStrategyRouter videos = mock(VideoGenerationStrategyRouter.class);
     private final RemoteGenerationWorker worker = new RemoteGenerationWorker(jobs, attempts, lifecycle, identity,
-            models, mock(GenerationProviderInputs.class), intake, mock(ImageGenerationStrategyRouter.class),
-            mock(VideoGenerationStrategyRouter.class), mock(GenerationStorage.class));
+            models, inputs, intake, mock(ImageGenerationStrategyRouter.class),
+            videos, mock(GenerationStorage.class), mock(ProductionPlans.class));
 
     @BeforeEach
     void prepare() {
@@ -79,6 +86,32 @@ class RemoteGenerationWorkerTests {
         verify(lifecycle).fail(claim, "UNKNOWN_SUBMISSION", "GENERATION_PROVIDER_CHANGED", "供应商连接配置已变化");
         verify(jobs, never()).waitForNextPoll(any(), anyInt(), anyString(), any(), any());
         verifyNoInteractions(attempts, intake);
+    }
+
+    // 带预分配任务号的工作流可能在发出后断线。核对只查询原任务，不能准备新请求或重复上传素材。
+    @Test
+    void recoveryQueriesPreallocatedVideoIdWithoutSubmittingAgain() {
+        var model = AiModel.builder().id(7L).build();
+        var task = VideoTask.builder().modelId(model.getId()).build();
+        var strategy = mock(VideoGenerationStrategy.class);
+        when(submission.kind()).thenReturn(GenerationKind.VIDEO);
+        when(submission.model()).thenReturn(model);
+        when(job.phase()).thenReturn("SUBMITTING");
+        when(job.result()).thenReturn(null);
+        when(job.activeAttemptId()).thenReturn("original");
+        when(job.providerTaskId()).thenReturn("reserved");
+        when(attempts.get("original")).thenReturn(new GenerationAttemptRepository.Attempt(
+                "original", claim.id(), 1, null, "reserved", null, false, true, null));
+        when(videos.resolve(model)).thenReturn(strategy);
+        when(inputs.video(job, submission, api, false)).thenReturn(task);
+        when(strategy.query("reserved", task, model, api)).thenReturn(RemoteGenerationResult.pending(7));
+
+        assertThat(worker.runOne()).isTrue();
+        verify(strategy).query("reserved", task, model, api);
+        verify(strategy, never()).prepare(any(), any(), any());
+        verify(inputs, never()).video(any(), any(), any(), eq(true));
+        verify(attempts).acknowledge("original", GenerationProviderReceipt.accepted("reserved"));
+        verify(jobs).waitForNextPoll(claim, 7, "POLLING", null, null);
     }
 
     @Test

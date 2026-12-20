@@ -11,8 +11,18 @@
         JOIN afv_storyboard b ON b.id = i.storyboard_id
         WHERE m.resource_type = 'shot' AND m.field_name IN ('generatedVideoUrl', 'videoUrl')
           AND m.media_id IN <foreach collection="mediaIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
-          AND b.project_id = #{projectId} AND b.deleted = FALSE AND i.deleted = FALSE AND i.video_locked = TRUE
-        ORDER BY i.id LIMIT 1
+          AND b.project_id = #{projectId} AND b.deleted = FALSE AND i.deleted = FALSE
+          AND (i.video_locked = TRUE OR EXISTS (
+              SELECT 1 FROM afv_prod_entry locked_selection
+              WHERE locked_selection.project_id = b.project_id AND locked_selection.kind_code = 'SELECTION'
+                AND locked_selection.subject_id = CAST(i.id AS CHAR) AND locked_selection.state_code = 'LOCKED'
+          ))
+        UNION ALL
+        SELECT CAST(e.subject_id AS UNSIGNED) FROM afv_prod_pin p
+        JOIN afv_prod_entry e ON e.id = p.entry_id
+        WHERE e.kind_code='SELECTION' AND e.state_code='LOCKED' AND e.project_id=#{projectId}
+          AND p.media_id IN <foreach collection="mediaIds" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        ORDER BY id LIMIT 1
     </select>
     <select id="composeClipIds" resultType="Long">
         SELECT i.id FROM afv_storyboard_item i

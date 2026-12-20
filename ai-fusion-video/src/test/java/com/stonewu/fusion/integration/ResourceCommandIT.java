@@ -1,5 +1,12 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.production.StageBaselines;
+
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
+
+import com.stonewu.fusion.service.editor.EditorCommands;
+import com.stonewu.fusion.service.editor.EditorEditPolicy;
+
 import java.sql.Timestamp;
 import java.time.Instant;
 import com.stonewu.fusion.mapper.resource.ResourceReadMapper;
@@ -215,7 +222,7 @@ class ResourceCommandIT {
         context.register(CacheConfig.class, CanvasJson.class, CanvasDocumentRepository.class, CanvasAccessRepository.class,
                 CanvasAccessPolicy.class, CanvasGraphRepository.class, CanvasJournalRepository.class, CanvasSnapshotCache.class,
                 CanvasRequestValidator.class, CanvasQueryService.class, ProjectResourcePatchHandler.class, ResourceHistoryCache.class,
-                ResourceCommandService.class, ResourceEventProjectionService.class, ResourceChangeFeed.class, ProjectFields.class,
+                VideoEditGuard.class, EditorCommands.class, StageBaselines.class, EditorEditPolicy.class, ResourceCommandService.class, ResourceEventProjectionService.class, ResourceChangeFeed.class, ProjectFields.class,
                 ProjectWorkspaceRepository.class, ProjectCreateHandler.class, ProjectDeleteHandler.class, ProjectInitializeHandler.class,
                 ResourceQueryService.class, ResourceAccessPolicy.class, ResourceSnapshotCache.class, ScriptMutationRepository.class, ScriptFields.class, ScriptCommandSupport.class,
                 ScriptResourcePatchHandler.class, ScriptResourceCreateHandler.class, ScriptResourceDeleteHandler.class,

@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.canvas.run;
 
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
+
 import cn.hutool.json.JSONObject;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -47,7 +49,8 @@ class CanvasVideoPromptTests {
     private final CanvasJson json = new CanvasJson(MAPPER);
     private final CanvasActor actor = new CanvasActor(42L, null);
     private final ResourceQueryService resources = mock(ResourceQueryService.class);
-    private final CanvasRunSources sources = new CanvasRunSources(null, null, null, null, resources, null, json);
+    private final CanvasRunSources sources = new CanvasRunSources(null, null, null, null, resources, null, json,
+            mock(VideoEditGuard.class));
     private final CanvasRunInputs inputs = new CanvasRunInputs(new CanvasCapabilityRegistry(), sources);
 
     // 覆盖空视频提示词的环境镜头和对白镜头，验证镜头内容一直到供应商请求仍然完整。

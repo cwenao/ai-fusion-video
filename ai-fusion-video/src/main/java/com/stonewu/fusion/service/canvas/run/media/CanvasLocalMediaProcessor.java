@@ -13,7 +13,6 @@ import com.stonewu.fusion.service.media.job.MediaJob;
 import com.stonewu.fusion.service.media.job.MediaJobOutputs;
 import com.stonewu.fusion.service.media.job.MediaProcessRunner;
 import com.stonewu.fusion.service.media.model.MediaKind;
-import com.stonewu.fusion.service.storyboard.VideoEditGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -31,7 +30,6 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class CanvasLocalMediaProcessor {
     private final CanvasMediaJobs tasks;
-    private final VideoEditGuard guard;
     private final MediaJobOutputs outputs;
     private final MediaContentReader content;
     private final MediaResourceQueries resources;
@@ -43,6 +41,7 @@ public class CanvasLocalMediaProcessor {
     public Ports process(MediaJob job, CanvasMediaInput input, Path work) throws IOException {
         input.inputs().all().forEach(value -> sources.authorize(value, job.context().actor(), true));
         CanvasMediaRules.inputs(input.operation(), input.inputs());
+        tasks.requireLocalEdit(job.projectId(), input);
         return switch (input.operation()) {
             case IMAGE_TRANSFORM -> transform(job, input, work);
             case FRAME_EXTRACT -> frames(job, input, work);
@@ -118,21 +117,7 @@ public class CanvasLocalMediaProcessor {
     }
 
     private Ports compose(MediaJob job, CanvasMediaInput input, Path work) throws IOException {
-        List<Value> clips = input.inputs().at("videos");
-        if (!input.inputs().at("episode").isEmpty()) {
-            var frozen = input.inputs().at("episode").getFirst().data().path("_canvasVideos");
-            if (!frozen.isArray() || frozen.isEmpty()) {
-                throw CanvasRunException.invalid("此分镜集缺少已登记的视频快照，请检查每个镜头的视频");
-            }
-            clips = new ArrayList<>();
-            for (var value : frozen) {
-                clips.add(json.read(value.toString(), Value.class));
-            }
-        }
-        if (clips.isEmpty() || clips.size() > 1000) {
-            throw CanvasRunException.invalid("合成视频数量必须为 1 至 1000");
-        }
-        guard.requireEditableMedia(job.projectId(), clips.stream().map(Value::mediaId).distinct().toList());
+        var clips = input.clips(json);
         var previous = existing(job, "video", MediaKind.VIDEO);
         if (previous != null) {
             return new Ports(Map.of("video", List.of(previous)));
@@ -193,7 +178,6 @@ public class CanvasLocalMediaProcessor {
 
     private Ports mix(MediaJob job, CanvasMediaInput input, Path work) throws IOException {
         var video = input.inputs().at("video").getFirst();
-        guard.requireEditableMedia(job.projectId(), List.of(video.mediaId()));
         var previous = existing(job, "video", MediaKind.VIDEO);
         if (previous != null) {
             return new Ports(Map.of("video", List.of(previous)));

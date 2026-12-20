@@ -181,8 +181,12 @@ class ObjectAuthorizationIT {
         forbidden(send(HttpMethod.PUT, "/api/script", patch(f.script(), "content"), f.outsider()));
         forbidden(send(HttpMethod.PUT, "/api/script/episode", patch(f.episode(), "title"), f.outsider()));
         forbidden(send(HttpMethod.PUT, "/api/script/scene", patch(f.scene(), "sceneDescription"), f.outsider()));
+        // 用可提交的分集请求验证越权替换，避免格式校验提前挡住权限检查。
+        var source = "unauthorized";
         forbidden(send(HttpMethod.PUT, "/api/script/" + f.script() + "/source",
-                Map.of("requestId", requestId(), "version", 0, "rawContent", "unauthorized"), f.outsider()));
+                Map.of("requestId", requestId(), "version", 0, "rawContent", source, "mode", "REPLACE",
+                        "segments", List.of(Map.of("start", 0, "end", source.length(), "title", "第一集"))),
+                f.outsider()));
         forbidden(send(HttpMethod.PUT, "/api/storyboard", patch(f.storyboard(), "description"), f.outsider()));
         forbidden(send(HttpMethod.POST, "/api/asset", Map.of("requestId", requestId(), "projectId", f.project(),
                 "fields", Map.of("name", "injected", "type", "character")), f.outsider()));

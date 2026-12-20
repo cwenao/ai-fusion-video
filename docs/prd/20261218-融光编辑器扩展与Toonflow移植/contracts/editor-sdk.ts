@@ -1,11 +1,12 @@
 export type Id = string
 export interface Ref { kind: 'scriptScene'|'storyboardScene'|'shot'|'assetItem'|'take'|'selection'|'timeline'|'canvas'|'concept'; id: Id; version: number }
-export type Capability = 'document.read'|'object.read'|'draft.save'|'media.preview'|'artifact.stage'|'analysis.request'|'proposal.create'|'ai.suggest'
+export type Capability = 'document.read'|'object.read'|'draft.save'|'media.preview'|'artifact.stage'|'analysis.request'|'proposal.create'|'ai.suggest'|'scene.source'
 export type EditorKind = 'previs'|'cutmap'|'art'|'audio'|'sequence'|'writing'
-export type Entry = 'project'|'asset'|'scene'|'shot'|'review'|'canvas'
+export type Entry = 'script'|'project'|'asset'|'scene'|'shot'|'review'|'canvas'
 export interface Descriptor {
   editorId: string
   editorVersion: string
+  readOnlyVersions?: string[]
   protocol: 1
   runtime: 'native'|'isolated'
   bundleKey: string
@@ -39,9 +40,9 @@ export interface OpenContext {
   mode:'read'|'edit'
   grants: Capability[]
   focus: Focus
-  timing:'locked'|'explore'
+  timing:'locked'|'explore'|'free'
 }
-export type ProposalKind = 'previs.change'|'asset.variant'|'cut.suggest'|'sequence.arrange'|'audio.mix'|'script.revise'
+export type ProposalKind = 'previs.change'|'asset.variant'|'cut.suggest'|'sequence.arrange'|'audio.mix'|'script.revise'|'writing.change'
 export interface Revision {
   expectedRevision: number
   operationId: Id
@@ -78,7 +79,8 @@ export type Response<K extends keyof BridgeCalls> = { protocol:1;instanceId:Id; 
   {ok:true; result:BridgeCalls[K]['out']} |
   {ok:false; code:string; message:string; currentRevision?:number})
 export interface EditorPort {
-  call<K extends Capability>(method:K, params:BridgeCalls[K]['in'], requestId:Id, signal?: AbortSignal):Promise<BridgeCalls[K]['out']>
+  // scene.source 属于主站下载权限。隔离编辑器不能通过端口申请原件。
+  call<K extends keyof BridgeCalls>(method:K, params:BridgeCalls[K]['in'], requestId:Id, signal?: AbortSignal):Promise<BridgeCalls[K]['out']>
   subscribe(fn:(event:EditorEvent)=>void):()=>void
   readObject(objectId:Id, maxBytes:number, signal?:AbortSignal):Promise<ArrayBuffer>
 }

@@ -229,7 +229,40 @@ class McpProjectToolSchemas {
             required.add("requestId");
         }
         switch (tool) {
-            case WORKSPACE_GET -> {
+            case PRODUCTION_SCENE -> {
+                required(params, required, "sceneId", ID);
+                required(params, required, "expectedVersion", VERSION);
+                params.put("page", integer(1, 10000));
+                params.put("planPage", integer(1, 10000));
+            }
+            case PRODUCTION_PLAN -> required(params, required, "plan", McpProjectProduction.schema("PlanRequest"));
+            case PRODUCTION_PROPOSE -> required(params, required, "selection", McpProjectProduction.schema("Selection"));
+            case PRODUCTION_TAKE -> required(params, required, "takeId", MEDIA_ID);
+            case EDITOR_DOCUMENT_LIST -> {
+                required(params, required, "subjectKind", choice("storyboardScene", "shot", "scriptScene", "assetItem"));
+                required(params, required, "subjectId", ID);
+                params.put("cursor", MEDIA_ID);
+            }
+            case PRODUCTION_EXECUTE -> {
+                required(params, required, "planId", MEDIA_ID);
+                required(params, required, "planVersion", integer(1, Integer.MAX_VALUE));
+                required(params, required, "snapshotDigest", pattern("^[a-f0-9]{64}$"));
+            }
+            case EDITOR_CAMERA_LIST -> required(params, required, "documentId", MEDIA_ID);
+            case EDITOR_CAMERA_SUGGEST -> {
+                required(params, required, "pageId", MEDIA_ID);
+                required(params, required, "revision", VERSION);
+                required(params, required, "view", integer(0, 11));
+                params.put("extras", integer(0, 8));
+                params.put("motion", choice("TURN", "WAVE", "WALK"));
+                params.put("light", choice("WARM", "COOL"));
+            }
+            case EDITOR_DOCUMENT_GET -> {
+                required(params, required, "documentId", MEDIA_ID);
+                required(params, required, "revision", VERSION);
+            }
+            case EDITOR_PROPOSAL_GET -> required(params, required, "proposalId", MEDIA_ID);
+            case WORKSPACE_GET, PRODUCTION_CAPABILITIES -> {
             }
             case WORKSPACE_INITIALIZE -> required(params, required, "expectedVersion", VERSION);
             case SCRIPT_LIST -> {

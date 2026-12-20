@@ -2,6 +2,7 @@
 import { useMemo } from "react";
 import { Camera, Loader2 } from "lucide-react";
 import { useState } from "react";
+import { SceneActions } from "@/components/editor-host/scene-actions";
 import { CopyMediaLinksButton } from "@/components/media/copy-media-links-button";
 import { cn } from "@/lib/utils";
 import { storyboardVideoSource } from "../storyboard-data";
@@ -109,6 +110,7 @@ export function StoryboardSceneList({
                       复制视频链接
                     </CopyMediaLinksButton>
                   </div>
+                  <SceneActions project={projectId} scene={scene} items={items} selected={selectedItemId} />
                   {scene.location && (
                     <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-muted/30 text-muted-foreground">
                       {scene.intExt && `${scene.intExt} `}

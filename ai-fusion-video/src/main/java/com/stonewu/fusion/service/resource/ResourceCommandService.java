@@ -10,6 +10,7 @@ import com.stonewu.fusion.service.canvas.model.CanvasDocument;
 import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
+import com.stonewu.fusion.service.editor.EditorEditPolicy;
 import com.stonewu.fusion.service.resource.model.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -30,6 +31,7 @@ public class ResourceCommandService {
     private final CanvasRequestValidator validation;
     private final CanvasJson json;
     private final ResourceAgentFence agentFence;
+    private final EditorEditPolicy editorPolicy;
     private final TransactionTemplate writes;
     private final List<ResourceMutationObserver> observers;
 
@@ -37,7 +39,7 @@ public class ResourceCommandService {
                                   CanvasDocumentRepository canvases, CanvasAccessPolicy access,
                                   CanvasRequestValidator validation,
                                   CanvasJson json, ResourceAgentFence agentFence, PlatformTransactionManager manager,
-                                  List<ResourceMutationObserver> observers) {
+                                  List<ResourceMutationObserver> observers, EditorEditPolicy editorPolicy) {
         for (ResourceCommandHandler handler : handlers) {
             for (CanvasValueType type : handler.resourceTypes()) {
                 if (this.handlers.putIfAbsent(new HandlerKey(type, handler.operation()), handler) != null) {
@@ -51,6 +53,7 @@ public class ResourceCommandService {
         this.validation = validation;
         this.json = json;
         this.agentFence = agentFence;
+        this.editorPolicy = editorPolicy;
         this.observers = List.copyOf(observers);
         this.writes = new TransactionTemplate(manager);
         writes.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -110,6 +113,7 @@ public class ResourceCommandService {
             }
             observers.forEach(observer -> observer.before(command, context));
             ResourceMutation mutation = handler.apply(command, context);
+            editorPolicy.check(command, context, mutation);
             observers.forEach(observer -> observer.validateAndApply(mutation, context));
             requireWriteScope(command, projectId, context);
             agentFence.requireActive(context, projectId);

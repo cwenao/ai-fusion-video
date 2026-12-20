@@ -209,6 +209,31 @@ class McpProjectToolSchemasTests {
         }
     }
 
+    // 补拍预检必须引用确定的原片区间，工具参数不能夹带授权或执行指令。
+    @Test
+    void segmentPreviewRequiresVersionedCutAndExcludesExecution() {
+        var schema = schemas.contract(McpProjectTool.PRODUCTION_PLAN).validator();
+        var request = input("""
+                {"projectId":"1","requestId":"segment-1","plan":{
+                 "scene":{"id":"5","version":2},"scriptRevisionId":"rev",
+                 "shots":[{"shot":{"id":"3","version":1},"startMs":0,"endMs":8000}],
+                 "workflow":{"modelId":"7","workflowId":"2","workflowVersionId":"5","capabilityDigest":"%s"},
+                 "inputs":[{"kind":"IMAGE","order":1,"slot":1,"usage":"场景",
+                   "media":{"mediaId":"image","mediaVersion":1,"sha256":"%s"}}],
+                 "prompt":"向左走","durationSeconds":5,"resolution":"720p","aspectRatio":"16:9",
+                 "seed":"1","soundIntent":"SEPARATE",
+                 "segment":{"takeId":"original","cutMap":{"id":"map","version":3},
+                            "regionId":"third","start":144,"end":180}}}
+                """.formatted("a".repeat(64), "b".repeat(64)));
+        McpProjectToolSchemas.validate(schema, request, "arguments");
+        var segment = (ObjectNode) request.at("/plan/segment");
+        segment.put("grantId", "not-permitted");
+        assertThrows(McpProjectFailure.class, () -> McpProjectToolSchemas.validate(schema, request, "arguments"));
+        segment.remove("grantId");
+        ((ObjectNode) segment.required("cutMap")).remove("version");
+        assertThrows(McpProjectFailure.class, () -> McpProjectToolSchemas.validate(schema, request, "arguments"));
+    }
+
     private ObjectNode input(String value) {
         return json.read(value, ObjectNode.class);
     }

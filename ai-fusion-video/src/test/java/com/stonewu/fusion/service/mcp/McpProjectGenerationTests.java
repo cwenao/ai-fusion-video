@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
+
 import com.stonewu.fusion.service.storyboard.retake.RetakeOperation;
 import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -83,11 +85,11 @@ class McpProjectGenerationTests {
         var credentials = new McpProjectCredentials(mock(McpProjectCredentialMapper.class), mock(CanvasAccessPolicy.class));
         var media = new McpProjectMedia(mediaRows, mock(MediaAccessPolicy.class), mock(MediaIntakeService.class),
                 credentials, json, settings);
-        var videos = new McpProjectVideos(resources, boards, media, queries, json);
+        var videos = new McpProjectVideos(resources, boards, media, queries, json, mock(VideoEditGuard.class));
         var generation = new McpProjectGeneration(pipelines, runs, resources, videos, json);
         var projects = new McpProjectResources(rows, boards, mock(AssetReadRepository.class), resources, schemas, media, json);
         var tools = new McpProjectTools(credentials, schemas, projects, media, generation,
-                videos, retakes, commands, json);
+                videos, retakes, commands, json, mock(McpProjectProduction.class));
         endpoint = new McpProjectEndpoint(tools, schemas);
     }
 
@@ -316,7 +318,7 @@ class McpProjectGenerationTests {
         resource(SHOT, 31L, PROJECT, Map.of("storyboardSceneId", SCENE, "videoLocked", true,
                 "videoReviewStatus", "APPROVED", "version", 6, "generatedVideoUrl", "media://" + VIDEO_ID));
         when(queries.videoHistory(31L, actor)).thenReturn(List.of(new ShotVideoChange(6, "8", "mcp",
-                "2026-12-16T01:00:00Z", "IN_REVIEW", "APPROVED", false, true, false)));
+                "2026-12-16T01:00:00Z", "IN_REVIEW", "APPROVED", false, true, false, null)));
         var args = Map.of("projectId", "11", "sceneId", "25", "shotId", "31");
         var data = call(reader, "fusion_storyboard_video_history", args).path("data");
         assertThat(data.path("version").asInt()).isEqualTo(6);

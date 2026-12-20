@@ -17,6 +17,8 @@ import {
   Hash,
   Trash2,
 } from "lucide-react";
+import { useEditorHost } from "@/components/editor-host/editor-host";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
   scriptApi,
@@ -58,6 +60,7 @@ export function SceneCard({
   const [dirty, setDirty] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [openPickerIdx, setOpenPickerIdx] = useState<number | null>(null);
+  const host = useEditorHost();
   const [saving, setSaving] = useState(false);
   const requests = useCommandRequestKey();
   const cardRef = useRef<HTMLDivElement>(null);
@@ -314,6 +317,16 @@ export function SceneCard({
           )}
         </div>
 
+        {host?.catalog.some(item => item.editorId === "fusion.writing") && (
+          <div className="flex justify-end pb-2">
+            <Button variant="outline" disabled={host.busy || dirty || saving || !Number.isSafeInteger(scene.id)}
+              title={dirty ? "请先保存本场修改" : "对照原文修订"}
+              onClick={event => {
+                event.stopPropagation();
+                void host.open({ subject: { kind: "scriptScene", id: String(scene.id), version: scene.version } });
+              }}>修订剧本</Button>
+          </div>
+        )}
         {/* 场景标题 */}
         <div className="flex items-center gap-2 mb-2">
           <Clapperboard className="h-4 w-4 text-amber-400 shrink-0" />

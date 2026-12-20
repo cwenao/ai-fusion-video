@@ -195,6 +195,11 @@
         WHERE r.storyboard_id = #{storyboardId} AND r.deleted = FALSE
         GROUP BY r.storyboard_episode_id, r.storyboard_scene_id
     </select>
+    <select id="stageResources" resultType="com.stonewu.fusion.mapper.resource.ResourceReadMapper$Header">
+        <bind name="historical" value="false"/>
+        <include refid="resourceHeader"/>
+        WHERE <include refid="projectColumn"/> = #{projectId} AND r.deleted = FALSE ORDER BY r.id
+    </select>
     <select id="lockProjectResources" resultType="com.stonewu.fusion.mapper.resource.ResourceReadMapper$Header">
         <bind name="historical" value="false"/>
         SELECT r.id, r.version, r.deleted, <include refid="projectColumn"/> AS project_id

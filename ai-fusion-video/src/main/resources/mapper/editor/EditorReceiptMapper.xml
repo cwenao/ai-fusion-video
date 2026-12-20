@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.editor.EditorReceiptMapper">
+    <select id="deliveryDecisions" resultType="com.stonewu.fusion.entity.editor.EditorReceipt">
+        SELECT * FROM afv_ed_receipt
+        WHERE project_id=#{project} AND action_name IN ('timeline.sign','delivery.accept')
+        AND JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.id')) IN
+        <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </select>
+</mapper>

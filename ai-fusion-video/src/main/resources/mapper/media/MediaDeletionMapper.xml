@@ -23,6 +23,12 @@
         WHERE JSON_CONTAINS(JSON_EXTRACT(snapshot_json,'$**.mediaId'),JSON_QUOTE(#{mediaId}))
         GROUP BY draft_id
         UNION ALL
+        SELECT 'EDITOR_REVISION', CONCAT(doc_id,':',rev,':',slot_no), NULL, 'HISTORY'
+        FROM afv_ed_pin WHERE media_id=#{mediaId}
+        UNION ALL
+        SELECT 'PRODUCTION_RECORD', CONCAT(entry_id,':',slot_no), NULL, 'HISTORY'
+        FROM afv_prod_pin WHERE media_id=#{mediaId}
+        UNION ALL
         SELECT 'PRESET', preset_key, NULL, 'LIVE' FROM afv_media_preset_binding WHERE media_id=#{mediaId}
         UNION ALL
         SELECT 'AUDIO_GENERATION_TASK_OUTPUT',t.id,NULL,'HISTORY'

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.editor.EditorDocumentMapper">
+    <select id="versions" resultType="java.lang.String">
+        SELECT DISTINCT editor_version FROM afv_ed_document
+        WHERE project_id = #{project} AND editor_id = #{editor}
+    </select>
+    <select id="materials" resultType="com.stonewu.fusion.service.editor.WritingRevisions$Material">
+        SELECT a.name AS asset_name, CAST(i.id AS CHAR) AS item_id, i.name AS item_name, i.version, i.image_url
+        FROM afv_asset a JOIN afv_asset_item i ON i.asset_id=a.id AND NOT i.deleted
+        WHERE a.project_id=#{project} AND NOT a.deleted AND a.id IN
+        <foreach collection="assets" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        ORDER BY a.id, i.sort_order, i.id LIMIT 21 OFFSET #{offset}
+    </select>
+
+    <!-- 场内时间从零开始，累计所有镜头后才能筛选指定的对白窗。前镜缺少有效时长时，不推测其后的时码。 -->
+    <select id="windows" resultType="com.stonewu.fusion.service.editor.WritingRevisions$ShotWindow">
+        WITH timed AS (
+            SELECT e.id AS episode_id, e.episode_number, e.version AS episode_version,
+                   sc.id AS scene_id, sc.sort_order AS scene_order, i.id AS shot_id,
+                   i.version, i.sort_order, i.duration * 1000 AS length_ms,
+                   SUM(i.duration * 1000) OVER path AS end_ms,
+                   SUM(CASE WHEN i.duration IS NULL OR i.duration &lt;= 0 OR i.duration * 1000 != FLOOR(i.duration * 1000)
+                       THEN 1 ELSE 0 END) OVER path AS invalid_count,
+                   LEFT(i.dialogue, 240) AS excerpt
+            FROM afv_storyboard_episode e
+            JOIN afv_storyboard b ON b.id=e.storyboard_id AND b.project_id=#{project} AND NOT b.deleted
+            JOIN afv_storyboard_scene sc ON sc.episode_id=e.id AND sc.storyboard_id=b.id AND NOT sc.deleted
+            JOIN afv_storyboard_item i ON i.storyboard_scene_id=sc.id AND i.storyboard_id=b.id AND NOT i.deleted
+                AND (i.storyboard_episode_id IS NULL OR i.storyboard_episode_id=e.id)
+            WHERE e.script_episode_id=#{episode} AND NOT e.deleted
+            WINDOW path AS (PARTITION BY sc.id ORDER BY i.sort_order, i.id ROWS UNBOUNDED PRECEDING)
+        )
+        SELECT CAST(t.episode_id AS CHAR) AS episode_id, t.episode_version, t.episode_number,
+               CAST(t.scene_id AS CHAR) AS scene_id, CAST(t.shot_id AS CHAR) AS shot_id, t.version,
+               t.end_ms - t.length_ms AS start_ms, t.end_ms, t.excerpt
+        FROM timed t WHERE t.invalid_count=0 AND t.end_ms &lt;= 2147483647
+        <if test="shots != null">
+            AND t.shot_id IN
+            <foreach collection="shots" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        </if>
+        ORDER BY t.episode_id, t.scene_order, t.scene_id, t.sort_order, t.shot_id
+        <if test="shots == null">LIMIT 21 OFFSET #{offset}</if>
+    </select>
+
+    <select id="impacts" resultType="com.stonewu.fusion.service.editor.WritingRevisions$Impact">
+        SELECT CAST(e.id AS CHAR) AS episodeId, e.episode_number AS episodeNumber, COUNT(i.id) AS shots,
+               e.version AS version
+        FROM afv_storyboard_episode e
+        JOIN afv_storyboard b ON b.id = e.storyboard_id AND b.project_id = #{project} AND NOT b.deleted
+        LEFT JOIN afv_storyboard_item i ON i.storyboard_id = b.id AND NOT i.deleted AND (
+            (i.storyboard_scene_id IS NULL AND i.storyboard_episode_id = e.id) OR EXISTS (
+                SELECT 1 FROM afv_storyboard_scene s
+                WHERE s.id = i.storyboard_scene_id AND s.storyboard_id = b.id AND s.episode_id = e.id
+                  AND NOT s.deleted AND (i.storyboard_episode_id IS NULL OR i.storyboard_episode_id = e.id)
+            )
+        )
+        WHERE e.script_episode_id = #{episode} AND NOT e.deleted
+        GROUP BY e.id, e.episode_number, e.version ORDER BY e.id
+    </select>
+</mapper>

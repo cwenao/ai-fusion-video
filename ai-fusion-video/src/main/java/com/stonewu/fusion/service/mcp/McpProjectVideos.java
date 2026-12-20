@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
+
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.repository.resource.StoryboardReadRepository;
 import com.stonewu.fusion.service.canvas.CanvasJson;
@@ -32,18 +34,24 @@ class McpProjectVideos {
     private final McpProjectMedia media;
     private final StoryboardResourceQueryService queries;
     private final CanvasJson json;
+    private final VideoEditGuard guard;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> generationContext(ProjectGrant grant, ProjectGenerationScope scope) {
         var scene = scene(grant, scope.sceneId());
         var existing = new ArrayList<Long>();
+        var pending = new ArrayList<Long>();
         for (long id : scope.targetIds()) {
             var data = shot(grant, scope.sceneId(), id);
             if (!scope.regenerate() && ShotVideoState.hasVideo(data)) {
                 existing.add(id);
             } else {
                 ShotVideoState.requireEditable(data);
+                pending.add(id);
             }
+        }
+        if (!pending.isEmpty()) {
+            guard.requireUnlockedSelections(pending);
         }
         return Map.of("selectedStoryboardItemIds", scope.targetIds(), "storyboardId", scene.path("storyboardId").longValue(),
                 "storyboardSceneId", scope.sceneId(), "promptOnly", false, "existingStoryboardItemIds", existing);

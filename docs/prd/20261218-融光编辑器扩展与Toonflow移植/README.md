@@ -2,7 +2,9 @@
 
 **从 [开发 PRD](PRD-融光编辑器扩展与Toonflow移植.md) 开始。** 首次评审可在浏览器中打开[三镜返修演示](三镜返修演示.html)，看一次只改 M06 的多人返修如何处理旧批准和迟到回片。页面离线运行，刷新后重置。
 
-2026-12-18　·　开发评审稿 1.0　·　尚未实施或通过业务验收
+2026-12-18　·　设计基线 1.0　·　2026-12-20 已进入隔离验证，业务试点待验收
+
+试点实现请参阅[增量接口](试点接口索引.csv)、[试点契约](contracts/fusion-production.pilot.openapi.json)、[操作与回退](../../../editor-packages/previs/README.md)及[验证记录](验证记录.md)。表中拟议接口和样例保留最初设计，实际联调以试点增量为准。
 
 本目录按指定位置保存。实施依据为团队改造版 [cwenao/ai-fusion-video · b422e05](https://github.com/cwenao/ai-fusion-video/tree/b422e05dbba683c05c677cb2060fa430e4bdd6b6)。文档落盘时所在工作树为 [Stonewuu/ai-fusion-video · 308cd8f](https://github.com/Stonewuu/ai-fusion-video/tree/308cd8f5484162a990111f37696940e02afb648e)。具体代码位置按固定提交链接查阅。先用 E01 核对实际开发基线，避免误判已有能力。
 

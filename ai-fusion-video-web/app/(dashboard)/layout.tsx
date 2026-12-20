@@ -18,6 +18,7 @@ import { ErrorRecoveryPanel } from "@/components/error-recovery-panel";
 import { ErrorRegionFallback } from "@/components/error-region-fallback";
 import { getClientErrorMessage } from "@/lib/client-error";
 import { ResourceSyncBridge } from "@/components/dashboard/resource-sync-bridge";
+import { EditorHostProvider } from "@/components/editor-host/editor-host";
 import { ProjectContext } from "./projects/[id]/project-context";
 
 const GLOBAL_SIDEBAR_COLLAPSED_STORAGE_KEY = "fusion-dashboard-sidebar-collapsed";
@@ -191,30 +192,32 @@ export default function DashboardLayout({
 
           {/* 主内容区 */}
           <main className="dashboard-scroll flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden">
-            <OverlayScrollArea key={pathname} className="min-h-0 flex-1" viewportClassName={isCanvasWorkspace ? "flex flex-col" : undefined}>
-              <div className={cn("dashboard-content flex min-h-full w-full shrink-0 flex-col pt-4", isCanvasWorkspace && "h-full min-h-0 grow basis-0 shrink")}>
-                <ClientErrorBoundary
-                  key={pathname}
-                  context="当前页面运行异常"
-                  fallback={(error, reset) => (
-                    <ErrorRecoveryPanel
-                      className="min-h-[60vh]"
-                      title="当前页面发生异常"
-                      description="顶部导航和侧边栏仍可使用；重试只会重新渲染当前页面。"
-                      details={getClientErrorMessage(error)}
-                      onRetry={reset}
-                      onGoHome={() => router.push("/dashboard")}
-                    />
-                  )}
-                >
-                  {ready && (
-                    <ProjectContext.Provider value={projectContext}>
-                      {children}
-                    </ProjectContext.Provider>
-                  )}
-                </ClientErrorBoundary>
-              </div>
-            </OverlayScrollArea>
+            <EditorHostProvider project={ready ? currentProjectId : null}>
+              <OverlayScrollArea key={pathname} className="min-h-0 flex-1" viewportClassName={isCanvasWorkspace ? "flex flex-col" : undefined}>
+                <div className={cn("dashboard-content flex min-h-full w-full shrink-0 flex-col pt-4", isCanvasWorkspace && "h-full min-h-0 grow basis-0 shrink")}>
+                  <ClientErrorBoundary
+                    key={pathname}
+                    context="当前页面运行异常"
+                    fallback={(error, reset) => (
+                      <ErrorRecoveryPanel
+                        className="min-h-[60vh]"
+                        title="当前页面发生异常"
+                        description="顶部导航和侧边栏仍可使用；重试只会重新渲染当前页面。"
+                        details={getClientErrorMessage(error)}
+                        onRetry={reset}
+                        onGoHome={() => router.push("/dashboard")}
+                      />
+                    )}
+                  >
+                    {ready && (
+                      <ProjectContext.Provider value={projectContext}>
+                        {children}
+                      </ProjectContext.Provider>
+                    )}
+                  </ClientErrorBoundary>
+                </div>
+              </OverlayScrollArea>
+            </EditorHostProvider>
           </main>
           {ready && (
             <ClientErrorBoundary context="融光助手运行异常">

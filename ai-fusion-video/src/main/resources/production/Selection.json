@@ -1,0 +1,105 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "shot": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "version"
+            ]
+          },
+          "baseSelectionVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "该镜当前选择指针的版号，尚无选择时为 0。"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "cutMap": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100,
+                      "pattern": "^[A-Za-z0-9_-]+$"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "version"
+                  ]
+                },
+                "regionId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "partOrder": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "cutMap",
+                "regionId",
+                "partOrder"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 500
+          },
+          "audioPolicy": {
+            "type": "string",
+            "enum": [
+              "KEEP_CONTIGUOUS",
+              "USE_RETAKE",
+              "SEPARATE_TRACK"
+            ]
+          }
+        },
+        "required": [
+          "shot",
+          "baseSelectionVersion",
+          "parts",
+          "audioPolicy"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 500
+    }
+  },
+  "required": [
+    "changes"
+  ]
+}

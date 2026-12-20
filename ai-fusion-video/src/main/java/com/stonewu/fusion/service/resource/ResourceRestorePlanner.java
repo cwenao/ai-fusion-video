@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.resource;
 
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
+import com.stonewu.fusion.service.editor.EditorEditPolicy;
+
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.repository.canvas.CanvasDocumentRepository;
@@ -31,6 +34,8 @@ public class ResourceRestorePlanner {
     private final ResourceRestoreRelations relations;
     private final MediaRestoreValidation media;
     private final CanvasJson json;
+    private final EditorEditPolicy policy;
+    private final VideoEditGuard guard;
 
     public record Change(CanvasValueType resourceType, long resourceId, Long projectId, int currentVersion,
                          ObjectNode current, ObjectNode proposed, List<String> fields, boolean removesCreatedObject) {
@@ -164,6 +169,27 @@ public class ResourceRestorePlanner {
             changes.add(
                     new Change(entry.resourceType(), entry.resourceId(), entry.projectId(), version, current, proposed,
                             ResourceRevisionRepository.changedFields(current, proposed), entry.before() == null));
+        }
+        // 预览和恢复共用当前锁状态。执行阶段在项目锁内重算，不能用早期预览绕过新锁。
+        if (document.projectId() != null && policy.managed(document.projectId())) {
+            var shots = changes.stream().filter(row -> row.resourceType() == CanvasValueType.SHOT).toList();
+            if (!shots.isEmpty()) {
+                var locked = guard.lockedSelections(shots.stream().map(Change::resourceId).toList());
+                for (var shot : shots) {
+                    if (locked.contains(shot.resourceId())) {
+                        conflicts.add(new Conflict(shot.resourceType(), shot.resourceId(), ShotVideoState.LOCKED,
+                                "工作台选片已锁定，请先在逐镜审定中解锁"));
+                    } else if (shot.fields().contains(ShotVideoState.LOCKED)) {
+                        conflicts.add(new Conflict(shot.resourceType(), shot.resourceId(), ShotVideoState.LOCKED,
+                                "请在视频审核中单独调整锁定状态并填写原因"));
+                    } else if (shot.current().path(ShotVideoState.LOCKED).asBoolean()
+                            && !shot.proposed().path("deleted").asBoolean()
+                            && ShotVideoState.sameVideo(shot.current(), shot.proposed())) {
+                        conflicts.add(new Conflict(shot.resourceType(), shot.resourceId(), ShotVideoState.LOCKED,
+                                "镜头已锁定，请先解锁再恢复内容"));
+                    }
+                }
+            }
         }
         if (conflicts.isEmpty()) {
             relations.validate(changes, actor);

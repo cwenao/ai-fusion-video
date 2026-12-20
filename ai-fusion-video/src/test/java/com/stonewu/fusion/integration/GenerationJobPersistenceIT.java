@@ -1,5 +1,11 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.mapper.system.SystemConfigMapper;
+import com.stonewu.fusion.mapper.execution.ExecutionRecoveryDecisionMapper;
+
+import com.stonewu.fusion.mapper.production.DeviceGroupMapper;
+import com.stonewu.fusion.service.production.DeviceGroups;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.mapper.ai.AiModelMapper;
@@ -123,13 +129,14 @@ class GenerationJobPersistenceIT {
         transactions = new TransactionTemplate(manager);
         context = new AnnotationConfigApplicationContext();
         MybatisTestSupport.register(context, source, GenerationSubmissionMapper.class, RemoteGenerationJobMapper.class,
+                DeviceGroupMapper.class, SystemConfigMapper.class, ExecutionRecoveryDecisionMapper.class,
                 GenerationAttemptMapper.class, AiModelMapper.class, ExecutionCoordinationMapper.class,
                 AsyncOutboxMapper.class, MediaJobMapper.class, CanvasRunMapper.class, CanvasTextJobMapper.class);
         context.registerBean(JdbcTemplate.class, () -> jdbc);
         context.registerBean(PlatformTransactionManager.class, () -> manager);
         context.registerBean(TransactionTemplate.class, () -> transactions);
         context.registerBean(ObjectMapper.class, () -> new ObjectMapper().findAndRegisterModules());
-        context.register(Transactions.class, CanvasJson.class, GenerationJobRepository.class,
+        context.register(Transactions.class, CanvasJson.class, DeviceGroups.class, GenerationJobRepository.class,
                 GenerationAttemptRepository.class, GenerationOutbox.class);
         context.refresh();
         jobs = context.getBean(GenerationJobRepository.class);
