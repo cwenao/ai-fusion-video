@@ -348,6 +348,31 @@ class AgentWaitingStateIT {
         assertThat(canvasWaits.dispatching("waiting-node-a")).contains(started.runId());
     }
 
+    // 多镜并行时先完成的一镜会被多次轮询，只通知一次，最后一镜到达后仍能恢复父任务。
+    @Test
+    void repeatedPartialResultsDoNotRepublishOrInterruptWaiting() {
+        var started = startRun(Duration.ofMinutes(2));
+        String id = started.runId();
+        var pending = new PendingExternalExecution("video-batch", "await_canvas_run", """
+                {"toolCalls":[{"id":"a","name":"generate_storyboard_video"},
+                              {"id":"b","name":"generate_storyboard_video"}]}
+                """, started.deadline());
+        assertThat(await(waiting.enterWaitingExternal(id, started.ownerEpoch(), checkpoint(run(id)), pending))).isTrue();
+        String first = """
+                {"results":[{"toolCallId":"a","toolName":"generate_storyboard_video","result":{"status":"success"}}]}
+                """;
+        await(waiting.recordExternalToolResults(id, USER_ID, pending.toolCallId(), first));
+        await(waiting.recordExternalToolResults(id, USER_ID, pending.toolCallId(), first));
+        assertThat(events(id, "PLATFORM_TOOL_RESULT")).extracting(AgentEvent::getToolCallId).containsExactly("a");
+        verify(signals).notifyCommitted(eq(id), anyLong());
+        var complete = new ResumeExternalCommand(id, USER_ID, "video-waiter", pending.toolCallId(), """
+                {"results":[{"toolCallId":"a","toolName":"generate_storyboard_video","result":{"status":"success"}},
+                            {"toolCallId":"b","toolName":"generate_storyboard_video","result":{"status":"error"}}]}
+                """, "waiting-node-a", Duration.ofSeconds(30));
+        assertThat(await(waiting.resumeExternal(complete)).runId()).isEqualTo(id);
+        assertThat(events(id, "PLATFORM_TOOL_RESULT")).extracting(AgentEvent::getToolCallId).containsExactly("a", "b");
+    }
+
     /** 外部工具一次交回完整结果，恢复运行后应能在会话历史中读到全部内容。 */
     @Test
     void projectsMillionTokenExternalToolResultIntoHistory() {

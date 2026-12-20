@@ -8,6 +8,8 @@ import com.stonewu.fusion.mapper.ai.AgentModelRequestMapper;
 import com.stonewu.fusion.mapper.ai.AgentModelCallUsageMapper;
 import com.stonewu.fusion.mapper.ai.AgentRunMapper;
 import com.stonewu.fusion.mapper.ai.AiModelMapper;
+import com.stonewu.fusion.entity.asset.AssetItem;
+import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.stonewu.fusion.service.execution.ExecutionRecordQueries;
 import com.stonewu.fusion.service.execution.ExecutionRecordQueries.Filter;
 import com.stonewu.fusion.service.execution.recovery.ExecutionRecoveryData.Kind;
@@ -96,6 +98,10 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.Base64;
+import com.stonewu.fusion.mapper.storage.StorageConfigMapper;
+import com.stonewu.fusion.service.storage.ObjectStorageConfigResolver;
+import com.stonewu.fusion.service.storage.S3ClientFactory;
+import org.junit.jupiter.api.BeforeAll;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -148,11 +154,20 @@ class CanvasAgentWiringIT {
         p.add("spring.data.redis.host", REDIS::getHost); p.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379)); p.add("spring.data.redis.password", () -> "");
         p.add("app.storage.local-base-path", FILES::toString); p.add("app.agent-workspace.local-base-path", () -> FILES.resolve("workspace").toString());
     }
+    @Container static final TestObjectStorage S3 = new TestObjectStorage();
+
+    @BeforeAll
+    static void storage(@Autowired StorageConfigMapper stores, @Autowired ObjectStorageConfigResolver resolver,
+                        @Autowired S3ClientFactory clients) {
+        S3.installCanvasStorage(FILES, stores, resolver, clients);
+    }
+
     @Autowired TestRestTemplate http;
     @Autowired TokenService tokens;
     @Autowired JdbcTemplate jdbc;
     @Autowired AiModelService modelService;
     @Autowired AiModelMapper modelRows;
+    @Autowired AssetItemMapper assetItems;
     @Autowired AgentModelRequests modelRequests;
     @Autowired AgentModelRequestMapper modelRequestRows;
     @Autowired AgentModelCallUsageMapper modelUsageRows;
@@ -945,8 +960,6 @@ class CanvasAgentWiringIT {
         var f = fixture();
         var model = model(f);
         jdbc.update("UPDATE afv_ai_model SET multimodal_input_types=JSON_ARRAY('image'),multimodal_input_transports=JSON_OBJECT('image',JSON_ARRAY('base64')) WHERE id=?", model.getId());
-        if (jdbc.queryForObject("SELECT COUNT(*) FROM afv_storage_config WHERE is_default=TRUE AND deleted=FALSE", Long.class) == 0)
-            jdbc.update("INSERT INTO afv_storage_config(name,type,base_path,is_default) VALUES('智能体测试存储','local',?,TRUE)", FILES.toString());
         var bytes = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB), "png", bytes);
         byte[] png = bytes.toByteArray();
@@ -990,8 +1003,6 @@ class CanvasAgentWiringIT {
 
     @Test void mixedReferenceMediaReachesTheActualSdkOncePerFileAndUnsupportedModelsFailBeforeCalling() throws Exception {
         var f = fixture(); var model = model(f);
-        if (jdbc.queryForObject("SELECT COUNT(*) FROM afv_storage_config WHERE is_default=TRUE AND deleted=FALSE", Long.class) == 0)
-            jdbc.update("INSERT INTO afv_storage_config(name,type,base_path,is_default) VALUES('智能体测试存储','local',?,TRUE)", FILES.toString());
         var files = CanvasAgentMediaFixtures.create(FILES.resolve("mixed-" + f.user()));
         var input = nodes("$observe", "混合媒体观察");
         ((ObjectNode) input.get(0).path("node")).put("kind", "agent").set("config", mapper.valueToTree(Map.of(
@@ -1168,8 +1179,6 @@ class CanvasAgentWiringIT {
         jdbc.update("INSERT INTO afv_storyboard_episode(id,storyboard_id,script_episode_id,episode_number,title) VALUES(?,?,?,2,'第二集 · 雨夜灯塔')",
                 boardEpisode, f.project(), episode);
         jdbc.update("INSERT INTO afv_storyboard_scene(id,storyboard_id,episode_id) VALUES(?,?,?)", boardScene, f.project(), boardEpisode);
-        if (jdbc.queryForObject("SELECT COUNT(*) FROM afv_storage_config WHERE is_default=TRUE AND deleted=FALSE", Long.class) == 0)
-            jdbc.update("INSERT INTO afv_storage_config(name,type,base_path,is_default) VALUES('智能体测试存储','local',?,TRUE)", FILES.toString());
         var png = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB), "png", png);
         var frame = intake.upload(new ByteArrayInputStream(png.toByteArray()), "已有首帧.png", "image/png", UUID.randomUUID().toString(), f.project(),
@@ -1233,8 +1242,6 @@ class CanvasAgentWiringIT {
                 second, f.project(), f.project(), f.project());
         jdbc.update("INSERT INTO afv_storyboard_item(id,storyboard_id,storyboard_episode_id,storyboard_scene_id,content) VALUES(?,?,?,?,'未选中的白天镜头')",
                 unselected, f.project(), otherEpisode, otherScene);
-        if (jdbc.queryForObject("SELECT COUNT(*) FROM afv_storage_config WHERE is_default=TRUE AND deleted=FALSE", Long.class) == 0)
-            jdbc.update("INSERT INTO afv_storage_config(name,type,base_path,is_default) VALUES('智能体测试存储','local',?,TRUE)", FILES.toString());
         var png = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(1280, 720, BufferedImage.TYPE_INT_RGB), "png", png);
         byte[] oldVideo = CanvasAgentMediaFixtures.video(FILES.resolve("selected-old-" + f.user()), 1);
@@ -1372,8 +1379,6 @@ class CanvasAgentWiringIT {
                     INSERT INTO afv_ai_model(id,name,code,model_type,model_protocol,api_config_id,config,max_concurrency,multimodal_input_types,multimodal_input_transports,reasoning_effort_levels)
                     VALUES(?,'并发验收本机图片模型','gpt-image-2',2,'openai',?,'{"defaultWidth":1024,"defaultHeight":1024}',1,JSON_ARRAY(),JSON_OBJECT(),JSON_ARRAY())
                     """, imageModel, imageModel);
-            if (jdbc.queryForObject("SELECT COUNT(*) FROM afv_storage_config WHERE is_default=TRUE AND deleted=FALSE", Long.class) == 0)
-                jdbc.update("INSERT INTO afv_storage_config(name,type,base_path,is_default) VALUES('智能体测试存储','local',?,TRUE)", FILES.toString());
             var operations = nodes("$scene", "正在生成的场次");
             var scene = (ObjectNode) operations.get(0).path("node");
             scene.put("kind", "scriptScene").set("config", mapper.createObjectNode());
@@ -1580,8 +1585,6 @@ class CanvasAgentWiringIT {
                     INSERT INTO afv_ai_model(id,name,code,model_type,model_protocol,api_config_id,config,max_concurrency,multimodal_input_types,multimodal_input_transports,reasoning_effort_levels)
                     VALUES(?,'专业节点选定图片模型','gpt-image-2',2,'openai',?,'{"defaultWidth":1024,"defaultHeight":1024}',1,JSON_ARRAY(),JSON_OBJECT(),JSON_ARRAY())
                     """, imageModel, imageModel);
-            if (jdbc.queryForObject("SELECT COUNT(*) FROM afv_storage_config WHERE is_default=TRUE AND deleted=FALSE", Long.class) == 0)
-                jdbc.update("INSERT INTO afv_storage_config(name,type,base_path,is_default) VALUES('智能体测试存储','local',?,TRUE)", FILES.toString());
             var steps = new AtomicInteger();
             var submission = new AtomicReference<String>();
             var finishSummary = new CompletableFuture<Void>();
@@ -1660,7 +1663,14 @@ class CanvasAgentWiringIT {
             "asset_image_gen,assetItem,assetItem,assetItem,asset", "storyboard_frame_gen,shot,shot,shot,first",
             "storyboard_video_gen,shot,shot,shot,video"})
     void professionalMediaExecutorsGenerateWaitAndAutomaticallyBindRealBusinessMedia(String profile, String kind, String port, String resultType, String frame) throws Exception {
-        var f = fixture(); professionalInputTree(f); var model = model(f);
+        var f = fixture();
+        professionalInputTree(f);
+        var model = model(f);
+        // 子资产生成读取已保存的造型提示词，单次工具调用不能替换它。
+        if (frame.equals("asset")) {
+            assetItems.update(Wrappers.<AssetItem>lambdaUpdate().eq(AssetItem::getId, f.project())
+                    .set(AssetItem::getProperties, mapper.writeValueAsString(Map.of("imagePrompt", "雨夜灯塔"))));
+        }
         boolean video = frame.equals("video");
         boolean frameImage = !video && !frame.equals("asset");
         boolean delegated = profile.endsWith("_gen");
@@ -1718,8 +1728,6 @@ class CanvasAgentWiringIT {
                     """, imageModel, video ? "sora-2" : "gpt-image-2", video ? 3 : 2, imageModel, video ? "{}" : mapper.writeValueAsString(Map.of(
                             "defaultWidth", 1024, "defaultHeight", 1024,
                             "supportsReferenceImages", true, "supportDataUriInput", true)));
-            if (jdbc.queryForObject("SELECT COUNT(*) FROM afv_storage_config WHERE is_default=TRUE AND deleted=FALSE", Long.class) == 0)
-                jdbc.update("INSERT INTO afv_storage_config(name,type,base_path,is_default) VALUES('智能体测试存储','local',?,TRUE)", FILES.toString());
             var steps = new AtomicInteger(); var parentSteps = new AtomicInteger(); var reference = new AtomicReference<String>();
             String writeTool = frame.equals("asset") ? "update_asset_image" : video ? "update_storyboard_item_video" : "update_storyboard_item_frame";
             String generateTool = video ? "generate_video" : "generate_image";
@@ -1746,10 +1754,11 @@ class CanvasAgentWiringIT {
                                 if (video) {
                                     args = Map.of("prompt", "雨夜灯塔", "duration", 4);
                                 } else if (frameImage) {
-                                    args = Map.of("prompt", "雨夜灯塔 " + frame, "storyboardItemId", f.project(),
+                                    args = Map.of("prompt", "雨夜灯塔 " + frame, "reviewTargetId", f.project(),
                                             "expectedVersion", 0, "expectedSceneAssetVersion", 0, "frameType", frame);
                                 } else {
-                                    args = Map.of("prompt", "雨夜灯塔 " + frame);
+                                    args = Map.of("prompt", "雨夜灯塔 " + frame, "reviewTargetId", f.project(),
+                                            "assetId", f.project(), "expectedVersion", 0, "expectedParentVersion", 0);
                                 }
                             } else if (step == 1) {
                                 var accepted = lastTool(messages, generateTool);

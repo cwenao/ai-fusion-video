@@ -85,6 +85,7 @@ public class GenerationReviewAdmission {
         }
         var plan = json.read(run.getGenerationReviewJson(), Plan.class);
         String agentType = switch (plan.target()) {
+            case TAKE -> throw GenerationJobException.invalid("原片审查需要从制作计划发起");
             case ASSET -> "asset_image_executor";
             case SHOT_VIDEO -> "storyboard_video_executor";
             case SHOT_FIRST_FRAME, SHOT_LAST_FRAME -> "storyboard_frame_executor";
@@ -97,7 +98,7 @@ public class GenerationReviewAdmission {
         if (!plan.targetIds().contains(target)) {
             throw GenerationJobException.invalid("审查对象必须是用户本次选中的镜头或子资产");
         }
-        return new Selection(plan.model().id(), plan, target);
+        return new Selection(plan.model().id(), plan, target, null);
     }
 
     public Criteria freeze(Selection selection, GenerationKind kind, String prompt, boolean hasReferences,
@@ -107,6 +108,14 @@ public class GenerationReviewAdmission {
         }
         if (prompt == null || prompt.isBlank()) {
             throw GenerationJobException.invalid("启用 AI 审查时请填写生成提示词");
+        }
+        if (selection.take() != null) {
+            var take = selection.take();
+            if (kind != GenerationKind.VIDEO || !Objects.equals(projectId, take.projectId())) {
+                throw GenerationJobException.invalid("原片审查与项目或生成类型不符");
+            }
+            return new Criteria(models.freeze(selection.modelId(), kind), Target.TAKE, null,
+                    take.settings().deepCopy(), prompt, hasReferences);
         }
         var plan = selection.plan();
         if (plan == null) {

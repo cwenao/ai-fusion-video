@@ -21,7 +21,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -95,14 +96,16 @@ class TrackedAgentStreamingTests {
     }
 
     @Test
-    void cancellingAfterTheFirstChunkCancelsTheProviderAndRecordsTheOriginalRequest() {
-        AtomicBoolean cancelled = new AtomicBoolean();
+    void cancellingAfterTheFirstChunkCancelsTheProviderAndRecordsTheOriginalRequest() throws InterruptedException {
+        // 下游停止等待后，调度线程仍可能正在传播取消。必须收到供应商的取消回调，并给原请求记账。
+        var cancelled = new CountDownLatch(1);
         try (var tracked = tracked(Flux.concat(Flux.just(text("已到达")), Flux.<ChatResponse>never())
-                .doOnCancel(() -> cancelled.set(true)))) {
+                .doOnCancel(cancelled::countDown))) {
             StepVerifier.create(tracked.stream(List.of(), List.of(), null))
                     .expectNextCount(1).thenCancel().verify(Duration.ofSeconds(3));
-            assertThat(cancelled).isTrue();
+            assertThat(cancelled.await(2, TimeUnit.SECONDS)).as("上游应收到取消信号").isTrue();
             verify(ledger, timeout(2000)).uncertain(claim, true);
+            verify(ledger, never()).completed(any(), any());
         }
     }
 

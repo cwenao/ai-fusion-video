@@ -2,6 +2,7 @@ package com.stonewu.fusion.service.generation.job;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.stonewu.fusion.entity.generation.GenerationSubmissionEntity;
+import com.stonewu.fusion.entity.generation.RemoteGenerationJobEntity;
 import com.stonewu.fusion.service.generation.GenerationTasks;
 import com.stonewu.fusion.mapper.generation.GenerationItemStateMapper;
 import com.stonewu.fusion.mapper.generation.GenerationSubmissionMapper;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Map;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -89,18 +91,96 @@ public class GenerationJobCommands {
             throw GenerationJobException.invalid("当前无法重新保存结果，请刷新任务状态");
         }
         remoteJobs.retryIngest(jobId);
+        resume(submission, job, actor, decision.action().name(), decision.note());
+    }
+
+    public enum Recovery {
+        RECHECK, RECEIVE_LATE, RETRY_INGEST
+    }
+
+    // 仅供制作台按已绑定的单条视频调用。禁止由客户端指定供应商任务号或提交新请求。
+    @CacheEvict(value = {"videoTask", "videoItems"}, allEntries = true)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void recoverVideo(String submissionId, long project, CanvasActor actor, long expectedRevision,
+                             Recovery action) {
+        var submission = jobs.submission(submissionId);
+        if (submission.kind() != GenerationKind.VIDEO || !Objects.equals(submission.projectId(), project)
+                || !Objects.equals(submission.teamId(), actor.teamId())) {
+            throw new GenerationJobException(403, "GENERATION_CONTROL_DENIED", "请核对候选所属项目");
+        }
+        control(submission, actor);
+        var children = jobs.jobs(submissionId);
+        if (children.size() != 1) {
+            throw GenerationJobException.invalid("只能核对单条视频的回执");
+        }
+        String id = children.getFirst().id();
+        if (action == Recovery.RECHECK) {
+            jobs.reserveRecheck(submission.apiConfigId(), id, expectedRevision);
+        }
+        remoteJobs.lock(id);
+        var job = jobs.get(id);
+        if (job.revision() != expectedRevision || !job.phase().equals("FINISHED")) {
+            throw new GenerationJobException(409, "GENERATION_VERSION_CONFLICT", "回片状态已变化，请刷新后再核对");
+        }
+        attemptRows.lockHistory(id);
+        String note;
+        switch (action) {
+            case RECHECK -> {
+                if (!canRecheck(job)) {
+                    throw GenerationJobException.invalid("尚未取得可查询的回执，请联系管理员核对任务");
+                }
+                remoteJobs.recheck(id);
+                note = "按原提交核对回片";
+            }
+            case RECEIVE_LATE -> {
+                if (!job.state().equals("CANCELLED") || !job.cancelRequested() || !job.received()) {
+                    throw GenerationJobException.invalid("此候选没有可接收的迟到回片");
+                }
+                // 只重开原结果的转存。保留发送取消的事实和制作流水。
+                submissions.update(new LambdaUpdateWrapper<GenerationSubmissionEntity>()
+                        .eq(GenerationSubmissionEntity::getId, submissionId)
+                        .set(GenerationSubmissionEntity::getCancelRequested, false));
+                remoteJobs.update(new LambdaUpdateWrapper<RemoteGenerationJobEntity>()
+                        .eq(RemoteGenerationJobEntity::getId, id)
+                        .set(RemoteGenerationJobEntity::getCancelRequested, false));
+                remoteJobs.retryIngest(id);
+                note = "发起人确认接收取消后的回片";
+            }
+            case RETRY_INGEST -> {
+                if (!policy.allowed(job, attempts.forJob(id)).contains(Action.RETRY_INGEST)) {
+                    throw GenerationJobException.invalid("此回片无法重试转存");
+                }
+                remoteJobs.retryIngest(id);
+                note = "重试原回片转存";
+            }
+            default -> throw GenerationJobException.invalid("请选择回片处理方式");
+        }
+        resume(submission, job, actor, action.name(), note);
+    }
+
+    public boolean canRecheck(RemoteGenerationJob job) {
+        if (!job.state().equals("UNKNOWN_SUBMISSION") || job.activeAttemptId() == null) {
+            return false;
+        }
+        var original = attempts.get(job.activeAttemptId());
+        return original.jobId().equals(job.id()) && original.submitted() && original.resolution() == null
+                && (original.acknowledged() || original.providerTaskId() != null
+                && original.providerTaskId().equals(job.providerTaskId()));
+    }
+
+    private void resume(GenerationSubmission submission, RemoteGenerationJob job, CanvasActor actor,
+                        String action, String note) {
         for (long itemId : job.itemIds()) {
-            itemStates.resetFailed(submission.kind(), itemId);
+            if (itemStates.resetFailed(submission.kind(), itemId) != 1) {
+                throw GenerationJobException.fenced();
+            }
         }
         lifecycle.aggregate(submission.id());
         long revision = jobs.submission(submission.id()).revision();
-        outbox.enqueue("generation-review:" + jobId + ":" + revision, "GENERATION_CHANGED", submission.id(), Map.of(
-                "submissionId", submission.id(), "revision", revision, "jobId", jobId, "action",
-                decision.action().name(),
-                "actorUserId", actor.userId(), "note", decision.note()));
+        outbox.enqueue("generation-review:" + job.id() + ":" + revision, "GENERATION_CHANGED", submission.id(),
+                Map.of("submissionId", submission.id(), "revision", revision, "jobId", job.id(), "action", action,
+                        "actorUserId", actor.userId(), "note", note));
     }
-
-
 
     private void control(GenerationSubmission submission, CanvasActor actor) {
         access.requireRead(submission.kind(), submission.taskId(), actor);

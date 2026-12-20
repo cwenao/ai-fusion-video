@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.generation.job;
 
 import com.stonewu.fusion.entity.ai.ApiConfig;
+import com.stonewu.fusion.service.production.ProductionPlans;
 import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.generation.image.strategy.ImageGenerationStrategyRouter;
 import com.stonewu.fusion.service.generation.video.strategy.VideoGenerationStrategyRouter;
@@ -39,6 +40,7 @@ public class RemoteGenerationWorker {
     private final ImageGenerationStrategyRouter imageProtocols;
     private final VideoGenerationStrategyRouter videoProtocols;
     private final GenerationStorage storage;
+    private final ProductionPlans production;
     private final String instance = "generation-" + UUID.randomUUID();
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final Semaphore slots = new Semaphore(16);
@@ -127,6 +129,7 @@ public class RemoteGenerationWorker {
             }
             ApiConfig api = models.forExecution(submission);
             if (preparing) {
+                production.beforeSend(submission);
                 submit(job, submission, api);
                 job = jobs.get(job.id());
                 if (job.phase().equals("POLLING")) {
@@ -224,6 +227,7 @@ public class RemoteGenerationWorker {
             throw new GenerationJobException(409, "GENERATION_DEADLINE_EXCEEDED", "准备超过等待期限，未提交供应商");
         }
         models.forExecution(submission);
+        production.beforeSend(submission);
         // 排队期间配置可能改变，发送付费请求前再次检查当前存储。
         storage.require(submission.kind(), submission.context());
     }

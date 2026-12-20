@@ -4,9 +4,11 @@ import { Edit3, Images, Trash2 } from "lucide-react";
 import type { AssetItem } from "@/lib/api/asset";
 import { SafeImage } from "@/components/media/managed-image";
 import { DeleteMediaButton } from "@/components/media/delete-media-button";
+import { useEditorHost } from "@/components/editor-host/editor-host";
 import { Button } from "@/components/ui/button";
 import { ScriptSourcePreview } from "@/components/dashboard/script-source-preview";
 import { getAssetImagePrompt } from "@/lib/asset-image-prompt-source";
+import { AppearanceUsage } from "./appearance-usage";
 import { getAppearance } from "./asset-types";
 
 export function AssetItemPreview({
@@ -30,6 +32,7 @@ export function AssetItemPreview({
   onDelete: () => void;
   onGenerate: () => void;
 }) {
+  const editor = useEditorHost();
   const appearance = getAppearance(item);
   const imagePrompt = getAssetImagePrompt(item);
   const coverNotice = isCover ? "主资产封面将同步清除。" : "";
@@ -88,6 +91,12 @@ export function AssetItemPreview({
             <Button variant="outline" onClick={onEditImage} disabled={disabled}>
               编辑图片
             </Button>
+            {item.imageUrl?.startsWith("media://") && editor?.catalog.some(row => row.editorId === "fusion.art") && (
+              <Button variant="outline" disabled={disabled || editor.busy || !Number.isSafeInteger(item.id)}
+                onClick={() => editor.open({ subject: { kind: "assetItem", id: String(item.id), version: item.version } })}>
+                图层编辑
+              </Button>
+            )}
             <Button variant="image" onClick={onGenerate} disabled={disabled}>
               <Images />
               生成图片
@@ -111,6 +120,9 @@ export function AssetItemPreview({
           </p>
         </div>
       </div>
+      {editor?.policy && editor.policy.mode !== "LEGACY" && Number.isSafeInteger(item.id) && (
+        <AppearanceUsage key={item.id} item={item} api={editor.api} />
+      )}
       <section aria-label="生图提示词" className="flex min-w-0 flex-col gap-3 border-t border-border/20 pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-sm font-medium">生图提示词</h4>

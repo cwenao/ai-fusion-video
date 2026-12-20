@@ -21,7 +21,8 @@
                r.after_json->>'$.videoReviewStatus' AS video_review_status,
                r.before_json->>'$.videoLocked' = 'true' AS previously_locked,
                r.after_json->>'$.videoLocked' = 'true' AS video_locked,
-               JSON_OVERLAPS(r.changed_fields, JSON_ARRAY('videoUrl', 'generatedVideoUrl')) AS video_changed
+               JSON_OVERLAPS(r.changed_fields, JSON_ARRAY('videoUrl', 'generatedVideoUrl')) AS video_changed,
+               c.request_json->>'$.input.patch.videoLockReason' AS video_lock_reason
         FROM afv_resource_revision r
         JOIN afv_resource_command c ON c.id = r.command_id
         WHERE r.resource_type = 'shot' AND r.resource_id = #{id} AND r.resource_version &lt;= #{through}

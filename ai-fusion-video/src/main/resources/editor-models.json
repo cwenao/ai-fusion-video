@@ -1,0 +1,67 @@
+[
+  {
+    "id": "teed",
+    "tool": "图片转线稿",
+    "name": "TEED",
+    "version": "BIPED",
+    "file": "teed.onnx",
+    "size": 252280,
+    "sha256": "0ad443441475c06192309b0649b86ab6e6c1cc88cc6441e08ce7a6afa2c3e78c",
+    "repo": "5atoya/asciiartme-models",
+    "revision": "fbf65632d589b434eeb1a110783e2208b19e4c69",
+    "inputs": "1×3×H×W",
+    "outputs": "1×1×H×W"
+  },
+  {
+    "id": "animeFace",
+    "tool": "动漫人物选区",
+    "name": "Anime Face Segmentation",
+    "version": "U-Net",
+    "file": "face_unet.onnx",
+    "size": 6209211,
+    "sha256": "acc4b2c0a246a93bb643c8f626ebf4042e1113657fcc22d6286a79f74e656efe",
+    "repo": "5atoya/asciiartme-models",
+    "revision": "fbf65632d589b434eeb1a110783e2208b19e4c69",
+    "inputs": "1×3×H×W",
+    "outputs": "1×7×H×W"
+  },
+  {
+    "id": "palmDetection",
+    "tool": "手部骨架",
+    "name": "MediaPipe Palm Detection",
+    "version": "2023.02",
+    "file": "palm_detection_mediapipe_2023feb.onnx",
+    "size": 3905734,
+    "sha256": "78ff51c38496b7fc8b8ebdb6cc8c1abb02fa6c38427c6848254cdaba57fcce7c",
+    "repo": "opencv/palm_detection_mediapipe",
+    "revision": "233e619dcea1759bf6de707b9b904fe30881ea55",
+    "inputs": "1×192×192×3",
+    "outputs": "2016×18 + 2016"
+  },
+  {
+    "id": "handPose",
+    "tool": "手部骨架",
+    "name": "MediaPipe Hand Landmarks",
+    "version": "2023.02",
+    "file": "handpose_estimation_mediapipe_2023feb.onnx",
+    "size": 4099621,
+    "sha256": "db0898ae717b76b075d9bf563af315b29562e11f8df5027a1ef07b02bef6d81c",
+    "repo": "opencv/handpose_estimation_mediapipe",
+    "revision": "4b2a0b446e5cf2f11fb6b2c7251091c035d2c1f7",
+    "inputs": "1×224×224×3",
+    "outputs": "21×3 + 1"
+  },
+  {
+    "id": "demucs",
+    "tool": "人声分离",
+    "name": "Demucs",
+    "version": "HTDemucs",
+    "file": "htdemucs_embedded.onnx",
+    "size": 180534758,
+    "sha256": "e5e425c17683f163a472462eb5f5a4ffcd11c31858d57fbd0833b012d8b88077",
+    "repo": "timcsy/demucs-web-onnx",
+    "revision": "92e33df61cfc9eb820272aaa62d2ef6dcf4d950d",
+    "inputs": "1×2×343980 + 1×4×F×T",
+    "outputs": "1×4×2×343980 + 1×4×4×F×T"
+  }
+]

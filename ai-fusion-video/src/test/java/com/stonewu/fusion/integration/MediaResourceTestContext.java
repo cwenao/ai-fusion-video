@@ -1,5 +1,14 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.production.StageBaselines;
+
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
+
+import com.stonewu.fusion.service.production.DeviceGroups;
+
+import com.stonewu.fusion.service.editor.EditorCommands;
+import com.stonewu.fusion.service.editor.EditorEditPolicy;
+
 import com.stonewu.fusion.service.generation.job.GenerationJobRepository;
 import com.stonewu.fusion.service.generation.GenerationTasks;
 import com.stonewu.fusion.mapper.media.MediaResourceMapper;
@@ -137,7 +146,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 
 import javax.imageio.ImageIO;
@@ -166,10 +174,7 @@ abstract class MediaResourceTestContext {
     @Container
     static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4.5-alpine").withExposedPorts(6379);
     @Container
-    static final GenericContainer<?> S3 = new GenericContainer<>("quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z")
-            .withEnv("MINIO_ROOT_USER", "media-test").withEnv("MINIO_ROOT_PASSWORD", "media-test-password")
-            .withCommand("server /data").withExposedPorts(9000)
-            .waitingFor(Wait.forHttp("/minio/health/ready").forPort(9000));
+    static final TestObjectStorage S3 = new TestObjectStorage();
     static final CanvasActor OWNER = new CanvasActor(71, null);
     static final CanvasActor OTHER = new CanvasActor(72, null);
     static final ResourceCommandContext USER = ResourceCommandContext.user(OWNER, null);
@@ -216,7 +221,7 @@ abstract class MediaResourceTestContext {
         jdbc.update("""
                 INSERT INTO afv_storage_config(id, name, type, provider, endpoint, bucket_name, access_key, secret_key, region, base_path)
                 VALUES (72, '对象测试', 's3', 'minio', ?, 'media-test', 'media-test', 'media-test-password', 'us-east-1', 'test')
-                """, "http://" + S3.getHost() + ":" + S3.getMappedPort(9000));
+                """, S3.endpoint());
         mapper = new ObjectMapper().findAndRegisterModules();
         context = new AnnotationConfigApplicationContext();
         var session = MybatisTestSupport.register(context, source);
@@ -256,7 +261,7 @@ abstract class MediaResourceTestContext {
                 MediaImportPlacementService.class,
                 MediaImportJobs.class, MediaImportWorker.class, MediaImportController.class,
                 CanvasRequestValidator.class, ResourceCommandRepository.class, ResourceRevisionRepository.class,
-                ResourceCommandService.class,
+                EditorCommands.class, StageBaselines.class, EditorEditPolicy.class, ResourceCommandService.class,
                 AssetCommandSupport.class, AssetFields.class, AssetMutationRepository.class,
                 AssetResourcePatchHandler.class,
                 AssetResourceCreateHandler.class, AssetResourceDeleteHandler.class, ProjectFields.class,
@@ -274,8 +279,8 @@ abstract class MediaResourceTestContext {
                 MediaSourceImportService.class,
                 CanvasAccessRepository.class, CanvasAccessPolicy.class, MediaAccessPolicy.class,
                 ResourceAgentFence.class, GenerationExecutionContexts.class, GenerationStorage.class, GenerationTasks.class,
-                GenerationJobRepository.class, MediaJobFence.class, MediaJobRepository.class,
-                ComposeWritebackHandler.class,
+                DeviceGroups.class, GenerationJobRepository.class, MediaJobFence.class, MediaJobRepository.class,
+                ComposeWritebackHandler.class, VideoEditGuard.class,
                 MediaBlobLockConfiguration.class, MediaBlobLocks.class, MediaBlobStore.class,
                 ObjectStorageConfigResolver.class, ObjectStorageClients.class,
                 StorageProviderRegistry.class, MediaProbe.class, ManagedStorageConfiguration.class, MediaRegistryTransactions.class,

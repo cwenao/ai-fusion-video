@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.storyboard.retake;
 
+import com.stonewu.fusion.service.editor.EditorEditPolicy;
+
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -41,6 +45,8 @@ class RetakeStore {
     private final ProjectMapper projects;
     private final UserMapper users;
     private final CanvasJson json;
+    private final VideoEditGuard guard;
+    private final EditorEditPolicy policy;
 
     record Request(Scope scope, RetakeOperation operation, ObjectNode input, String requestId, String hash) {
     }
@@ -58,10 +64,12 @@ class RetakeStore {
     }
 
     void requireCurrent(Scope scope, ResourceSnapshot shot, RetakeDraft draft, boolean lock) {
-        ShotVideoState.requireEditable(shot.data());
+        requireEditable(scope, shot);
         if (draft.expectedVersion != shot.header().version() || !draft.current.equals(current(scope, shot, lock))) {
             throw new BusinessException(409, "分镜或底片已更换，草稿已保留，请重新核对版本");
         }
+        // 旧修订器没有可独立授权的局部锁范围，整条底片和所有候选都按当前绑定核对。
+        media.requireEditableCandidates(scope, List.of(draft.base));
         media.check(scope, draft.base, MediaKind.VIDEO, lock);
     }
 
@@ -69,7 +77,13 @@ class RetakeStore {
         if (publishing) {
             projects.lock(scope.projectId());
         }
-        ShotVideoState.requireEditable(shot(scope, false).data());
+        requireEditable(scope, shot(scope, false));
+    }
+
+    private void requireEditable(Scope scope, ResourceSnapshot shot) {
+        policy.requireActive(scope.projectId());
+        ShotVideoState.requireEditable(shot.data());
+        guard.requireUnlockedSelections(List.of(scope.shotId()));
     }
 
     Source current(Scope scope, ResourceSnapshot shot, boolean lock) {

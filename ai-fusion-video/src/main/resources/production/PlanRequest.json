@@ -1,0 +1,360 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ]
+    },
+    "scriptRevisionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "shots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "shot": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "version"
+            ]
+          },
+          "startMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "endMs": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "shot",
+          "startMs",
+          "endMs"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 500
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "IMAGE",
+              "VIDEO",
+              "AUDIO"
+            ]
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "media": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "mediaId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "mediaVersion": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "mediaId",
+              "mediaVersion",
+              "sha256"
+            ]
+          },
+          "assetItem": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "version"
+            ]
+          },
+          "crop": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ]
+          },
+          "sourceStartFrame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sourceEndFrame": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "usage": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "order",
+          "kind",
+          "slot",
+          "media",
+          "usage"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 10
+    },
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "modelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "workflowId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "workflowVersionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "capabilityDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "modelId",
+        "workflowId",
+        "workflowVersionId",
+        "capabilityDigest"
+      ]
+    },
+    "prompt": {
+      "type": "string",
+      "minLength": 1
+    },
+    "durationSeconds": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 15
+    },
+    "aspectRatio": {
+      "type": "string",
+      "minLength": 1
+    },
+    "resolution": {
+      "type": "string",
+      "minLength": 1
+    },
+    "seed": {
+      "type": "string",
+      "pattern": "^[0-9]+$"
+    },
+    "soundIntent": {
+      "type": "string",
+      "enum": [
+        "NATIVE",
+        "MUTE_IN_EDIT",
+        "SEPARATE"
+      ]
+    },
+    "reviewModelId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "仅在人工勾选内容审查时传入。"
+    },
+    "previsRevisionId": {
+      "type": "string",
+      "description": "可选。取自 fusion_editor_document_get 返回的同场共享锁时预演最新修订，仅用于审片回看。",
+      "pattern": "^[1-9][0-9]{0,18}$"
+    },
+    "segment": {
+      "type": "object",
+      "description": "局部补拍预检。使用已确认的分段版本，原片帧从 0 开始，入帧包含、出帧不包含。",
+      "additionalProperties": false,
+      "properties": {
+        "takeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "cutMap": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "id",
+            "version"
+          ]
+        },
+        "regionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 17999
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 18000
+        },
+        "retryOf": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "id",
+            "version"
+          ],
+          "description": "只在按原参数重试失败段时指定失败候选及其当前版本。"
+        }
+      },
+      "required": [
+        "takeId",
+        "cutMap",
+        "regionId",
+        "start",
+        "end"
+      ]
+    }
+  },
+  "required": [
+    "scene",
+    "scriptRevisionId",
+    "shots",
+    "inputs",
+    "workflow",
+    "prompt",
+    "durationSeconds",
+    "aspectRatio",
+    "resolution",
+    "seed",
+    "soundIntent"
+  ]
+}

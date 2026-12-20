@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.editor.EditorRevisionMapper">
+    <!-- 保留数组顺序比较，任何镜头增删、换序或升版都需要重新核对。 -->
+    <select id="sharedPrevis" resultType="com.stonewu.fusion.entity.editor.EditorRevision">
+        SELECT r.*
+        FROM afv_ed_document d
+        JOIN afv_ed_revision r ON r.project_id=d.project_id AND r.doc_id=d.id AND r.rev=d.head_rev
+        WHERE d.project_id=#{project} AND d.subject_kind='storyboardScene' AND d.subject_id=#{scene}
+          AND d.subject_version=#{version} AND d.editor_id='fusion.previs'
+          AND d.private_draft=FALSE AND d.timing_mode='locked'
+          AND JSON_EXTRACT(r.snapshot_json, '$.baseRefs') = CAST(#{targets} AS JSON)
+        <if test="before != null">
+          AND r.id &lt; #{before}
+        </if>
+        ORDER BY r.id DESC LIMIT 11
+    </select>
+</mapper>

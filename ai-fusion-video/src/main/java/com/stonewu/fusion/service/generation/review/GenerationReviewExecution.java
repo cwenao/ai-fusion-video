@@ -109,6 +109,7 @@ public class GenerationReviewExecution {
         return switch (target) {
             case ASSET -> "子资产图片";
             case SHOT_VIDEO -> "分镜视频";
+            case TAKE -> "整场制作候选";
             case SHOT_FIRST_FRAME -> "镜头首帧";
             case SHOT_LAST_FRAME -> "镜头尾帧";
         };

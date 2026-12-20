@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useState, useSyncExternalStore } from "react";
+import { useEditorHost } from "@/components/editor-host/editor-host";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,6 +42,7 @@ export function AssetDetailPanel({
   onOpenChange,
   children,
 }: AssetDetailPanelProps) {
+  const editor = useEditorHost();
   const desktop = useSyncExternalStore(
     subscribeDesktop,
     desktopSnapshot,
@@ -49,7 +51,7 @@ export function AssetDetailPanel({
   const [inline, setInline] = useState(desktop);
 
   // 编辑结束后再切换详情的挂载位置，保留草稿和嵌套弹窗的焦点。
-  if (!editing && inline !== desktop) {
+  if (!editing && !editor?.active && inline !== desktop) {
     setInline(desktop);
   }
 
@@ -62,7 +64,7 @@ export function AssetDetailPanel({
         {inline && children}
       </section>
       <Sheet
-        open={open && !inline}
+        open={open && !inline && (editing || !editor?.active)}
         onOpenChange={(nextOpen, details) => {
           if (editing) {
             details.cancel();

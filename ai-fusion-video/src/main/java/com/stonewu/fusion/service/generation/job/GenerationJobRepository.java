@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.production.DeviceGroups;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
@@ -29,6 +30,7 @@ import java.util.Optional;
 @Repository
 @RequiredArgsConstructor
 public class GenerationJobRepository {
+    private final DeviceGroups devices;
     private final GenerationSubmissionMapper submissions;
     private final RemoteGenerationJobMapper jobMapper;
     private final AiModelMapper models;
@@ -70,10 +72,10 @@ public class GenerationJobRepository {
     public Optional<RemoteGenerationJob> claim(String owner) {
         coordination.lockGenerationDispatch();
         // 排序只读取领取和额度字段；大体积输入、图片结果在领取后按主键加载。
-        var candidates = jobMapper.selectClaimCandidates();
+        var candidates = devices.prioritize(jobMapper.selectClaimCandidates());
         for (var job : candidates) {
             boolean needsPermit = !job.getPermitHeld() && !job.getCancelRequested() && !job.getPhase().equals("INGESTING");
-            if (needsPermit && !hasCapacity(job)) {
+            if (needsPermit && (!hasCapacity(job) || devices.blockedGeneration(job.getSubmissionId()))) {
                 jobMapper.deferForCapacity(job.getId());
                 continue;
             }
@@ -81,6 +83,12 @@ public class GenerationJobRepository {
             return Optional.of(get(job.getId()));
         }
         return Optional.empty();
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void reserveRecheck(long api, String job, long revision) {
+        coordination.lockGenerationDispatch();
+        devices.reserveRecheck(job, revision, api);
     }
 
     private boolean hasCapacity(RemoteGenerationJobEntity job) {

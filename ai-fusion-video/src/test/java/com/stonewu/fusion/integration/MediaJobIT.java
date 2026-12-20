@@ -84,7 +84,7 @@ class MediaJobIT extends MediaResourceTestContext {
         context.getBeanFactory().registerSingleton("providerMediaFetcher", fetcher);
         RetakeChecks.register(context);
         context.register(StoryboardReadRepository.class, ResourceHistoryCache.class, StoryboardResourceQueryService.class,
-                EpisodeBgmProperties.class, EpisodeBgmService.class, VideoComposeService.class, VideoEditGuard.class,
+                EpisodeBgmProperties.class, EpisodeBgmService.class, VideoComposeService.class,
                 MediaJobOutputs.class, MediaJobQueries.class, MediaJobCompletion.class,
                 ComposeClipNormalizer.class, ComposeVideoProcessor.class, ComposeBgmProcessor.class,
                 EpisodeAudioJobs.class, MediaJobWorker.class,
@@ -206,11 +206,22 @@ class MediaJobIT extends MediaResourceTestContext {
     void lockingAfterComposeAdmissionPreventsPublishing() {
         var fixture = episode(false);
         String job = compose.submitCompose(fixture.episode(), 0, id(), USER, false);
-        context.getBean(ResourceCommandService.class).patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT,
-                fixture.shot(), 0, json.object(Map.of("videoLocked", true))), USER);
-        assertThat(worker.runOne()).isTrue();
-        assertThat(jobs.get(job).status()).isEqualTo("FAILED");
-        assertThat(jobs.get(job).checkpoint().hasNonNull("video")).isFalse();
+        var commands = context.getBean(ResourceCommandService.class);
+        var guard = context.getBean(VideoEditGuard.class);
+        commands.patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT, fixture.shot(), 0,
+                json.object(Map.of("videoLocked", true))), USER);
+        try {
+            assertThat(worker.runOne()).isTrue();
+            assertThat(jobs.get(job).status()).isEqualTo("FAILED");
+            assertThat(jobs.get(job).checkpoint().hasNonNull("video")).isFalse();
+            assertThatThrownBy(() -> guard.requireEditableMedia(71L, List.of(silentMedia)))
+                    .hasMessageContaining("已锁定");
+        } finally {
+            // 原片也供其他补拍用例使用，按版本解锁，避免锁跨用例生效。
+            commands.patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT, fixture.shot(), 1,
+                    json.object(Map.of("videoLocked", false))), USER);
+        }
+        guard.requireEditableMedia(71L, List.of(silentMedia));
     }
 
     @Test void admissionIsAtomicVersionedIdempotentAndNeverSkipsAMissingShot() {

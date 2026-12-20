@@ -1,5 +1,13 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.storage.S3ClientFactory;
+import com.stonewu.fusion.service.storage.ObjectStorageConfigResolver;
+
+import com.stonewu.fusion.mapper.ai.AiModelMapper;
+
+import com.stonewu.fusion.entity.storage.StorageConfig;
+import com.stonewu.fusion.mapper.storage.StorageConfigMapper;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -82,6 +90,7 @@ import static org.awaitility.Awaitility.await;
 class GenerationExecutionWiringIT {
     @Container static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.6")
             .withDatabaseName("ai_fusion_video").withUsername("afv").withPassword("afv-test");
+    @Container static final TestObjectStorage S3 = new TestObjectStorage();
     @Container static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4.5-alpine").withExposedPorts(6379);
     static final Path FILES = Path.of("target", "generation-execution-wiring-" + UUID.randomUUID()).toAbsolutePath();
     static final AtomicLong IDS = new AtomicLong(28000);
@@ -124,6 +133,10 @@ class GenerationExecutionWiringIT {
     @Autowired CanvasJson json;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired Flyway flyway;
+    @Autowired StorageConfigMapper stores;
+    @Autowired S3ClientFactory s3Clients;
+    @Autowired ObjectStorageConfigResolver storageResolver;
+    @Autowired AiModelMapper models;
     @AfterAll static void stopProvider() { PROVIDER.stop(0); }
 
     @Test
@@ -472,7 +485,13 @@ class GenerationExecutionWiringIT {
         } finally {
             STORYBOARD_READY_SUBMISSIONS.set(Integer.MAX_VALUE);
         }
-        assertThat(pipeline.get(45, TimeUnit.SECONDS).getBody()).contains("\"outputType\":\"DONE\"");
+        // 远端成功但原镜已变更时，整次运行必须报告未回填，不能把已入库误报成已交付。
+        var events = pipeline.get(45, TimeUnit.SECONDS).getBody();
+        if (editWhileWaiting) {
+            assertThat(events).contains("\"outputType\":\"ERROR\"", "镜头 #" + shotId + " 未保存新视频");
+        } else {
+            assertThat(events).contains("\"outputType\":\"DONE\"");
+        }
         var written = ok(get(shotPath, f.headers));
         String reference = jdbc.queryForObject("""
                 SELECT i.video_url FROM afv_video_item i JOIN afv_generation_submission s ON s.task_id=i.task_id
@@ -485,7 +504,13 @@ class GenerationExecutionWiringIT {
                     SELECT COUNT(*) FROM afv_agent_event e JOIN afv_agent_run a ON a.run_id=e.run_id
                     WHERE a.project_id=? AND e.raw_event_type='PLATFORM_TOOL_RESULT'
                     AND JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.toolStatus'))='error'
-                    """, Integer.class, projectId)).isEqualTo(1);
+                    """, Integer.class, projectId)).isEqualTo(2);
+            var errors = events.lines().filter(line -> line.startsWith("data:"))
+                    .map(line -> json.read(line.substring(5), ObjectNode.class))
+                    .filter(event -> "TOOL_FINISHED".equals(event.path("outputType").asText())
+                            && "error".equals(event.path("toolStatus").asText()))
+                    .map(event -> event.required("toolName").asText()).toList();
+            assertThat(errors).containsExactlyInAnyOrder("generate_video", "generate_storyboard_video");
         } else {
             assertThat(written.path("generatedVideoUrl").asText()).isEqualTo(reference);
         }
@@ -733,14 +758,16 @@ class GenerationExecutionWiringIT {
         Map<String, Object> context;
         if (assetDestination) {
             var asset = ok(http.postForEntity("/api/asset", new HttpEntity<>(Map.of("projectId", projectId,
-                    "requestId", UUID.randomUUID().toString(), "fields", Map.of("name", "红色道具", "type", "prop")),
+                    "requestId", UUID.randomUUID().toString(), "fields", Map.of("name", "红色道具", "type", "prop",
+                            "items", List.of(Map.of("properties", Map.of("imagePrompt", f.prompt))))),
                     f.headers), JsonNode.class));
             var item = asset.path("items").get(0);
             int parentVersion = asset.path("version").asInt();
             if (variants) {
                 var variant = ok(http.postForEntity("/api/asset/item", new HttpEntity<>(Map.of(
                         "requestId", UUID.randomUUID().toString(), "assetId", asset.path("id").asLong(),
-                        "parentVersion", parentVersion, "fields", Map.of("name", "道具变体", "itemType", "variant")),
+                        "parentVersion", parentVersion, "fields", Map.of("name", "道具变体", "itemType", "variant",
+                                "properties", Map.of("imagePrompt", f.prompt))),
                         f.headers), JsonNode.class));
                 secondItem = variant.path("id").asLong();
                 parentVersion = variant.path("assetVersion").asInt();
@@ -758,9 +785,16 @@ class GenerationExecutionWiringIT {
             var board = ok(get("/api/storyboard/project/" + projectId, f.headers));
             var episode = storyboardChild(f, "episode", board, Map.of("episodeNumber", 1));
             var scene = storyboardChild(f, "scene", episode, Map.of("sceneNumber", "1"));
-            var shot = storyboardChild(f, "item", scene, Map.of("content", "红色背景"));
+            var model = models.selectById(f.id);
+            var config = json.read(model.getConfig(), ObjectNode.class);
+            config.put("supportReferenceImages", true).putArray("referenceImageInputFormats").add("data_uri");
+            model.setConfig(config.toString());
+            models.updateById(model);
+            var location = videoAsset(f, projectId, "scene", "测试场景", 0x00ff00);
+            int sceneVersion = ok(get("/api/asset/item/" + location.itemId(), f.headers)).required("version").asInt();
+            var shot = storyboardChild(f, "item", scene, Map.of("content", "红色背景", "sceneAssetItemId", location.itemId()));
             fixture = new ImagePipeline("generate_storyboard_frame", firstDestination, shot.path("id").asLong(),
-                    shot.path("version").asInt(), null, null, f.prompt);
+                    shot.path("version").asInt(), null, null, f.prompt, null, sceneVersion);
             agentType = "storyboard_frame_gen";
             resourcePath = "/api/storyboard/item/" + fixture.target();
             context = Map.of("selectedStoryboardItemIds", List.of(fixture.target()), "storyboardId",
@@ -768,7 +802,7 @@ class GenerationExecutionWiringIT {
         }
         if (variants) {
             fixture = new ImagePipeline(fixture.childTool(), "asset", fixture.target(), fixture.version(),
-                    fixture.parent(), fixture.parentVersion(), fixture.prompt(), secondItem);
+                    fixture.parent(), fixture.parentVersion(), fixture.prompt(), secondItem, null);
         }
         IMAGE_PIPELINES.put(chatCode, fixture);
         var body = Map.of("projectId", projectId, "modelId", chat, "agentType", agentType,
@@ -788,7 +822,7 @@ class GenerationExecutionWiringIT {
                     VALUES (?, '尾帧调度桩', ?, 1, 'openai', ?, '', 2, JSON_ARRAY(), JSON_OBJECT(), JSON_ARRAY())
                     """, tailChat, tailCode, f.id);
             IMAGE_PIPELINES.put(tailCode, new ImagePipeline(fixture.childTool(), "last", fixture.target(),
-                    fixture.version(), null, null, f.prompt));
+                    fixture.version(), null, null, f.prompt, null, fixture.sceneVersion()));
             var tailContext = new HashMap<>(context);
             tailContext.put("frameType", "last");
             var tailBody = new HashMap<>(body);
@@ -816,8 +850,14 @@ class GenerationExecutionWiringIT {
         assertThat(result.path("version").asInt()).isEqualTo(fixture.version() + (both ? 2 : 1));
         String reference = result.path(field).asText();
         assertThat(reference).startsWith("media://");
-        assertThat(result.path(assetDestination ? "aiPrompt" : firstDestination + "FramePrompt").asText())
-                .isEqualTo(f.prompt);
+        if (assetDestination) {
+            assertThat(result.required("aiPrompt").asText()).isEqualTo(f.prompt);
+        } else {
+            // 首尾帧需要强制携带项目场景参考图和用户指定的画面要求。
+            assertThat(result.required(firstDestination + "FramePrompt").asText())
+                    .startsWith("参考素材：\n图片1：场景").endsWith("画面要求：\n" + f.prompt);
+            assertThat(f.remote.inputUrl.get()).startsWith("data:image/png;base64,");
+        }
         String report = "/api/generation/reviews/media/" + reference.substring("media://".length())
                 + "?target=" + reviewType + "&targetId=" + fixture.target();
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
@@ -840,10 +880,10 @@ class GenerationExecutionWiringIT {
     }
 
     private record ImagePipeline(String childTool, String destination, long target, int version, Long parent,
-                                 Integer parentVersion, String prompt, Long secondTarget) {
+                                 Integer parentVersion, String prompt, Long secondTarget, Integer sceneVersion) {
         ImagePipeline(String childTool, String destination, long target, int version, Long parent,
                       Integer parentVersion, String prompt) {
-            this(childTool, destination, target, version, parent, parentVersion, prompt, null);
+            this(childTool, destination, target, version, parent, parentVersion, prompt, null, null);
         }
     }
 
@@ -1133,11 +1173,18 @@ class GenerationExecutionWiringIT {
         REMOTES.put(prompt, remote);
         jdbc.update("INSERT INTO sys_user(id, username, password) VALUES (?, ?, 'test-only')", id, prompt);
         if (jdbc.queryForObject("SELECT COUNT(*) FROM afv_storage_config", Integer.class) == 0) {
-            jdbc.update("INSERT INTO afv_storage_config(name, type, base_path, is_default) VALUES ('执行验收存储', 'local', ?, TRUE)", FILES.toString());
+            stores.insert(StorageConfig.builder().name("执行验收存储").type("local").basePath(FILES.toString())
+                    .isDefault(true).build());
+            var assets = StorageConfig.builder().name("资产验收存储").type("s3").provider("minio")
+                    .endpoint(S3.endpoint()).bucketName("generation-assets").region("us-east-1")
+                    .accessKey(TestObjectStorage.USER).secretKey(TestObjectStorage.PASSWORD).basePath("assets").build();
+            stores.insert(assets);
+            s3Clients.getClient(storageResolver.resolve(assets))
+                    .createBucket(request -> request.bucket(assets.getBucketName()));
         }
         String protocol = mode.equals("async") ? "newapi" : "openai";
         jdbc.update("INSERT INTO afv_api_config(id, name, platform, image_protocol, api_url, api_key) VALUES (?, ?, ?, ?, ?, 'test-key')",
-                id, prompt, mode.equals("async") ? "newapi" : "openai_compatible", protocol, "http://localhost:" + PROVIDER.getAddress().getPort());
+                id, prompt, mode.equals("async") ? "newapi" : "openai_compatible", protocol, "http://127.0.0.1:" + PROVIDER.getAddress().getPort());
         String config = mode.equals("async") ? "{\"defaultWidth\":1024,\"defaultHeight\":1024,\"asyncMode\":true,\"asyncTaskPollIntervalSeconds\":1}" : "{\"defaultWidth\":1024,\"defaultHeight\":1024}";
         jdbc.update("""
                 INSERT INTO afv_ai_model(id, name, code, model_type, model_protocol, api_config_id, config, max_concurrency,
@@ -1253,10 +1300,10 @@ class GenerationExecutionWiringIT {
     private ResourceCommandContext agent(Fixture f, String call) {
         String run = UUID.randomUUID().toString();
         jdbc.update("""
-                INSERT INTO afv_agent_run(run_id, conversation_id, user_id, kernel_fingerprint,
+                INSERT INTO afv_agent_run(run_id, conversation_id, user_id, agent_type, kernel_fingerprint,
                     agent_definition_snapshot_json, agent_state_session_id, status, owner_instance_id, owner_epoch,
                     lease_until, deadline_at, started_at)
-                VALUES (?, ?, ?, 'generation-identity-test', '{}', ?, 'RUNNING', 'identity-test-owner', 1,
+                VALUES (?, ?, ?, 'assistant', 'generation-identity-test', '{}', ?, 'RUNNING', 'identity-test-owner', 1,
                     TIMESTAMPADD(MINUTE, 10, UTC_TIMESTAMP(6)), TIMESTAMPADD(HOUR, 1, UTC_TIMESTAMP(6)), UTC_TIMESTAMP(6))
                 """, run, run, f.id, run);
         return new ResourceCommandContext(new CanvasActor(f.id, null), "agent", null, run, call, "identity-test-owner", 1L);
@@ -1271,7 +1318,7 @@ class GenerationExecutionWiringIT {
                 "defaultWidth", 1024, "defaultHeight", 1024, "supportReferenceImages", true,
                 "referenceImageInputFormats", List.of("data_uri"))), f.id);
         var request = new HashMap<>(f.request(1));
-        request.put("refImageUrls", JSON.writeValueAsString(List.of("http://localhost:" + PROVIDER.getAddress().getPort()
+        request.put("refImageUrls", JSON.writeValueAsString(List.of("http://127.0.0.1:" + PROVIDER.getAddress().getPort()
                 + "/preparation-input/" + f.prompt)));
         return request;
     }
@@ -1475,7 +1522,7 @@ class GenerationExecutionWiringIT {
             if (fixture.parent() != null) {
                 arguments.put("assetId", fixture.parent()).put("expectedParentVersion", fixture.parentVersion());
             } else {
-                arguments.put("frameType", fixture.destination());
+                arguments.put("frameType", fixture.destination()).put("expectedSceneAssetVersion", fixture.sceneVersion());
             }
         }
         var calls = delta.putArray("tool_calls");
@@ -1508,7 +1555,7 @@ class GenerationExecutionWiringIT {
 
     private static HttpServer provider() {
         try {
-            var server = HttpServer.create(new InetSocketAddress(0), 0);
+            var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/v1/chat/completions", GenerationExecutionWiringIT::review);
             server.createContext("/v1/videos", exchange -> {
                 String path = exchange.getRequestURI().getPath();
@@ -1537,7 +1584,7 @@ class GenerationExecutionWiringIT {
                 } else {
                     String path = exchange.getRequestURI().getPath();
                     String id = path.substring(path.lastIndexOf('/') + 1);
-                    String source = "http://localhost:" + server.getAddress().getPort() + "/v1/videos/" + id + "/content";
+                    String source = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/videos/" + id + "/content";
                     respond(exchange, 200, storyboardVideoReady(id)
                             ? Map.of("status", "succeeded", "duration", 4, "content", Map.of("video_url", source))
                             : Map.of("status", "running"));
@@ -1568,7 +1615,10 @@ class GenerationExecutionWiringIT {
             });
             server.createContext("/v1/images/generations", exchange -> {
                 JsonNode request = JSON.readTree(exchange.getRequestBody());
-                var remote = REMOTES.get(request.path("prompt").asText());
+                String prompt = request.path("prompt").asText();
+                String marker = "画面要求：\n";
+                var remote = REMOTES.get(prompt.startsWith("参考素材：\n") && prompt.contains(marker)
+                        ? prompt.substring(prompt.indexOf(marker) + marker.length()) : prompt);
                 if (remote == null) { respond(exchange, 400, Map.of("error", "unknown test request")); return; }
                 remote.calls.incrementAndGet();
                 var refs = request.get("image_urls");

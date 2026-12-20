@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.storyboard.retake;
 
+import com.stonewu.fusion.service.production.PixelRepair;
+
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.media.job.MediaProcessRunner;
@@ -18,7 +20,7 @@ import java.util.Map;
 import static com.stonewu.fusion.service.storyboard.retake.RetakeTimeline.*;
 
 @Component
-class RetakeComposer {
+public class RetakeComposer {
     private final RetakeFrames frames;
     private final MediaProcessRunner runner;
     private final String ffmpeg;
@@ -30,10 +32,28 @@ class RetakeComposer {
         this.ffmpeg = ffmpeg;
     }
 
-    record Output(Path master, Path preview, Path poster, int verifiedFrames, int audioPackets) {
+    public record Output(Path master, Path preview, Path poster, int verifiedFrames, int audioPackets) {
     }
 
-    Output compose(Path base, Map<String, Path> sources, Range work, List<Integer> cuts,
+    // 先裁再滤，时间窗口不能采到选区以外的镜头。无损中间片与普通候选共用逐帧、音频包和色彩校验。
+    public Path region(Path base, Range range, PixelRepair patch, Runnable active) throws IOException {
+        MediaIoBoundary.requireOutsideTransaction();
+        var index = frames.inspect(base, active);
+        return new PixelSequence(ffmpeg, runner).render(base, index, range, patch, active);
+    }
+
+    public Path deflicker(Path base, Range range, int window, Runnable active) throws IOException {
+        MediaIoBoundary.requireOutsideTransaction();
+        Path output = base.resolveSibling("deflicker-" + range.start() + ".mp4");
+        String filter = "trim=start_frame=" + range.start() + ":end_frame=" + range.end()
+                + ",setpts=PTS-STARTPTS,deflicker=size=" + window + ":mode=am";
+        runner.run(List.of(ffmpeg, "-nostdin", "-v", "error", "-xerror", "-y", "-protocol_whitelist", "file",
+                "-i", base.toString(), "-map", "0:v:0", "-vf", filter, "-c:v", "libx264", "-crf", "0",
+                "-preset", "veryfast", "-fps_mode", "passthrough", output.toString()), base.getParent(), output, active);
+        return output;
+    }
+
+    public Output compose(Path base, Map<String, Path> sources, Range work, List<Integer> cuts,
                    List<Edit> edits, Runnable active) throws IOException {
         MediaIoBoundary.requireOutsideTransaction();
         var index = frames.inspect(base, active);

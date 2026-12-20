@@ -82,11 +82,12 @@
           "scene",
           "shot",
           "review",
-          "canvas"
+          "canvas",
+          "script"
         ]
       },
       "minItems": 1,
-      "maxItems": 6,
+      "maxItems": 7,
       "uniqueItems": true
     },
     "subjects": {
@@ -121,11 +122,12 @@
           "artifact.stage",
           "analysis.request",
           "proposal.create",
-          "ai.suggest"
+          "ai.suggest",
+          "scene.source"
         ]
       },
       "minItems": 1,
-      "maxItems": 8,
+      "maxItems": 9,
       "uniqueItems": true
     },
     "effects": {
@@ -138,11 +140,12 @@
           "cut.suggest",
           "sequence.arrange",
           "audio.mix",
-          "script.revise"
+          "script.revise",
+          "writing.change"
         ]
       },
       "minItems": 0,
-      "maxItems": 6,
+      "maxItems": 7,
       "uniqueItems": true
     },
     "features": {
@@ -159,6 +162,13 @@
       "minItems": 0,
       "maxItems": 4,
       "uniqueItems": true
+    },
+    "readOnlyVersions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/properties/editorVersion"
+      }
     }
   },
   "additionalProperties": false,
@@ -175,5 +185,28 @@
     "capabilities",
     "effects",
     "features"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "capabilities": {
+            "contains": {
+              "const": "scene.source"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "editorId": {
+            "const": "fusion.previs"
+          },
+          "runtime": {
+            "const": "isolated"
+          }
+        }
+      }
+    }
   ]
 }

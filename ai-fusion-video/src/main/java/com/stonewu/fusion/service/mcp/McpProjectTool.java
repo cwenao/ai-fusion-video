@@ -5,6 +5,17 @@ import com.stonewu.fusion.service.storyboard.retake.RetakeOperation;
 import java.util.Locale;
 
 enum McpProjectTool {
+    PRODUCTION_SCENE(false, "读取整场制作镜头、稿面时间、原片候选和选片版本。按场次和版本查询"),
+    PRODUCTION_CAPABILITIES(false, "读取当前项目可用的整场 H3 工作流、槽位和画幅"),
+    PRODUCTION_PLAN(true, "预检整场或指定片段的生成参数并保存计划，需本人回主站核对和授权，不发起生成"),
+    PRODUCTION_EXECUTE(true, "仅凭主站对本凭证的单次明确委托提交已授权计划，会发起一次生成。使用计划版本与已确认摘要"),
+    EDITOR_CAMERA_LIST(false, "查询当前凭证获邀的在线预演镜头与机位，view 为顺时针 30 度档位"),
+    EDITOR_CAMERA_SUGGEST(true, "按邀请和修订号建议机位，view 为 0 至 11。仅当邀请含 staging 时可附群演数、动作和灯光，省略的项保持不变。由用户确认后加入草稿"),
+    PRODUCTION_TAKE(false, "核对项目候选状态和原片实测信息"),
+    PRODUCTION_PROPOSE(true, "将已确认区间保存为逐镜选片草稿，不送审或覆盖已批准版本"),
+    EDITOR_DOCUMENT_LIST(false, "按对象分页查询共享工程及最新修订，下一页使用返回的 cursor"),
+    EDITOR_DOCUMENT_GET(false, "读取共享工程指定修订的内容摘要、引用数量和版本"),
+    EDITOR_PROPOSAL_GET(false, "读取指定工程提案的服务端差异"),
     WORKSPACE_GET(false, "读取项目、剧本和分镜主档 ID 与版本"),
     WORKSPACE_INITIALIZE(true, "补齐项目缺失的剧本或分镜主档"),
     SCRIPT_LIST(false, "分页读取分集或场次。分集剧情概述为 synopsis，剧本原文为 rawContent，可用 includeRawContent=false 省略原文"),
@@ -22,7 +33,7 @@ enum McpProjectTool {
     STORYBOARD_BATCH_GET(false, "按 ID 批量读取同类分镜对象的完整详情"),
     STORYBOARD_CREATE(true, "在分镜父对象下追加分集、场景或镜头"),
     STORYBOARD_BATCH_CREATE(true, "在同一父对象下批量创建分镜分集、场景或镜头，整批提交"),
-    STORYBOARD_UPDATE(true, "按版本更新分镜内容。shot 可设置视频审核 videoReviewStatus 和锁定 videoLocked，必须先解锁才能剪辑"),
+    STORYBOARD_UPDATE(true, "按版本更新分镜内容。原流程可设置视频审核 videoReviewStatus 和锁定 videoLocked。制剧工作台项目须由负责人在主站审核和解锁"),
     STORYBOARD_BATCH_UPDATE(true, "按目标版本批量更新同类分镜对象，整批提交"),
     STORYBOARD_REORDER(true, "按父对象版本调整直属分集、场次或镜头的顺序，须传完整 ID 列表"),
     STORYBOARD_DELETE(true, "按版本删除镜头或删除场次及场次内镜头"),

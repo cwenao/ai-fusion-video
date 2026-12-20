@@ -29,6 +29,7 @@ public class SystemConfigService {
     public static final String SITE_BASE_URL_KEY = "site_base_url";
     public static final String RESOURCE_BASE_URL_KEY = "resource_base_url";
     public static final String LOCAL_AGENT_ENABLED_KEY = "local_agent_enabled";
+    public static final String DEVICE_EVENT_PREFIX = "device-group:";
     private static final String PRESET_URL_PREFIX = "art_preset_url:";
 
     public record LocalAgentDisabled() {
@@ -120,6 +121,10 @@ public class SystemConfigService {
         }
         String normalizedValue = normalizeConfigValue(key, value);
         SystemConfig existing = findByKey(key);
+        if (key.regionMatches(true, 0, DEVICE_EVENT_PREFIX, 0, DEVICE_EVENT_PREFIX.length())
+                || existing != null && existing.getConfigKey().startsWith(DEVICE_EVENT_PREFIX)) {
+            throw new BusinessException(400, "请在设备队列登记或解除外部占用");
+        }
         if (existing != null) {
             existing.setConfigValue(normalizedValue);
             systemConfigMapper.updateById(existing);
@@ -139,6 +144,7 @@ public class SystemConfigService {
         var configs = new ArrayList<>(systemConfigMapper.selectList(
                 new LambdaQueryWrapper<SystemConfig>()
                         .notLikeRight(SystemConfig::getConfigKey, PromptTemplateService.KEY_PREFIX)
+                        .notLikeRight(SystemConfig::getConfigKey, DEVICE_EVENT_PREFIX)
                         .orderByAsc(SystemConfig::getConfigKey)));
         SystemConfig agent = configs.stream().filter(config -> LOCAL_AGENT_ENABLED_KEY.equals(config.getConfigKey()))
                 .findFirst().orElse(null);

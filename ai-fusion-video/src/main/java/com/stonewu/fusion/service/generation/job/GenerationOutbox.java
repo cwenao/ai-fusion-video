@@ -17,6 +17,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,7 +37,7 @@ public class GenerationOutbox {
     private final CanvasRunMapper canvasRuns;
     private final CanvasTextJobMapper textJobs;
     private final CanvasJson json;
-    private final TransactionTemplate transactions;
+    private final PlatformTransactionManager transactionManager;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(String key, String type, String aggregate, Object payload) {
@@ -44,6 +46,10 @@ public class GenerationOutbox {
 
     @Scheduled(fixedDelay = 500)
     public void dispatch() {
+        // 定时入口在同类内调用 publishOne，不经过该方法的事务代理。与单次投递保持同一隔离级别，
+        // 避免锁定待投递范围时阻挡持有画布任务行锁的生产者追加下一版事件。
+        var transactions = new TransactionTemplate(transactionManager);
+        transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         for (int i = 0; i < 32; i++) {
             try {
                 Boolean published = transactions.execute(status -> publishOne());

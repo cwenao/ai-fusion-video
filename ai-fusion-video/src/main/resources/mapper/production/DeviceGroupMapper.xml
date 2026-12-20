@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.production.DeviceGroupMapper">
+    <select id="api" resultType="long">
+        SELECT api_config_id FROM afv_generation_submission WHERE id=#{submission}
+    </select>
+    <sql id="devices">
+        <foreach collection="apis" item="api" open="(" close=")" separator=",">#{api}</foreach>
+    </sql>
+    <select id="places" resultType="com.stonewu.fusion.mapper.production.DeviceGroupMapper$Place">
+        SELECT j.id, j.project_id, s.api_config_id AS api_id, j.created_at AS queued
+        FROM afv_remote_generation_job j JOIN afv_generation_submission s ON s.id=j.submission_id
+        WHERE j.id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </select>
+    <select id="turns" resultType="com.stonewu.fusion.mapper.production.DeviceGroupMapper$Turn">
+        SELECT j.project_id, MAX(a.submitted_at) AS sent
+        FROM afv_remote_generation_job j
+        JOIN afv_generation_submission s ON s.id=j.submission_id
+        JOIN afv_generation_attempt a ON a.job_id=j.id
+        WHERE s.api_config_id IN <include refid="devices"/>
+          AND j.project_id IN <foreach collection="projects" item="id" open="(" close=")" separator=",">#{id}</foreach>
+          AND a.submitted_at &gt;= #{since}
+        GROUP BY j.project_id
+    </select>
+    <sql id="pendingGeneration">
+        j.state='UNKNOWN_SUBMISSION' AND NOT EXISTS (
+            SELECT 1 FROM afv_execution_recovery_decision d WHERE d.execution_kind='DEVICE_GENERATION'
+                AND d.job_id=j.id AND d.expected_revision=j.revision
+        )
+    </sql>
+    <sql id="pendingTest">
+        j.status='UNKNOWN_SUBMISSION' AND NOT EXISTS (
+            SELECT 1 FROM afv_execution_recovery_decision d WHERE d.execution_kind='DEVICE_COMFY_TEST'
+                AND d.job_id=j.id AND d.expected_revision=j.revision
+        )
+    </sql>
+    <select id="lockUncertain" resultType="com.stonewu.fusion.mapper.production.DeviceGroupMapper$Attempt">
+        <choose>
+            <when test="kind == 'GENERATION'">
+                SELECT s.api_config_id AS api_id, j.revision, j.actor_user_id AS actor, s.actor_team_id AS team,
+                       j.project_id AS project, j.active_attempt_id AS attempt, COALESCE(a.provider_task_id, j.provider_task_id) AS remote
+                FROM afv_remote_generation_job j JOIN afv_generation_submission s ON s.id=j.submission_id
+                LEFT JOIN afv_generation_attempt a ON a.id=j.active_attempt_id AND a.job_id=j.id
+                WHERE j.id=#{id} AND NOT j.permit_held AND j.phase='FINISHED' AND j.lease_until IS NULL
+                    AND <include refid="pendingGeneration"/>
+                FOR UPDATE OF j, a
+            </when>
+            <otherwise>
+                SELECT t.api_config_id AS api_id, j.revision, j.actor_user_id AS actor, t.actor_team_id AS team,
+                       j.project_id AS project, j.id AS attempt, t.prompt_id AS remote
+                FROM afv_media_job j JOIN afv_comfyui_test_run t ON j.id=t.job_id
+                WHERE j.id=#{id} AND NOT t.permit_held AND j.lease_until IS NULL AND <include refid="pendingTest"/>
+                FOR UPDATE OF j, t
+            </otherwise>
+        </choose>
+    </select>
+    <select id="confirmed" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM afv_execution_recovery_decision
+            WHERE execution_kind='DEVICE_GENERATION' AND job_id=#{id} AND expected_revision=#{revision})
+    </select>
+    <select id="confirmations" resultType="com.stonewu.fusion.mapper.production.DeviceGroupMapper$Confirmation">
+        SELECT execution_kind AS kind, job_id, admin_user_id AS admin, note,
+            DATE_FORMAT(created_at,'%Y-%m-%dT%H:%i:%s.%fZ') AS at
+        FROM afv_execution_recovery_decision
+        WHERE execution_kind IN ('DEVICE_GENERATION','DEVICE_COMFY_TEST')
+            AND JSON_UNQUOTE(JSON_EXTRACT(facts_json,'$.group'))=#{group}
+        ORDER BY created_at DESC, id DESC LIMIT 10
+    </select>
+    <select id="occupied" resultType="boolean">
+        SELECT EXISTS(
+            SELECT 1 FROM afv_remote_generation_job j
+            JOIN afv_generation_submission s ON s.id=j.submission_id
+            WHERE s.api_config_id IN <include refid="devices"/>
+              AND (j.permit_held OR (<include refid="pendingGeneration"/>))
+        ) OR EXISTS(
+            SELECT 1 FROM afv_comfyui_test_run t
+            JOIN afv_media_job j ON j.id=t.job_id
+            WHERE t.api_config_id IN <include refid="devices"/>
+              AND (t.permit_held OR (<include refid="pendingTest"/>))
+        )
+    </select>
+    <!-- 领取和心跳均将租约设置为当前 UTC 加 90 秒。租约释放后不以业务更新时间冒充心跳。 -->
+    <select id="queue" resultType="com.stonewu.fusion.mapper.production.DeviceGroupMapper$Task">
+        WITH tasks AS (
+            SELECT 'GENERATION' AS kind, j.id AS job_id, s.api_config_id AS api_id,
+                   j.state, j.phase, j.permit_held AS permit, j.owner_instance_id AS owner, j.owner_epoch AS epoch,
+                   j.active_attempt_id AS attempt, COALESCE(a.provider_task_id, j.provider_task_id) AS remote, j.revision, j.created_at, j.lease_until
+            FROM afv_remote_generation_job j
+            JOIN afv_generation_submission s ON s.id=j.submission_id
+            LEFT JOIN afv_generation_attempt a ON a.id=j.active_attempt_id AND a.job_id=j.id
+            WHERE s.api_config_id IN <include refid="devices"/>
+              AND (j.permit_held OR j.state IN ('QUEUED','READY','RUNNING','WAITING','NEEDS_REVIEW')
+                  OR (<include refid="pendingGeneration"/>))
+            UNION ALL
+            SELECT 'COMFY_TEST', j.id, t.api_config_id, j.status, j.phase, t.permit_held,
+                   j.owner_instance_id, j.owner_epoch, j.id, t.prompt_id, j.revision, j.created_at, j.lease_until
+            FROM afv_comfyui_test_run t JOIN afv_media_job j ON j.id=t.job_id
+            WHERE t.api_config_id IN <include refid="devices"/>
+              AND (t.permit_held OR j.status IN ('QUEUED','READY','RUNNING','WAITING','NEEDS_REVIEW')
+                  OR (<include refid="pendingTest"/>))
+        )
+        SELECT kind, job_id, api_id, state, phase, permit, owner, epoch, attempt, remote, revision,
+               DATE_FORMAT(created_at,'%Y-%m-%dT%H:%i:%s.%fZ') AS created_at,
+               DATE_FORMAT(TIMESTAMPADD(SECOND,-90,lease_until),'%Y-%m-%dT%H:%i:%s.%fZ') AS heartbeat_at,
+               DATE_FORMAT(lease_until,'%Y-%m-%dT%H:%i:%s.%fZ') AS lease_until,
+               TIMESTAMPDIFF(SECOND,created_at,UTC_TIMESTAMP(6)) AS elapsed_seconds
+        FROM tasks
+        ORDER BY (state='UNKNOWN_SUBMISSION') DESC, permit DESC, tasks.created_at, job_id
+        LIMIT 21 OFFSET #{offset}
+    </select>
+</mapper>

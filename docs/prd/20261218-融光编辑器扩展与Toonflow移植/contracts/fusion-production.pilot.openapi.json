@@ -1,0 +1,5517 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "融光制剧试点增量契约",
+    "version": "0.3.0-pilot.19",
+    "description": "覆盖本批新增和变更主路径。路径相同处以试点字段为准。使用主站身份，不向独立视图下发凭证。"
+  },
+  "servers": [
+    {
+      "url": "/api/production/v1"
+    }
+  ],
+  "security": [
+    {
+      "userToken": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "userToken": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Version": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ]
+      },
+      "Source": {
+        "type": "object",
+        "properties": {
+          "mediaId": {
+            "type": "string"
+          },
+          "mediaVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "mediaId",
+          "mediaVersion",
+          "sha256"
+        ]
+      },
+      "Receipt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "state"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ]
+      },
+      "Reader": {
+        "type": "object",
+        "properties": {
+          "editorId": {
+            "type": "string"
+          },
+          "editorVersion": {
+            "type": "string"
+          },
+          "readOnlyVersions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0
+          },
+          "bundleKey": {
+            "type": "string"
+          },
+          "bundleSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "protocol": {
+            "const": 1
+          },
+          "runtime": {
+            "type": "string",
+            "enum": [
+              "native",
+              "isolated"
+            ]
+          },
+          "schema": {
+            "type": "object"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0
+          },
+          "subjects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0
+          },
+          "effects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0
+          }
+        },
+        "required": [
+          "editorId",
+          "editorVersion",
+          "readOnlyVersions",
+          "bundleKey",
+          "bundleSha256",
+          "protocol",
+          "runtime",
+          "schema",
+          "entries",
+          "subjects",
+          "capabilities",
+          "features",
+          "effects"
+        ]
+      },
+      "Compatibility": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "descriptor": {
+                  "$ref": "#/components/schemas/Reader"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "READY",
+                    "INCOMPATIBLE",
+                    "REVOKED"
+                  ]
+                }
+              },
+              "required": [
+                "descriptor",
+                "status"
+              ]
+            },
+            "minItems": 0
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "Install": {
+        "type": "object",
+        "properties": {
+          "expectedEpoch": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "SHADOW_READ",
+              "STUDIO",
+              "FROZEN"
+            ]
+          },
+          "releases": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "required": [
+          "expectedEpoch",
+          "mode",
+          "releases"
+        ],
+        "description": "原样冻结。在冻结状态可用 FROZEN 核准新的兼容读者。恢复 STUDIO 须使用已核准的同一组摘要。"
+      },
+      "Policy": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "canEdit": {
+            "type": "boolean"
+          },
+          "canManage": {
+            "type": "boolean"
+          },
+          "releases": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "required": [
+          "mode",
+          "epoch",
+          "canEdit",
+          "canManage",
+          "releases"
+        ]
+      },
+      "Target": {
+        "type": "object",
+        "properties": {
+          "upstream": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entryId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "refs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Version"
+              },
+              "minItems": 0
+            }
+          }
+        },
+        "required": [
+          "digest",
+          "refs"
+        ]
+      },
+      "Assignment": {
+        "type": "object",
+        "properties": {
+          "assigneeId": {
+            "type": "string"
+          },
+          "reviewerId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "assigneeId",
+          "reviewerId"
+        ]
+      },
+      "Step": {
+        "type": "object",
+        "properties": {
+          "assignment": {
+            "$ref": "#/components/schemas/Assignment"
+          },
+          "cycle": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "returns": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "action": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "actorId": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "assignedToMe": {
+            "type": "boolean"
+          },
+          "reviewByMe": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "assignment",
+          "cycle",
+          "returns",
+          "action",
+          "reason",
+          "state",
+          "version",
+          "actorId",
+          "at",
+          "assignedToMe",
+          "reviewByMe"
+        ]
+      },
+      "Desk": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "subject": {
+                  "type": "string"
+                },
+                "blocked": {
+                  "type": "boolean"
+                },
+                "current": {
+                  "$ref": "#/components/schemas/Target"
+                },
+                "step": {
+                  "$ref": "#/components/schemas/Step"
+                },
+                "ready": {
+                  "type": "boolean"
+                },
+                "stale": {
+                  "type": "boolean"
+                },
+                "plan": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "subject",
+                "blocked"
+              ]
+            },
+            "minItems": 0
+          }
+        },
+        "required": [
+          "enabled",
+          "items"
+        ]
+      },
+      "Action": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "pattern": "^(SCRIPT|ART|BOARD|(PLAN|EDIT|DELIVERY)_[1-9][0-9]{0,18})$"
+          },
+          "expected": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "ASSIGN",
+              "SUBMIT",
+              "APPROVE",
+              "RETURN",
+              "RELEASE",
+              "WITHDRAW"
+            ]
+          },
+          "assignment": {
+            "$ref": "#/components/schemas/Assignment"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "planId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "subject",
+          "expected",
+          "action",
+          "reason"
+        ],
+        "description": "ASSIGN 仅带 assignment。SUBMIT、APPROVE、RETURN 必带 digest。仅场计划 SUBMIT 带 planId。EDIT 和 DELIVERY 送审与裁定通过原业务命令。",
+        "examples": [
+          {
+            "subject": "SCRIPT",
+            "expected": 0,
+            "action": "ASSIGN",
+            "assignment": {
+              "assigneeId": "12",
+              "reviewerId": "11"
+            },
+            "reason": "核对全剧剧本"
+          }
+        ]
+      },
+      "Task": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "cycle": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "returnCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "reason": {
+            "type": "string"
+          },
+          "scene": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          },
+          "episodeNumber": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sceneNumber": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ownerId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reviewerId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "block": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "FROZEN",
+                  "RETURNED",
+                  "PAUSED",
+                  "MISSING",
+                  "UPSTREAM"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "subject",
+          "state",
+          "cycle",
+          "returnCount",
+          "reason",
+          "projectId",
+          "projectName"
+        ]
+      },
+      "TaskPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Task"
+            },
+            "minItems": 0,
+            "maxItems": 20
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasMore"
+        ]
+      },
+      "History": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "minItems": 0,
+            "maxItems": 10
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasMore"
+        ]
+      },
+      "FirstReview": {
+        "type": "object",
+        "properties": {
+          "shot": {
+            "type": "string"
+          },
+          "submission": {
+            "type": "string"
+          },
+          "selection": {
+            "type": "string"
+          },
+          "decisionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "RETURN",
+                  "APPROVE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "shot",
+          "submission",
+          "selection"
+        ]
+      },
+      "Report": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "const": 1
+          },
+          "project": {
+            "type": "string"
+          },
+          "episode": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "shots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0
+          },
+          "firstReviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FirstReview"
+            },
+            "minItems": 0
+          },
+          "firstPassed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "pending": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "delivered": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "exportId": {
+                    "type": "string"
+                  },
+                  "manifestDigest": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "outputDigest": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "durationMs": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "acceptedAt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "exportId",
+                  "manifestDigest",
+                  "outputDigest",
+                  "acceptedAt"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "format",
+          "project",
+          "episode",
+          "shots",
+          "firstReviews",
+          "firstPassed",
+          "pending"
+        ]
+      },
+      "Trial": {
+        "type": "object",
+        "properties": {
+          "report": {
+            "$ref": "#/components/schemas/Report"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "report",
+          "sha256"
+        ]
+      },
+      "Anchor": {
+        "type": "object",
+        "properties": {
+          "sourceMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 359999999
+          },
+          "targetMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 359999999
+          }
+        },
+        "required": [
+          "sourceMs",
+          "targetMs"
+        ]
+      },
+      "SubtitlePreview": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "sync": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Anchor"
+            },
+            "minItems": 1,
+            "maxItems": 2
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "Cues": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "startMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "endMs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "startMs",
+                "endMs",
+                "text"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 10000
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "Envelope": {
+        "type": "object",
+        "properties": {
+          "volumePercent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 200
+          },
+          "fadeInSamples": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "fadeOutSamples": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "offset": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9223372036854775807
+                },
+                "volumePercent": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                }
+              },
+              "required": [
+                "offset",
+                "volumePercent"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        },
+        "required": [
+          "volumePercent",
+          "fadeInSamples",
+          "fadeOutSamples"
+        ]
+      },
+      "Audio": {
+        "type": "object",
+        "properties": {
+          "media": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "srcInSample": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "srcOutSample": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "timelineStartSample": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9223372036854775807
+          },
+          "rate": {
+            "const": 48000
+          },
+          "envelope": {
+            "$ref": "#/components/schemas/Envelope"
+          }
+        },
+        "required": [
+          "media",
+          "srcInSample",
+          "srcOutSample",
+          "timelineStartSample",
+          "rate"
+        ]
+      },
+      "Clip": {
+        "type": "object",
+        "properties": {
+          "order": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "selection": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "partOrder": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "regionId": {
+            "type": "string"
+          },
+          "speed": {
+            "type": "string",
+            "enum": [
+              "HALF",
+              "DOUBLE"
+            ],
+            "description": "仅独立配音的视频片段。省略为原速，二倍速从首帧隔帧取样，半速逐帧重复。"
+          }
+        },
+        "required": [
+          "order",
+          "selection",
+          "partOrder",
+          "regionId"
+        ]
+      },
+      "Timeline": {
+        "type": "object",
+        "properties": {
+          "storyboardEpisode": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "videoSequence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Clip"
+            },
+            "minItems": 1,
+            "maxItems": 500
+          },
+          "audioTracks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Audio"
+            },
+            "minItems": 0,
+            "maxItems": 64
+          },
+          "subtitles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "minItems": 0,
+            "maxItems": 1
+          },
+          "profile": {
+            "const": "H264_720P_48K"
+          },
+          "dips": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fromRegion": {
+                  "type": "string"
+                },
+                "toRegion": {
+                  "type": "string"
+                },
+                "frames": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 120
+                }
+              },
+              "required": [
+                "fromRegion",
+                "toRegion",
+                "frames"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 64
+          },
+          "subtitleSync": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Anchor"
+            },
+            "minItems": 1,
+            "maxItems": 2
+          },
+          "editorEpoch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "storyboardEpisode",
+          "expectedRevision",
+          "videoSequence",
+          "audioTracks",
+          "subtitles",
+          "profile",
+          "editorEpoch"
+        ]
+      },
+      "Saved": {
+        "type": "object",
+        "properties": {
+          "timeline": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "manifestDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "blockingReasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0
+          }
+        },
+        "required": [
+          "timeline",
+          "manifestDigest",
+          "blockingReasons"
+        ]
+      },
+      "Export": {
+        "type": "object",
+        "properties": {
+          "timeline": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "manifestDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "MASTER",
+              "VIEW",
+              "EDL",
+              "CMX_SOURCE",
+              "CMX_MASTER",
+              "WAV_MIX",
+              "WAV_ORIGINAL"
+            ]
+          }
+        },
+        "required": [
+          "timeline",
+          "manifestDigest",
+          "format"
+        ]
+      },
+      "Pixel": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "MOSAIC",
+              "PATCH"
+            ]
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 2147483647,
+            "multipleOf": 2
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 2147483647,
+            "multipleOf": 2
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "frame": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "x": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647,
+                  "multipleOf": 2
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647,
+                  "multipleOf": 2
+                }
+              },
+              "required": [
+                "frame",
+                "x",
+                "y"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 32
+          },
+          "reference": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "mode",
+          "width",
+          "height",
+          "keys"
+        ],
+        "examples": [
+          {
+            "mode": "PATCH",
+            "width": 32,
+            "height": 64,
+            "keys": [
+              {
+                "frame": 12,
+                "x": 8,
+                "y": 16
+              },
+              {
+                "frame": 30,
+                "x": 20,
+                "y": 16
+              }
+            ],
+            "reference": 4
+          }
+        ]
+      },
+      "Repair": {
+        "type": "object",
+        "properties": {
+          "cutMap": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "edits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "regionId": {
+                  "type": "string"
+                },
+                "start": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "end": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "source": {
+                  "$ref": "#/components/schemas/Source"
+                },
+                "sourceStart": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "candidate": {
+                  "$ref": "#/components/schemas/Version"
+                },
+                "deflickerFrames": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 31
+                },
+                "pixel": {
+                  "$ref": "#/components/schemas/Pixel"
+                }
+              },
+              "required": [
+                "regionId",
+                "start",
+                "end",
+                "source",
+                "sourceStart"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 8
+          }
+        },
+        "required": [
+          "cutMap",
+          "edits"
+        ]
+      },
+      "RepairRun": {
+        "type": "object",
+        "properties": {
+          "takeId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "takeId",
+          "revision",
+          "state"
+        ]
+      },
+      "FrameApproval": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "shotId": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "KEYFRAME",
+              "FOUR_VIEWS",
+              "SCENE_STILL",
+              "MOTION",
+              "SCENE_MOTION"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "revision",
+          "digest",
+          "sha256",
+          "shotId",
+          "purpose",
+          "reason"
+        ]
+      },
+      "ModelAudit": {
+        "type": "object",
+        "properties": {
+          "weight": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "inputs": {
+                "type": "string"
+              },
+              "outputs": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "tool",
+              "name",
+              "version",
+              "file",
+              "size",
+              "sha256",
+              "repo",
+              "revision",
+              "inputs",
+              "outputs"
+            ]
+          },
+          "fileStatus": {
+            "type": "string",
+            "enum": [
+              "UNCONFIGURED",
+              "MISSING",
+              "UNREADABLE",
+              "MISMATCH",
+              "VERIFIED"
+            ]
+          },
+          "licenseStatus": {
+            "type": "string",
+            "enum": [
+              "UNCONFIGURED",
+              "MISSING",
+              "UNREADABLE",
+              "PENDING",
+              "APPROVED"
+            ]
+          },
+          "licenseSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "weight",
+          "fileStatus",
+          "licenseStatus"
+        ]
+      },
+      "ToolInventory": {
+        "type": "object",
+        "properties": {
+          "deflicker": {
+            "type": "boolean"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelAudit"
+            }
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string",
+                  "enum": [
+                    "LINE",
+                    "MASK",
+                    "HAND",
+                    "STEM",
+                    "INPAINT",
+                    "CAPTION"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "DISABLED",
+                    "UNAPPROVED",
+                    "UNAVAILABLE",
+                    "READY"
+                  ]
+                },
+                "assets": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ModelAudit"
+                  }
+                },
+                "runtime": {
+                  "type": "string"
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "tool",
+                "status",
+                "assets"
+              ]
+            }
+          }
+        },
+        "required": [
+          "deflicker",
+          "models",
+          "tools"
+        ]
+      },
+      "OfflineSubmit": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "tool": {
+            "type": "string",
+            "enum": [
+              "LINE",
+              "MASK",
+              "HAND",
+              "STEM"
+            ]
+          },
+          "option": {
+            "type": "string"
+          },
+          "capabilityDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "source",
+          "tool",
+          "option",
+          "capabilityDigest"
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "tool": {
+                "const": "LINE"
+              },
+              "option": {
+                "type": "string",
+                "enum": [
+                  "BLACK",
+                  "WHITE"
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "tool": {
+                "const": "MASK"
+              },
+              "option": {
+                "type": "string",
+                "enum": [
+                  "0",
+                  "1",
+                  "2",
+                  "3",
+                  "4",
+                  "5",
+                  "6",
+                  "CUTOUT0",
+                  "CUTOUT1",
+                  "CUTOUT2",
+                  "CUTOUT3",
+                  "CUTOUT4",
+                  "CUTOUT5",
+                  "CUTOUT6"
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "tool": {
+                "const": "HAND"
+              },
+              "option": {
+                "type": "string",
+                "enum": [
+                  "SKELETON"
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "tool": {
+                "const": "STEM"
+              },
+              "option": {
+                "type": "string",
+                "enum": [
+                  "VOICE",
+                  "MUSIC"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "NativeInpaint": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "revision",
+              "digest"
+            ]
+          },
+          "maskSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "capabilityDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "intent": {
+            "type": "string",
+            "enum": [
+              "REMOVE"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "maskSha256",
+          "capabilityDigest",
+          "intent"
+        ]
+      },
+      "TrackPoint": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "x": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "multipleOf": 2
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "multipleOf": 2
+          }
+        },
+        "required": [
+          "frame",
+          "x",
+          "y"
+        ]
+      },
+      "TrackRegion": {
+        "type": "object",
+        "properties": {
+          "cutMap": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "regionId": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 12,
+            "maximum": 4096,
+            "multipleOf": 2
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 12,
+            "maximum": 512,
+            "multipleOf": 2
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrackPoint"
+            },
+            "minItems": 1,
+            "maxItems": 32
+          },
+          "recognition": {
+            "type": "object",
+            "properties": {
+              "step": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 24
+              },
+              "capabilityDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "step",
+              "capabilityDigest"
+            ]
+          }
+        },
+        "required": [
+          "cutMap",
+          "regionId",
+          "start",
+          "end",
+          "width",
+          "height",
+          "keys"
+        ],
+        "description": "区间含入帧不含出帧。未指定 recognition 时给出位移建议，宽度最大 512。指定时识别简体中文字幕，最多采样 48 帧。"
+      },
+      "TrackResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "READY",
+                  "UNCERTAIN",
+                  "TOO_COMPLEX"
+                ]
+              },
+              "frame": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "keys": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrackPoint"
+                },
+                "maxItems": 32
+              }
+            },
+            "required": [
+              "status",
+              "frame",
+              "keys"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "cues": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    },
+                    "end": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "start",
+                    "end",
+                    "text"
+                  ]
+                },
+                "maxItems": 48
+              }
+            },
+            "required": [
+              "cues"
+            ]
+          }
+        ]
+      },
+      "TrackHistory": {
+        "type": "object",
+        "properties": {
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Receipt"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "input": {
+                      "$ref": "#/components/schemas/TrackRegion"
+                    },
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "mine": {
+                      "type": "boolean"
+                    },
+                    "result": {
+                      "$ref": "#/components/schemas/TrackResult"
+                    }
+                  },
+                  "required": [
+                    "input",
+                    "sequence",
+                    "mine"
+                  ]
+                }
+              ]
+            },
+            "maxItems": 10
+          }
+        },
+        "required": [
+          "hasMore",
+          "items"
+        ]
+      },
+      "OfflineHistory": {
+        "type": "object",
+        "properties": {
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Receipt"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "request": {
+                      "$ref": "#/components/schemas/OfflineSubmit"
+                    },
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "mine": {
+                      "type": "boolean"
+                    },
+                    "sourceName": {
+                      "type": "string"
+                    },
+                    "runtime": {
+                      "type": "string"
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ModelAudit"
+                      }
+                    },
+                    "output": {
+                      "$ref": "#/components/schemas/Source"
+                    }
+                  },
+                  "required": [
+                    "request",
+                    "sourceName",
+                    "runtime",
+                    "sequence",
+                    "mine",
+                    "models"
+                  ]
+                }
+              ]
+            },
+            "maxItems": 10
+          }
+        },
+        "required": [
+          "hasMore",
+          "items"
+        ]
+      },
+      "RecoveryAccess": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "const": false
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "const": true
+              },
+              "key": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "writeOnly": false
+              },
+              "bucket": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "enabled",
+              "key",
+              "bucket"
+            ]
+          }
+        ],
+        "description": "仅发给工程编辑会话。响应 Cache-Control 为 no-store，禁止写入日志、持久化或转发到子视图。"
+      },
+      "PrevisAttachment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "shotId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "KEYFRAME",
+              "FOUR_VIEWS",
+              "MOTION",
+              "REVIEW",
+              "SCENE_STILL",
+              "SCENE_MOTION",
+              "SCENE_REVIEW"
+            ]
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "id",
+          "shotId",
+          "purpose",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "PrevisPackage": {
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrevisAttachment"
+            }
+          }
+        },
+        "required": [
+          "documentId",
+          "revision",
+          "digest",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "CameraInvite": {
+        "type": "object",
+        "properties": {
+          "credentialId": {
+            "type": "string"
+          },
+          "shotId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "view": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 11
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "STAGING"
+            ]
+          }
+        },
+        "required": [
+          "credentialId",
+          "shotId",
+          "revision",
+          "view"
+        ],
+        "additionalProperties": false
+      },
+      "StageSuggestion": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 11
+          },
+          "extras": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8
+          },
+          "motion": {
+            "type": "string",
+            "enum": [
+              "TURN",
+              "WAVE",
+              "WALK"
+            ]
+          },
+          "light": {
+            "type": "string",
+            "enum": [
+              "WARM",
+              "COOL"
+            ]
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      },
+      "CameraPage": {
+        "type": "object",
+        "properties": {
+          "pageId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "shotId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "view": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 11
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "SUGGESTED",
+              "ACCEPTED",
+              "CLOSED"
+            ]
+          },
+          "staging": {
+            "$ref": "#/components/schemas/StageSuggestion"
+          },
+          "suggestedView": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 11
+          },
+          "suggestedStaging": {
+            "$ref": "#/components/schemas/StageSuggestion"
+          }
+        },
+        "required": [
+          "pageId",
+          "revision",
+          "shotId",
+          "view",
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "DialogueWindow": {
+        "type": "object",
+        "properties": {
+          "episodeId": {
+            "type": "string"
+          },
+          "episodeVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "sceneId": {
+            "type": "string"
+          },
+          "shotId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "startMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "endMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "episodeId",
+          "episodeVersion",
+          "sceneId",
+          "shotId",
+          "version",
+          "startMs",
+          "endMs"
+        ]
+      },
+      "DialogueWindows": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "episodeNumber": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "window": {
+                  "$ref": "#/components/schemas/DialogueWindow"
+                },
+                "excerpt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "episodeNumber",
+                "window",
+                "excerpt"
+              ]
+            },
+            "maxItems": 20
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasMore"
+        ]
+      },
+      "WritingMaterials": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "assetName": {
+                  "type": "string"
+                },
+                "itemName": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "itemId": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "mediaId": {
+                  "type": "string"
+                },
+                "mediaVersion": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "status": {
+                  "enum": [
+                    "READY",
+                    "EMPTY",
+                    "UNMANAGED",
+                    "UNAVAILABLE"
+                  ]
+                }
+              },
+              "required": [
+                "assetName",
+                "itemId",
+                "version",
+                "status"
+              ]
+            },
+            "maxItems": 20
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasMore"
+        ]
+      },
+      "SliceWorkflow": {
+        "type": "object",
+        "properties": {
+          "modelId": {
+            "type": "string"
+          },
+          "workflowId": {
+            "type": "string"
+          },
+          "workflowVersionId": {
+            "type": "string"
+          },
+          "capabilityDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "modelId",
+          "workflowId",
+          "workflowVersionId",
+          "capabilityDigest"
+        ]
+      },
+      "ReferenceSlice": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "workflow": {
+            "$ref": "#/components/schemas/SliceWorkflow"
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "source",
+          "workflow",
+          "slot",
+          "start",
+          "end"
+        ]
+      },
+      "ReferenceHistory": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "state": {
+                  "type": "string"
+                },
+                "sequence": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "rate": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "start": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "end": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "mine": {
+                  "type": "boolean"
+                },
+                "previsRevisionId": {
+                  "type": "string"
+                },
+                "output": {
+                  "$ref": "#/components/schemas/Source"
+                }
+              },
+              "required": [
+                "id",
+                "revision",
+                "state",
+                "sequence",
+                "rate",
+                "start",
+                "end",
+                "mine"
+              ]
+            },
+            "maxItems": 10
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasMore"
+        ]
+      },
+      "ScreeningSpan": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "fpsNum": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "fpsDen": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "audioIn": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "audioOut": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "keepAudio": {
+            "type": "boolean"
+          },
+          "still": {
+            "type": "object",
+            "properties": {
+              "background": {
+                "$ref": "#/components/schemas/Source"
+              },
+              "overlay": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Source"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "frames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1440
+              },
+              "opacity": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "move": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "direction": {
+                        "enum": [
+                          "IN",
+                          "OUT",
+                          "LEFT",
+                          "RIGHT"
+                        ]
+                      },
+                      "zoomPercent": {
+                        "type": "integer",
+                        "minimum": 101,
+                        "maximum": 200
+                      }
+                    },
+                    "required": [
+                      "direction",
+                      "zoomPercent"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "background",
+              "frames",
+              "opacity"
+            ]
+          },
+          "speed": {
+            "enum": [
+              "HALF",
+              "DOUBLE"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "start",
+          "end",
+          "fpsNum",
+          "fpsDen",
+          "audioIn",
+          "audioOut",
+          "keepAudio"
+        ]
+      },
+      "Screening": {
+        "type": "object",
+        "properties": {
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScreeningSpan"
+            },
+            "maxItems": 64
+          },
+          "fades": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cutFrame": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "frames": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 120
+                }
+              },
+              "required": [
+                "cutFrame",
+                "frames"
+              ]
+            },
+            "maxItems": 64
+          },
+          "cues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "startMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "endMs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "startMs",
+                "endMs",
+                "text"
+              ]
+            },
+            "maxItems": 10000
+          }
+        },
+        "required": [
+          "digest",
+          "spans",
+          "fades",
+          "cues"
+        ]
+      },
+      "ExternalHold": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9-]{36}$"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "hold": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "group",
+          "requestId",
+          "expected",
+          "hold",
+          "reason"
+        ]
+      },
+      "OccupancyDecision": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          },
+          "kind": {
+            "enum": [
+              "GENERATION",
+              "COMFY_TEST"
+            ]
+          },
+          "jobId": {
+            "type": "string",
+            "pattern": "^[a-f0-9-]{36}$"
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9-]{36}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "group",
+          "kind",
+          "jobId",
+          "requestId",
+          "revision",
+          "reason"
+        ]
+      },
+      "DeviceJob": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "GENERATION",
+              "COMFY_TEST"
+            ]
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "apiId": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "permit": {
+            "type": "boolean"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "heartbeatAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "leaseUntil": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elapsedSeconds": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "kind",
+          "jobId",
+          "apiId",
+          "state",
+          "permit",
+          "epoch",
+          "revision",
+          "createdAt",
+          "elapsedSeconds"
+        ]
+      },
+      "DeviceBoard": {
+        "type": "object",
+        "properties": {
+          "groups": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "group": {
+            "type": "string"
+          },
+          "apis": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "version": {
+            "type": "string"
+          },
+          "external": {
+            "type": "boolean"
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceJob"
+            }
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "decision": {
+                  "$ref": "#/components/schemas/ExternalHold"
+                },
+                "admin": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "at": {
+                  "type": "string"
+                },
+                "apis": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "required": [
+                "decision",
+                "admin",
+                "at",
+                "apis"
+              ]
+            }
+          },
+          "confirmations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "jobId": {
+                  "type": "string"
+                },
+                "admin": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "note": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "jobId",
+                "admin",
+                "note",
+                "at"
+              ]
+            }
+          }
+        },
+        "required": [
+          "groups"
+        ]
+      },
+      "Appearance": {
+        "type": "object",
+        "properties": {
+          "mediaId": {
+            "type": "string"
+          },
+          "assetId": {
+            "type": "string"
+          },
+          "assetName": {
+            "type": "string"
+          },
+          "assetVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "itemName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemVersion": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "mediaId",
+          "assetId",
+          "assetVersion",
+          "itemId",
+          "itemVersion"
+        ]
+      },
+      "ArtOrigin": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string"
+          },
+          "output": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "original": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "documentId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "contentDigest": {
+            "type": "string"
+          },
+          "sourceItem": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "assetItem"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "version"
+            ]
+          },
+          "crop": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ]
+          }
+        },
+        "required": [
+          "itemId",
+          "output",
+          "original",
+          "documentId",
+          "revision",
+          "contentDigest",
+          "sourceItem",
+          "crop"
+        ]
+      },
+      "ImagePort": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "IMAGE"
+          },
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/ArtOrigin"
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "media": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "inputName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "slot",
+          "order",
+          "media",
+          "nodeId",
+          "inputName"
+        ]
+      },
+      "StudioMedia": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "appearances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Appearance"
+            }
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "source",
+          "appearances",
+          "bytes"
+        ]
+      },
+      "AppearanceUsage": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "INPUT",
+              "PLAN",
+              "VISUAL",
+              "CONTINUITY"
+            ]
+          },
+          "scene": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sceneNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shot": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shotNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plan": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "itemVersion": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "ProductionRun": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scene": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sceneNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "edition": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "actor",
+          "state",
+          "created",
+          "edition"
+        ]
+      },
+      "ProductionRunPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductionRun"
+            }
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasMore"
+        ]
+      },
+      "AppearanceUsagePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppearanceUsage"
+            }
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasMore"
+        ]
+      },
+      "StudioMediaPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudioMedia"
+            }
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasMore"
+        ]
+      }
+    }
+  },
+  "paths": {
+    "/projects/{projectId}/editor-installation/compatibility": {
+      "get": {
+        "operationId": "editorCompatibility",
+        "summary": "核对试点读者与项目历史工程",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Compatibility"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/editor-installation": {
+      "post": {
+        "operationId": "changeInstallation",
+        "summary": "按摘要切换安装或冻结",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Policy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Install"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/production/stages": {
+      "get": {
+        "operationId": "stageBoard",
+        "summary": "读取全剧与指定场次或分集工序",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scene",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "episode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Desk"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "changeStage",
+        "summary": "指派、送审、裁定、撤回或放行",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Action"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/production/stages/{subject}/history": {
+      "get": {
+        "operationId": "stageHistory",
+        "summary": "倒序读取历史，排除 before",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/History"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/production/tasks": {
+      "get": {
+        "operationId": "productionTasks",
+        "summary": "按项目和工序游标查询个人或项目待办",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "OWNER",
+                "REVIEW",
+                "PAUSED",
+                "TEAM"
+              ]
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "当前项目使用 subject，跨项目使用 projectId:subject，排除游标本身"
+          },
+          {
+            "name": "across",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "phase",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "SCRIPT",
+                "ART",
+                "BOARD",
+                "PLAN",
+                "SHOT",
+                "EDIT",
+                "DELIVERY"
+              ]
+            }
+          },
+          {
+            "name": "episode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "scene",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "block",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "FROZEN",
+                "RETURNED",
+                "PAUSED",
+                "MISSING",
+                "UPSTREAM"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/production/episodes/{id}/trial": {
+      "get": {
+        "operationId": "trialReport",
+        "summary": "导出首轮与当前签收事实",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trial"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/h3/takes/{id}/repairs": {
+      "post": {
+        "operationId": "repairTake",
+        "summary": "登记局部修补并生成新候选",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepairRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Repair"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/production/subtitle-preview": {
+      "post": {
+        "operationId": "previewSubtitles",
+        "summary": "按毫秒锚点预览字幕",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cues"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubtitlePreview"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/timelines": {
+      "post": {
+        "operationId": "saveTimeline",
+        "summary": "按审定片段顺序、字幕和音轨冻结清单",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Saved"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Timeline"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/exports": {
+      "post": {
+        "operationId": "submitExport",
+        "summary": "按签署清单生成母版、审阅版或交换文件",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Export"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/documents/{id}/previs-frames/{frameId}/material": {
+      "post": {
+        "operationId": "approveFrameMaterial",
+        "summary": "核准共享锁时附件入库",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "frameId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Epoch",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FrameApproval"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/documents/{id}/local-recovery": {
+      "get": {
+        "operationId": "editorRecovery",
+        "summary": "为本机未同步副本取得当前工程密钥",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Epoch",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryAccess"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/offline-tools": {
+      "get": {
+        "operationId": "offlineTools",
+        "summary": "读取离线工具状态与权重许可",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolInventory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/offline-tools/jobs": {
+      "get": {
+        "operationId": "offlineHistory",
+        "summary": "读取项目离线处理记录",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "description": "小于该序号，最新在前"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfflineHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "offlineSubmit",
+        "summary": "从媒体原件派生图片或音频",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfflineSubmit"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/offline-tools/jobs/cancel": {
+      "post": {
+        "operationId": "offlineCancel",
+        "summary": "按状态版本取消离线任务或选区分析",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Version"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/documents/{id}/art-inpaint": {
+      "post": {
+        "operationId": "artInpaint",
+        "summary": "人工确认修补蒙版和模型",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Epoch",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeInpaint"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/h3/takes/{id}/tracks": {
+      "get": {
+        "operationId": "regionHistory",
+        "summary": "读取原片跟踪及字幕建议",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "description": "小于该序号，最新在前"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "regionAnalysis",
+        "summary": "按定点跟踪选区或采样识别字幕",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackRegion"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/documents/{id}/previs-package": {
+      "get": {
+        "operationId": "previsPackage",
+        "summary": "列出指定修订的预演附件及摘要",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Epoch",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "列出指定修订的预演附件及摘要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrevisPackage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/documents/{id}/camera-invites": {
+      "post": {
+        "operationId": "inviteCamera",
+        "summary": "邀请指定凭证向本镜建议机位或排演",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Epoch",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "邀请指定凭证向本镜建议机位或排演",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CameraInvite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/camera-invites/{id}/heartbeat": {
+      "post": {
+        "operationId": "heartbeatCamera",
+        "summary": "检查当前页面并延长邀请",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Epoch",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "检查当前页面并延长邀请",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/camera-invites/{id}/close": {
+      "post": {
+        "operationId": "closeCamera",
+        "summary": "接受建议到本页草稿或结束邀请",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Epoch",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "accept",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "接受建议到本页草稿或结束邀请",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/writing-stages/{scene}/windows": {
+      "get": {
+        "operationId": "writingWindows",
+        "summary": "查询关联分集的场内镜头时段及对白摘录",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "X-Editor-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Epoch",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DialogueWindows"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/writing-stages/{scene}/materials": {
+      "get": {
+        "operationId": "writingMaterials",
+        "summary": "按剧本场次绑定查询项目造型",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "X-Editor-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Editor-Epoch",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WritingMaterials"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/h3/reference-clips": {
+      "post": {
+        "operationId": "sliceReference",
+        "summary": "按加载帧率另存无声动作片段",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,100}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReferenceSlice"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "referenceHistory",
+        "summary": "按源媒体和版本游标读取截段历史",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "media",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/production/timeline-preview": {
+      "post": {
+        "operationId": "previewTimeline",
+        "summary": "核对编排并返回连续片段和校时字幕",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Screening"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Timeline"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/device-groups": {
+      "get": {
+        "operationId": "deviceQueue",
+        "summary": "查看设备许可、队列、远端尝试和占用历史",
+        "description": "系统管理员。沿用主站 CommonResult 信封。",
+        "responses": {
+          "200": {
+            "description": "操作结果，code 为 0 表示成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/DeviceBoard"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "group",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "servers": [
+          {
+            "url": "/"
+          }
+        ]
+      }
+    },
+    "/api/ai/device-groups/external": {
+      "post": {
+        "operationId": "deviceExternal",
+        "summary": "登记或解除指定设备组的外部占用",
+        "description": "系统管理员。沿用主站 CommonResult 信封。",
+        "responses": {
+          "200": {
+            "description": "操作结果，code 为 0 表示成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "version"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalHold"
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "/"
+          }
+        ]
+      }
+    },
+    "/api/ai/device-groups/confirm": {
+      "post": {
+        "operationId": "deviceConfirm",
+        "summary": "核实指定任务版本已无远端占用",
+        "description": "系统管理员。沿用主站 CommonResult 信封。",
+        "responses": {
+          "200": {
+            "description": "操作结果，code 为 0 表示成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "jobId": {
+                              "type": "string"
+                            },
+                            "revision": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "jobId",
+                            "revision"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OccupancyDecision"
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "/"
+          }
+        ]
+      }
+    },
+    "/projects/{projectId}/production/runs": {
+      "get": {
+        "operationId": "productionRuns",
+        "summary": "筛选本项目制作任务",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scene",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductionRunPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/production/appearances/{id}/usage": {
+      "get": {
+        "operationId": "appearanceUsage",
+        "summary": "按造型查看关联镜头、接镜和计划",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppearanceUsagePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/production/media": {
+      "get": {
+        "operationId": "productionMedia",
+        "summary": "获取项目媒体和当前造型版本",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作回执或当前可见数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioMediaPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数无效，403 权限不足，409 目标、版本或状态冲突，503 存储不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

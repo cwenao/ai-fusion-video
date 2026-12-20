@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.editor.EditorEditPolicy;
+
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.stonewu.fusion.entity.generation.GenerationSubmissionEntity;
@@ -68,6 +70,7 @@ public class GenerationSubmissionService {
     private final GenerationReviewAdmission reviews;
     private final AssetImageReferencePolicy assetImageReferences;
     private final GenerationStorage storage;
+    private final EditorEditPolicy editors;
 
     @CacheEvict(value = {"imageTask", "imageItems"}, allEntries = true)
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -98,6 +101,7 @@ public class GenerationSubmissionService {
         if (existing != null) {
             return existing;
         }
+        editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.IMAGE);
         validateCommon(task.getPrompt(), task.getCount());
         Criteria criteria = freezeReview(review, GenerationKind.IMAGE, task.getPrompt(), task.getProjectId(), context,
                 task.getRefImageUrls());
@@ -153,6 +157,13 @@ public class GenerationSubmissionService {
         return submitVideo(task, requestId, context, nodeRunId, model, apiHash, null);
     }
 
+    @CacheEvict(value = {"videoTask", "videoItems"}, allEntries = true)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public GenerationSubmission videoFrozen(VideoTask task, String requestId, ResourceCommandContext context,
+                                            String nodeRunId, AiModel model, String apiHash, Selection review) {
+        return submitVideo(task, requestId, context, nodeRunId, model, apiHash, review);
+    }
+
     private GenerationSubmission submitVideo(VideoTask task, String requestId, ResourceCommandContext context,
                                              String nodeRunId, AiModel frozen, String apiHash, Selection review) {
         String hash = requestHash(task, nodeRunId, review);
@@ -161,6 +172,7 @@ public class GenerationSubmissionService {
         if (existing != null) {
             return existing;
         }
+        editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.VIDEO);
         Criteria criteria = freezeReview(review, GenerationKind.VIDEO, task.getPrompt(), task.getProjectId(), context,
                 task.getFirstFrameImageUrl(), task.getLastFrameImageUrl(), task.getReferenceImageUrls(),
                 task.getReferenceVideoUrls(), task.getReferenceAudioUrls());
@@ -245,6 +257,9 @@ public class GenerationSubmissionService {
         var input = json.object(Map.of("input", task, "nodeRunId", nodeRunId == null ? "" : nodeRunId));
         if (review != null) {
             input.put("reviewModelId", review.modelId());
+            if (review.take() != null) {
+                input.put("takeScopeDigest", json.hash(review.take()));
+            }
             if (review.targetId() != null) {
                 input.put("reviewTargetId", review.targetId());
             }

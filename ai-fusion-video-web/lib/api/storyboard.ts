@@ -83,6 +83,7 @@ export interface ShotVideoChange {
   previouslyLocked: boolean;
   videoLocked: boolean;
   videoChanged: boolean;
+  videoLockReason?: string | null;
 }
 
 /** 分镜条目 */
@@ -226,6 +227,7 @@ export type StoryboardItemUpdateReq = {
   version: number;
   videoReviewStatus?: VideoReviewStatus;
   videoLocked?: boolean;
+  videoLockReason?: string;
   customDataChanges?: Record<string, unknown>;
 } & Partial<StoryboardItemFields>;
 export type StoryboardPromptField = "videoPrompt" | "firstFramePrompt" | "lastFramePrompt";

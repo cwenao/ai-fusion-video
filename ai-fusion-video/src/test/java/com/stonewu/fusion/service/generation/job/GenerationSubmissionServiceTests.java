@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.editor.EditorEditPolicy;
+
 import cn.hutool.json.JSONObject;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -80,7 +82,7 @@ class GenerationSubmissionServiceTests {
             images, videos, mock(GenerationJobRepository.class), mock(GenerationOutbox.class),
             mock(GenerationRequestRepository.class), imageProtocols, videoProtocols,
             mock(GenerationInputVersions.class), mock(CanvasAgentNodeGeneration.class), mock(GenerationReviewAdmission.class),
-            assetReferences, new GenerationStorage(runs, storage));
+            assetReferences, new GenerationStorage(runs, storage), mock(EditorEditPolicy.class));
 
     @BeforeEach
     void configure() {

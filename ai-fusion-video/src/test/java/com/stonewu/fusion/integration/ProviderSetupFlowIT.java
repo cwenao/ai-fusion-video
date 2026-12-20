@@ -22,6 +22,7 @@ import com.stonewu.fusion.service.ai.catalog.ProviderDiscoveryService;
 import com.stonewu.fusion.service.ai.catalog.ProviderModelCandidate;
 import com.stonewu.fusion.service.ai.catalog.ProviderSetupService;
 import com.stonewu.fusion.service.ai.catalog.ProviderSetupWriter;
+import com.stonewu.fusion.service.ai.codex.CodexCliRuntime;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiWorkflowService;
 import com.stonewu.fusion.service.ai.model.AiModelMetadataResolver;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
@@ -118,6 +119,7 @@ class ProviderSetupFlowIT {
         context.registerBean(PlatformTransactionManager.class, () -> new DataSourceTransactionManager(source));
         context.registerBean(CacheManager.class, () -> new ConcurrentMapCacheManager());
         context.registerBean(ChatModelFactory.class, () -> mock(ChatModelFactory.class));
+        context.registerBean(CodexCliRuntime.class, () -> mock(CodexCliRuntime.class));
         context.registerBean(ComfyUiWorkflowService.class, () -> mock(ComfyUiWorkflowService.class));
         context.registerBean(GenerationModelCapabilityService.class, () -> new GenerationModelCapabilityService(
                 context.getBean(AiModelMetadataResolver.class), context.getBean(ModelPresetService.class)));

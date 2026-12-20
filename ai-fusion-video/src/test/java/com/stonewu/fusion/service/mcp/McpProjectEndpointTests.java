@@ -71,7 +71,8 @@ class McpProjectEndpointTests {
         assertThat(listed.getStatus()).isEqualTo(HttpStatus.OK.value());
         var tools = mapper.readTree(listed.getContentAsByteArray()).at("/result/tools");
         assertThat(StreamSupport.stream(tools.spliterator(), false).map(tool -> tool.path("name").asText()))
-                .contains("fusion_workspace_get");
+                .contains("fusion_workspace_get", "fusion_editor_document_list", "fusion_editor_document_get",
+                        "fusion_editor_proposal_get", "fusion_production_scene", "fusion_production_take");
     }
 
     @ParameterizedTest

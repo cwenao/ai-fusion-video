@@ -161,6 +161,7 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
             String runId, long currentUserId, String toolCallId, String resultPayloadJson) {
         var result = parseObject(resultPayloadJson, "resultPayloadJson");
         return transactional(() -> recordExternalToolResultsTx(runId, currentUserId, toolCallId, result))
+                .flatMap(Mono::justOrEmpty)
                 .flatMap(this::publishCommitted);
     }
 
@@ -401,7 +402,7 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
         return pending;
     }
 
-    private EventSignal recordExternalToolResultsTx(
+    private Optional<EventSignal> recordExternalToolResultsTx(
             String runId, long currentUserId, String toolCallId, JsonNode result) {
         AgentRun run = requireAuthorizedRun(runId, currentUserId);
         LocalDateTime now = runMapper.selectDatabaseNow();
@@ -412,12 +413,13 @@ public final class DurableAgentWaitingStateService implements AgentWaitingStateP
         long firstSequence = nextSequence(run);
         long next = appendExternalToolResults(run, pending, result, firstSequence, now, false);
         if (next == firstSequence) {
-            return null;
+            // 同一批子任务可能跨多轮轮询。已经写入的部分结果不重复唤醒订阅方。
+            return Optional.empty();
         }
         if (runMapper.advanceWaitingExternalSequence(run.getId(), toolCallId, next, now) != 1) {
             throw conflict("外部执行等待状态已变更");
         }
-        return new EventSignal(runId, next - 1);
+        return Optional.of(new EventSignal(runId, next - 1));
     }
 
     private ResumeConfirmationTransition resumeConfirmationTx(

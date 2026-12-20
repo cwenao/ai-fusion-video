@@ -1,0 +1,277 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.production.ProductionEntryMapper">
+    <!-- 同分集的相邻镜头跨场连排。只标出明确的造型关联，不把同一图片的其他使用者算入。 -->
+    <select id="usage" resultType="com.stonewu.fusion.mapper.production.ProductionEntryMapper$Usage">
+        WITH active_scenes AS (
+            SELECT sc.id, sc.storyboard_id, sc.version, sc.scene_number, sc.episode_id, sc.sort_order
+            FROM afv_storyboard_scene sc
+            JOIN afv_storyboard b ON b.id=sc.storyboard_id AND b.project_id=#{project} AND NOT b.deleted
+            JOIN afv_storyboard_episode ep ON ep.id=sc.episode_id AND ep.storyboard_id=b.id AND NOT ep.deleted
+            WHERE NOT sc.deleted
+        ), links AS (
+            SELECT i.id, i.storyboard_id, s.id AS scene, s.version, s.scene_number,
+                IFNULL(i.shot_number, i.auto_shot_number) AS shot_number,
+                IFNULL(s.episode_id, i.storyboard_episode_id) AS episode,
+                s.sort_order AS scene_order, i.sort_order,
+                CASE WHEN i.scene_asset_item_id=#{item}
+                    OR JSON_CONTAINS(i.character_ids, CAST(#{item} AS CHAR))
+                    OR JSON_CONTAINS(i.character_ids, JSON_QUOTE(CAST(#{item} AS CHAR)))
+                    OR CASE WHEN JSON_VALID(i.prop_ids) THEN
+                        JSON_CONTAINS(i.prop_ids, CAST(#{item} AS CHAR))
+                        OR JSON_CONTAINS(i.prop_ids, JSON_QUOTE(CAST(#{item} AS CHAR))) END
+                    THEN 1 ELSE 0 END AS related
+            FROM afv_storyboard_item i
+            JOIN afv_storyboard b ON b.id=i.storyboard_id AND b.project_id=#{project} AND NOT b.deleted
+            LEFT JOIN active_scenes s ON s.id=i.storyboard_scene_id AND s.storyboard_id=b.id
+            WHERE NOT i.deleted AND (i.storyboard_scene_id IS NULL OR s.id IS NOT NULL)
+        ), ordered_shots AS (
+            SELECT l.*, LAG(related) OVER seq AS preceding_link, LEAD(related) OVER seq AS following_link
+            FROM links l
+            WINDOW seq AS (PARTITION BY storyboard_id, episode ORDER BY scene_order, scene, sort_order, id)
+        ), impacts AS (
+            SELECT IF(related=1,'VISUAL','CONTINUITY') AS kind, scene, version, scene_number,
+                id AS shot, shot_number, NULL AS plan, NULL AS item_version, NULL AS state
+            FROM ordered_shots
+            WHERE related=1 OR (episode IS NOT NULL AND (preceding_link=1 OR following_link=1))
+            UNION ALL
+            SELECT DISTINCT IF(p.state_code='CONSUMED','INPUT','PLAN'), s.id, s.version, s.scene_number,
+                NULL, NULL, p.sequence_no,
+                IF(port.item_id=#{item},port.item_version,port.origin_version),
+                IF(p.state_code IN ('PREVIEW','AUTHORIZED') AND p.expires_at &lt;= UTC_TIMESTAMP(6),'EXPIRED',p.state_code)
+            FROM afv_prod_entry p
+            JOIN JSON_TABLE(p.body_json, '$.ports[*]' COLUMNS (
+                item_id BIGINT PATH '$.appearance.itemId', item_version INT PATH '$.appearance.itemVersion',
+                origin_id BIGINT PATH '$.origin.sourceItem.id', origin_version INT PATH '$.origin.sourceItem.version'
+            )) port ON port.item_id=#{item} OR port.origin_id=#{item}
+            LEFT JOIN active_scenes s ON s.id=CAST(p.subject_id AS UNSIGNED)
+            WHERE p.project_id=#{project} AND p.kind_code='PLAN'
+        )
+        SELECT kind, CAST(scene AS CHAR) AS scene, version, scene_number, CAST(shot AS CHAR) AS shot,
+               shot_number, plan, item_version, state
+        FROM impacts ORDER BY kind, scene, shot, plan DESC, item_version LIMIT 21 OFFSET #{offset}
+    </select>
+
+    <select id="runs" resultType="com.stonewu.fusion.mapper.production.ProductionEntryMapper$Run">
+        SELECT p.id, p.kind_code AS kind, p.state_code AS state, CAST(p.actor_id AS CHAR) AS actor,
+            p.created_at AS created, CAST(s.id AS CHAR) AS scene, s.version, s.scene_number, p.sequence_no AS edition
+        FROM afv_prod_entry p
+        LEFT JOIN (
+            SELECT sc.id, sc.version, sc.scene_number, b.project_id
+            FROM afv_storyboard_scene sc
+            JOIN afv_storyboard b ON b.id=sc.storyboard_id AND NOT b.deleted
+            WHERE NOT sc.deleted
+        ) s ON s.project_id=p.project_id AND p.kind_code IN ('TAKE','SEGMENT')
+            AND s.id=CAST(JSON_UNQUOTE(JSON_EXTRACT(p.body_json,'$.scene.scene.id')) AS UNSIGNED)
+        WHERE p.project_id=#{project} AND p.kind_code IN ('TAKE','SEGMENT','EXPORT','PREVIS_MEDIA','H3_REFERENCE',
+            'ART','ART_PATCH','ART_MODEL','ART_TEXTURE','LOCAL_MODEL','TRACK')
+        <if test="actor != null">AND p.actor_id=#{actor}</if>
+        <if test="scene != null">AND s.scene_number=#{scene}</if>
+        <if test="state != null">AND p.state_code=#{state}</if>
+        <if test="start != null">AND p.created_at &gt;= #{start}</if>
+        <if test="end != null">AND p.created_at &lt; #{end}</if>
+        ORDER BY p.created_at DESC, p.id LIMIT 21 OFFSET #{offset}
+    </select>
+
+    <select id="appearances" resultType="com.stonewu.fusion.mapper.production.ProductionEntryMapper$Appearance">
+        SELECT SUBSTRING(i.image_url, 9) AS media_id, CAST(a.id AS CHAR) AS asset_id,
+            a.name AS asset_name, a.version AS asset_version, CAST(i.id AS CHAR) AS item_id,
+            i.name AS item_name, i.version AS item_version
+        FROM afv_asset a JOIN afv_asset_item i ON i.asset_id=a.id AND NOT i.deleted
+        WHERE a.project_id=#{project} AND NOT a.deleted AND i.image_url IN
+        <foreach collection="urls" item="url" open="(" close=")" separator=",">#{url}</foreach>
+        ORDER BY a.id, i.sort_order, i.id
+    </select>
+    <select id="artInputs" resultType="com.stonewu.fusion.mapper.production.ProductionEntryMapper$ArtInput">
+        SELECT pin.media_id, pin.slot_no AS slot, job.state_code AS state,
+            o.body_json AS origin, o.digest
+        FROM afv_prod_pin pin
+        JOIN afv_prod_entry job ON job.project_id=pin.project_id AND job.id=pin.entry_id
+        LEFT JOIN afv_prod_entry o ON o.project_id=job.project_id AND o.kind_code='ART_ORIGIN'
+            AND o.subject_id=job.id AND o.sequence_no=1 AND o.state_code='PUBLISHED'
+        WHERE pin.project_id=#{project} AND job.kind_code IN ('ART','ART_PATCH','ART_TEXTURE','ART_MODEL')
+        AND pin.media_id IN
+        <foreach collection="media" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </select>
+    <select id="approvedReferences" resultType="com.stonewu.fusion.entity.production.ProductionEntry">
+        SELECT p.* FROM afv_prod_pin pin
+        JOIN afv_prod_entry p ON p.id=pin.entry_id AND p.project_id=pin.project_id
+        WHERE p.kind_code IN ('PREVIS_MEDIA','H3_REFERENCE') AND pin.slot_no=1 AND p.state_code='READY' AND pin.project_id=#{project} AND pin.media_id IN
+        <foreach collection="media" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </select>
+
+    <!-- 同一原片可以登记多次，或在不同分段表里映射到不同镜头。保护按项目内原片摘要查找。 -->
+    <select id="lockedSelections" resultType="com.stonewu.fusion.entity.production.ProductionEntry">
+        SELECT e.* FROM afv_prod_entry e
+        WHERE e.project_id = #{project} AND e.kind_code = 'SELECTION' AND e.state_code = 'LOCKED'
+          AND EXISTS (
+              SELECT 1 FROM afv_prod_pin pin WHERE pin.project_id = e.project_id
+                AND pin.entry_id = e.id AND pin.sha256 = #{sha}
+          )
+    </select>
+
+    <select id="selectionStages" resultType="com.stonewu.fusion.entity.production.ProductionEntry">
+        SELECT stage.* FROM afv_prod_entry stage
+        JOIN (
+            SELECT subject_id, MAX(sequence_no) AS revision
+            FROM afv_prod_entry
+            WHERE project_id=#{project} AND kind_code='SHOT_REVIEW' AND subject_id IN
+            <foreach collection="shots" item="shot" open="(" close=")" separator=",">#{shot}</foreach>
+            GROUP BY subject_id
+        ) latest ON latest.subject_id=stage.subject_id AND latest.revision=stage.sequence_no
+        WHERE stage.project_id=#{project} AND stage.kind_code='SHOT_REVIEW'
+    </select>
+    <select id="artHistory" resultType="com.stonewu.fusion.entity.production.ProductionEntry">
+        SELECT * FROM afv_prod_entry
+        WHERE project_id=#{project} AND subject_id=#{document} AND kind_code IN ('ART','ART_PATCH','ART_TEXTURE','ART_MODEL')
+        ORDER BY created_at DESC, id DESC LIMIT 31 OFFSET #{offset}
+    </select>
+    <!-- 首次送审以镜头为单位。换版后通过不能冲掉第一版退回，也不能代替首版尚未作出的决定。 -->
+    <select id="firstReviews" resultType="com.stonewu.fusion.mapper.production.ProductionEntryMapper$FirstReview">
+        SELECT firsts.subject_id AS shot, sent.id AS submission,
+            JSON_UNQUOTE(JSON_EXTRACT(sent.body_json, '$.selection.id')) AS selection,
+            decision.id AS decision_id, decision.state_code AS decision
+        FROM (
+            SELECT subject_id, MIN(sequence_no) AS edition
+            FROM afv_prod_entry
+            WHERE project_id=#{project} AND kind_code='SHOT_REVIEW' AND state_code IN ('SUBMIT','REPLY')
+              AND subject_id IN
+              <foreach collection="shots" item="shot" open="(" close=")" separator=",">#{shot}</foreach>
+            GROUP BY subject_id
+        ) firsts
+        JOIN afv_prod_entry sent ON sent.project_id=#{project} AND sent.kind_code='SHOT_REVIEW'
+            AND sent.subject_id=firsts.subject_id AND sent.sequence_no=firsts.edition
+        LEFT JOIN afv_prod_entry decision ON decision.project_id=#{project} AND decision.kind_code='SHOT_REVIEW'
+            AND decision.subject_id=sent.subject_id AND decision.sequence_no=(
+                SELECT MIN(d.sequence_no) FROM afv_prod_entry d
+                WHERE d.project_id=#{project} AND d.kind_code='SHOT_REVIEW' AND d.subject_id=sent.subject_id
+                  AND d.sequence_no &gt; sent.sequence_no AND d.state_code IN ('APPROVE','RETURN')
+                  AND JSON_EXTRACT(d.body_json, '$.selection.id')=JSON_EXTRACT(sent.body_json, '$.selection.id')
+            )
+        ORDER BY sent.subject_id
+    </select>
+
+    <!-- 先定位各工序当前版本，再按办理人筛选。已转派的旧版不能留在原负责人的待办。 -->
+    <select id="tasks" resultType="com.stonewu.fusion.mapper.production.ProductionEntryMapper$Task">
+        WITH projects AS (
+            SELECT p.id, p.name, ep.mode_code
+            FROM afv_project p JOIN afv_ed_project ep ON ep.project_id=p.id
+            WHERE NOT p.deleted AND p.id &gt;= #{from}
+            <choose>
+                <when test="!projects.isEmpty()">
+                    AND p.id IN
+                    <foreach collection="projects" item="id" open="(" close=")" separator=",">#{id}</foreach>
+                </when>
+                <otherwise>AND FALSE</otherwise>
+            </choose>
+        ), latest AS (
+            SELECT e.project_id, e.kind_code, e.subject_id, MAX(e.sequence_no) AS revision
+            FROM afv_prod_entry e JOIN projects p ON p.id=e.project_id
+            WHERE e.kind_code IN ('WORK_STAGE','SHOT_REVIEW','SELECTION')
+            GROUP BY e.project_id, e.kind_code, e.subject_id
+        ), heads AS (
+            SELECT p.project_id, p.kind_code, p.subject_id, p.state_code, p.body_json
+            FROM latest l JOIN afv_prod_entry p ON p.project_id=l.project_id AND p.kind_code=l.kind_code
+                AND p.subject_id=l.subject_id AND p.sequence_no=l.revision
+        ), scoped AS (
+            SELECT h.project_id, h.subject_id AS subject, h.state_code AS state, h.body_json,
+                JSON_UNQUOTE(JSON_EXTRACT(h.body_json,'$.assignment.assigneeId')) AS owner_id,
+                JSON_UNQUOTE(JSON_EXTRACT(h.body_json,'$.assignment.reviewerId')) AS reviewer_id,
+                CASE WHEN h.subject_id IN ('SCRIPT','ART','BOARD') THEN NULL
+                     WHEN LEFT(h.subject_id,5)='PLAN_' THEN CAST(SUBSTRING(h.subject_id,6) AS UNSIGNED)
+                     ELSE (SELECT sc.id FROM afv_storyboard_scene sc
+                           JOIN afv_storyboard b ON b.id=sc.storyboard_id AND b.project_id=h.project_id AND NOT b.deleted
+                           WHERE sc.episode_id=CAST(SUBSTRING_INDEX(h.subject_id,'_',-1) AS UNSIGNED)
+                             AND NOT sc.deleted ORDER BY sc.sort_order, sc.id LIMIT 1) END AS scene_id
+            FROM heads h WHERE h.kind_code='WORK_STAGE'
+            UNION ALL
+            SELECT h.project_id, CONCAT('SHOT_',h.subject_id),
+                CASE WHEN JSON_EXTRACT(h.body_json,'$.returns')=5 THEN 'PAUSED' ELSE choice.state_code END,
+                h.body_json,
+                NULLIF(JSON_UNQUOTE(JSON_EXTRACT(h.body_json,'$.assigneeId')), 'null'),
+                NULLIF(JSON_UNQUOTE(JSON_EXTRACT(h.body_json,'$.reviewerId')), 'null'),
+                shot.storyboard_scene_id
+            FROM heads h
+            JOIN heads choice ON choice.project_id=h.project_id AND choice.kind_code='SELECTION' AND choice.subject_id=h.subject_id
+            JOIN afv_storyboard_item shot ON shot.id=CAST(h.subject_id AS UNSIGNED) AND NOT shot.deleted
+            JOIN afv_storyboard board ON board.id=shot.storyboard_id AND board.project_id=h.project_id AND NOT board.deleted
+            WHERE h.kind_code='SHOT_REVIEW'
+        ), visible AS (
+            SELECT t.*, p.name, sc.id AS scene, sc.version, sc.episode_number, sc.scene_number,
+                CASE WHEN p.mode_code='FROZEN' THEN 'FROZEN'
+                     WHEN t.state='PAUSED' THEN 'PAUSED'
+                     WHEN t.subject NOT IN ('SCRIPT','ART','BOARD') AND sc.id IS NULL THEN 'MISSING'
+                     WHEN t.state='RETURNED' THEN 'RETURNED'
+                     WHEN EXISTS (SELECT 1 FROM heads root WHERE root.project_id=t.project_id
+                         AND root.kind_code='WORK_STAGE' AND root.subject_id='SCRIPT') AND (
+                         SELECT COUNT(*) FROM heads up WHERE up.project_id=t.project_id AND up.kind_code='WORK_STAGE'
+                             AND up.state_code='APPROVED' AND (up.subject_id='SCRIPT' AND t.subject!='SCRIPT'
+                                 OR up.subject_id='ART' AND t.subject NOT IN ('SCRIPT','ART')
+                                 OR up.subject_id='BOARD' AND t.subject NOT IN ('SCRIPT','ART','BOARD'))
+                     ) &lt; CASE t.subject WHEN 'SCRIPT' THEN 0 WHEN 'ART' THEN 1 WHEN 'BOARD' THEN 2 ELSE 3 END
+                     THEN 'UPSTREAM' END AS block
+            FROM scoped t JOIN projects p ON p.id=t.project_id
+            LEFT JOIN (
+                SELECT b.project_id, s.id, s.version, ep.episode_number, s.scene_number
+                FROM afv_storyboard_scene s
+                JOIN afv_storyboard b ON b.id=s.storyboard_id AND NOT b.deleted
+                JOIN afv_storyboard_episode ep ON ep.id=s.episode_id AND ep.storyboard_id=b.id AND NOT ep.deleted
+                WHERE NOT s.deleted
+            ) sc ON sc.id=t.scene_id AND sc.project_id=t.project_id
+            WHERE (t.subject &gt; #{after} <if test="query.across">OR t.project_id &gt; #{from}</if>)
+            <choose>
+                <when test="query.mode == 'REVIEW'">
+                    AND t.state='PENDING' AND (t.reviewer_id=#{actor} OR t.reviewer_id IS NULL)
+                </when>
+                <when test="query.mode == 'PAUSED'">AND t.state='PAUSED'</when>
+                <when test="query.mode == 'TEAM'">AND t.state IN ('DRAFT','ASSIGNED','PENDING','PAUSED','RETURNED')</when>
+                <otherwise>AND t.state IN ('DRAFT','ASSIGNED','RETURNED') AND t.owner_id=#{actor}</otherwise>
+            </choose>
+            <if test="query.phase != ''">AND SUBSTRING_INDEX(t.subject,'_',1)=#{query.phase}</if>
+            <if test="query.episode != null">AND sc.episode_number=#{query.episode}</if>
+            <if test="query.scene != ''">
+                AND SUBSTRING_INDEX(t.subject,'_',1) IN ('PLAN','SHOT') AND sc.scene_number=#{query.scene}
+            </if>
+        )
+        SELECT CAST(v.project_id AS CHAR) AS project_id, v.name AS project_name, v.subject, v.state,
+               CAST(JSON_EXTRACT(v.body_json,'$.cycle') AS UNSIGNED) AS cycle,
+               CAST(JSON_EXTRACT(v.body_json,'$.returns') AS UNSIGNED) AS return_count,
+               JSON_UNQUOTE(JSON_EXTRACT(v.body_json,'$.reason')) AS reason,
+               CAST(v.scene AS CHAR) AS scene, v.version, v.episode_number, v.scene_number, v.owner_id, v.reviewer_id, v.block
+        FROM visible v
+        <if test="query.block != ''">WHERE v.block=#{query.block}</if>
+        ORDER BY v.project_id, v.subject LIMIT 21
+    </select>
+
+    <select id="stageHistory" resultType="com.stonewu.fusion.entity.production.ProductionEntry">
+        SELECT * FROM afv_prod_entry
+        WHERE project_id=#{project} AND kind_code='WORK_STAGE' AND subject_id=#{subject}
+          AND sequence_no &lt; #{before}
+        ORDER BY sequence_no DESC LIMIT 11
+    </select>
+    <select id="next" resultType="com.stonewu.fusion.entity.production.ProductionEntry">
+        SELECT * FROM afv_prod_entry
+        WHERE kind_code IN ('TAKE','SEGMENT','EXPORT','PREVIS_MEDIA','ART','ART_PATCH','ART_TEXTURE','ART_MODEL','LOCAL_MODEL','TRACK','H3_REFERENCE') AND lease_until &lt;= UTC_TIMESTAMP(6)
+          AND (state_code IN ('QUEUED','RUNNING','INGESTING','TRANSFERRING','CANCEL_REQUESTED','NEEDS_REVIEW','UNKNOWN_SUBMISSION')
+            <!-- 任务中心也可按原结果重试转存。仅在原任务重新启动后唤醒，避免持续领取失败记录。 -->
+            OR (state_code='INGEST_FAILED' AND EXISTS (
+                SELECT 1 FROM afv_remote_generation_job j
+                WHERE j.submission_id=afv_prod_entry.submission_id AND j.state != 'FAILED'
+            )))
+        ORDER BY lease_until,created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
+    </select>
+    <update id="claim">
+        UPDATE afv_prod_entry SET lease_epoch=lease_epoch+1,lease_until=TIMESTAMPADD(SECOND,90,UTC_TIMESTAMP(6))
+        WHERE id=#{id}
+    </update>
+    <update id="renew">
+        UPDATE afv_prod_entry SET lease_until=TIMESTAMPADD(SECOND,90,UTC_TIMESTAMP(6))
+        WHERE id=#{id} AND lease_epoch=#{leaseEpoch} AND state_ver=#{stateVer} AND lease_until&gt;UTC_TIMESTAMP(6)
+    </update>
+    <update id="settle">
+        UPDATE afv_prod_entry SET state_ver=state_ver+(state_code != #{state}),state_code=#{state},result_json=#{result},
+        lease_until=IF(#{poll},TIMESTAMPADD(SECOND,5,UTC_TIMESTAMP(6)),NULL)
+        WHERE id=#{row.id} AND lease_epoch=#{row.leaseEpoch} AND state_ver=#{row.stateVer}
+        AND lease_until&gt;UTC_TIMESTAMP(6)
+    </update>
+</mapper>

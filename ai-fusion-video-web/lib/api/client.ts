@@ -62,6 +62,9 @@ http.interceptors.request.use((config) => {
 // 响应拦截器：统一解包 CommonResult + 自动刷新令牌
 http.interceptors.response.use(
   (response) => {
+    if (response.config.url?.startsWith("/api/production/v1/")) {
+      return response as never;
+    }
     const result = response.data as CommonResult<unknown>;
     if (result.code !== 0) {
       const message = getApiPayloadMessage(result);

@@ -18,6 +18,6 @@
     </update>
     <update id="resetFailed">
         UPDATE <include refid="itemTable"/>
-        SET status = 0, error_msg = NULL, version = version + 1 WHERE id = #{id} AND status = 2
+        SET status = 0, error_msg = NULL, version = version + 1 WHERE id = #{id} AND status = 2 AND deleted = FALSE
     </update>
 </mapper>

@@ -53,6 +53,16 @@ public class StoryboardResourcePatchHandler implements ResourceCommandHandler {
         var change = writes.lock(command.resourceType(), command.resourceId());
         ResourceMutations.requireVersion(change.target, command.expectedVersion());
         var patch = command.patch();
+        // 理由随不可变命令入库，不是镜头字段，也不参与旧内容恢复。
+        if (command.resourceType() == SHOT && patch.has("videoLockReason")) {
+            var reason = patch.get("videoLockReason");
+            if (patch.size() != 2 || !patch.has("videoLocked") || !reason.isTextual()
+                    || reason.textValue().isBlank() || reason.textValue().length() > 500) {
+                throw StoryboardFields.invalid("请单独提交锁定设置，填写 1 至 500 字原因");
+            }
+            patch = patch.deepCopy();
+            patch.remove("videoLockReason");
+        }
         if (patch.has("customDataChanges")) {
             patch = mergeCustomData(command.resourceType(), patch, change.data(change.target).path("customData"));
         }

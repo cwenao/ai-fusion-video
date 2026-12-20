@@ -170,6 +170,15 @@ public class McpProjectCredentials {
         return new Grant(id, row.getProjectId(), new CanvasActor(row.getUserId(), row.getTeamId()), row.getScope());
     }
 
+    public void requireDelegation(String id, long projectId, CanvasActor actor) {
+        var row = active(id);
+        if (row.getProjectId() != projectId || row.getUserId() != actor.userId()
+                || !Objects.equals(row.getTeamId(), actor.teamId()) || !READ_WRITE.equals(row.getScope())) {
+            throw McpProjectFailure.denied();
+        }
+        access.requireProjectEditor(projectId, actor);
+    }
+
     public void requireConnection(Grant grant) {
         if (grant.projectId() == ALL_PROJECTS_ID) {
             access.requireActorScope(grant.actor());

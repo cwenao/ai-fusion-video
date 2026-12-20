@@ -1,5 +1,10 @@
 package com.stonewu.fusion.service.resource;
 
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.media.job.ComposeSnapshot;
+import com.stonewu.fusion.service.media.model.MediaSourceReference;
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
+
 import com.stonewu.fusion.repository.resource.StoryboardMutationRepository;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.media.MediaReference;
@@ -25,6 +30,8 @@ public class ComposeWritebackHandler implements ResourceCommandHandler {
     private final StoryboardVersionView versions;
     private final MediaJobRepository jobs;
     private final MediaJobFence fence;
+    private final CanvasJson json;
+    private final VideoEditGuard guard;
 
     @Override
     public CanvasValueType resourceType() {
@@ -77,6 +84,9 @@ public class ComposeWritebackHandler implements ResourceCommandHandler {
             fields.put("composeErrorMsg", null);
         } else if (command.stage() == ComposeWritebackCommand.Stage.COMPLETE) {
             ResourceMutations.requireVersion(change.target, job.targetVersion());
+            // 排队和编码期间选片可以单独锁定，不一定触发分集资源升版。结束失败任务仍可清理执行状态。
+            var snapshot = json.read(json.write(job.input()), ComposeSnapshot.class);
+            guard.requireEditableShots(snapshot.clips().stream().map(MediaSourceReference::id).toList());
             String video = job.checkpoint().path("video").asText();
             MediaReference.id(video);
             fields.put("composedVideoUrl", video);

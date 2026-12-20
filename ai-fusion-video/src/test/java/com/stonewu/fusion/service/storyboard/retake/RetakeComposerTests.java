@@ -74,6 +74,52 @@ class RetakeComposerTests {
         assertThat(frames.hashes(none.master(), active)).isEqualTo(source.subList(0, 336));
     }
 
+    // 三镜试点实测切点为 74、145。仅换末镜时，不能提前到稿面第 144 帧或重复相邻原声。
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RETAKE_FFMPEG_TEST", matches = "true")
+    void replacesOnlyLastMeasuredShotAndPreservesTenSecondsOfAudio(@TempDir Path dir) throws IOException {
+        Path original = dir.resolve("three-shots.mp4");
+        runner.run(List.of("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=24:duration=10",
+                "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=10",
+                "-c:v", "libx264", "-c:a", "aac", original.toString()), dir, original, active);
+        var replacement = candidate(dir, "rgbtestsrc", 95);
+        var edit = new Edit("M06", new Range(145, 240), 0);
+        var output = composer.compose(original, Map.of("M06", replacement), new Range(0, 240),
+                List.of(74, 145), List.of(edit), active);
+        var result = frames.hashes(output.master(), active);
+        assertThat(result).hasSize(240);
+        assertThat(result.subList(0, 145)).isEqualTo(frames.hashes(original, active).subList(0, 145));
+        assertThat(result.subList(145, 240)).isEqualTo(frames.hashes(replacement, active));
+        var index = frames.inspect(output.master(), active);
+        assertThat(index.audio()).isEqualTo(new Audio("aac", 48000, 0, 480000));
+        assertThat(frames.audio(output.master(), 480000, active)).isEqualTo(frames.audio(original, 480000, active));
+    }
+
+    // 亮暗交替的片段应收敛到相同亮度。相邻镜头的像素、全部原声包和总时长仍须原样保留。
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RETAKE_FFMPEG_TEST", matches = "true")
+    void deflickerStaysInsideSelectedFrames(@TempDir Path dir) throws IOException {
+        Path original = dir.resolve("flash.mp4");
+        runner.run(List.of("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                "color=s=96x64:r=24:d=2,geq=lum='if(between(N,12,35),if(mod(N,2),160,80),32)':cb=128:cr=128",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=2", "-c:v", "libx264",
+                "-crf", "0", "-c:a", "aac", original.toString()), dir, original, active);
+        var span = new Range(12, 36);
+        var filtered = composer.deflicker(original, span, 4, active);
+        var output = composer.compose(original, Map.of("fix", filtered), new Range(0, 48), List.of(12, 36),
+                List.of(new Edit("fix", span, 0)), active);
+        var before = frames.hashes(original, active);
+        var after = frames.hashes(output.master(), active);
+        assertThat(after).hasSize(48);
+        assertThat(after.subList(0, 12)).isEqualTo(before.subList(0, 12));
+        assertThat(after.subList(36, 48)).isEqualTo(before.subList(36, 48));
+        assertThat(before.subList(12, 36).stream().distinct()).hasSize(2);
+        assertThat(after.subList(12, 33).stream().distinct()).hasSize(1);
+        assertThat(after.get(12)).isNotIn(before);
+        assertThat(output.audioPackets()).isPositive();
+        assertThat(frames.audio(output.master(), 96000, active)).isEqualTo(frames.audio(original, 96000, active));
+    }
+
     private List<String> joined(List<String> left, List<String> right) {
         var result = new ArrayList<>(left);
         result.addAll(right);

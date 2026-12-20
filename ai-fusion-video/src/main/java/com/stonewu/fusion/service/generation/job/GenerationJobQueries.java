@@ -49,8 +49,7 @@ public class GenerationJobQueries {
                     job.permitHeld(),
                     job.errorCode(), job.errorMessage(), job.revision(), job.deadline().toInstant(ZoneOffset.UTC),
                     instant(job.createdAt()), instant(job.updatedAt()), job.pollAttempts(),
-                    job.result() != null
-                            && job.result().state() == RemoteGenerationResult.State.SUCCEEDED,
+                    job.received(),
                     canControl ? reviewPolicy.allowed(job, history) : List.of(),
                     history.stream()
                             .map(attempt -> new AttemptView(attempt.id(), attempt.number(), attempt.providerTaskId(),

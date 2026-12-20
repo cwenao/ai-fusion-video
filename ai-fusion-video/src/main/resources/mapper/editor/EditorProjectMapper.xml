@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.editor.EditorProjectMapper">
+    <!-- 旧写入器无法表达的审批、授权、在途候选、审定和交付记录。仅有个人草稿不影响旧流程。 -->
+    <select id="hasStudioWork" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM afv_ed_proposal
+            WHERE project_id=#{project} AND state_code IN ('SUBMITTED','APPROVED','APPLIED')
+        ) OR EXISTS (
+            SELECT 1 FROM afv_prod_entry
+            WHERE project_id=#{project}
+              AND kind_code IN ('PLAN','TAKE','SEGMENT','CUT','SELECTION','SHOT_REVIEW','WORK_STAGE','TRACK','LOCAL_MODEL','ART_MODEL','PREVIS_MEDIA','H3_REFERENCE','TIMELINE','EXPORT')
+        )
+    </select>
+</mapper>

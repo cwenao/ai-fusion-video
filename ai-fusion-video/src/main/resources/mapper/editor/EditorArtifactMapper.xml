@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.editor.EditorArtifactMapper">
+    <select id="usage" resultType="com.stonewu.fusion.mapper.editor.EditorArtifactMapper$Totals">
+        SELECT COALESCE(SUM(byte_count), 0) AS bytes, COUNT(CASE WHEN NOT ready THEN 1 END) AS pending
+        FROM afv_ed_artifact WHERE project_id=#{project}
+    </select>
+    <select id="layerBound" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM afv_ed_revision r WHERE r.project_id=#{project} AND r.doc_id=#{doc}
+            AND JSON_CONTAINS(r.snapshot_json, JSON_OBJECT('objectId', #{object}), '$.layerFiles'))
+    </select>
+    <!-- 仅处理有上传封存回执的已知用途。项目冻结、会话仍活跃或存在任一正式引用时不得释放。 -->
+    <select id="unbound" resultType="com.stonewu.fusion.mapper.editor.EditorArtifactMapper$Candidate">
+        SELECT a.id, a.purpose, body.digest AS head_digest
+        FROM afv_ed_artifact a
+        JOIN afv_ed_project p ON p.project_id=a.project_id AND p.mode_code='STUDIO'
+        JOIN afv_ed_document d ON d.project_id=a.project_id AND d.id=a.doc_id
+        JOIN afv_ed_revision head ON head.project_id=d.project_id AND head.doc_id=d.id AND head.rev=d.head_rev
+        JOIN afv_ed_artifact body ON body.project_id=head.project_id AND body.id=head.payload_id AND body.ready
+        WHERE a.project_id=#{project} AND a.ready AND a.created_at &lt; #{cutoff}
+          AND a.purpose IN ('document','change','attachment','art-patch','truman','art-layer')
+          AND (a.purpose != 'art-layer' OR NOT EXISTS (
+              SELECT 1 FROM afv_ed_revision r WHERE r.project_id=a.project_id AND r.doc_id=a.doc_id
+              AND JSON_CONTAINS(r.snapshot_json, JSON_OBJECT('objectId', a.id), '$.layerFiles')
+          ))
+        <if test="after != null">
+          AND a.id &gt; #{after}
+        </if>
+        <if test="ids != null">
+          AND a.id IN
+          <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        </if>
+          AND NOT EXISTS (SELECT 1 FROM afv_ed_revision r WHERE r.project_id=a.project_id AND r.payload_id=a.id)
+          AND NOT EXISTS (SELECT 1 FROM afv_ed_proposal q WHERE q.project_id=a.project_id AND q.change_id=a.id)
+          AND NOT EXISTS (SELECT 1 FROM afv_ed_job j WHERE j.project_id=a.project_id AND j.result_id=a.id)
+          AND NOT EXISTS (SELECT 1 FROM afv_ed_session s WHERE s.project_id=a.project_id AND s.doc_id=a.doc_id
+                          AND s.actor_id=a.author_id AND NOT s.closed AND s.expires_at &gt; #{now})
+          AND (SELECT MAX(t.created_at) FROM afv_ed_receipt t WHERE t.project_id=a.project_id
+               AND t.actor_id=a.author_id AND t.action_name=CONCAT('seal/',a.id)) &lt; #{cutoff}
+          AND NOT EXISTS (SELECT 1 FROM afv_prod_entry e WHERE e.project_id=a.project_id
+                          AND e.kind_code IN ('FRAME','ART_PATCH')
+                          AND JSON_UNQUOTE(JSON_EXTRACT(e.body_json,'$.objectId'))=a.id)
+        ORDER BY a.id LIMIT 128
+    </select>
+    <!-- 历史修订、附件与分析结果都保留封存对象。已封存的分片只保留摘要用于请求重放。 -->
+    <select id="retained" resultType="string">
+        SELECT digest FROM afv_ed_artifact WHERE project_id=#{project} AND ready AND digest IN
+        <foreach collection="digests" item="sha" open="(" close=")" separator=",">#{sha}</foreach>
+        UNION
+        SELECT p.digest FROM afv_ed_part p
+        JOIN afv_ed_artifact a ON a.project_id=p.project_id AND a.id=p.object_id
+        WHERE p.project_id=#{project} AND NOT a.ready AND p.digest IN
+        <foreach collection="digests" item="sha" open="(" close=")" separator=",">#{sha}</foreach>
+    </select>
+</mapper>

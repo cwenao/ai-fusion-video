@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation;
 
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.common.BusinessException;
@@ -31,6 +33,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -54,6 +57,7 @@ public class ProjectMediaCompletion {
     private final CanvasJson json;
     private final ProjectMapper projects;
     private final ProjectMediaVersions versions;
+    private final VideoEditGuard guard;
 
     public ResourceSnapshot requireTarget(ResourceCommandContext context, ObjectNode input, GenerationKind kind) {
         var run = runs.selectByRunId(context.agentRunId());
@@ -66,6 +70,7 @@ public class ProjectMediaCompletion {
         var resource = requireResource(run, binding, context.actor());
         if (pipeline == ProjectMediaPipeline.VIDEO) {
             ShotVideoState.requireEditable(resource.data());
+            guard.requireUnlockedSelections(List.of(resource.header().resourceId()));
         }
         versions.check(run, binding, resource);
         return resource;

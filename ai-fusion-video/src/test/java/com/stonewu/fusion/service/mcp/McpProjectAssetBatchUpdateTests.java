@@ -49,7 +49,7 @@ class McpProjectAssetBatchUpdateTests {
                 .thenReturn(new ProjectGrant(grant.credentialId(), 11L, actor, grant.scope()));
         var tools = new McpProjectTools(credentials, schemas, mock(McpProjectResources.class),
                 mock(McpProjectMedia.class), mock(McpProjectGeneration.class), mock(McpProjectVideos.class),
-                mock(StoryboardRetakes.class), commands, json);
+                mock(StoryboardRetakes.class), commands, json, mock(McpProjectProduction.class));
         endpoint = new McpProjectEndpoint(tools, schemas);
     }
 
