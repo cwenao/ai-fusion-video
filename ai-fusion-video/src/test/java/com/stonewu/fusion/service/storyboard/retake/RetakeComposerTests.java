@@ -74,6 +74,44 @@ class RetakeComposerTests {
         assertThat(frames.hashes(none.master(), active)).isEqualTo(source.subList(0, 336));
     }
 
+    // 不允许整帧缺声、声音越过片尾或音轨偏移。显式裁尾仍需精确切在采样点上。
+    @Test
+    void fullTakeRequiresOriginalAudioToEndWithinTheFinalFrame() {
+        var format = new Format(96, 64, "yuv420p", "1:1", null, null, null, null, new Rate(24, 1));
+        var full = new Range(0, 226);
+        var scene = new Index(format, 226, 12288, new Audio("aac", 32000, 0, 301056));
+        assertThatCode(() -> scene.validateWork(full)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> scene.validateWork(new Range(0, 224))).hasMessageContaining("采样点");
+        for (var invalid : List.of(new Audio("aac", 32000, 0, 300000), new Audio("aac", 32000, 0, 301334),
+                new Audio("aac", 32000, 1, 301056), new Audio("mp3", 32000, 0, 301056))) {
+            var original = new Index(format, 226, 12288, invalid);
+            assertThatThrownBy(() -> original.validateWork(full)).isInstanceOf(BusinessException.class);
+        }
+    }
+
+    // 场次 198 的视频终点落在两个采样点之间，原声在末帧内结束。整场等长替换须保留完整音轨和两侧画面。
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RETAKE_FFMPEG_TEST", matches = "true")
+    void preservesShorterOriginalAacWhenReplacingAMiddleShotInTheFullTake(@TempDir Path dir) throws IOException {
+        Path original = dir.resolve("scene.mp4");
+        runner.run(List.of("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=24:d=9.416",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=32000:d=9.408",
+                "-c:v", "libx264", "-c:a", "aac", original.toString()), dir, original, active);
+        var take = candidate(dir, "testsrc", 124);
+        var output = composer.compose(original, Map.of("shot", take), new Range(0, 226), List.of(47, 107, 152),
+                List.of(new Edit("shot", new Range(47, 107), 29)), active);
+
+        var before = frames.hashes(original, active);
+        var after = frames.hashes(output.master(), active);
+        assertThat(after).hasSize(226);
+        assertThat(after.subList(0, 47)).isEqualTo(before.subList(0, 47));
+        assertThat(after.subList(47, 107)).isEqualTo(frames.hashes(take, active).subList(29, 89));
+        assertThat(after.subList(107, 226)).isEqualTo(before.subList(107, 226));
+        assertThat(frames.inspect(output.master(), active).audio()).isEqualTo(new Audio("aac", 32000, 0, 301056));
+        assertThat(frames.audio(output.master(), 301056, active)).hasSize(295)
+                .isEqualTo(frames.audio(original, 301056, active));
+    }
+
     // 三镜试点实测切点为 74、145。仅换末镜时，不能提前到稿面第 144 帧或重复相邻原声。
     @Test
     @EnabledIfEnvironmentVariable(named = "RETAKE_FFMPEG_TEST", matches = "true")
