@@ -15,9 +15,11 @@ import com.stonewu.fusion.service.media.model.MediaException;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.StoryboardFields;
 import com.stonewu.fusion.service.resource.model.*;
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -34,7 +36,6 @@ import static com.stonewu.fusion.service.resource.AssetFields.IMAGE_PROMPT;
 
 @Slf4j
 @Component
-@RequiredArgsConstructor
 @ConditionalOnProperty(name = "app.project-mcp.enabled", havingValue = "true")
 class McpProjectTools {
     private static final Set<String> SHOT_PROMPTS = Set.of("firstFramePrompt", "lastFramePrompt", "videoPrompt");
@@ -49,6 +50,32 @@ class McpProjectTools {
     private final ResourceCommandService commands;
     private final CanvasJson json;
     private final McpProjectProduction production;
+    private final McpProjectSupervision supervision;
+
+    @Autowired
+    McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
+                    McpProjectMedia media, McpProjectGeneration generation, McpProjectVideos videos,
+                    StoryboardRetakes retakes, ResourceCommandService commands, CanvasJson json,
+                    McpProjectProduction production, McpProjectSupervision supervision) {
+        this.credentials = credentials;
+        this.schemas = schemas;
+        this.resources = resources;
+        this.media = media;
+        this.generation = generation;
+        this.videos = videos;
+        this.retakes = retakes;
+        this.commands = commands;
+        this.json = json;
+        this.production = production;
+        this.supervision = supervision;
+    }
+
+    McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
+                    McpProjectMedia media, McpProjectGeneration generation, McpProjectVideos videos,
+                    StoryboardRetakes retakes, ResourceCommandService commands, CanvasJson json,
+                    McpProjectProduction production) {
+        this(credentials, schemas, resources, media, generation, videos, retakes, commands, json, production, null);
+    }
 
     private record Outcome(ObjectNode data, ResourceCommandReceipt receipt) {
         static Outcome read(ObjectNode data) {
@@ -68,7 +95,12 @@ class McpProjectTools {
                 requestId = args.path("requestId").asText();
             }
             String key = tool.write ? McpProjectValues.requestKey(json, projectId, tool.toolName(), requestId) : null;
-            var outcome = execute(tool, target, args, key);
+            var scope = new SupervisionRequestContext.Scope(
+                    args.has("holderId") ? args.path("holderId").asText(null) : null,
+                    args.has("dispatchId") ? args.path("dispatchId").asText(null) : null,
+                    args.has("overrideToken") ? args.path("overrideToken").asText(null) : null,
+                    false);
+            var outcome = SupervisionRequestContext.runWith(scope, () -> execute(tool, target, args, key));
             var output = json.object(Map.of("ok", true, "data", outcome.data()));
             String commandId = null;
             if (tool.write) {
@@ -162,6 +194,17 @@ class McpProjectTools {
             case MEDIA_BATCH_GET -> Outcome.read(media.batchGet(grant, args.path("mediaResourceIds")));
             case MEDIA_BIND -> bindMedia(grant, args, key);
             case MEDIA_BATCH_BIND -> batchBindMedia(grant, args, key);
+            case GOVERNANCE_STATE_GET, GOVERNANCE_STATE_TRANSITION,
+                 GOVERNANCE_LEASE_ACQUIRE, GOVERNANCE_LEASE_RENEW, GOVERNANCE_LEASE_RELEASE, GOVERNANCE_LEASE_LIST,
+                 GOVERNANCE_GATE_CHECK, MEDIA_PRECHECK_RUN, MEDIA_PRECHECK_GET,
+                 DECISION_SUBMIT, DECISION_LIST, DECISION_GET,
+                 LINEAGE_SYNC, LINEAGE_MANIFEST_GET,
+                 AESTHETIC_CONTEXT_GET, OBSERVABILITY_FUNNEL_GET -> {
+                if (supervision == null) {
+                    throw new IllegalStateException("项目监督服务未装配");
+                }
+                yield Outcome.read(supervision.execute(tool, grant, args, key));
+            }
         };
     }
 
@@ -491,6 +534,10 @@ class McpProjectTools {
     private McpProjectFailure failure(McpProjectTool tool, ObjectNode args, BusinessException failure) {
         if (failure instanceof McpProjectFailure direct) {
             return direct;
+        }
+        if (failure instanceof SupervisionException supervisionFailure) {
+            return new McpProjectFailure(supervisionFailure.getCode(), supervisionFailure.getErrorCode(),
+                    supervisionFailure.getMessage(), supervisionFailure.getDetails());
         }
         if (failure.getCode() == 404 || failure.getCode() == 410) {
             return McpProjectFailure.missing();

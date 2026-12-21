@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.TargetGovernanceMapper">
+    <insert id="insertIgnoreIfAbsent">
+        INSERT IGNORE INTO afv_target_governance (
+            project_id, target_kind, target_id, state, version,
+            revision_count, consecutive_reworks, create_time, update_time
+        ) VALUES (
+            #{projectId}, #{targetKind}, #{targetId}, 'DRAFT', 0,
+            0, 0, NOW(), NOW()
+        )
+    </insert>
+
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.TargetGovernanceEntity">
+        SELECT *
+        FROM afv_target_governance
+        WHERE project_id = #{projectId}
+          AND target_kind = #{targetKind}
+          AND target_id = #{targetId}
+        FOR UPDATE
+    </select>
+</mapper>

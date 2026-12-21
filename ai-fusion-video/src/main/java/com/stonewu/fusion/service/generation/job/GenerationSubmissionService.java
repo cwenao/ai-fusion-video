@@ -8,11 +8,13 @@ import com.stonewu.fusion.entity.generation.GenerationSubmissionEntity;
 import com.stonewu.fusion.entity.generation.RemoteGenerationJobEntity;
 import com.stonewu.fusion.mapper.generation.GenerationSubmissionMapper;
 import com.stonewu.fusion.mapper.generation.RemoteGenerationJobMapper;
+import com.stonewu.fusion.entity.ai.AgentRun;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.generation.ImageItem;
 import com.stonewu.fusion.entity.generation.ImageTask;
 import com.stonewu.fusion.entity.generation.VideoItem;
 import com.stonewu.fusion.entity.generation.VideoTask;
+import com.stonewu.fusion.mapper.ai.AgentRunMapper;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiWorkflowService;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiWorkflowCapabilities;
 import cn.hutool.json.JSONUtil;
@@ -31,8 +33,10 @@ import com.stonewu.fusion.service.generation.video.VideoGenerationService;
 import com.stonewu.fusion.service.generation.video.strategy.VideoGenerationStrategyRouter;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import com.stonewu.fusion.service.generation.GenerationStorage;
-import lombok.RequiredArgsConstructor;
+import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -48,7 +52,6 @@ import java.util.stream.Stream;
  * 原页面、画布和 Agent 共用的受理事务：任务、条目、远端记录和投递一起提交。
  */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class GenerationSubmissionService {
     private final GenerationSubmissionMapper submissions;
@@ -71,6 +74,109 @@ public class GenerationSubmissionService {
     private final AssetImageReferencePolicy assetImageReferences;
     private final GenerationStorage storage;
     private final EditorEditPolicy editors;
+    private final BudgetObservabilityService budgetService;
+    private final AgentRunMapper agentRunMapper;
+
+    @Autowired
+    public GenerationSubmissionService(GenerationSubmissionMapper submissions,
+                                       RemoteGenerationJobMapper remoteJobs,
+                                       CanvasJson json,
+                                       GenerationExecutionContexts contexts,
+                                       GenerationModelSnapshot models,
+                                       GenerationModelCapabilityService capabilities,
+                                       ComfyUiWorkflowService workflows,
+                                       ImageGenerationService images,
+                                       VideoGenerationService videos,
+                                       GenerationJobRepository jobs,
+                                       GenerationOutbox outbox,
+                                       GenerationRequestRepository requests,
+                                       ImageGenerationStrategyRouter imageProtocols,
+                                       VideoGenerationStrategyRouter videoProtocols,
+                                       GenerationInputVersions inputVersions,
+                                       CanvasAgentNodeGeneration agentNodes,
+                                       GenerationReviewAdmission reviews,
+                                       AssetImageReferencePolicy assetImageReferences,
+                                       GenerationStorage storage,
+                                       EditorEditPolicy editors,
+                                       ObjectProvider<BudgetObservabilityService> budgetServiceProvider,
+                                       ObjectProvider<AgentRunMapper> agentRunMapperProvider) {
+        this(submissions, remoteJobs, json, contexts, models, capabilities, workflows, images, videos, jobs, outbox,
+                requests, imageProtocols, videoProtocols, inputVersions, agentNodes, reviews, assetImageReferences,
+                storage, editors,
+                budgetServiceProvider == null ? null : budgetServiceProvider.getIfAvailable(),
+                agentRunMapperProvider == null ? null : agentRunMapperProvider.getIfAvailable());
+    }
+
+    public GenerationSubmissionService(GenerationSubmissionMapper submissions,
+                                       RemoteGenerationJobMapper remoteJobs,
+                                       CanvasJson json,
+                                       GenerationExecutionContexts contexts,
+                                       GenerationModelSnapshot models,
+                                       GenerationModelCapabilityService capabilities,
+                                       ComfyUiWorkflowService workflows,
+                                       ImageGenerationService images,
+                                       VideoGenerationService videos,
+                                       GenerationJobRepository jobs,
+                                       GenerationOutbox outbox,
+                                       GenerationRequestRepository requests,
+                                       ImageGenerationStrategyRouter imageProtocols,
+                                       VideoGenerationStrategyRouter videoProtocols,
+                                       GenerationInputVersions inputVersions,
+                                       CanvasAgentNodeGeneration agentNodes,
+                                       GenerationReviewAdmission reviews,
+                                       AssetImageReferencePolicy assetImageReferences,
+                                       GenerationStorage storage,
+                                       EditorEditPolicy editors) {
+        this(submissions, remoteJobs, json, contexts, models, capabilities, workflows, images, videos, jobs, outbox,
+                requests, imageProtocols, videoProtocols, inputVersions, agentNodes, reviews, assetImageReferences,
+                storage, editors, (BudgetObservabilityService) null, (AgentRunMapper) null);
+    }
+
+    private GenerationSubmissionService(GenerationSubmissionMapper submissions,
+                                        RemoteGenerationJobMapper remoteJobs,
+                                        CanvasJson json,
+                                        GenerationExecutionContexts contexts,
+                                        GenerationModelSnapshot models,
+                                        GenerationModelCapabilityService capabilities,
+                                        ComfyUiWorkflowService workflows,
+                                        ImageGenerationService images,
+                                        VideoGenerationService videos,
+                                        GenerationJobRepository jobs,
+                                        GenerationOutbox outbox,
+                                        GenerationRequestRepository requests,
+                                        ImageGenerationStrategyRouter imageProtocols,
+                                        VideoGenerationStrategyRouter videoProtocols,
+                                        GenerationInputVersions inputVersions,
+                                        CanvasAgentNodeGeneration agentNodes,
+                                        GenerationReviewAdmission reviews,
+                                        AssetImageReferencePolicy assetImageReferences,
+                                        GenerationStorage storage,
+                                        EditorEditPolicy editors,
+                                        BudgetObservabilityService budgetService,
+                                        AgentRunMapper agentRunMapper) {
+        this.submissions = submissions;
+        this.remoteJobs = remoteJobs;
+        this.json = json;
+        this.contexts = contexts;
+        this.models = models;
+        this.capabilities = capabilities;
+        this.workflows = workflows;
+        this.images = images;
+        this.videos = videos;
+        this.jobs = jobs;
+        this.outbox = outbox;
+        this.requests = requests;
+        this.imageProtocols = imageProtocols;
+        this.videoProtocols = videoProtocols;
+        this.inputVersions = inputVersions;
+        this.agentNodes = agentNodes;
+        this.reviews = reviews;
+        this.assetImageReferences = assetImageReferences;
+        this.storage = storage;
+        this.editors = editors;
+        this.budgetService = budgetService;
+        this.agentRunMapper = agentRunMapper;
+    }
 
     @CacheEvict(value = {"imageTask", "imageItems"}, allEntries = true)
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -102,6 +208,8 @@ public class GenerationSubmissionService {
             return existing;
         }
         editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.IMAGE);
+        chargeBudgetIfNeeded(task.getProjectId(), "ASSET_IMAGE", task.getCount() == null ? 1 : task.getCount(),
+                requestId, context);
         validateCommon(task.getPrompt(), task.getCount());
         Criteria criteria = freezeReview(review, GenerationKind.IMAGE, task.getPrompt(), task.getProjectId(), context,
                 task.getRefImageUrls());
@@ -173,6 +281,8 @@ public class GenerationSubmissionService {
             return existing;
         }
         editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.VIDEO);
+        chargeBudgetIfNeeded(task.getProjectId(), "STORYBOARD_VIDEO", task.getCount() == null ? 1 : task.getCount(),
+                requestId, context);
         Criteria criteria = freezeReview(review, GenerationKind.VIDEO, task.getPrompt(), task.getProjectId(), context,
                 task.getFirstFrameImageUrl(), task.getLastFrameImageUrl(), task.getReferenceImageUrls(),
                 task.getReferenceVideoUrls(), task.getReferenceAudioUrls());
@@ -351,6 +461,41 @@ public class GenerationSubmissionService {
         if (count == null || count < 1 || count > 32) {
             throw GenerationJobException.invalid("一次生成数量必须为 1 至 32");
         }
+    }
+
+    private void chargeBudgetIfNeeded(Long projectId, String operationType, int count,
+                                      String requestId, ResourceCommandContext context) {
+        if (budgetService == null || projectId == null) {
+            return;
+        }
+        String runId = context == null ? null : context.agentRunId();
+        if (runId != null && !runId.isBlank()) {
+            String rootRunId = resolveRootRunId(runId);
+            if (budgetService.isRunAlreadyCharged(projectId, rootRunId)
+                    || (!rootRunId.equals(runId) && budgetService.isRunAlreadyCharged(projectId, runId))) {
+                return;
+            }
+            budgetService.checkAndConsume(projectId, operationType, count, rootRunId, requestId,
+                    context.actor().userId());
+            return;
+        }
+        budgetService.checkAndConsume(projectId, operationType, count, null, requestId,
+                context == null || context.actor() == null ? null : context.actor().userId());
+    }
+
+    private String resolveRootRunId(String runId) {
+        if (agentRunMapper == null || runId == null || runId.isBlank()) {
+            return runId;
+        }
+        String currentId = runId;
+        for (int depth = 0; depth < 6; depth++) {
+            AgentRun run = agentRunMapper.selectByRunId(currentId);
+            if (run == null || run.getParentRunId() == null || run.getParentRunId().isBlank()) {
+                return currentId;
+            }
+            currentId = run.getParentRunId();
+        }
+        return currentId;
     }
 
 }

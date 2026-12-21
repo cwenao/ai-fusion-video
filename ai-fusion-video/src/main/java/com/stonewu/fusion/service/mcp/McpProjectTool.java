@@ -76,7 +76,23 @@ enum McpProjectTool {
     MEDIA_GET(false, "读取项目媒体原件元数据和下载路径"),
     MEDIA_BATCH_GET(false, "按媒体 ID 批量读取项目原件的元数据和下载路径"),
     MEDIA_BIND(true, "按版本绑定已上传的原件、替换或清空指定槽位"),
-    MEDIA_BATCH_BIND(true, "按版本批量绑定、替换或清空同类对象的媒体槽位，整批提交");
+    MEDIA_BATCH_BIND(true, "按版本批量绑定、替换或清空同类对象的媒体槽位，整批提交"),
+    GOVERNANCE_STATE_GET(false, "查询目标对象的治理状态机、版本号、锁稿基线、标脏原因及活跃租约"),
+    GOVERNANCE_STATE_TRANSITION(true, "按乐观锁版本流转目标对象的治理状态（DRAFT/IN_REVIEW/APPROVED/LOCKED/REJECTED/DIRTY）"),
+    GOVERNANCE_LEASE_ACQUIRE(true, "为指定目标集合申请或续占带 TTL 的并发写入租约，防止跨 worker 冲突写入"),
+    GOVERNANCE_LEASE_RENEW(true, "续期已持有的目标写入租约"),
+    GOVERNANCE_LEASE_RELEASE(true, "主动释放已持有的目标写入租约"),
+    GOVERNANCE_LEASE_LIST(false, "查询项目或指定目标当前的活跃并发写入租约"),
+    GOVERNANCE_GATE_CHECK(false, "运行平台确定性四维结构 Gate（剧本场次覆盖率、悬空引用、镜头唯一性、媒体完备性），输出结构化阻塞报告"),
+    MEDIA_PRECHECK_RUN(true, "对视频/媒体执行入审前多模态技术预检（流指标、黑屏/静音异常、关键帧与字幕对齐）并自动分流"),
+    MEDIA_PRECHECK_GET(false, "读取指定目标最近一次媒体技术预检报告"),
+    DECISION_SUBMIT(true, "向人类监督决策台提交里程碑锁稿（MILESTONE_LOCK）或异常升级（EXCEPTION_ESCALATION）待决事项"),
+    DECISION_LIST(false, "分页或按状态查询项目监督决策台待决与已决事项"),
+    DECISION_GET(false, "按 decisionId 查询人类裁决结果及已签发的受控覆写授权令牌"),
+    LINEAGE_SYNC(true, "同步或登记项目全链路创作血缘图（剧本场次 -> 资产 -> 分镜镜头 -> 视频）"),
+    LINEAGE_MANIFEST_GET(false, "获取最小重跑清单（Minimal Re-run Manifest），精准列出 REJECTED/DIRTY/PRECHECK_FAILED 目标及原因"),
+    AESTHETIC_CONTEXT_GET(false, "拉取项目级人类审美与连续性约束上下文（正向标杆、高频缺陷规避与导演指令）供生成注入"),
+    OBSERVABILITY_FUNNEL_GET(false, "查询项目工序漏斗、Gate 一次通过率、缺陷热点及算力预算消耗状态");
 
     final boolean write;
     final String description;

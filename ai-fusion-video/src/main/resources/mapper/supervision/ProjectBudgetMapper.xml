@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper">
+    <insert id="insertIgnoreIfAbsent">
+        INSERT IGNORE INTO afv_project_budget (
+            project_id, max_compute_units, warning_threshold_pct, consumed_units,
+            image_unit_cost, video_unit_cost, image_runs, video_runs,
+            hard_stop_enabled, version, update_time
+        ) VALUES (
+            #{projectId}, 1000, 80, 0,
+            10, 50, 0, 0,
+            1, 0, NOW()
+        )
+    </insert>
+
+    <select id="selectByProjectIdForUpdate" resultType="com.stonewu.fusion.entity.supervision.ProjectBudgetEntity">
+        SELECT *
+        FROM afv_project_budget
+        WHERE project_id = #{projectId}
+        FOR UPDATE
+    </select>
+</mapper>
