@@ -60,6 +60,16 @@ class McpProjectToolSchemas {
             "aiPrompt", "imagePrompt");
     private static final Map<String, Object> SLOTS = choice("cover", "image", "thumbnail", "video", "audio",
             "referenceImage", "firstFrame", "lastFrame", "generatedImage", "generatedVideo", "videoPoster");
+    private static final Map<String, Object> GOVERNANCE_TARGET_KIND = choice(
+            "script", "scriptEpisode", "scriptScene", "asset", "assetItem",
+            "storyboard", "storyboardEpisode", "storyboardScene", "shot");
+    private static final Map<String, Object> GOVERNANCE_STATE = choice(
+            "DRAFT", "IN_REVIEW", "PRECHECK_FAILED", "APPROVED", "LOCKED", "REJECTED", "DIRTY");
+    private static final Map<String, Object> DECISION_TYPE = choice("MILESTONE_LOCK", "EXCEPTION_ESCALATION");
+    private static final Map<String, Object> DECISION_CATEGORY = choice(
+            "SYNOPSIS", "EPISODE_SCRIPT", "ASSET_LOOKDEV", "EPISODE_CUT",
+            "REWORK_LIMIT", "LOCKED_OVERRIDE", "BUDGET_EXCEEDED");
+    private static final Map<String, Object> SHORT_TOKEN = Map.of("type", "string", "minLength", 1, "maxLength", 128);
 
     private final Map<McpProjectTool, Contract> tools = new EnumMap<>(McpProjectTool.class);
     private final Map<CanvasValueType, Contract> create = new EnumMap<>(CanvasValueType.class);
@@ -395,10 +405,98 @@ class McpProjectToolSchemas {
                 required(params, required, "targetKind", TARGET);
                 batchTargets(params, required, "targetId", "bindings", bindings(), CHILD_BATCH_PARENT_VERSION);
             }
+            case GOVERNANCE_STATE_GET -> {
+                required(params, required, "targetKind", GOVERNANCE_TARGET_KIND);
+                required(params, required, "targetId", ID);
+            }
+            case GOVERNANCE_STATE_TRANSITION -> {
+                required(params, required, "targetKind", GOVERNANCE_TARGET_KIND);
+                required(params, required, "targetId", ID);
+                required(params, required, "expectedVersion", VERSION);
+                required(params, required, "targetState", GOVERNANCE_STATE);
+                params.put("reason", Map.of("type", "string", "maxLength", 500));
+            }
+            case GOVERNANCE_LEASE_ACQUIRE -> {
+                var target = object(properties("targetKind", GOVERNANCE_TARGET_KIND, "targetId", ID),
+                        "targetKind", "targetId");
+                required(params, required, "targets", array(target, 1, MAX_ENTRIES));
+                required(params, required, "holderId", SHORT_TOKEN);
+                params.put("dispatchId", SHORT_TOKEN);
+                params.put("ttlSeconds", integer(10, 3600));
+                params.put("purpose", Map.of("type", "string", "maxLength", 255));
+            }
+            case GOVERNANCE_LEASE_RENEW -> {
+                required(params, required, "leaseToken", SHORT_TOKEN);
+                params.put("holderId", SHORT_TOKEN);
+                params.put("ttlSeconds", integer(10, 3600));
+            }
+            case GOVERNANCE_LEASE_RELEASE -> {
+                required(params, required, "leaseToken", SHORT_TOKEN);
+                params.put("holderId", SHORT_TOKEN);
+            }
+            case GOVERNANCE_LEASE_LIST -> {
+                params.put("targetKind", GOVERNANCE_TARGET_KIND);
+                params.put("targetId", ID);
+            }
+            case GOVERNANCE_GATE_CHECK -> {
+                params.put("episodeId", ID);
+                params.put("requireMediaReady", BOOLEAN);
+            }
+            case MEDIA_PRECHECK_RUN -> {
+                required(params, required, "targetKind", GOVERNANCE_TARGET_KIND);
+                required(params, required, "targetId", ID);
+                params.put("mediaResourceId", MEDIA_ID);
+                params.put("mediaUrl", TEXT);
+                params.put("localFilePath", TEXT);
+                params.put("expectedDurationSec", Map.of("type", "number", "minimum", 0.1, "maximum", 86400));
+                params.put("expectedDialogue", TEXT);
+                params.put("recognizedSubtitleText", TEXT);
+                params.put("expectAudio", BOOLEAN);
+            }
+            case MEDIA_PRECHECK_GET -> {
+                required(params, required, "targetKind", GOVERNANCE_TARGET_KIND);
+                required(params, required, "targetId", ID);
+            }
+            case DECISION_SUBMIT -> {
+                required(params, required, "decisionType", DECISION_TYPE);
+                required(params, required, "category", DECISION_CATEGORY);
+                required(params, required, "title", Map.of("type", "string", "minLength", 1, "maxLength", 255));
+                params.put("summary", TEXT);
+                params.put("targetKind", GOVERNANCE_TARGET_KIND);
+                params.put("targetId", ID);
+                params.put("targetIds", batchIds(ID));
+                params.put("evidence", Map.of("type", "object"));
+                params.put("requesterRole", SHORT_TOKEN);
+                params.put("requestedBudgetUnits", integer(1, 1_000_000));
+                params.put("enforceGateCheck", BOOLEAN);
+            }
+            case DECISION_LIST -> {
+                params.put("status", choice("ALL", "PENDING", "APPROVED_LOCKED", "REJECTED",
+                        "OVERRIDE_GRANTED", "BUDGET_APPROVED", "CANCELLED"));
+                params.put("decisionType", choice("ALL", "MILESTONE_LOCK", "EXCEPTION_ESCALATION"));
+            }
+            case DECISION_GET -> required(params, required, "decisionId", ID);
+            case LINEAGE_SYNC -> {
+                var edge = object(properties(
+                        "upstreamKind", GOVERNANCE_TARGET_KIND,
+                        "upstreamId", ID,
+                        "downstreamKind", GOVERNANCE_TARGET_KIND,
+                        "downstreamId", ID,
+                        "relationType", SHORT_TOKEN), "upstreamKind", "upstreamId", "downstreamKind", "downstreamId");
+                params.put("edges", array(edge, 1, 100));
+            }
+            case LINEAGE_MANIFEST_GET, AESTHETIC_CONTEXT_GET, OBSERVABILITY_FUNNEL_GET -> {
+            }
         }
         if (tool == McpProjectTool.PROMPT_SET || tool == McpProjectTool.MEDIA_BIND) {
             required(params, required, "expectedVersion", VERSION);
             params.put("expectedParentVersion", VERSION);
+        }
+        if (tool.write && tool != McpProjectTool.PRODUCTION_PLAN && tool != McpProjectTool.PRODUCTION_EXECUTE
+                && tool != McpProjectTool.PRODUCTION_PROPOSE && tool != McpProjectTool.EDITOR_CAMERA_SUGGEST) {
+            params.putIfAbsent("holderId", described(SHORT_TOKEN, "可选并发租约持有者标识"));
+            params.putIfAbsent("dispatchId", described(SHORT_TOKEN, "可选派工批次标识"));
+            params.putIfAbsent("overrideToken", described(SHORT_TOKEN, "经人类决策台签发的受控覆写授权令牌"));
         }
         return object(params, required.toArray(String[]::new));
     }

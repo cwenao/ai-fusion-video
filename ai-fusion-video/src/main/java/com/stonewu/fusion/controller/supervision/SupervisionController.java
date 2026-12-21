@@ -1,0 +1,461 @@
+package com.stonewu.fusion.controller.supervision;
+
+import com.stonewu.fusion.common.CommonResult;
+import com.stonewu.fusion.entity.supervision.AestheticMemoryEntity;
+import com.stonewu.fusion.entity.supervision.TargetLineageEntity;
+import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
+import com.stonewu.fusion.service.canvas.CanvasActorResolver;
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.supervision.AestheticMemoryService;
+import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
+import com.stonewu.fusion.service.supervision.DecisionInboxService;
+import com.stonewu.fusion.service.supervision.DefectTag;
+import com.stonewu.fusion.service.supervision.DeterministicGateService;
+import com.stonewu.fusion.service.supervision.ImpactLineageService;
+import com.stonewu.fusion.service.supervision.MediaPrecheckService;
+import com.stonewu.fusion.service.supervision.PartialSignOffService;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService;
+import com.stonewu.fusion.service.supervision.TargetGovernanceState;
+import com.stonewu.fusion.service.supervision.TargetLeaseService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 面向 Agent 创作与人类监督决策的 5 项核心能力统一 REST 接口
+ */
+@Tag(name = "监督决策与创作治理")
+@RestController
+@RequestMapping("/api/supervision/projects/{projectId}")
+@RequiredArgsConstructor
+public class SupervisionController {
+
+    private final CanvasActorResolver actors;
+    private final CanvasAccessPolicy access;
+    private final TargetGovernanceService governanceService;
+    private final TargetLeaseService leaseService;
+    private final DeterministicGateService gateService;
+    private final MediaPrecheckService precheckService;
+    private final DecisionInboxService decisionService;
+    private final ImpactLineageService lineageService;
+    private final PartialSignOffService signOffService;
+    private final AestheticMemoryService aestheticMemoryService;
+    private final BudgetObservabilityService budgetService;
+
+    // ==================== 能力一：状态机、锁稿基线与并发租约 ====================
+
+    public record StateTransitionReq(
+            String targetKind,
+            Long targetId,
+            Integer expectedVersion,
+            String targetState,
+            String reason,
+            String overrideToken) {
+    }
+
+    public record LeaseAcquireReq(
+            List<TargetLeaseService.LeaseTarget> targets,
+            String holderId,
+            String dispatchId,
+            Integer ttlSeconds,
+            String purpose) {
+    }
+
+    public record LeaseRenewReq(String leaseToken, String holderId, Integer ttlSeconds) {
+    }
+
+    public record LeaseReleaseReq(String leaseToken, String holderId, Boolean force) {
+    }
+
+    @Operation(summary = "查询项目目标治理状态列表")
+    @GetMapping("/governance/targets")
+    public CommonResult<List<TargetGovernanceService.GovernanceSnapshot>> listGovernanceTargets(
+            @PathVariable Long projectId,
+            @RequestParam(required = false) String targetKind,
+            @RequestParam(required = false) String state) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(governanceService.listByProject(projectId, targetKind, state));
+    }
+
+    @Operation(summary = "查询单个目标治理状态与活跃租约")
+    @GetMapping("/governance/target")
+    public CommonResult<Map<String, Object>> getGovernanceTarget(
+            @PathVariable Long projectId,
+            @RequestParam String targetKind,
+            @RequestParam Long targetId) {
+        access.requireProject(projectId, actors.current());
+        var snapshot = governanceService.getSnapshot(projectId, targetKind, targetId);
+        var leases = leaseService.listActive(projectId, targetKind, targetId);
+        return CommonResult.success(Map.of("governance", snapshot, "activeLeases", leases));
+    }
+
+    @Operation(summary = "执行乐观锁状态流转")
+    @PostMapping("/governance/transition")
+    public CommonResult<TargetGovernanceService.GovernanceSnapshot> transitionTarget(
+            @PathVariable Long projectId,
+            @RequestBody StateTransitionReq req) {
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        boolean humanAction = access.canManageProject(projectId, actor);
+        return CommonResult.success(governanceService.transition(
+                projectId,
+                req.targetKind(),
+                req.targetId(),
+                req.expectedVersion(),
+                TargetGovernanceState.parse(req.targetState()),
+                actor.userId(),
+                req.reason(),
+                req.overrideToken(),
+                humanAction));
+    }
+
+    @Operation(summary = "申请目标写入租约")
+    @PostMapping("/leases/acquire")
+    public CommonResult<List<TargetLeaseService.LeaseView>> acquireLease(
+            @PathVariable Long projectId,
+            @RequestBody LeaseAcquireReq req) {
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        return CommonResult.success(leaseService.acquire(
+                projectId, req.targets(), req.holderId(), req.dispatchId(), req.ttlSeconds(), req.purpose()));
+    }
+
+    @Operation(summary = "续期目标写入租约")
+    @PostMapping("/leases/renew")
+    public CommonResult<TargetLeaseService.LeaseView> renewLease(
+            @PathVariable Long projectId,
+            @RequestBody LeaseRenewReq req) {
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        return CommonResult.success(leaseService.renew(
+                projectId, req.leaseToken(), req.holderId(), req.ttlSeconds()));
+    }
+
+    @Operation(summary = "释放目标写入租约")
+    @PostMapping("/leases/release")
+    public CommonResult<TargetLeaseService.LeaseView> releaseLease(
+            @PathVariable Long projectId,
+            @RequestBody LeaseReleaseReq req) {
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        boolean force = Boolean.TRUE.equals(req.force()) && access.canManageProject(projectId, actor);
+        return CommonResult.success(leaseService.release(projectId, req.leaseToken(), req.holderId(), force));
+    }
+
+    @Operation(summary = "查询项目活跃写入租约")
+    @GetMapping("/leases")
+    public CommonResult<List<TargetLeaseService.LeaseView>> listLeases(
+            @PathVariable Long projectId,
+            @RequestParam(required = false) String targetKind,
+            @RequestParam(required = false) Long targetId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(leaseService.listActive(projectId, targetKind, targetId));
+    }
+
+    // ==================== 能力二：确定性 Gate 与媒体多模态预检 ====================
+
+    public record GateEvaluateReq(Long episodeId, Boolean requireMediaReady) {
+    }
+
+    public record PrecheckRunReq(
+            String targetKind,
+            Long targetId,
+            String mediaResourceId,
+            String mediaUrl,
+            String localFilePath,
+            Double expectedDurationSec,
+            String expectedDialogue,
+            String recognizedSubtitleText,
+            Boolean expectAudio) {
+    }
+
+    @Operation(summary = "运行确定性结构 Gate 核验")
+    @PostMapping("/gates/evaluate")
+    public CommonResult<DeterministicGateService.GateReport> evaluateGates(
+            @PathVariable Long projectId,
+            @RequestBody(required = false) GateEvaluateReq req) {
+        access.requireProject(projectId, actors.current());
+        Long episodeId = req == null ? null : req.episodeId();
+        boolean requireMedia = req != null && Boolean.TRUE.equals(req.requireMediaReady());
+        return CommonResult.success(gateService.evaluate(projectId, episodeId, requireMedia));
+    }
+
+    @Operation(summary = "执行成片入审前多模态技术预检")
+    @PostMapping("/prechecks/run")
+    public CommonResult<MediaPrecheckService.PrecheckReport> runPrecheck(
+            @PathVariable Long projectId,
+            @RequestBody PrecheckRunReq req) {
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        Path localPath = (req.localFilePath() == null || req.localFilePath().isBlank())
+                ? null
+                : Path.of(req.localFilePath());
+        MediaPrecheckService.PrecheckRequest precheckReq = new MediaPrecheckService.PrecheckRequest(
+                projectId,
+                req.targetKind(),
+                req.targetId(),
+                req.mediaResourceId(),
+                req.mediaUrl(),
+                localPath,
+                req.expectedDurationSec(),
+                req.expectedDialogue(),
+                req.recognizedSubtitleText(),
+                Boolean.TRUE.equals(req.expectAudio()),
+                actor.userId());
+        return CommonResult.success(precheckService.runPrecheck(precheckReq, actor));
+    }
+
+    @Operation(summary = "查询项目媒体预检历史记录")
+    @GetMapping("/prechecks")
+    public CommonResult<List<MediaPrecheckService.PrecheckReport>> listPrechecks(
+            @PathVariable Long projectId,
+            @RequestParam(required = false) String targetKind,
+            @RequestParam(required = false) Long targetId,
+            @RequestParam(defaultValue = "30") int limit) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(precheckService.listByProject(projectId, targetKind, targetId, limit));
+    }
+
+    // ==================== 能力三：面向人类的里程碑与例外决策台 ====================
+
+    @Operation(summary = "查询决策台事项列表")
+    @GetMapping("/decisions")
+    public CommonResult<List<DecisionInboxService.DecisionView>> listDecisions(
+            @PathVariable Long projectId,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String decisionType) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(decisionService.list(projectId, status, decisionType));
+    }
+
+    @Operation(summary = "查询单个决策事项详情")
+    @GetMapping("/decisions/{decisionId}")
+    public CommonResult<DecisionInboxService.DecisionView> getDecision(
+            @PathVariable Long projectId,
+            @PathVariable Long decisionId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(decisionService.get(projectId, decisionId));
+    }
+
+    @Operation(summary = "提交里程碑锁稿或异常升级决策事项")
+    @PostMapping("/decisions")
+    public CommonResult<DecisionInboxService.DecisionView> submitDecision(
+            @PathVariable Long projectId,
+            @RequestBody DecisionInboxService.SubmitDecisionRequest req) {
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        return CommonResult.success(decisionService.submit(projectId, req, actor.userId()));
+    }
+
+    @Operation(summary = "人类执行决策裁决动作")
+    @PostMapping("/decisions/{decisionId}/decide")
+    public CommonResult<DecisionInboxService.DecisionView> decide(
+            @PathVariable Long projectId,
+            @PathVariable Long decisionId,
+            @RequestBody DecisionInboxService.DecideRequest req) {
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        return CommonResult.success(decisionService.decide(projectId, decisionId, req, actor.userId()));
+    }
+
+    // ==================== 能力四：镜头级局部签收、Diff 与血缘级联标脏 ====================
+
+    public record LineageEdgeReq(
+            String upstreamKind,
+            Long upstreamId,
+            String downstreamKind,
+            Long downstreamId,
+            String relationType) {
+    }
+
+    public record LineagePropagateReq(String sourceKind, Long sourceId, String reason) {
+    }
+
+    @Operation(summary = "查询标准结构化缺陷标签目录")
+    @GetMapping("/signoff/defect-tags")
+    public CommonResult<List<Map<String, String>>> listDefectTags(@PathVariable Long projectId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(Arrays.stream(DefectTag.values())
+                .map(tag -> Map.of("code", tag.name(), "label", tag.getLabel(), "guidance", tag.getGuidance()))
+                .toList());
+    }
+
+    @Operation(summary = "执行批量局部签收（一键放行合格项 + 结构化缺陷标签打回问题项）")
+    @PostMapping("/signoff/batch")
+    public CommonResult<PartialSignOffService.BatchSignOffResult> batchSignOff(
+            @PathVariable Long projectId,
+            @RequestBody PartialSignOffService.BatchSignOffRequest req) {
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        return CommonResult.success(signOffService.batchSignOff(projectId, req, actor.userId()));
+    }
+
+    @Operation(summary = "查询目标多候选/修订版 Diff 对照")
+    @GetMapping("/signoff/diff")
+    public CommonResult<PartialSignOffService.TargetDiffView> getTargetDiff(
+            @PathVariable Long projectId,
+            @RequestParam String targetKind,
+            @RequestParam Long targetId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(signOffService.getTargetDiff(projectId, targetKind, targetId));
+    }
+
+    @Operation(summary = "从项目当前业务数据同步全链路血缘图")
+    @PostMapping("/lineage/sync")
+    public CommonResult<List<TargetLineageEntity>> syncLineage(@PathVariable Long projectId) {
+        access.requireProjectEditor(projectId, actors.current());
+        return CommonResult.success(lineageService.syncFromProject(projectId));
+    }
+
+    @Operation(summary = "新增显式血缘依赖边")
+    @PostMapping("/lineage/edges")
+    public CommonResult<TargetLineageEntity> addLineageEdge(
+            @PathVariable Long projectId,
+            @RequestBody LineageEdgeReq req) {
+        access.requireProjectEditor(projectId, actors.current());
+        return CommonResult.success(lineageService.addEdge(
+                projectId, req.upstreamKind(), req.upstreamId(),
+                req.downstreamKind(), req.downstreamId(), req.relationType()));
+    }
+
+    @Operation(summary = "查询项目血缘依赖边")
+    @GetMapping("/lineage/edges")
+    public CommonResult<List<TargetLineageEntity>> listLineageEdges(@PathVariable Long projectId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(lineageService.listEdges(projectId));
+    }
+
+    @Operation(summary = "触发上游变更级联标脏传播")
+    @PostMapping("/lineage/propagate")
+    public CommonResult<ImpactLineageService.ImpactReport> propagateDirty(
+            @PathVariable Long projectId,
+            @RequestBody LineagePropagateReq req) {
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        return CommonResult.success(lineageService.propagateDirty(
+                projectId, req.sourceKind(), req.sourceId(), req.reason(), actor.userId()));
+    }
+
+    @Operation(summary = "获取最小重跑清单（REJECTED + DIRTY + PRECHECK_FAILED）")
+    @GetMapping("/lineage/rerun-manifest")
+    public CommonResult<ImpactLineageService.MinimalRerunManifest> getRerunManifest(@PathVariable Long projectId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(lineageService.getMinimalRerunManifest(projectId));
+    }
+
+    // ==================== 能力五：审美回流记忆与工序/算力可观测 ====================
+
+    public record AestheticRuleCreateReq(
+            String ruleType,
+            String title,
+            String content,
+            String defectTag,
+            String targetKind,
+            Long targetId,
+            String mediaUrl) {
+    }
+
+    public record AestheticRuleUpdateReq(String title, String content, Boolean active) {
+    }
+
+    public record BudgetUpdateReq(
+            Integer maxComputeUnits,
+            Integer warningThresholdPct,
+            Integer imageUnitCost,
+            Integer videoUnitCost,
+            Boolean hardStopEnabled) {
+    }
+
+    @Operation(summary = "获取项目级审美与连续性约束上下文")
+    @GetMapping("/aesthetic-memory/context")
+    public CommonResult<AestheticMemoryService.AestheticContext> getAestheticContext(@PathVariable Long projectId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(aestheticMemoryService.getProjectContext(projectId));
+    }
+
+    @Operation(summary = "查询审美记忆规则列表")
+    @GetMapping("/aesthetic-memory")
+    public CommonResult<List<AestheticMemoryEntity>> listAestheticMemory(
+            @PathVariable Long projectId,
+            @RequestParam(required = false) String ruleType,
+            @RequestParam(required = false) Boolean activeOnly) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(aestheticMemoryService.listAll(projectId, ruleType, activeOnly));
+    }
+
+    @Operation(summary = "手动新增审美或连续性约束规则")
+    @PostMapping("/aesthetic-memory")
+    public CommonResult<AestheticMemoryEntity> createAestheticRule(
+            @PathVariable Long projectId,
+            @RequestBody AestheticRuleCreateReq req) {
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        return CommonResult.success(aestheticMemoryService.createManualRule(
+                projectId, req.ruleType(), req.title(), req.content(),
+                req.defectTag(), req.targetKind(), req.targetId(), req.mediaUrl(), actor.userId()));
+    }
+
+    @Operation(summary = "更新审美约束规则")
+    @PutMapping("/aesthetic-memory/{ruleId}")
+    public CommonResult<AestheticMemoryEntity> updateAestheticRule(
+            @PathVariable Long projectId,
+            @PathVariable Long ruleId,
+            @RequestBody AestheticRuleUpdateReq req) {
+        access.requireProjectEditor(projectId, actors.current());
+        return CommonResult.success(aestheticMemoryService.updateRule(
+                projectId, ruleId, req.title(), req.content(), req.active()));
+    }
+
+    @Operation(summary = "删除审美约束规则")
+    @DeleteMapping("/aesthetic-memory/{ruleId}")
+    public CommonResult<Boolean> deleteAestheticRule(
+            @PathVariable Long projectId,
+            @PathVariable Long ruleId) {
+        access.requireProjectEditor(projectId, actors.current());
+        aestheticMemoryService.deleteRule(projectId, ruleId);
+        return CommonResult.success(true);
+    }
+
+    @Operation(summary = "查询项目工序漏斗与算力可观测大盘")
+    @GetMapping("/observability/funnel")
+    public CommonResult<BudgetObservabilityService.PipelineFunnel> getPipelineFunnel(@PathVariable Long projectId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(budgetService.getPipelineFunnel(projectId));
+    }
+
+    @Operation(summary = "查询项目算力预算状态与消耗账本")
+    @GetMapping("/budget")
+    public CommonResult<BudgetObservabilityService.BudgetStatus> getBudget(@PathVariable Long projectId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(budgetService.getBudgetStatus(projectId));
+    }
+
+    @Operation(summary = "更新项目算力预算护栏配置")
+    @PutMapping("/budget")
+    public CommonResult<BudgetObservabilityService.BudgetStatus> updateBudget(
+            @PathVariable Long projectId,
+            @RequestBody BudgetUpdateReq req) {
+        access.requireProjectEditor(projectId, actors.current());
+        return CommonResult.success(budgetService.updateBudgetConfig(
+                projectId,
+                req.maxComputeUnits(),
+                req.warningThresholdPct(),
+                req.imageUnitCost(),
+                req.videoUnitCost(),
+                req.hardStopEnabled()));
+    }
+}

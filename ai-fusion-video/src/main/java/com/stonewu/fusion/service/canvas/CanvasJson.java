@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.canvas;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -28,6 +29,14 @@ public class CanvasJson {
     }
 
     public <T> T read(String value, Class<T> type) {
+        try {
+            return mapper.readValue(value, type);
+        } catch (JsonProcessingException failure) {
+            throw new IllegalStateException("画布持久化数据协议无效", failure);
+        }
+    }
+
+    public <T> T read(String value, TypeReference<T> type) {
         try {
             return mapper.readValue(value, type);
         } catch (JsonProcessingException failure) {
