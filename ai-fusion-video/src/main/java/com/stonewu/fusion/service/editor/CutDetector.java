@@ -49,7 +49,11 @@ final class CutDetector {
     private record Score(double time, double value) {
     }
 
-    private record Edge(int frame, Frame before, double time, double score, boolean candidate) {
+    private record Edge(int frame, Frame before, double time, double score, boolean candidate, boolean weakPeak) {
+        boolean confirmedBy(double nextScore) {
+            return candidate ? score >= nextScore : weakPeak && score >= 3 * nextScore;
+        }
+
         boolean flash(Frame current, double at) {
             return at - time <= 0.12 && before.distance(current) < score * 0.3;
         }
@@ -73,7 +77,8 @@ final class CutDetector {
         double score = before.distance(after);
         recent.removeIf(item -> item.time < time - 1.2);
         double[] scores = recent.stream().mapToDouble(Score::value).sorted().toArray();
-        double threshold = Math.max(4, scores.length == 0 ? 0 : scores[scores.length / 2]) * 3;
+        double median = scores.length == 0 ? 0 : scores[scores.length / 2];
+        double threshold = Math.max(4, median) * 3;
         boolean flash = pending != null && pending.flash(after, time);
         if (flash) {
             pending = null;
@@ -81,7 +86,7 @@ final class CutDetector {
         if (previous != null && previous.candidate && previous.flash(after, time)) {
             flash = true;
         }
-        if (!flash && previous != null && previous.candidate && previous.score >= score
+        if (!flash && previous != null && previous.confirmedBy(score)
                 && previous.time - last >= MIN_SECONDS) {
             flush(previous.time);
             if (pending == null || previous.score > pending.score) {
@@ -89,8 +94,11 @@ final class CutDetector {
             }
         }
         flush(time);
+        // 低反差切点须显著高于近期运动和前后两帧差值，避免连续运动触发。
+        boolean weakPeak = !flash && score < threshold && scores.length >= 3
+                && score >= Math.max(9, 6 * median) && score >= 3 * previous.score;
         previous = new Edge(frame, before, time, score, !flash && score >= threshold
-                && (previous == null || score > previous.score));
+                && (previous == null || score > previous.score), weakPeak);
         // 成对闪帧的进入、退出分数都不代表背景运动，否则会抬高后续真实切点阈值。
         if (flash) {
             recent.removeIf(item -> time - item.time <= 0.12);
