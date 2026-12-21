@@ -27,6 +27,7 @@ public class ProductionTimelines {
     private final ShotSelections selections;
     private final ProductionStages stages;
     private final SubtitleTrack subtitles;
+    private final TimelineAudio audioSources;
     private final TransactionTemplate transactions;
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -174,9 +175,9 @@ public class ProductionTimelines {
         }
         long length = spans.stream().mapToLong(Span::samples).sum();
         for (var audio : input.audioTracks()) {
-            var file = db.verify(s, audio.media(), "AUDIO");
+            // 源出点已按该版本文件的实际采样校验。签署和交付时核对冻结的输入、媒体版本及内容摘要。
+            db.verify(s, audio.media(), "AUDIO");
             if (audio.rate() != 48000 || audio.srcInSample() >= audio.srcOutSample()
-                    || file.content().durationMs() == null || audio.srcOutSample() > file.content().durationMs() * 48
                     || audio.timelineStartSample() > length - (audio.srcOutSample() - audio.srcInSample())) {
                 throw invalid("请核对 48 kHz 音轨的取样和放置范围");
             }
@@ -283,10 +284,11 @@ public class ProductionTimelines {
         }
     }
 
-    // 只返回按交付规则合并的放映区间。字幕读取在事务外，预览不生成文件、清单、引用或工序流水。
+    // 只返回按交付规则合并的放映区间。音轨和字幕读取在事务外，预览不登记制品、清单、引用或工序流水。
     public Object preview(Scope s, Timeline input) {
         MediaIoBoundary.requireOutsideTransaction();
         authorizePreview(s, input);
+        audioSources.validate(s, input.audioTracks());
         var cues = subtitles.cues(s, input);
         var captions = subtitles.summarize(cues);
         return transactions.execute(status -> {
@@ -307,13 +309,15 @@ public class ProductionTimelines {
     }
 
     public Object save(Scope s, Timeline input) {
-        if (!input.subtitles().isEmpty()) {
+        if (!input.subtitles().isEmpty() || !input.audioTracks().isEmpty()) {
+            MediaIoBoundary.requireOutsideTransaction();
             authorizeEdit(s, input);
             var previous = db.commands.replay(s, "timeline.save", input);
             if (previous.isPresent()) {
                 return previous.get();
             }
         }
+        audioSources.validate(s, input.audioTracks());
         var captions = subtitles.freeze(s, input);
         return db.commands.write(s, "timeline.save", input, () -> authorizeEdit(s, input), () -> {
             String subject = input.storyboardEpisode().id();

@@ -132,7 +132,14 @@ public class ProductionStore {
     }
 
     MediaResource verify(Scope s, Source source, String kind) {
-        var file = media.forUpdate(source.mediaId(), s.actor());
+        return requireSource(s, source, kind, media.forUpdate(source.mediaId(), s.actor()));
+    }
+
+    MediaResource inspect(Scope s, Source source, String kind) {
+        return requireSource(s, source, kind, media.get(source.mediaId(), s.actor()));
+    }
+
+    private MediaResource requireSource(Scope s, Source source, String kind, MediaResource file) {
         if (!Objects.equals(file.projectId(), s.project())) {
             throw denied();
         }

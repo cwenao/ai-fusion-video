@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.editor;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.editor.EditorProtocol.Source;
@@ -74,7 +75,7 @@ public class MediaIndex {
         var raw = work.resolve("frames.rgb");
         try {
             processes.capture(List.of(probe, "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
-                    "-show_entries", "packet=pts:frame=best_effort_timestamp:stream=time_base,avg_frame_rate:format=start_time",
+                    "-show_entries", "packet=pts,duration:frame=best_effort_timestamp:stream=time_base,avg_frame_rate:format=start_time",
                     "-of", "json", input.toString()), work, facts, active);
             if (Files.size(facts) > 16 * 1024 * 1024) {
                 throw new IOException("帧索引超过大小限制");
@@ -89,17 +90,31 @@ public class MediaIndex {
             double unit = (double) Integer.parseInt(ratio[0]) / Integer.parseInt(ratio[1]);
             List<Long> pts = new ArrayList<>();
             List<Long> packets = new ArrayList<>();
+            JsonNode lastPacket = null;
             for (var row : data.required("packets_and_frames")) {
                 boolean packet = row.path("type").asText().equals("packet");
                 var stamp = row.required(packet ? "pts" : "best_effort_timestamp");
                 if (!stamp.isIntegralNumber() || !stamp.canConvertToLong()) {
                     throw new IOException("原片缺少可靠时间戳");
                 }
-                (packet ? packets : pts).add(stamp.longValue());
+                if (packet) {
+                    packets.add(stamp.longValue());
+                    // 含 B 帧的原片可能按解码顺序出包，末帧时长属于展示时间戳最大的包。
+                    if (lastPacket == null || stamp.longValue() > lastPacket.get("pts").longValue()) {
+                        lastPacket = row;
+                    }
+                } else {
+                    pts.add(stamp.longValue());
+                }
             }
             packets.sort(Long::compare);
             if (!packets.equals(pts) || pts.isEmpty() || pts.size() > 18000) {
                 throw new IOException("无法建立准确的帧映射");
+            }
+            var duration = lastPacket.path("duration");
+            if (!duration.isMissingNode() && (!duration.isIntegralNumber() || !duration.canConvertToLong()
+                    || duration.longValue() <= 0)) {
+                throw new IOException("原片末帧展示时长无效");
             }
             double start = Double.parseDouble(data.required("format").required("start_time").asText());
             double offset = (pts.getFirst() * unit - start) * 1000;
@@ -124,7 +139,9 @@ public class MediaIndex {
                     "-i", input.toString(), "-map", "0:v:0", "-an", "-vf", "scale=96:54", "-vsync", "0",
                     "-pix_fmt", "rgb24", "-f", "rawvideo", "-frames:v", "18001", raw.toString()), work, raw, active);
             try (var frames = Files.newInputStream(raw)) {
-                var cuts = new CutDetector().detect(frames, pts, unit);
+                var detector = new CutDetector();
+                var cuts = duration.isMissingNode() ? detector.detect(frames, pts, unit)
+                        : detector.detect(frames, pts, unit, duration.longValue());
                 active.run();
                 return new Measurement(sha, timeBase, stream.required("avg_frame_rate").asText(),
                         pts.stream().map(Object::toString).toList(), cuts, rates, Math.max(0, offset), waveform);

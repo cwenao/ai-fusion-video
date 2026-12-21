@@ -46,71 +46,92 @@ final class CutDetector {
         }
     }
 
-    private record Score(double time, double value) {
+    private record Score(long time, double value) {
     }
 
-    private record Edge(int frame, Frame before, double time, double score, boolean candidate, boolean weakPeak) {
+    private record Edge(int frame, Frame before, long time, double score, boolean candidate, boolean weakPeak) {
+        boolean isPeak() {
+            return candidate || weakPeak;
+        }
+
         boolean confirmedBy(double nextScore) {
             return candidate ? score >= nextScore : weakPeak && score >= 3 * nextScore;
         }
 
-        boolean flash(Frame current, double at) {
-            return at - time <= 0.12 && before.distance(current) < score * 0.3;
+        boolean flash(Frame current, long at, double unit) {
+            return isPeak() && (at - time) * unit <= 0.12 && before.distance(current) < score * 0.3;
         }
     }
 
     private final List<Score> recent = new ArrayList<>();
     private final List<Integer> cuts = new ArrayList<>();
-    private double last;
+    private long last;
     private Edge pending;
     private Edge previous;
 
-    private void flush(double at) {
-        if (pending != null && at - pending.time >= MIN_SECONDS) {
+    private void flush(long at, double unit) {
+        if (pending != null && (at - pending.time) * unit >= MIN_SECONDS) {
             cuts.add(pending.frame);
             last = pending.time;
             pending = null;
         }
     }
 
-    private void push(int frame, double time, Frame before, Frame after) {
-        double score = before.distance(after);
-        recent.removeIf(item -> item.time < time - 1.2);
-        double[] scores = recent.stream().mapToDouble(Score::value).sorted().toArray();
-        double median = scores.length == 0 ? 0 : scores[scores.length / 2];
-        double threshold = Math.max(4, median) * 3;
-        boolean flash = pending != null && pending.flash(after, time);
+    private void consider(Edge edge, double unit) {
+        if ((edge.time - last) * unit < MIN_SECONDS) {
+            return;
+        }
+        flush(edge.time, unit);
+        if (pending == null || edge.score > pending.score) {
+            pending = edge;
+        }
+    }
+
+    private void push(int frame, long time, double unit, Frame before, Frame after) {
+        boolean flash = pending != null && pending.flash(after, time, unit);
         if (flash) {
             pending = null;
         }
-        if (previous != null && previous.candidate && previous.flash(after, time)) {
-            flash = true;
+        if (flash || (previous != null && previous.flash(after, time, unit))) {
+            // 闪帧的进入和恢复都不参与运动基线，也不能压制恢复后的第一个真实切点。
+            recent.removeIf(item -> (time - item.time) * unit <= 0.12);
+            previous = null;
+            flush(time, unit);
+            return;
         }
-        if (!flash && previous != null && previous.confirmedBy(score)
-                && previous.time - last >= MIN_SECONDS) {
-            flush(previous.time);
-            if (pending == null || previous.score > pending.score) {
-                pending = previous;
-            }
+        double score = before.distance(after);
+        if (previous != null && previous.confirmedBy(score)) {
+            consider(previous, unit);
         }
-        flush(time);
+        flush(time, unit);
+        recent.removeIf(item -> (time - item.time) * unit > 1.2);
+        double[] scores = recent.stream().mapToDouble(Score::value).sorted().toArray();
+        double median = scores.length == 0 ? 0 : scores[scores.length / 2];
+        double threshold = Math.max(4, median) * 3;
+        double previousScore = previous == null ? 0 : previous.score;
         // 低反差切点须显著高于近期运动和前后两帧差值，避免连续运动触发。
-        boolean weakPeak = !flash && score < threshold && scores.length >= 3
-                && score >= Math.max(9, 6 * median) && score >= 3 * previous.score;
-        previous = new Edge(frame, before, time, score, !flash && score >= threshold
-                && (previous == null || score > previous.score), weakPeak);
-        // 成对闪帧的进入、退出分数都不代表背景运动，否则会抬高后续真实切点阈值。
-        if (flash) {
-            recent.removeIf(item -> time - item.time <= 0.12);
-        } else {
-            recent.add(new Score(time, score));
-        }
+        boolean weakPeak = score < threshold && scores.length >= 3
+                && score >= Math.max(9, 6 * median) && score >= 3 * previousScore;
+        previous = new Edge(frame, before, time, score, score >= threshold && score > previousScore, weakPeak);
+        recent.add(new Score(time, score));
         if (recent.size() > 180) {
             recent.removeFirst();
         }
     }
 
     List<Integer> detect(InputStream input, List<Long> pts, double unit) throws IOException {
+        // 只有 PTS 的序列必须全程等间隔才能确定末帧周期。变帧率序列只计已知的展示时间。
+        long interval = pts.size() > 1 ? Math.subtractExact(pts.get(1), pts.getFirst()) : 0;
+        for (int i = 2; i < pts.size(); i++) {
+            if (Math.subtractExact(pts.get(i), pts.get(i - 1)) != interval) {
+                interval = 0;
+                break;
+            }
+        }
+        return detect(input, pts, unit, interval);
+    }
+
+    List<Integer> detect(InputStream input, List<Long> pts, double unit, long lastFrameDuration) throws IOException {
         Frame prior = null;
         for (int i = 0; i < pts.size(); i++) {
             byte[] rgb = input.readNBytes(FRAME_BYTES);
@@ -122,13 +143,19 @@ final class CutDetector {
                 if (pts.get(i) <= pts.get(i - 1)) {
                     throw new IOException("原片时间戳没有严格递增");
                 }
-                push(i, Math.subtractExact(pts.get(i), pts.getFirst()) * unit, prior, frame);
+                push(i, Math.subtractExact(pts.get(i), pts.getFirst()), unit, prior, frame);
             }
             prior = frame;
         }
         if (prior == null || input.read() != -1) {
             throw new IOException("原片帧与时间戳无法一一对应");
         }
+        // 末帧没有后继帧。若自身已稳定展示满最短时长，其入点仍按相同的间距和峰值规则参与筛选。
+        if (previous != null && previous.isPeak() && lastFrameDuration * unit >= MIN_SECONDS) {
+            consider(previous, unit);
+        }
+        long lastStart = Math.subtractExact(pts.getLast(), pts.getFirst());
+        flush(Math.addExact(lastStart, lastFrameDuration), unit);
         return List.copyOf(cuts);
     }
 }

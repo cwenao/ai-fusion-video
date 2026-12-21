@@ -267,9 +267,11 @@ public class DeliveryRenderer {
         mix(graph, manifest.input().audioTracks(), i, length);
         var first = manifest.spans().getFirst();
         var script = Files.writeString(work.resolve("delivery.ffgraph"), graph);
+        // MP4 默认以毫秒记编辑列表，会把不足一毫秒的 AAC 尾部取整。与混音采样时钟保持一致。
         command.addAll(List.of("-filter_complex_script", script.toString(), "-map", "[video]", "-map", "[audio]",
                 "-r", first.fpsNum() + "/" + first.fpsDen(), "-c:v", "libx264", "-threads", "2", "-preset", "fast",
-                "-crf", profile.equals("MASTER") ? "17" : "24", "-c:a", "aac", "-ar", "48000", "-movflags", "+faststart"));
+                "-crf", profile.equals("MASTER") ? "17" : "24", "-c:a", "aac", "-ar", "48000",
+                "-movie_timescale", "48000", "-movflags", "+faststart"));
         if (!manifest.input().subtitles().isEmpty()) {
             command.addAll(List.of("-map", (i + manifest.input().audioTracks().size()) + ":s:0", "-c:s", "mov_text"));
         }
@@ -278,15 +280,19 @@ public class DeliveryRenderer {
     private void verify(Path work, Path output, Delivery data, Runnable active) throws IOException {
         var meta = work.resolve("streams.json");
         processes.capture(List.of(ffprobe, "-v", "error", "-count_frames", "-show_entries",
-                "stream=codec_type,nb_read_frames,sample_rate,duration", "-of", "json", output.toString()), work, meta, active);
+                "stream=codec_type,nb_read_frames,sample_rate,duration,time_base,duration_ts", "-of", "json", output.toString()),
+                work, meta, active);
         var streams = json.read(Files.readString(meta), ObjectNode.class).required("streams");
         var spans = data.manifest().spans();
         int frames = spans.stream().mapToInt(span -> span.frames()).sum();
+        long samples = spans.stream().mapToLong(Span::samples).sum();
         double seconds = frames * (double) spans.getFirst().fpsDen() / spans.getFirst().fpsNum();
         if (streams.size() != 2 + data.manifest().input().subtitles().size()
                 || streams.path(0).path("nb_read_frames").asInt() != frames
                 || Math.abs(streams.path(0).path("duration").asDouble(-1) - seconds) > 0.002
                 || streams.path(1).path("sample_rate").asInt() != 48000
+                || !"1/48000".equals(streams.path(1).path("time_base").textValue())
+                || streams.path(1).path("duration_ts").asLong(-1) != samples
                 || Math.abs(streams.path(1).path("duration").asDouble(-1) - seconds) > 0.025
                 || streams.size() == 3 && !streams.path(2).path("codec_type").asText().equals("subtitle")) {
             throw new IOException("交付时长或轨道校验不通过");
