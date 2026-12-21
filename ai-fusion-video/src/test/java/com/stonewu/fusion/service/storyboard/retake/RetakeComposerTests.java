@@ -107,6 +107,10 @@ class RetakeComposerTests {
         assertThat(after.subList(0, 47)).isEqualTo(before.subList(0, 47));
         assertThat(after.subList(47, 107)).isEqualTo(frames.hashes(take, active).subList(29, 89));
         assertThat(after.subList(107, 226)).isEqualTo(before.subList(107, 226));
+        // 部分封装器会写入 226 个包却只播放 225 帧。交给播放器的预览也必须能解码完整片尾。
+        var preview = frames.inspect(output.preview(), active);
+        assertThat(preview.frames()).isEqualTo(226);
+        assertThat(preview.format().rate()).isEqualTo(new Rate(24, 1));
         assertThat(frames.inspect(output.master(), active).audio()).isEqualTo(new Audio("aac", 32000, 0, 301056));
         assertThat(frames.audio(output.master(), 301056, active)).hasSize(295)
                 .isEqualTo(frames.audio(original, 301056, active));
