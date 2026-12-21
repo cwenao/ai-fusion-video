@@ -390,6 +390,34 @@
 	</build>
 
 	<profiles>
+		<!-- Reactor Netty 默认传递 x86_64 的 macOS 解析器，Apple Silicon JVM 需要同版本的 ARM64 原生库。 -->
+		<profile>
+			<id>macos-aarch64</id>
+			<activation>
+				<os>
+					<family>mac</family>
+					<arch>aarch64</arch>
+				</os>
+			</activation>
+			<dependencies>
+				<dependency>
+					<groupId>org.springframework.boot</groupId>
+					<artifactId>spring-boot-starter-webflux</artifactId>
+					<exclusions>
+						<exclusion>
+							<groupId>io.netty</groupId>
+							<artifactId>netty-resolver-dns-native-macos</artifactId>
+						</exclusion>
+					</exclusions>
+				</dependency>
+				<dependency>
+					<groupId>io.netty</groupId>
+					<artifactId>netty-resolver-dns-native-macos</artifactId>
+					<classifier>osx-aarch_64</classifier>
+					<scope>runtime</scope>
+				</dependency>
+			</dependencies>
+		</profile>
 		<profile>
 			<id>agentscope-integration</id>
 			<build>

@@ -2,6 +2,7 @@ package com.stonewu.fusion.integration;
 
 import com.stonewu.fusion.service.media.MediaResourceQueries;
 
+import com.stonewu.fusion.entity.production.ProductionEntry;
 import com.stonewu.fusion.mapper.production.ProductionEntryMapper.TaskQuery;
 
 import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
@@ -131,6 +132,8 @@ class EditorWorkspaceIT {
     static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4.5-alpine").withExposedPorts(6379);
     @Value("${video.compose.ffmpeg-path}")
     String ffmpeg;
+    @Value("${video.compose.ffprobe-path}")
+    String ffprobe;
 
     @TempDir
     static Path files;
@@ -1139,7 +1142,7 @@ class EditorWorkspaceIT {
         var admission = materials.approve(approveKey, doc, viewId, approval);
         assertThat(materials.approve(approveKey, doc, viewId, approval)).isEqualTo(admission);
         assertThatThrownBy(() -> materials.approve(key(first), doc, viewId, approval)).hasMessageContaining("已提交");
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var views = json.object(frames.history(second, doc, 1, Long.parseLong(shotId)));
         assertThat(views.at("/items/0/material/output/sha256").asText()).isEqualTo(digest);
         assertThat(views.at("/items/0/material/state").asText()).isEqualTo("READY");
@@ -1218,6 +1221,14 @@ class EditorWorkspaceIT {
     @Autowired TakeRepairs repairs;
     @Autowired StudioAgents agents;
 
+    // 入队使用 JVM 时间，领取使用 MySQL 时间。仅在预期有任务时等租约到期，领到其他项目的任务立即失败。
+    private ProductionEntry awaitClaim() {
+        var job = Awaitility.await().pollDelay(0, TimeUnit.MILLISECONDS).pollInterval(20, TimeUnit.MILLISECONDS)
+                .atMost(2, TimeUnit.SECONDS).until(queue::claim, Objects::nonNull);
+        assertThat(job.getProjectId()).isEqualTo(project);
+        return job;
+    }
+
     // 原镜头锁保留原因、身份和版本。上游复审不能阻挡单独解锁，也不能借解锁改内容。
     @Test
     void studioLocksRequireAnIndependentHumanDecision() throws Exception {
@@ -1282,7 +1293,7 @@ class EditorWorkspaceIT {
         var request = scope(director);
         var job = references.submit(request, shortClip);
         assertThat(references.submit(request, shortClip)).isEqualTo(job);
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var rows = json.object(references.history(scope(director), source.mediaId(), Integer.MAX_VALUE)).get("items");
         assertThat(rows.size()).isOne();
         assertThat(rows.at("/0/state").textValue()).isEqualTo("READY");
@@ -1319,7 +1330,7 @@ class EditorWorkspaceIT {
         assertThat(json.object(plans.register(request, input))).isEqualTo(first);
         assertThat(first.get("stale").asBoolean()).isFalse();
         String id = first.get("takeId").asText();
-        var job = queue.claim();
+        var job = awaitClaim();
         assertThat(queue.claim()).isNull();
         // 本地分析中断后只能重新领取同一条记录。原租约不可继续写入，重复回执不产生新候选。
         queue.fail(job);
@@ -1330,7 +1341,7 @@ class EditorWorkspaceIT {
         var resumed = json.object(plans.retryAnalysis(retryKey, retry));
         assertThat(json.object(plans.retryAnalysis(retryKey, retry))).isEqualTo(resumed);
         assertThatThrownBy(() -> plans.retryAnalysis(scope(director), retry)).isInstanceOf(BusinessException.class);
-        var next = queue.claim();
+        var next = awaitClaim();
         assertThat(next.getId()).isEqualTo(id);
         assertThatThrownBy(() -> queue.renew(job)).isInstanceOf(CancellationException.class);
         worker.process(next);
@@ -1355,7 +1366,7 @@ class EditorWorkspaceIT {
         var target = new RegionTracking.Request(mapping, regionId, 12, 36, 16, 16,
                 List.of(new PixelRepair.Key(12, 2, 2)), null);
         var posted = json.object(repairs.track(scope(director), id, target));
-        var trackJob = queue.claim();
+        var trackJob = awaitClaim();
         assertThat(trackJob.getId()).isEqualTo(posted.required("id").asText());
         assertThatThrownBy(() -> offlineJobs.cancel(scope(director), new Version(trackJob.getId(), 1)))
                 .isInstanceOf(BusinessException.class);
@@ -1386,7 +1397,7 @@ class EditorWorkspaceIT {
         var candidate = json.object(repairs.repair(repairKey, id, mixed));
         assertThat(json.object(repairs.repair(repairKey, id, mixed))).isEqualTo(candidate);
         assertThatThrownBy(() -> repairs.repair(repairKey, id, patch)).hasMessageContaining("请求编号");
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var revised = json.object(inbox.detail(scope(director), candidate.get("takeId").asText()));
         assertThat(revised.path("state").asText()).isEqualTo("READY");
         assertThat(revised.path("sourceFrames").asInt()).isEqualTo(240);
@@ -1488,7 +1499,7 @@ class EditorWorkspaceIT {
         assertThatThrownBy(() -> timelines.export(scope(director), export)).isInstanceOf(BusinessException.class);
         timelines.sign(scope(director), new Signoff(version, digest, "APPROVE", "审定"));
         var delivery = json.object(timelines.export(scope(director), export));
-        var render = queue.claim();
+        var render = awaitClaim();
         worker.process(render);
         var result = json.object(inbox.list(scope(director), v, 1, 1));
         assertThat(result.at("/exports/0/state").asText()).isEqualTo("READY");
@@ -1511,7 +1522,7 @@ class EditorWorkspaceIT {
         assertThatThrownBy(() -> trial.report(scope(artist), scene.episode())).isInstanceOf(BusinessException.class);
         // 导出剪辑清单后翻页仍应能查回母版的签收人和意见。
         timelines.export(scope(director), new Export(version, digest, "EDL"));
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var latest = json.object(inbox.history(scope(artist), scene.episode(), "EXPORT", 3));
         assertThat(latest.at("/items/0/state").asText()).isEqualTo("READY");
         assertThat(latest.at("/items/0/body/request/format").asText()).isEqualTo("EDL");
@@ -1521,7 +1532,7 @@ class EditorWorkspaceIT {
         assertThat(result.at("/timelines/0/decision/reason").asText()).isEqualTo("审定");
         // 三个锁定镜头共享九秒原片，声音交付不得为每个镜头重复整条原声。
         timelines.export(scope(director), new Export(version, digest, "WAV_ORIGINAL"));
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var audioOnly = json.object(inbox.list(scope(director), v, 1, 1)).at("/exports/0");
         assertThat(audioOnly.path("state").asText()).isEqualTo("READY");
         var originalAudio = files.resolve("original.wav");
@@ -1544,7 +1555,7 @@ class EditorWorkspaceIT {
         var queued = json.object(repairs.repair(scope(director), id, new TakeRepairs.Request(newMap, List.of(adjacent))));
         selections.review(scope(director), new Review(new Version(clips.getFirst().selection().id(), 5),
                 "LOCK", "重新定稿", null, 3));
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         assertThat(json.object(inbox.detail(scope(director), queued.required("takeId").asText())).path("state").asText())
                 .isEqualTo("FAILED");
         assertThatThrownBy(() -> records.reconcile(scope(director), null)).hasMessageContaining("暂停");
@@ -1738,7 +1749,7 @@ class EditorWorkspaceIT {
         assertThat(simulation.submissions()).isEqualTo(2);
         assertThat(json.object(inbox.list(scope(director), v, 1, 1)).get("takes").size()).isOne();
         // 模拟提交没有上游回片，收尾后不能再被原片分析器领取。
-        var waiting = queue.claim();
+        var waiting = awaitClaim();
         assertThat(waiting.getId()).isEqualTo(accepted.get("takeId").asText());
         queue.fail(waiting);
         var retry = new Version(waiting.getId(), 2);
@@ -1746,7 +1757,7 @@ class EditorWorkspaceIT {
         var resumed = json.object(service.retryAnalysis(scope(director), retry));
         assertThat(resumed.required("submissionId")).isEqualTo(accepted.required("submissionId"));
         assertThat(simulation.submissions()).isEqualTo(2);
-        queue.fail(queue.claim());
+        queue.fail(awaitClaim());
         assertThat(queue.claim()).isNull();
     }
 
@@ -1796,7 +1807,7 @@ class EditorWorkspaceIT {
         lifecycle.start(first);
         var original = attempts.begin(first, GenerationPreparedRequest.ordinary());
         lifecycle.fail(first, "UNKNOWN_SUBMISSION", "UNKNOWN_SUBMISSION", "等待核对");
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var missing = json.object(inbox.detail(scope(director), take));
         assertThat(missing.required("state").asText()).isEqualTo("UNKNOWN_SUBMISSION");
         assertThat(missing.has("recovery")).isFalse();
@@ -1839,7 +1850,7 @@ class EditorWorkspaceIT {
         lifecycle.cancellationSent(poll);
         remote.remoteResult(poll, RemoteGenerationResult.success(List.of(output)));
         lifecycle.fail(poll, "CANCELLED", "GENERATION_CANCELLED", "已取消");
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var late = json.object(inbox.detail(scope(director), take));
         assertThat(late.required("state").asText()).isEqualTo("LATE_RESULT");
         assertThat(late.has("source")).isFalse();
@@ -1854,7 +1865,7 @@ class EditorWorkspaceIT {
         assertThat(transfer.phase()).isEqualTo("INGESTING");
         assertThat(transfer.permitHeld()).isFalse();
         lifecycle.fail(transfer.claim(), "FAILED", "STORAGE", "转存中断");
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var interrupted = json.object(inbox.detail(scope(director), take));
         assertThat(interrupted.required("state").asText()).isEqualTo("INGEST_FAILED");
         assertThat(interrupted.at("/recovery/action").asText()).isEqualTo("RETRY_INGEST");
@@ -1867,7 +1878,7 @@ class EditorWorkspaceIT {
 
         // 第二次转存中断后从任务中心恢复，制作台也必须接回原候选，不能再次生成或继续显示旧操作。
         lifecycle.fail(retry.claim(), "FAILED", "STORAGE", "对象存储断开");
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var lastFailure = json.object(inbox.detail(scope(director), take));
         var ticket = new GenerationJobCommands.Review(lastFailure.at("/recovery/jobRevision").asLong(),
                 GenerationJobCommands.Action.RETRY_INGEST, "存储已恢复");
@@ -1913,6 +1924,24 @@ class EditorWorkspaceIT {
     }
 
     @Autowired MediaIndex mediaIndex;
+
+    // 两份 VFR 原片的展示时间戳完全相同，仅末帧时长相差 1 ms。按平均帧率或前一帧推算会误判短尾。
+    @Test
+    void measuresTheLastVideoPacketWithoutAddingAnExtraFrame() throws Exception {
+        for (int duration : List.of(109, 110)) {
+            var file = files.resolve("tail-" + duration + ".mp4");
+            var source = "color=s=96x54:r=25:d=0.2,geq=lum='if(lt(N,2),16,170)':cb=128:cr=128";
+            var timestamps = "settb=1/1000,setpts='if(eq(N,0),0,if(eq(N,1),120,if(eq(N,2),350,if(eq(N,3),430,590))))'";
+            assertThat(new ProcessBuilder(ffmpeg, "-v", "error", "-f", "lavfi", "-i", source,
+                    "-vf", timestamps, "-fps_mode", "passthrough", "-enc_time_base:v", "1:1000",
+                    "-c:v", "libx264", "-bf", "0", "-bsf:v", "setts=duration=" + duration,
+                    "-video_track_timescale", "1000", file.toString()).inheritIO().start().waitFor()).isZero();
+            var measured = mediaIndex.measure(file, () -> {
+            });
+            assertThat(measured.pts()).containsExactly("0", "120", "350", "430", "590");
+            assertThat(measured.cuts()).isEqualTo(duration == 110 ? List.of(2) : List.of());
+        }
+    }
 
     private ObjectNode previewCamera(Ref ref, int view) throws Exception {
         var request = new Open("fusion.previs", "0.9.0", ref, "scene", "edit", "locked", null, null, null);
@@ -1976,7 +2005,7 @@ class EditorWorkspaceIT {
         var pending = service.plan(scope(director), request);
         var accepted = json.object(service.submit(scope(director), first));
         assertThat(accepted.required("previs")).isEqualTo(camera);
-        var job = queue.claim();
+        var job = awaitClaim();
         assertThat(job.getId()).isEqualTo(accepted.required("takeId").asText());
         queue.fail(job);
         var opened = json.object(documents.open(scope(director),
@@ -2027,7 +2056,7 @@ class EditorWorkspaceIT {
         var retakeCamera = previewCamera(ref, 6);
         assertThatThrownBy(() -> plans.register(scope(director), input)).hasMessageContaining("共享锁时预演");
         String takeId = registered.required("takeId").asText();
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var scene = scenes.snapshot(scope(director), v);
         var region = new Region(1, 0, 216, scene.shots().stream().map(item -> item.shot().id()).toList(), null);
         var cuts = new Cuts(2, video, 216, 24, 1, List.of(region), List.of());
@@ -2047,7 +2076,7 @@ class EditorWorkspaceIT {
         assertThatThrownBy(() -> service.plan(scope(director), overlap)).hasMessageContaining("已有补拍");
         var next = authorize(service, service.plan(scope(director), h3.request(scene, source, second)));
         var accepted = json.object(service.submit(scope(director), next));
-        var firstJob = queue.claim();
+        var firstJob = awaitClaim();
         assertThat(firstJob.getId()).isEqualTo(submitted.required("takeId").asText());
         var bytes = mediaIndex.analyze(video.editor(), director, () -> queue.renew(firstJob));
         var measured = new ProductionInbox.Measured(video, 216, 24, 1,
@@ -2059,7 +2088,7 @@ class EditorWorkspaceIT {
         var remoteJob = mock(RemoteGenerationJob.class);
         when(remoteJob.state()).thenReturn("UNKNOWN_SUBMISSION");
         doReturn(List.of(remoteJob)).when(remote).jobs(accepted.required("submissionId").asText());
-        var secondJob = queue.claim();
+        var secondJob = awaitClaim();
         worker.process(secondJob);
         assertThat(json.object(inbox.detail(scope(director), secondJob.getId())).path("state").asText())
                 .isEqualTo("UNKNOWN_SUBMISSION");
@@ -2084,7 +2113,7 @@ class EditorWorkspaceIT {
         assertThat(again.at("/segment/retryOf/id").asText()).isEqualTo(failed.id());
         assertThatThrownBy(() -> service.retrySegment(scope(director), failed)).isInstanceOf(BusinessException.class);
         assertThat(h3.submissions()).isEqualTo(3);
-        var thirdJob = queue.claim();
+        var thirdJob = awaitClaim();
         queue.finish(thirdJob, measured, video, "VIDEO");
         var result = json.object(inbox.segments(scope(director), takeId, 1)).required("items");
         assertThat(result.valueStream().toList()).extracting(row -> row.path("state").asText()).containsExactly("READY", "RETRIED", "READY");
@@ -2100,7 +2129,7 @@ class EditorWorkspaceIT {
         var filtered = new TakeRepairs.Replace(part, 60, 71, video, 60, null, 3, null);
         var patch = new TakeRepairs.Request(map, List.of(replacement, external, filtered, other));
         var output = json.object(repairs.repair(scope(director), takeId, patch)).required("takeId").asText();
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         assertThat(json.object(inbox.detail(scope(director), output)).path("state").asText()).isEqualTo("READY");
         assertThat(json.object(inbox.detail(scope(director), takeId)).at("/source/sha256").asText()).isEqualTo(video.sha256());
 
@@ -2240,7 +2269,7 @@ class EditorWorkspaceIT {
         var job = mock(RemoteGenerationJob.class);
         when(job.state()).thenReturn("CANCELLED");
         doReturn(List.of(job)).when(remote).jobs(output.required("submissionId").asText());
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var candidate = json.object(inbox.detail(scope(director), output.required("takeId").asText()));
         assertThat(candidate.required("state").asText()).isEqualTo("CANCELLED");
         assertThatThrownBy(() -> h3.plan(scope(director), snapshot, source)).isInstanceOf(BusinessException.class);
@@ -2359,7 +2388,7 @@ class EditorWorkspaceIT {
         var session = bound(director, opened);
         var snapshot = documents.read(session, opened.at("/snapshot/documentId").asText(), 0);
         art.submit(key(session), snapshot.documentId(), new Artwork.Export(0, snapshot.contentDigest()));
-        var job = queue.claim();
+        var job = awaitClaim();
         assertThatThrownBy(() -> media.result(file, "美术衍生图.png", "image/png", job.getId(), project, context,
                 register -> queue.publish(job, register, "IMAGE", output -> {
                     throw new CancellationException();
@@ -2465,7 +2494,7 @@ class EditorWorkspaceIT {
         body.putObject("crop").put("x", 4).put("y", 4).put("w", 60).put("h", 60);
         var revised = save(other, documents.read(other, copy, 0), body);
         art.submit(key(other), copy, new Artwork.Export(1, revised.contentDigest()));
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var exported = json.object(art.history(other, copy, 0)).at("/items/0");
         assertThat(exported.path("state").asText()).isEqualTo("READY");
         var out = files.resolve("layered.png");
@@ -2511,7 +2540,7 @@ class EditorWorkspaceIT {
         documents.commit(s, doc, commit);
         var request = new Artwork.Export(1, commit.contentDigest());
         art.submit(key(s), doc, request);
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var items = json.object(art.history(s, doc, 0)).get("items");
         assertThat(items.get(0).path("state").asText()).isEqualTo("READY");
         var picture = files.resolve("derived.png");
@@ -2531,7 +2560,7 @@ class EditorWorkspaceIT {
         var textureKey = key(s);
         var receipt = art.texture(textureKey, doc, tile);
         assertThat(art.texture(textureKey, doc, tile)).isEqualTo(receipt);
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var history = json.object(art.history(s, doc, 0)).at("/items/0");
         assertThat(history.get("texture")).isEqualTo(settings);
         assertThat(history.path("sourceDigest").asText()).isEqualTo(commit.contentDigest());
@@ -2542,7 +2571,7 @@ class EditorWorkspaceIT {
         assertThat(pixels.getRGB(127, 95)).isEqualTo(0xff401e00);
         var matte = json.object(Map.of("mode", "removeMatte", "matte", "white"));
         art.texture(key(s), doc, new Artwork.Texture(request, matte));
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var missing = json.object(art.history(s, doc, 0)).at("/items/0");
         assertThat(missing.path("state").asText()).isEqualTo("NO_SOFT_EDGE");
         assertThat(missing.has("output")).isFalse();
@@ -2560,7 +2589,7 @@ class EditorWorkspaceIT {
         var current = new Artwork.Export(2, update.contentDigest());
         for (int i = 0; i < 2; i++) {
             art.submit(key(s), doc, current);
-            worker.process(queue.claim());
+            worker.process(awaitClaim());
         }
         var outputs = json.object(art.history(s, doc, 0)).get("items");
         var approval = new Artwork.Publish(2, outputs.at("/0/output/sha256").asText(), "白色版", null);
@@ -2613,7 +2642,7 @@ class EditorWorkspaceIT {
         assertThatThrownBy(() -> art.publish(key(s), outputs.at("/1/id").asText(), approval))
                 .hasMessageContaining("工程已更新");
         art.submit(key(s), doc, new Artwork.Export(3, update.contentDigest()));
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var fresh = json.object(art.history(s, doc, 0)).at("/items/0");
         var another = json.object(art.publish(key(s), fresh.get("id").asText(), approval));
         assertThat(another.get("id")).isNotEqualTo(variant.get("id"));
@@ -2678,7 +2707,7 @@ class EditorWorkspaceIT {
         maintenance.sweep(project);
         assertThat(artifactRows.selectById(wrong.get("objectId").asText())).isNull();
         assertThat(artifactRows.selectById(input.objectId())).isNotNull();
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var resumed = bound(director, json.object(documents.open(scope(director), new Open("fusion.art",
                 "0.5.0", ref, "asset", "edit", "locked", doc, null, null))));
         var history = json.object(art.history(resumed, doc, 0)).path("items");
@@ -2713,6 +2742,80 @@ class EditorWorkspaceIT {
 
     @Autowired GenerationSubmissionMapper submissions;
 
+    private Clip approveStill(Version shot, Still still, int order) {
+        var result = json.object(selections.still(scope(director), new StillSelection(shot, 0, still)));
+        var id = result.at("/selections/0/id").asText();
+        selections.review(scope(director), new Review(new Version(id, 1), "SUBMIT", "核对静帧", null, 0));
+        selections.review(scope(director), new Review(new Version(id, 2), "APPROVE", "通过", null, 1));
+        return new Clip(order, new Version(id, 3), 1, id);
+    }
+
+    // 47 帧正好覆盖 94000 个采样，整毫秒会丢掉最后 16 个。只在这 16 个采样中放置信号，防止用静音补齐。
+    @Test
+    void fullLengthVoiceRetainsItsLastSamplesAndRejectsOneSampleOverruns(@TempDir Path work) throws Exception {
+        var ref = setupScene();
+        var v = new Version(ref.id(), ref.version());
+        activateAll();
+        var scene = scenes.snapshot(scope(director), v);
+        var context = ResourceCommandContext.user(director, null);
+        var file = work.resolve("still.png");
+        ImageIO.write(new BufferedImage(128, 72, BufferedImage.TYPE_INT_RGB), "png", file.toFile());
+        var background = Source.from(media.result(file, "静帧.png", "image/png", id(), project, context));
+        var clips = new ArrayList<Clip>();
+        for (var shot : scene.shots()) {
+            var still = new Still(background, null, 100, clips.isEmpty() ? 15 : 16, null);
+            clips.add(approveStill(shot.shot(), still, clips.size() + 1));
+        }
+        var voice = work.resolve("tail.wav");
+        assertThat(new ProcessBuilder(ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+                "aevalsrc='if(gte(n,93984),0.75,0)':s=48000:d=2,atrim=end_sample=94000", voice.toString())
+                .inheritIO().start().waitFor()).isZero();
+        var audio = Source.from(media.result(voice, "片尾.wav", "audio/wav", id(), project, context));
+        var pastSource = new Audio(audio, 1L, 94001L, 0L, 48000, null);
+        var pastTimeline = new Audio(audio, 0L, 94000L, 1L, 48000, null);
+        for (var track : List.of(pastSource, pastTimeline)) {
+            var invalid = new Timeline(scene.episode(), 0, clips, List.of(track), List.of(),
+                    "H264_720P_48K", null, null, 1);
+            assertThatThrownBy(() -> timelines.save(scope(director), invalid))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("音轨");
+        }
+        var exact = new Audio(audio, 0L, 94000L, 0L, 48000, null);
+        var timeline = new Timeline(scene.episode(), 0, clips, List.of(exact), List.of(),
+                "H264_720P_48K", null, null, 1);
+        assertThatThrownBy(() -> transaction.execute(status -> timelines.save(scope(director), timeline)))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        var preview = json.object(timelines.preview(scope(director), timeline));
+        var save = scope(director);
+        var saved = json.object(timelines.save(save, timeline));
+        assertThat(timelines.save(save, timeline)).isEqualTo(saved);
+        var version = new Version(saved.at("/timeline/id").asText(), 1);
+        var digest = saved.required("manifestDigest").asText();
+        assertThat(digest).isEqualTo(preview.required("digest").asText());
+        timelines.sign(scope(director), new Signoff(version, digest, "APPROVE", "审定"));
+        for (var format : List.of("MASTER", "WAV_MIX")) {
+            timelines.export(scope(director), new Export(version, digest, format));
+            worker.process(awaitClaim());
+            var output = json.object(inbox.list(scope(director), v, 1, 1)).at("/exports/0");
+            assertThat(output.required("state").asText()).isEqualTo("READY");
+            var rendered = work.resolve(format);
+            reader.copy(output.at("/output/mediaId").asText(), director, rendered, 1024 * 1024);
+            // AAC 解码含末包填充，必须同时核对有效展示时长和片尾信号。
+            var info = work.resolve(format + ".txt");
+            assertThat(new ProcessBuilder(ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries",
+                    "stream=time_base,duration_ts", "-of", "default=nw=1", rendered.toString())
+                    .redirectOutput(info.toFile()).start().waitFor()).isZero();
+            assertThat(Files.readAllLines(info)).contains("time_base=1/48000", "duration_ts=94000");
+            var pcm = work.resolve(format + ".pcm");
+            assertThat(new ProcessBuilder(ffmpeg, "-v", "error", "-i", rendered.toString(), "-ac", "1",
+                    "-f", "s16le", pcm.toString()).inheritIO().start().waitFor()).isZero();
+            var samples = ByteBuffer.wrap(Files.readAllBytes(pcm)).order(ByteOrder.LITTLE_ENDIAN);
+            assertThat(level(samples, 90000)).isLessThan(10);
+            for (int i = 93984; i < 94000; i++) {
+                assertThat(samples.getShort(i * 2)).as("%s 第 %d 个采样", format, i).isGreaterThan((short) 8000);
+            }
+        }
+    }
+
     // 两层静帧使用批准的帧数和不透明度，与对白及字幕一起导出，不能创建任何模型提交。
     @Test
     void layeredStillWithVoiceAndCaptions() throws Exception {
@@ -2744,12 +2847,7 @@ class EditorWorkspaceIT {
         for (var shot : scene.shots()) {
             var still = new Still(background, overlay, 50, 12 + 12 * clips.size(),
                     clips.size() == 1 ? new CameraMove("RIGHT", 200) : null);
-            var proposal = new StillSelection(shot.shot(), 0, still);
-            var result = json.object(selections.still(scope(director), proposal));
-            var id = result.at("/selections/0/id").asText();
-            selections.review(scope(director), new Review(new Version(id, 1), "SUBMIT", "核对静帧", null, 0));
-            selections.review(scope(director), new Review(new Version(id, 2), "APPROVE", "通过", null, 1));
-            clips.add(new Clip(clips.size() + 1, new Version(id, 3), 1, id));
+            clips.add(approveStill(shot.shot(), still, clips.size() + 1));
         }
         assertThat(json.object(inbox.list(scope(director), v, 1, 1)).at("/sequence/clips").size()).isEqualTo(3);
         var invalid = new Audio(audio, 0L, 48000L, 0L, 48000, new Envelope(100, 24000L, 24001L, null));
@@ -2778,7 +2876,7 @@ class EditorWorkspaceIT {
         var digest = saved.get("manifestDigest").asText();
         timelines.sign(scope(director), new Signoff(version, digest, "APPROVE", "审定"));
         timelines.export(scope(director), new Export(version, digest, "MASTER"));
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var job = json.object(inbox.list(scope(director), v, 1, 1)).at("/exports/0");
         assertThat(job.path("state").asText()).isEqualTo("READY");
         var video = files.resolve("still.mp4");
@@ -2819,7 +2917,7 @@ class EditorWorkspaceIT {
         assertThatThrownBy(() -> timelines.export(scope(director), new Export(version, digest, "WAV_ORIGINAL")))
                 .hasMessageContaining("没有保留视频原声");
         var mix = json.object(timelines.export(scope(director), new Export(version, digest, "WAV_MIX")));
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var rendered = json.object(inbox.list(scope(director), v, 1, 1)).at("/exports/0");
         assertThat(rendered.required("id")).isEqualTo(mix.required("id"));
         assertThat(rendered.required("state").asText()).isEqualTo("READY");
@@ -2849,7 +2947,7 @@ class EditorWorkspaceIT {
         var nextHash = second.required("manifestDigest").asText();
         timelines.sign(scope(director), new Signoff(next, nextHash, "APPROVE", "单轨"));
         timelines.export(scope(director), new Export(next, nextHash, "VIEW"));
-        worker.process(queue.claim());
+        worker.process(awaitClaim());
         var output = json.object(inbox.list(scope(director), v, 1, 1)).at("/exports/0");
         assertThat(output.path("state").asText()).isEqualTo("READY");
         var reviewFile = files.resolve("solo.mp4");
