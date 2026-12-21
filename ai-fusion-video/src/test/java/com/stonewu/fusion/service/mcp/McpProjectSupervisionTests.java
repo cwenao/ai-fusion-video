@@ -13,6 +13,7 @@ import com.stonewu.fusion.service.ai.agentscope.AgentScopePipelineRunService;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.canvas.run.mcp.CanvasMcpSchemas;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials.Grant;
 import com.stonewu.fusion.service.media.MediaAccessPolicy;
@@ -20,6 +21,8 @@ import com.stonewu.fusion.service.media.MediaIntakeService;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.ResourceQueryService;
 import com.stonewu.fusion.service.resource.StoryboardResourceQueryService;
+import com.stonewu.fusion.service.resource.model.ResourceHeader;
+import com.stonewu.fusion.service.resource.model.ResourceSnapshot;
 import com.stonewu.fusion.service.storyboard.VideoEditGuard;
 import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
 import com.stonewu.fusion.service.supervision.AestheticMemoryService;
@@ -54,11 +57,12 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 验证新增的 16 个 Fusion MCP 监督治理工具的 Schema 注册、只读凭证拦截、正常读写闭环与结构化错误码回执。
+ * 验证新增的 16 个 Fusion MCP 监督治理工具的 Schema 注册、只读凭证拦截、参数安全边界与结构化错误码回执。
  */
 class McpProjectSupervisionTests {
     private static final long PROJECT = 11L;
@@ -77,6 +81,7 @@ class McpProjectSupervisionTests {
     private final ImpactLineageService lineageService = mock(ImpactLineageService.class);
     private final AestheticMemoryService aestheticMemoryService = mock(AestheticMemoryService.class);
     private final BudgetObservabilityService budgetService = mock(BudgetObservabilityService.class);
+    private final ResourceQueryService resources = mock(ResourceQueryService.class);
     private final AgentScopePipelineRunService pipelines = mock(AgentScopePipelineRunService.class);
     private final AgentRunRepository runs = mock(AgentRunRepository.class);
     private final McpProjectEndpoint endpoint;
@@ -86,7 +91,6 @@ class McpProjectSupervisionTests {
         var credentials = new McpProjectCredentials(mock(McpProjectCredentialMapper.class), mock(CanvasAccessPolicy.class));
         var media = new McpProjectMedia(mock(MediaResourceRepository.class), mock(MediaAccessPolicy.class),
                 mock(MediaIntakeService.class), credentials, json, mock(SystemConfigService.class));
-        var resources = mock(ResourceQueryService.class);
         var videos = new McpProjectVideos(resources, mock(StoryboardReadRepository.class), media,
                 mock(StoryboardResourceQueryService.class), json, mock(VideoEditGuard.class));
         var generation = new McpProjectGeneration(pipelines, runs, resources, videos, json,
@@ -108,7 +112,7 @@ class McpProjectSupervisionTests {
     }
 
     @Test
-    void registersAll16SupervisionToolsAndEnforcesReadOnlyBoundary() throws Exception {
+    void registersAll16SupervisionToolsAndEnforcesReadOnlyAndSecurityBoundaries() throws Exception {
         var listed = rpc(writer, "tools/list", Map.of()).path("tools").findValuesAsText("name");
         assertThat(listed).contains(
                 "fusion_governance_state_get",
@@ -135,10 +139,27 @@ class McpProjectSupervisionTests {
                 "targets", List.of(Map.of("targetKind", "shot", "targetId", "42"))));
         assertThat(denied.at("/ok").asBoolean()).isFalse();
         assertThat(denied.at("/error/code").asText()).isEqualTo("ACCESS_DENIED");
+
+        // P1-3: 外部 MCP 工具禁止接收宿主机 localFilePath 参数
+        var hostPathAttempt = call(writer, "fusion_media_precheck_run", Map.of(
+                "projectId", "11",
+                "requestId", "pc-host-1",
+                "targetKind", "shot",
+                "targetId", "42",
+                "localFilePath", "/etc/passwd"));
+        assertThat(hostPathAttempt.at("/ok").asBoolean()).isFalse();
+        assertThat(hostPathAttempt.at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+
+        // P2-4: 非强制续期与释放租约必须提供 holderId
+        var renewNoHolder = call(writer, "fusion_governance_lease_renew", Map.of(
+                "projectId", "11",
+                "requestId", "renew-no-holder",
+                "leaseToken", "lse-1"));
+        assertThat(renewNoHolder.at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
     }
 
     @Test
-    void returnsStructuredSupervisionErrorCodesForLeaseVersionLockAndBudget() throws Exception {
+    void returnsStructuredSupervisionErrorCodesAndNeverBurnsBudgetOrTokenOnForeignTarget() throws Exception {
         // 1. LEASE_CONFLICT
         when(leaseService.acquire(eq(PROJECT), any(), eq("worker-b"), isNull(), isNull(), isNull()))
                 .thenThrow(SupervisionException.leaseConflict("shot", 42L, "worker-a", "disp-1", "2026-12-22T00:00:00"));
@@ -150,11 +171,11 @@ class McpProjectSupervisionTests {
         assertThat(leaseConflict.at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
         assertThat(leaseConflict.at("/error/details/holderId").asText()).isEqualTo("worker-a");
 
-        // 2. LOCKED_OVERWRITE_FORBIDDEN on generation
+        // 2. LOCKED_OVERWRITE_FORBIDDEN on generation (caught at non-consuming dry check)
         when(idempotencyLedger.lookup(anyLong(), anyString(), anyString(), any())).thenReturn(Optional.empty());
         doThrow(SupervisionException.lockedOverwrite("assetItem", 55L, "LOCKED"))
                 .when(governanceService)
-                .requireWritable(eq(PROJECT), eq("assetItem"), eq(55L), eq(true), eq(true), isNull(), eq(false));
+                .verifyWritableWithoutConsume(eq(PROJECT), eq("assetItem"), eq(55L), eq(true), eq(true), isNull(), eq(false));
         var lockedGen = call(writer, "fusion_asset_image_generate", Map.of(
                 "projectId", "11",
                 "requestId", "gen-locked-1",
@@ -162,9 +183,28 @@ class McpProjectSupervisionTests {
                 "imageModelId", "6",
                 "regenerate", true));
         assertThat(lockedGen.at("/error/code").asText()).isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+        verify(budgetService, never()).checkAndConsume(anyLong(), anyString(), anyInt(), any(), any(), any());
 
-        // 3. BUDGET_EXCEEDED on generation
-        when(idempotencyLedger.lookup(anyLong(), anyString(), anyString(), any())).thenReturn(Optional.empty());
+        // 3. P0-2 用例 B: 跨项目非法目标在参数校验阶段失败，绝不提前扣除预算或消费 SINGLE_USE 令牌
+        when(resources.get(CanvasValueType.ASSET_ITEM, 999L, actor)).thenReturn(new ResourceSnapshot(
+                new ResourceHeader(CanvasValueType.ASSET_ITEM, 999L, 99L, 1, false),
+                json.object(Map.of("id", 999, "assetId", 88))));
+        var foreignTarget = call(writer, "fusion_asset_image_generate", Map.of(
+                "projectId", "11",
+                "requestId", "gen-foreign-1",
+                "assetItemId", "999",
+                "imageModelId", "6",
+                "regenerate", true,
+                "overrideToken", "ovr-single-use"));
+        assertThat(foreignTarget.at("/ok").asBoolean()).isFalse();
+        assertThat(foreignTarget.at("/error/code").asText()).isEqualTo("RESOURCE_NOT_FOUND");
+        verify(governanceService, never()).requireWritable(eq(PROJECT), eq("assetItem"), eq(999L), anyBoolean(), anyBoolean(), any(), anyBoolean());
+        verify(budgetService, never()).checkAndConsume(eq(PROJECT), anyString(), anyInt(), any(), eq("gen-foreign-1"), any());
+
+        // 4. BUDGET_EXCEEDED on valid in-project target
+        when(resources.get(CanvasValueType.ASSET_ITEM, 56L, actor)).thenReturn(new ResourceSnapshot(
+                new ResourceHeader(CanvasValueType.ASSET_ITEM, 56L, PROJECT, 1, false),
+                json.object(Map.of("id", 56, "assetId", 10))));
         when(budgetService.checkAndConsume(eq(PROJECT), eq("ASSET_IMAGE"), eq(1), anyString(), eq("gen-budget-1"), eq(8L)))
                 .thenThrow(SupervisionException.budgetExceeded(PROJECT, 990, 1000, 50, 77L));
         var budgetBlocked = call(writer, "fusion_asset_image_generate", Map.of(

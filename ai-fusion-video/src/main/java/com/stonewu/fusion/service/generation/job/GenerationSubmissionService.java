@@ -8,11 +8,13 @@ import com.stonewu.fusion.entity.generation.GenerationSubmissionEntity;
 import com.stonewu.fusion.entity.generation.RemoteGenerationJobEntity;
 import com.stonewu.fusion.mapper.generation.GenerationSubmissionMapper;
 import com.stonewu.fusion.mapper.generation.RemoteGenerationJobMapper;
+import com.stonewu.fusion.entity.ai.AgentRun;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.generation.ImageItem;
 import com.stonewu.fusion.entity.generation.ImageTask;
 import com.stonewu.fusion.entity.generation.VideoItem;
 import com.stonewu.fusion.entity.generation.VideoTask;
+import com.stonewu.fusion.mapper.ai.AgentRunMapper;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiWorkflowService;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiWorkflowCapabilities;
 import cn.hutool.json.JSONUtil;
@@ -73,6 +75,7 @@ public class GenerationSubmissionService {
     private final GenerationStorage storage;
     private final EditorEditPolicy editors;
     private final BudgetObservabilityService budgetService;
+    private final AgentRunMapper agentRunMapper;
 
     @Autowired
     public GenerationSubmissionService(GenerationSubmissionMapper submissions,
@@ -95,10 +98,13 @@ public class GenerationSubmissionService {
                                        AssetImageReferencePolicy assetImageReferences,
                                        GenerationStorage storage,
                                        EditorEditPolicy editors,
-                                       ObjectProvider<BudgetObservabilityService> budgetServiceProvider) {
+                                       ObjectProvider<BudgetObservabilityService> budgetServiceProvider,
+                                       ObjectProvider<AgentRunMapper> agentRunMapperProvider) {
         this(submissions, remoteJobs, json, contexts, models, capabilities, workflows, images, videos, jobs, outbox,
                 requests, imageProtocols, videoProtocols, inputVersions, agentNodes, reviews, assetImageReferences,
-                storage, editors, budgetServiceProvider == null ? null : budgetServiceProvider.getIfAvailable());
+                storage, editors,
+                budgetServiceProvider == null ? null : budgetServiceProvider.getIfAvailable(),
+                agentRunMapperProvider == null ? null : agentRunMapperProvider.getIfAvailable());
     }
 
     public GenerationSubmissionService(GenerationSubmissionMapper submissions,
@@ -123,7 +129,7 @@ public class GenerationSubmissionService {
                                        EditorEditPolicy editors) {
         this(submissions, remoteJobs, json, contexts, models, capabilities, workflows, images, videos, jobs, outbox,
                 requests, imageProtocols, videoProtocols, inputVersions, agentNodes, reviews, assetImageReferences,
-                storage, editors, (BudgetObservabilityService) null);
+                storage, editors, (BudgetObservabilityService) null, (AgentRunMapper) null);
     }
 
     private GenerationSubmissionService(GenerationSubmissionMapper submissions,
@@ -146,7 +152,8 @@ public class GenerationSubmissionService {
                                         AssetImageReferencePolicy assetImageReferences,
                                         GenerationStorage storage,
                                         EditorEditPolicy editors,
-                                        BudgetObservabilityService budgetService) {
+                                        BudgetObservabilityService budgetService,
+                                        AgentRunMapper agentRunMapper) {
         this.submissions = submissions;
         this.remoteJobs = remoteJobs;
         this.json = json;
@@ -168,6 +175,7 @@ public class GenerationSubmissionService {
         this.storage = storage;
         this.editors = editors;
         this.budgetService = budgetService;
+        this.agentRunMapper = agentRunMapper;
     }
 
     @CacheEvict(value = {"imageTask", "imageItems"}, allEntries = true)
@@ -200,11 +208,8 @@ public class GenerationSubmissionService {
             return existing;
         }
         editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.IMAGE);
-        if (budgetService != null && task.getProjectId() != null) {
-            budgetService.checkAndConsume(task.getProjectId(), "ASSET_IMAGE",
-                    task.getCount() == null ? 1 : task.getCount(),
-                    null, requestId, context.actor().userId());
-        }
+        chargeBudgetIfNeeded(task.getProjectId(), "ASSET_IMAGE", task.getCount() == null ? 1 : task.getCount(),
+                requestId, context);
         validateCommon(task.getPrompt(), task.getCount());
         Criteria criteria = freezeReview(review, GenerationKind.IMAGE, task.getPrompt(), task.getProjectId(), context,
                 task.getRefImageUrls());
@@ -276,11 +281,8 @@ public class GenerationSubmissionService {
             return existing;
         }
         editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.VIDEO);
-        if (budgetService != null && task.getProjectId() != null) {
-            budgetService.checkAndConsume(task.getProjectId(), "STORYBOARD_VIDEO",
-                    task.getCount() == null ? 1 : task.getCount(),
-                    null, requestId, context.actor().userId());
-        }
+        chargeBudgetIfNeeded(task.getProjectId(), "STORYBOARD_VIDEO", task.getCount() == null ? 1 : task.getCount(),
+                requestId, context);
         Criteria criteria = freezeReview(review, GenerationKind.VIDEO, task.getPrompt(), task.getProjectId(), context,
                 task.getFirstFrameImageUrl(), task.getLastFrameImageUrl(), task.getReferenceImageUrls(),
                 task.getReferenceVideoUrls(), task.getReferenceAudioUrls());
@@ -459,6 +461,41 @@ public class GenerationSubmissionService {
         if (count == null || count < 1 || count > 32) {
             throw GenerationJobException.invalid("一次生成数量必须为 1 至 32");
         }
+    }
+
+    private void chargeBudgetIfNeeded(Long projectId, String operationType, int count,
+                                      String requestId, ResourceCommandContext context) {
+        if (budgetService == null || projectId == null) {
+            return;
+        }
+        String runId = context == null ? null : context.agentRunId();
+        if (runId != null && !runId.isBlank()) {
+            String rootRunId = resolveRootRunId(runId);
+            if (budgetService.isRunAlreadyCharged(projectId, rootRunId)
+                    || (!rootRunId.equals(runId) && budgetService.isRunAlreadyCharged(projectId, runId))) {
+                return;
+            }
+            budgetService.checkAndConsume(projectId, operationType, count, rootRunId, requestId,
+                    context.actor().userId());
+            return;
+        }
+        budgetService.checkAndConsume(projectId, operationType, count, null, requestId,
+                context == null || context.actor() == null ? null : context.actor().userId());
+    }
+
+    private String resolveRootRunId(String runId) {
+        if (agentRunMapper == null || runId == null || runId.isBlank()) {
+            return runId;
+        }
+        String currentId = runId;
+        for (int depth = 0; depth < 6; depth++) {
+            AgentRun run = agentRunMapper.selectByRunId(currentId);
+            if (run == null || run.getParentRunId() == null || run.getParentRunId().isBlank()) {
+                return currentId;
+            }
+            currentId = run.getParentRunId();
+        }
+        return currentId;
     }
 
 }

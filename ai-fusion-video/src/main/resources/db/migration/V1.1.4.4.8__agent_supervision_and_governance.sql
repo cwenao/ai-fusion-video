@@ -74,7 +74,7 @@ CREATE TABLE afv_override_authorization (
     consumed_at datetime NULL COMMENT '最近消费时间',
     create_time datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_override_auth_token (auth_token),
+    UNIQUE KEY uk_override_auth_target (auth_token, target_kind, target_id),
     KEY idx_override_auth_target (project_id, target_kind, target_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='锁稿受控覆写授权记录';
 
@@ -215,5 +215,6 @@ CREATE TABLE afv_compute_ledger (
     actor_id bigint NULL COMMENT '操作人编号',
     create_time datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     PRIMARY KEY (id),
-    KEY idx_compute_ledger_project (project_id, create_time)
+    KEY idx_compute_ledger_project (project_id, create_time),
+    KEY idx_compute_ledger_run (project_id, run_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='项目算力消耗与提额账本';

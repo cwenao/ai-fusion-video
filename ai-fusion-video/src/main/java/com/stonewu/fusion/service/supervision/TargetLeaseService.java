@@ -5,15 +5,17 @@ import com.stonewu.fusion.entity.supervision.TargetLeaseEntity;
 import com.stonewu.fusion.mapper.supervision.TargetLeaseMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
 /**
- * 能力一：目标级 TTL 写入租约管理（申请、续期、释放、查询与并发冲突拦截）
+ * 能力一：目标级 TTL 写入租约管理（数据库行级排他锁防并发双重持锁、严格持有者校验）
  */
 @Service
 @RequiredArgsConstructor
@@ -22,6 +24,7 @@ public class TargetLeaseService {
     public static final int MAX_TTL_SECONDS = 3600;
 
     private final TargetLeaseMapper leaseMapper;
+    private final TargetGovernanceService governanceService;
 
     public record LeaseTarget(String targetKind, Long targetId) {
         public LeaseTarget {
@@ -45,7 +48,7 @@ public class TargetLeaseService {
             boolean active) {
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public List<LeaseView> acquire(Long projectId, List<LeaseTarget> targets, String holderId,
                                    String dispatchId, Integer ttlSeconds, String purpose) {
         if (targets == null || targets.isEmpty()) {
@@ -54,17 +57,26 @@ public class TargetLeaseService {
         if (holderId == null || holderId.isBlank()) {
             throw SupervisionException.invalid("holderId 不能为空");
         }
+        String normalizedHolder = holderId.trim();
         int ttl = normalizeTtl(ttlSeconds);
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime expiresAt = now.plusSeconds(ttl);
         List<LeaseView> acquired = new ArrayList<>();
 
-        for (LeaseTarget target : targets) {
+        // 按固定顺序加锁，避免多目标并发抢锁产生死锁
+        List<LeaseTarget> ordered = targets.stream()
+                .distinct()
+                .sorted(Comparator.comparing(LeaseTarget::targetKind).thenComparing(LeaseTarget::targetId))
+                .toList();
+
+        for (LeaseTarget target : ordered) {
+            // 通过目标治理行 SELECT ... FOR UPDATE 串行化同一目标的并发租约抢占
+            governanceService.lockRowForUpdate(projectId, target.targetKind(), target.targetId());
             expireStaleLeases(projectId, target.targetKind(), target.targetId(), now);
             List<TargetLeaseEntity> actives = findActiveLeases(projectId, target.targetKind(), target.targetId(), now);
             TargetLeaseEntity mine = null;
             for (TargetLeaseEntity lease : actives) {
-                if (!holderId.equals(lease.getHolderId())) {
+                if (!normalizedHolder.equals(lease.getHolderId())) {
                     throw SupervisionException.leaseConflict(
                             target.targetKind(),
                             target.targetId(),
@@ -90,7 +102,7 @@ public class TargetLeaseService {
                         .targetKind(target.targetKind())
                         .targetId(target.targetId())
                         .leaseToken("lse-" + UUID.randomUUID().toString().replace("-", ""))
-                        .holderId(holderId.trim())
+                        .holderId(normalizedHolder)
                         .dispatchId(dispatchId)
                         .purpose(purpose)
                         .acquiredAt(now)
@@ -109,15 +121,23 @@ public class TargetLeaseService {
         if (leaseToken == null || leaseToken.isBlank()) {
             throw SupervisionException.invalid("leaseToken 不能为空");
         }
+        if (holderId == null || holderId.isBlank()) {
+            throw SupervisionException.invalid("续期租约必须提供 holderId");
+        }
         TargetLeaseEntity lease = leaseMapper.selectOne(Wrappers.<TargetLeaseEntity>lambdaQuery()
                 .eq(TargetLeaseEntity::getProjectId, projectId)
                 .eq(TargetLeaseEntity::getLeaseToken, leaseToken.trim()));
+        if (lease == null) {
+            throw SupervisionException.notFound("租约不存在或已过期");
+        }
+        governanceService.lockRowForUpdate(projectId, lease.getTargetKind(), lease.getTargetId());
+        lease = leaseMapper.selectById(lease.getId());
         LocalDateTime now = LocalDateTime.now();
         if (lease == null || lease.getActiveFlag() == null || lease.getActiveFlag() != 1
                 || lease.getExpiresAt().isBefore(now)) {
             throw SupervisionException.notFound("租约不存在或已过期");
         }
-        if (holderId != null && !holderId.isBlank() && !holderId.equals(lease.getHolderId())) {
+        if (!holderId.trim().equals(lease.getHolderId())) {
             throw SupervisionException.leaseConflict(
                     lease.getTargetKind(),
                     lease.getTargetId(),
@@ -135,13 +155,21 @@ public class TargetLeaseService {
         if (leaseToken == null || leaseToken.isBlank()) {
             throw SupervisionException.invalid("leaseToken 不能为空");
         }
+        if (!force && (holderId == null || holderId.isBlank())) {
+            throw SupervisionException.invalid("非强制释放租约必须提供 holderId");
+        }
         TargetLeaseEntity lease = leaseMapper.selectOne(Wrappers.<TargetLeaseEntity>lambdaQuery()
                 .eq(TargetLeaseEntity::getProjectId, projectId)
                 .eq(TargetLeaseEntity::getLeaseToken, leaseToken.trim()));
         if (lease == null) {
             throw SupervisionException.notFound("租约不存在");
         }
-        if (!force && holderId != null && !holderId.isBlank() && !holderId.equals(lease.getHolderId())) {
+        governanceService.lockRowForUpdate(projectId, lease.getTargetKind(), lease.getTargetId());
+        lease = leaseMapper.selectById(lease.getId());
+        if (lease == null) {
+            throw SupervisionException.notFound("租约不存在");
+        }
+        if (!force && !holderId.trim().equals(lease.getHolderId())) {
             throw SupervisionException.leaseConflict(
                     lease.getTargetKind(),
                     lease.getTargetId(),
@@ -177,7 +205,7 @@ public class TargetLeaseService {
         LocalDateTime now = LocalDateTime.now();
         List<TargetLeaseEntity> actives = findActiveLeases(projectId, normalized, targetId, now);
         for (TargetLeaseEntity lease : actives) {
-            if (holderId == null || holderId.isBlank() || !holderId.equals(lease.getHolderId())) {
+            if (holderId == null || holderId.isBlank() || !holderId.trim().equals(lease.getHolderId())) {
                 throw SupervisionException.leaseConflict(
                         normalized,
                         targetId,

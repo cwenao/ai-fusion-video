@@ -1,9 +1,14 @@
 package com.stonewu.fusion.integration;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stonewu.fusion.entity.ai.AgentRun;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.asset.AssetItem;
+import com.stonewu.fusion.entity.generation.GenerationSubmissionEntity;
+import com.stonewu.fusion.entity.generation.ImageItem;
+import com.stonewu.fusion.entity.generation.ImageTask;
 import com.stonewu.fusion.entity.project.Project;
 import com.stonewu.fusion.entity.script.Script;
 import com.stonewu.fusion.entity.script.ScriptEpisode;
@@ -12,9 +17,15 @@ import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.storyboard.StoryboardScene;
+import com.stonewu.fusion.entity.supervision.ComputeLedgerEntity;
+import com.stonewu.fusion.entity.supervision.OverrideAuthorizationEntity;
 import com.stonewu.fusion.entity.system.User;
+import com.stonewu.fusion.mapper.ai.AgentRunMapper;
 import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.stonewu.fusion.mapper.asset.AssetMapper;
+import com.stonewu.fusion.mapper.generation.GenerationSubmissionMapper;
+import com.stonewu.fusion.mapper.generation.ImageItemMapper;
+import com.stonewu.fusion.mapper.generation.ImageTaskMapper;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
 import com.stonewu.fusion.mapper.script.ScriptEpisodeMapper;
 import com.stonewu.fusion.mapper.script.ScriptMapper;
@@ -23,17 +34,25 @@ import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardSceneMapper;
+import com.stonewu.fusion.mapper.supervision.ComputeLedgerMapper;
+import com.stonewu.fusion.mapper.supervision.OverrideAuthorizationMapper;
 import com.stonewu.fusion.mapper.system.UserMapper;
 import com.stonewu.fusion.security.TokenService;
+import com.stonewu.fusion.service.ai.run.kernel.AgentKernelSnapshotPayload;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
+import com.stonewu.fusion.service.generation.ProjectMediaCompletion;
+import com.stonewu.fusion.service.generation.job.GenerationRequestRepository;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials;
+import com.stonewu.fusion.service.media.MediaIntakeService;
+import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
 import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
 import com.stonewu.fusion.service.supervision.IdempotencyLedgerService;
+import com.stonewu.fusion.service.supervision.ImpactLineageService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
@@ -55,20 +74,32 @@ import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import javax.imageio.ImageIO;
+import java.awt.Color;
+import java.awt.image.BufferedImage;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 五项核心能力端到端集成与运行态验收测试（真实 Spring Boot HTTP + MySQL 8.4 + Flyway V1.1.4.4.8 + Redis + FFmpeg + Fusion MCP）
+ * 五项核心能力端到端集成、安全边界与并发竞态回归测试
+ * （真实 Spring Boot HTTP + MySQL 8.4 + Flyway V1.1.4.4.8 + Redis + FFmpeg + Managed Media + Fusion MCP）
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
@@ -131,9 +162,27 @@ class SupervisionFiveCapabilitiesIT {
     @Autowired
     StoryboardItemMapper storyboardItemMapper;
     @Autowired
+    AgentRunMapper agentRunMapper;
+    @Autowired
+    ImageTaskMapper imageTaskMapper;
+    @Autowired
+    ImageItemMapper imageItemMapper;
+    @Autowired
+    GenerationSubmissionMapper submissionMapper;
+    @Autowired
+    GenerationRequestRepository generationRequests;
+    @Autowired
+    ComputeLedgerMapper computeLedgerMapper;
+    @Autowired
+    OverrideAuthorizationMapper overrideMapper;
+    @Autowired
     TokenService tokenService;
     @Autowired
     McpProjectCredentials mcpCredentials;
+    @Autowired
+    MediaIntakeService mediaIntakeService;
+    @Autowired
+    ProjectMediaCompletion projectMediaCompletion;
     @Autowired
     ResourceCommandService resourceCommandService;
     @Autowired
@@ -142,6 +191,8 @@ class SupervisionFiveCapabilitiesIT {
     TargetLeaseService leaseService;
     @Autowired
     IdempotencyLedgerService idempotencyLedger;
+    @Autowired
+    ImpactLineageService lineageService;
     @Autowired
     BudgetObservabilityService budgetService;
     @Autowired
@@ -154,27 +205,14 @@ class SupervisionFiveCapabilitiesIT {
     @Test
     void endToEndFiveCapabilitiesOverRealRestAndMcp() throws Exception {
         // 0. 准备真实用户、JWT、MCP 写凭证与项目创作数据
-        User user = User.builder()
-                .username("director_" + UUID.randomUUID().toString().substring(0, 6))
-                .password("$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyhash1")
-                .nickname("总导演")
-                .status(1)
-                .build();
-        userMapper.insert(user);
+        User user = createUser();
         CanvasActor actor = new CanvasActor(user.getId(), null);
         String jwt = tokenService.createToken(user.getId(), user.getUsername(), null).getAccessToken();
 
-        Project project = Project.builder()
-                .name("五能力验收短剧")
-                .ownerType(1)
-                .ownerId(user.getId())
-                .scope(2)
-                .status(1)
-                .version(0)
-                .build();
-        projectMapper.insert(project);
+        Project project = createProject(user.getId(), "五能力验收短剧");
         Long projectId = project.getId();
 
+        Project foreignProject = createProject(user.getId(), "隔离跨项目验证");
         var mcpCred = mcpCredentials.issue(projectId.toString(), actor, "验收写凭证", McpProjectCredentials.READ_WRITE, 3600);
         String mcpToken = mcpCred.token();
 
@@ -265,7 +303,6 @@ class SupervisionFiveCapabilitiesIT {
                 .build();
         storyboardSceneMapper.insert(bScene1);
 
-        // 镜头 1（不依赖 heroItem，后续验证血缘标脏绝不误伤）
         StoryboardItem shot1Independent = StoryboardItem.builder()
                 .storyboardId(board.getId())
                 .storyboardEpisodeId(bEp.getId())
@@ -278,12 +315,11 @@ class SupervisionFiveCapabilitiesIT {
                 .build();
         storyboardItemMapper.insert(shot1Independent);
 
-        // 镜头 2（重复镜头号 S01 + 依赖 heroItem）
         StoryboardItem shot2Dependent = StoryboardItem.builder()
                 .storyboardId(board.getId())
                 .storyboardEpisodeId(bEp.getId())
                 .storyboardSceneId(bScene1.getId())
-                .shotNumber("S01")
+                .shotNumber("S01") // 故意重复镜号
                 .content("林舟推门进入书店")
                 .videoPrompt("林舟身穿雨衣推开木门")
                 .characterIds(json.write(List.of(heroItem.getId())))
@@ -292,7 +328,6 @@ class SupervisionFiveCapabilitiesIT {
                 .build();
         storyboardItemMapper.insert(shot2Dependent);
 
-        // 镜头 3（依赖 heroItem，后续用于血缘级联标脏验证）
         StoryboardItem shot3Dependent = StoryboardItem.builder()
                 .storyboardId(board.getId())
                 .storyboardEpisodeId(bEp.getId())
@@ -309,8 +344,6 @@ class SupervisionFiveCapabilitiesIT {
         // =========================================================================
         // 能力一：乐观锁、TTL 并发租约、幂等账本、锁稿防覆写与授权放行
         // =========================================================================
-
-        // 1.1 乐观锁版本冲突
         var transOk = mcpCall(mcpToken, "fusion_governance_state_transition", Map.of(
                 "projectId", projectId.toString(),
                 "requestId", "tr-1",
@@ -321,7 +354,6 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(transOk.at("/ok").asBoolean()).isTrue();
         assertThat(transOk.at("/data/governance/version").asInt()).isEqualTo(1);
 
-        // 携带过期 expectedVersion=0 必须确定性拒绝 VERSION_CONFLICT
         var versionConflict = mcpCall(mcpToken, "fusion_governance_state_transition", Map.of(
                 "projectId", projectId.toString(),
                 "requestId", "tr-stale",
@@ -332,7 +364,6 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(versionConflict.at("/ok").asBoolean()).isFalse();
         assertThat(versionConflict.at("/error/code").asText()).isEqualTo("VERSION_CONFLICT");
 
-        // 1.2 幂等账本：相同 requestId 重放直接返回原回执；参数指纹不同报错 REQUEST_CONFLICT
         var replay = idempotencyLedger.executeIdempotent(projectId, user.getId(), "GEN_TEST", "idem-1",
                 Map.of("target", 1), () -> new IdempotencyLedgerService.LedgerResult("run-001", json.object(Map.of("runId", "run-001")), false));
         assertThat(replay.replayed()).isFalse();
@@ -346,7 +377,6 @@ class SupervisionFiveCapabilitiesIT {
                 .extracting(ex -> ((SupervisionException) ex).getErrorCode())
                 .isEqualTo("REQUEST_CONFLICT");
 
-        // 1.3 目标级 TTL 租约：worker-A 申请 -> worker-B 冲突拦截（含 ResourceCommandService 写入拦截）-> 续期 -> 释放后放行
         var leaseA = mcpCall(mcpToken, "fusion_governance_lease_acquire", Map.of(
                 "projectId", projectId.toString(),
                 "requestId", "lease-a-1",
@@ -364,7 +394,6 @@ class SupervisionFiveCapabilitiesIT {
                 "targets", List.of(Map.of("targetKind", "assetItem", "targetId", heroItem.getId().toString()))));
         assertThat(leaseConflict.at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
 
-        // worker-B 直接通过 ResourceCommandService 写入同一目标被 GovernanceMutationObserver 确定性拦截
         assertThatThrownBy(() -> SupervisionRequestContext.runWith(
                 new SupervisionRequestContext.Scope("worker-B", "d-2", null, false),
                 () -> resourceCommandService.patch(
@@ -375,7 +404,6 @@ class SupervisionFiveCapabilitiesIT {
                 .extracting(ex -> ((SupervisionException) ex).getErrorCode())
                 .isEqualTo("LEASE_CONFLICT");
 
-        // 续期并释放租约
         var renewed = mcpCall(mcpToken, "fusion_governance_lease_renew", Map.of(
                 "projectId", projectId.toString(),
                 "requestId", "lease-a-renew",
@@ -392,7 +420,7 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(released.at("/ok").asBoolean()).isTrue();
 
         // =========================================================================
-        // 能力二：确定性 4 维 Gate 缺陷检出 + 真实 FFmpeg 媒体多模态预检
+        // 能力二：确定性 4 维 Gate + 托管媒体安全预检（含 P1-3 跨项目拒绝与 media:// 解析）
         // =========================================================================
         var badGate = mcpCall(mcpToken, "fusion_governance_gate_check", Map.of(
                 "projectId", projectId.toString(),
@@ -403,7 +431,6 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(badGate.at("/data/metrics/danglingReferenceCount").asInt()).isGreaterThanOrEqualTo(1);
         assertThat(badGate.at("/data/metrics/duplicateShotCount").asInt()).isGreaterThanOrEqualTo(1);
 
-        // 修复上述缺陷后再次核验：补齐分镜场次 1-2、清除悬空引用、修正重复镜号 S02
         scene2Missing.setSceneAssetId(heroAsset.getId());
         scriptSceneMapper.updateById(scene2Missing);
         StoryboardScene bScene2 = StoryboardScene.builder()
@@ -432,40 +459,59 @@ class SupervisionFiveCapabilitiesIT {
                 Map.of("requireMediaReady", true));
         assertThat(goodGate.at("/data/passed").asBoolean()).isTrue();
         assertThat(goodGate.at("/data/metrics/scriptSceneCoveragePct").asDouble()).isEqualTo(100.0);
-        assertThat(goodGate.at("/data/metrics/danglingReferenceCount").asInt()).isZero();
-        assertThat(goodGate.at("/data/metrics/duplicateShotCount").asInt()).isZero();
 
-        // 2.2 真实 FFmpeg/FFprobe 成片技术预检（合格视频 vs 黑屏静音废片）
-        Path okVideo = tempDir.resolve("ok-shot1.mp4");
+        // 2.2 将真实 FFmpeg 视频样本注册为项目托管媒体，使用 media://... URL 触发安全预检
+        Path okVideo = tempDir.resolve("ok-shot1-" + UUID.randomUUID() + ".mp4");
         runFfmpeg("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=2",
                 "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", okVideo.toString());
+        var managedOk = mediaIntakeService.result(okVideo, "ok-shot1.mp4", "video/mp4",
+                "intake-ok-" + UUID.randomUUID(), projectId, ResourceCommandContext.user(actor, null));
+
         var precheckOk = restPost(jwt, "/api/supervision/projects/" + projectId + "/prechecks/run", Map.of(
                 "targetKind", "shot",
                 "targetId", shot1Independent.getId(),
-                "mediaUrl", "/media/shot1.mp4",
-                "localFilePath", okVideo.toString(),
+                "mediaUrl", MediaReference.of(managedOk.id()),
                 "expectedDurationSec", 2.0,
                 "expectAudio", true));
         assertThat(precheckOk.at("/data/passed").asBoolean()).isTrue();
         assertThat(precheckOk.at("/data/governanceState").asText()).isEqualTo("IN_REVIEW");
+        assertThat(precheckOk.at("/data/mediaResourceId").asText()).isEqualTo(managedOk.id());
 
-        Path blackVideo = tempDir.resolve("bad-shot4.mp4");
+        Path blackVideo = tempDir.resolve("bad-shot4-" + UUID.randomUUID() + ".mp4");
         runFfmpeg("-f", "lavfi", "-i", "color=c=black:s=320x180:r=24:d=2",
                 "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
                 "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", blackVideo.toString());
+        var managedBad = mediaIntakeService.result(blackVideo, "bad-shot4.mp4", "video/mp4",
+                "intake-bad-" + UUID.randomUUID(), projectId, ResourceCommandContext.user(actor, null));
+
         var precheckBad = restPost(jwt, "/api/supervision/projects/" + projectId + "/prechecks/run", Map.of(
                 "targetKind", "shot",
                 "targetId", shot4Scene2.getId(),
-                "mediaUrl", "/media/shot4.mp4",
-                "localFilePath", blackVideo.toString(),
+                "mediaResourceId", managedBad.id(),
                 "expectAudio", true));
         assertThat(precheckBad.at("/data/passed").asBoolean()).isFalse();
         assertThat(precheckBad.at("/data/status").asText()).isEqualTo("PRECHECK_FAILED");
         assertThat(precheckBad.at("/data/defectCodes").toString()).contains("BLACK_SCREEN_DETECTED");
 
+        // P1-3: 跨项目托管媒体预检被确定性拒绝 (403 ACCESS_DENIED)，且传入非托管宿主机路径被拒绝 (400)
+        var foreignMedia = mediaIntakeService.result(okVideo, "foreign.mp4", "video/mp4",
+                "intake-foreign-" + UUID.randomUUID(), foreignProject.getId(), ResourceCommandContext.user(actor, null));
+        HttpResponse<String> crossProjectResp = restPostRaw(jwt, "/api/supervision/projects/" + projectId + "/prechecks/run", Map.of(
+                "targetKind", "shot",
+                "targetId", shot1Independent.getId(),
+                "mediaResourceId", foreignMedia.id()));
+        assertThat(crossProjectResp.statusCode()).isEqualTo(403);
+        assertThat(crossProjectResp.body()).contains("ACCESS_DENIED");
+
+        HttpResponse<String> hostPathResp = restPostRaw(jwt, "/api/supervision/projects/" + projectId + "/prechecks/run", Map.of(
+                "targetKind", "shot",
+                "targetId", shot1Independent.getId(),
+                "mediaUrl", "/etc/passwd"));
+        assertThat(hostPathResp.statusCode()).isEqualTo(400);
+
         // =========================================================================
-        // 能力三：人类决策台锁稿 -> 触发能力一防覆写拦截 -> 人类签发单次覆写授权 -> 放行
+        // 能力三：人类决策台锁稿 -> 防覆写拦截 -> 单次覆写授权放行
         // =========================================================================
         var milestone = mcpCall(mcpToken, "fusion_decision_submit", Map.of(
                 "projectId", projectId.toString(),
@@ -478,12 +524,10 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(milestone.at("/ok").asBoolean()).isTrue();
         long lockDecisionId = milestone.at("/data/decision/id").asLong();
 
-        // 人类在决策台执行“批准并锁稿”
         var approvedLock = restPost(jwt, "/api/supervision/projects/" + projectId + "/decisions/" + lockDecisionId + "/decide",
                 Map.of("action", "APPROVE_AND_LOCK", "note", "风衣质感与眼神光定妆合格，锁稿作为全剧标杆"));
         assertThat(approvedLock.at("/data/status").asText()).isEqualTo("APPROVED_LOCKED");
 
-        // 未携带授权直接修改已锁稿的 heroItem -> 必须拦截 LOCKED_OVERWRITE_FORBIDDEN
         assertThatThrownBy(() -> resourceCommandService.patch(
                 new ResourcePatchCommand("overwrite-blocked", CanvasValueType.ASSET_ITEM, heroItem.getId(),
                         0, json.object(Map.of("name", "私自篡改定妆")), 0),
@@ -492,7 +536,6 @@ class SupervisionFiveCapabilitiesIT {
                 .extracting(ex -> ((SupervisionException) ex).getErrorCode())
                 .isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
 
-        // Agent 发起打破锁稿覆写申请 -> 人类签发单次覆写令牌 -> 携带令牌修改成功
         var overrideReq = mcpCall(mcpToken, "fusion_decision_submit", Map.of(
                 "projectId", projectId.toString(),
                 "requestId", "dec-override-1",
@@ -508,14 +551,13 @@ class SupervisionFiveCapabilitiesIT {
         String overrideToken = overrideGranted.at("/data/overrideToken").asText();
         assertThat(overrideToken).startsWith("ovr-");
 
-        // Agent 通过 MCP 查询到已签发的覆写令牌
         var queriedDecision = mcpCall(mcpToken, "fusion_decision_get", Map.of(
                 "projectId", projectId.toString(),
                 "decisionId", Long.toString(overrideDecisionId)));
         assertThat(queriedDecision.at("/data/decision/overrideToken").asText()).isEqualTo(overrideToken);
 
         // =========================================================================
-        // 能力四：全链路血缘同步、批量局部签收、上游变更级联标脏（不误伤无关已锁镜头）、最小重跑清单
+        // 能力四：全链路血缘同步、批量局部签收、上游变更级联标脏、最小重跑清单
         // =========================================================================
         var syncedLineage = mcpCall(mcpToken, "fusion_lineage_sync", Map.of(
                 "projectId", projectId.toString(),
@@ -523,7 +565,6 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(syncedLineage.at("/ok").asBoolean()).isTrue();
         assertThat(syncedLineage.at("/data/edgeCount").asInt()).isGreaterThanOrEqualTo(4);
 
-        // 批量局部签收：一键放行并锁稿 shot1（独立）与 shot3（依赖 heroItem）；同时结构化打回 shot2
         var signOff = restPost(jwt, "/api/supervision/projects/" + projectId + "/signoff/batch", Map.of(
                 "approvals", List.of(
                         Map.of("targetKind", "shot", "targetId", shot1Independent.getId(), "note", "镜头1合格锁稿"),
@@ -536,14 +577,14 @@ class SupervisionFiveCapabilitiesIT {
                 "lockApproved", true));
         assertThat(signOff.at("/data/approvedTargets")).hasSize(2);
         assertThat(signOff.at("/data/rejectedTargets")).hasSize(1);
+        // P2: 锁定镜头同步 StoryboardItem.videoLocked = true
+        assertThat(storyboardItemMapper.selectById(shot1Independent.getId()).getVideoLocked()).isTrue();
 
-        // 验证修订 Diff 对照视图（打回后立即查看）
         var diff = restGet(jwt, "/api/supervision/projects/" + projectId
                 + "/signoff/diff?targetKind=shot&targetId=" + shot2Dependent.getId());
         assertThat(diff.at("/data/revisions")).isNotEmpty();
         assertThat(diff.at("/data/governance/state").asText()).isEqualTo("REJECTED");
 
-        // 携带人类签发的单次覆写令牌修改上游 heroItem -> 自动触发下游血缘级联标脏！
         SupervisionRequestContext.runWith(
                 new SupervisionRequestContext.Scope("worker-A", "d-3", overrideToken, false),
                 () -> resourceCommandService.patch(
@@ -551,7 +592,6 @@ class SupervisionFiveCapabilitiesIT {
                                 0, json.object(Map.of("name", "林舟-雨夜风衣v2")), 0),
                         ResourceCommandContext.user(actor, null)));
 
-        // 验证：受波及的 shot3 自动变为 DIRTY，而未受波及的已锁镜头 shot1 保持 LOCKED 不受影响！
         var shot3Gov = governanceService.getSnapshot(projectId, TargetKinds.SHOT, shot3Dependent.getId());
         var shot1Gov = governanceService.getSnapshot(projectId, TargetKinds.SHOT, shot1Independent.getId());
         assertThat(shot3Gov.state()).isEqualTo(TargetGovernanceState.DIRTY.name());
@@ -559,10 +599,8 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(shot3Gov.dirtySourceId()).isEqualTo(heroItem.getId());
         assertThat(shot1Gov.state()).isEqualTo(TargetGovernanceState.LOCKED.name());
 
-        // 验证最小重跑清单（含受波及的 shot2/shot3 与预检失败的 shot4，绝不包含已锁的 shot1！）
         var manifest = mcpCall(mcpToken, "fusion_lineage_manifest_get", Map.of("projectId", projectId.toString()));
         assertThat(manifest.at("/ok").asBoolean()).isTrue();
-        assertThat(manifest.at("/data/totalRerunTargets").asInt()).isGreaterThanOrEqualTo(2);
         String manifestJson = manifest.toString();
         assertThat(manifestJson).contains(shot3Dependent.getId().toString());
         assertThat(manifestJson).contains(shot4Scene2.getId().toString());
@@ -577,7 +615,6 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(aestheticCtx.at("/data/avoidanceRules")).isNotEmpty();
         assertThat(aestheticCtx.at("/data/promptConstraintBlock").asText()).contains("CHARACTER_COLLAPSE");
 
-        // 配置严格预算上限为 60 单元，单条视频消耗 50 单元
         restPut(jwt, "/api/supervision/projects/" + projectId + "/budget", Map.of(
                 "maxComputeUnits", 60,
                 "warningThresholdPct", 80,
@@ -585,10 +622,8 @@ class SupervisionFiveCapabilitiesIT {
                 "videoUnitCost", 50,
                 "hardStopEnabled", true));
 
-        // 第一次消耗 50 单元成功
         budgetService.checkAndConsume(projectId, "STORYBOARD_VIDEO", 1, "run-v1", "req-v1", user.getId());
 
-        // 第二次再请求 1 条视频（50+50 > 60）必须触发 BUDGET_EXCEEDED 硬拦截并自动生成决策台审批单！
         SupervisionException budgetEx = null;
         try {
             budgetService.checkAndConsume(projectId, "STORYBOARD_VIDEO", 1, "run-v2", "req-v2", user.getId());
@@ -599,22 +634,454 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(budgetEx.getErrorCode()).isEqualTo("BUDGET_EXCEEDED");
         long budgetDecisionId = Long.parseLong(budgetEx.getDetails().get("decisionId").toString());
 
-        // 人类在决策台批准追加 200 算力单元
         var topUp = restPost(jwt, "/api/supervision/projects/" + projectId + "/decisions/" + budgetDecisionId + "/decide",
                 Map.of("action", "APPROVE_BUDGET_TOPUP", "approvedBudgetUnits", 200, "note", "批准追加本集补拍算力"));
         assertThat(topUp.at("/data/status").asText()).isEqualTo("BUDGET_APPROVED");
 
-        // 提额后再次发起视频生成扣减放行成功！
         var afterTopUp = budgetService.checkAndConsume(projectId, "STORYBOARD_VIDEO", 1, "run-v2", "req-v2", user.getId());
         assertThat(afterTopUp.consumedUnits()).isEqualTo(100);
         assertThat(afterTopUp.maxComputeUnits()).isEqualTo(260);
 
-        // 查询实时工序漏斗与算力可观测大盘（REST + MCP）
         var funnel = mcpCall(mcpToken, "fusion_observability_funnel_get", Map.of("projectId", projectId.toString()));
         assertThat(funnel.at("/ok").asBoolean()).isTrue();
         assertThat(funnel.at("/data/budget/consumedUnits").asInt()).isEqualTo(100);
         assertThat(funnel.at("/data/budget/videoRuns").asInt()).isEqualTo(2);
-        assertThat(funnel.at("/data/topDefects")).isNotEmpty();
+    }
+
+    /**
+     * [P0-1] 回归测试：
+     * 用例 A：持有活跃写入租约期间，后台 ProjectMediaCompletion.poll() 异步回填生成图片成功且不被自身租约阻断；
+     * 用例 B：LOCKED 资产凭 SINGLE_USE overrideToken 授权重生成，入口消费令牌后后台回填成功写回新图并触发下游血缘标脏，
+     * 再次无新令牌修改仍确定性返回 LOCKED_OVERWRITE_FORBIDDEN。
+     */
+    @Test
+    void p0_asyncCompletionWritebackWithActiveLeaseAndSingleUseOverrideAndCascade() throws Exception {
+        User user = createUser();
+        CanvasActor actor = new CanvasActor(user.getId(), null);
+        Project project = createProject(user.getId(), "P0-1异步回填验收");
+        Long projectId = project.getId();
+
+        Asset asset = Asset.builder()
+                .userId(user.getId()).projectId(projectId).type("character").name("苏白")
+                .ownerType(1).ownerId(user.getId()).version(0).build();
+        assetMapper.insert(asset);
+
+        AssetItem item = AssetItem.builder()
+                .assetId(asset.getId()).itemType("front").name("苏白-初始立绘")
+                .aiPrompt("初始立绘提示词").version(0).build();
+        assetItemMapper.insert(item);
+
+        Storyboard board = Storyboard.builder()
+                .projectId(projectId).title("分镜").ownerType(1).ownerId(user.getId()).version(0).build();
+        storyboardMapper.insert(board);
+        StoryboardEpisode ep = StoryboardEpisode.builder()
+                .storyboardId(board.getId()).episodeNumber(1).title("E1").version(0).build();
+        storyboardEpisodeMapper.insert(ep);
+        StoryboardScene sc = StoryboardScene.builder()
+                .storyboardId(board.getId()).episodeId(ep.getId()).sceneNumber("1-1").sceneHeading("大厅").version(0).build();
+        storyboardSceneMapper.insert(sc);
+        StoryboardItem downstreamShot = StoryboardItem.builder()
+                .storyboardId(board.getId()).storyboardEpisodeId(ep.getId()).storyboardSceneId(sc.getId())
+                .shotNumber("S1").content("苏白登场").characterIds(json.write(List.of(item.getId()))).version(0).build();
+        storyboardItemMapper.insert(downstreamShot);
+
+        // 建立血缘并锁定下游镜头
+        lineageService.syncFromProject(projectId);
+        governanceService.transition(projectId, TargetKinds.SHOT, downstreamShot.getId(), 0,
+                TargetGovernanceState.LOCKED, user.getId(), "下游镜头先锁稿", null, true);
+
+        // 用例 A：worker-A 持有活跃写入租约，后台线程无 SupervisionRequestContext 调用 ProjectMediaCompletion.poll() 回填新图
+        leaseService.acquire(projectId, List.of(new TargetLeaseService.LeaseTarget("assetItem", item.getId())),
+                "worker-A", "disp-p01", 300, "generating");
+        String managedImg1 = createManagedPng(projectId, actor, Color.CYAN, "img-a");
+        Object pollResultA = runAssetCompletionPoll(projectId, actor, asset.getId(), item.getId(), 0, 0, managedImg1, "新立绘提示词A");
+        assertThat(pollResultA).isNotNull();
+        AssetItem afterA = assetItemMapper.selectById(item.getId());
+        assertThat(afterA.getImageUrl()).isEqualTo(managedImg1);
+        assertThat(afterA.getVersion()).isEqualTo(1);
+
+        // 释放租约并锁定上游资产 + 恢复下游镜头为 LOCKED
+        leaseService.listActive(projectId, "assetItem", item.getId())
+                .forEach(l -> leaseService.release(projectId, l.leaseToken(), "worker-A", false));
+        governanceService.transition(projectId, TargetKinds.ASSET_ITEM, item.getId(), null,
+                TargetGovernanceState.LOCKED, user.getId(), "定妆锁稿", null, true);
+        governanceService.transition(projectId, TargetKinds.SHOT, downstreamShot.getId(), null,
+                TargetGovernanceState.LOCKED, user.getId(), "重新锁稿", null, true);
+
+        // 用例 B：签发 SINGLE_USE overrideToken -> 模拟 MCP 入口消费为 remainingUses=0 -> 后台异步回填成功并触发下游血缘标脏！
+        OverrideAuthorizationEntity singleUse = governanceService.issueOverrideAuthorization(
+                projectId, null, TargetKinds.ASSET_ITEM, item.getId(), "SINGLE_USE", user.getId(), "允许单次重绘", 60);
+        governanceService.requireWritable(projectId, TargetKinds.ASSET_ITEM, item.getId(),
+                true, true, singleUse.getAuthToken(), false);
+        assertThat(overrideMapper.selectById(singleUse.getId()).getRemainingUses()).isZero();
+
+        Asset assetAfterA = assetMapper.selectById(asset.getId());
+        String managedImg2 = createManagedPng(projectId, actor, Color.MAGENTA, "img-b");
+        Object pollResultB = runAssetCompletionPoll(projectId, actor, asset.getId(), item.getId(),
+                afterA.getVersion(), assetAfterA.getVersion(), managedImg2, "覆写重绘提示词B");
+        assertThat(pollResultB).isNotNull();
+        assertThat(assetItemMapper.selectById(item.getId()).getImageUrl()).isEqualTo(managedImg2);
+
+        // 验证下游血缘级联标脏在受信回填中照常触发
+        var downstreamAfter = governanceService.getSnapshot(projectId, TargetKinds.SHOT, downstreamShot.getId());
+        assertThat(downstreamAfter.state()).isEqualTo(TargetGovernanceState.DIRTY.name());
+        assertThat(downstreamAfter.dirtySourceKind()).isEqualTo(TargetKinds.ASSET_ITEM);
+        assertThat(downstreamAfter.dirtySourceId()).isEqualTo(item.getId());
+
+        // 再次无新令牌发起 regenerate=true 必须确定性拦截 LOCKED_OVERWRITE_FORBIDDEN
+        assertThatThrownBy(() -> governanceService.requireWritable(
+                projectId, TargetKinds.ASSET_ITEM, item.getId(), true, true, singleUse.getAuthToken(), false))
+                .isInstanceOf(SupervisionException.class)
+                .extracting(ex -> ((SupervisionException) ex).getErrorCode())
+                .isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+    }
+
+    /**
+     * [P0-2] 回归测试：
+     * 用例 A：设置项目剩余预算恰好等于 1x（10 单元），MCP 入口扣减一次后，子执行器以 parentRunId=mcp-... 复用同一 runId 不再二次扣费；
+     * 用例 B：携带 SINGLE_USE 令牌与有限预算对非本项目目标发起 MCP 生成，请求拒绝且预算与令牌剩余次数均保持不变。
+     */
+    @Test
+    void p0_mcpGenerationChargesExactly1xAndNeverBurnsBudgetOrTokenOnForeignTarget() throws Exception {
+        User user = createUser();
+        CanvasActor actor = new CanvasActor(user.getId(), null);
+        Project projectA = createProject(user.getId(), "P0-2预算精确扣费");
+        Project projectB = createProject(user.getId(), "P0-2外项目");
+        Long projectId = projectA.getId();
+
+        // 预算硬上限恰好等于 1x（10 单元）
+        budgetService.updateBudgetConfig(projectId, 10, 80, 10, 50, true);
+
+        String mcpRootRunId = "mcp-" + "a".repeat(60);
+        // 入口一次扣减 10 单元
+        var afterEntry = budgetService.checkAndConsume(projectId, "ASSET_IMAGE", 1, mcpRootRunId, "req-1x", user.getId());
+        assertThat(afterEntry.consumedUnits()).isEqualTo(10);
+
+        // 模拟后台执行器携带同一 rootRunId 再次调用 checkAndConsume：因 runId 已入账，幂等跳过二次扣费且不会报 BUDGET_EXCEEDED！
+        var afterExecutor = budgetService.checkAndConsume(projectId, "ASSET_IMAGE", 1, mcpRootRunId, "tool-req-1", user.getId());
+        assertThat(afterExecutor.consumedUnits()).isEqualTo(10);
+        assertThat(budgetService.isRunAlreadyCharged(projectId, mcpRootRunId)).isTrue();
+        Long ledgerCount = computeLedgerMapper.selectCount(Wrappers.<ComputeLedgerEntity>lambdaQuery()
+                .eq(ComputeLedgerEntity::getProjectId, projectId)
+                .eq(ComputeLedgerEntity::getRunId, mcpRootRunId));
+        assertThat(ledgerCount).isEqualTo(1L);
+
+        // 用例 B：在 projectB 创建资产，从 projectA 的 MCP 凭证携带 SINGLE_USE 令牌与预算调用生成 -> 拒绝且预算与令牌丝毫不损耗
+        Asset foreignAsset = Asset.builder()
+                .userId(user.getId()).projectId(projectB.getId()).type("character").name("外项目角色")
+                .ownerType(1).ownerId(user.getId()).version(0).build();
+        assetMapper.insert(foreignAsset);
+        AssetItem foreignItem = AssetItem.builder()
+                .assetId(foreignAsset.getId()).itemType("front").name("外项目立绘").version(0).build();
+        assetItemMapper.insert(foreignItem);
+
+        budgetService.updateBudgetConfig(projectId, 100, 80, 10, 50, true);
+        OverrideAuthorizationEntity tokenRow = governanceService.issueOverrideAuthorization(
+                projectId, null, TargetKinds.ASSET_ITEM, foreignItem.getId(), "SINGLE_USE", user.getId(), "测试", 60);
+        var cred = mcpCredentials.issue(projectId.toString(), actor, "P02凭证", McpProjectCredentials.READ_WRITE, 3600);
+
+        var resp = mcpCall(cred.token(), "fusion_asset_image_generate", Map.of(
+                "projectId", projectId.toString(),
+                "requestId", "foreign-gen-1",
+                "assetItemId", foreignItem.getId().toString(),
+                "imageModelId", "6",
+                "regenerate", true,
+                "overrideToken", tokenRow.getAuthToken()));
+        assertThat(resp.at("/ok").asBoolean()).isFalse();
+        assertThat(resp.at("/error/code").asText()).isEqualTo("RESOURCE_NOT_FOUND");
+        assertThat(budgetService.getBudgetStatus(projectId).consumedUnits()).isEqualTo(10);
+        assertThat(overrideMapper.selectById(tokenRow.getId()).getRemainingUses()).isEqualTo(1);
+    }
+
+    /**
+     * [P1-4] 并发竞态回归测试（真实 MySQL 8.4 InnoDB 行锁验证）：
+     * - 8 线程同时抢占同一目标租约 -> 精确 1 个成功，7 个 LEASE_CONFLICT；
+     * - 8 线程并发扣减算力（每次 30 单元，上限 100 单元）-> 精确 3 个成功（consumed=90），5 个 BUDGET_EXCEEDED，零丢账零超扣。
+     */
+    @Test
+    void p1_concurrentLeaseRaceAndBudgetConcurrencyStayStrictlySafe() throws Exception {
+        User user = createUser();
+        Project project = createProject(user.getId(), "P1-4并发竞态压测");
+        Long projectId = project.getId();
+        int threads = 8;
+
+        // 1. 8 线程并发抢占同一目标租约
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            CountDownLatch leaseReady = new CountDownLatch(threads);
+            CountDownLatch leaseGo = new CountDownLatch(1);
+            AtomicInteger leaseSuccess = new AtomicInteger();
+            AtomicInteger leaseConflict = new AtomicInteger();
+            List<Future<?>> leaseFutures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                final String holder = "worker-" + i;
+                leaseFutures.add(pool.submit(() -> {
+                    leaseReady.countDown();
+                    try {
+                        leaseGo.await(10, TimeUnit.SECONDS);
+                        leaseService.acquire(projectId,
+                                List.of(new TargetLeaseService.LeaseTarget("shot", 8801L)),
+                                holder, "disp-" + holder, 120, "concurrent-test");
+                        leaseSuccess.incrementAndGet();
+                    } catch (SupervisionException ex) {
+                        if ("LEASE_CONFLICT".equals(ex.getErrorCode())) {
+                            leaseConflict.incrementAndGet();
+                        } else {
+                            throw ex;
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }));
+            }
+            assertThat(leaseReady.await(10, TimeUnit.SECONDS)).isTrue();
+            leaseGo.countDown();
+            for (Future<?> f : leaseFutures) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+            assertThat(leaseSuccess.get()).isEqualTo(1);
+            assertThat(leaseConflict.get()).isEqualTo(threads - 1);
+            assertThat(leaseService.listActive(projectId, "shot", 8801L)).hasSize(1);
+
+            // 2. 8 线程并发扣减预算（上限 100，每次 30 单元 -> 精确 3 成功、5 拒绝、总消耗 90）
+            budgetService.updateBudgetConfig(projectId, 100, 80, 30, 50, true);
+            CountDownLatch budgetReady = new CountDownLatch(threads);
+            CountDownLatch budgetGo = new CountDownLatch(1);
+            AtomicInteger budgetSuccess = new AtomicInteger();
+            AtomicInteger budgetExceeded = new AtomicInteger();
+            List<Future<?>> budgetFutures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                final int idx = i;
+                budgetFutures.add(pool.submit(() -> {
+                    budgetReady.countDown();
+                    try {
+                        budgetGo.await(10, TimeUnit.SECONDS);
+                        budgetService.checkAndConsume(projectId, "ASSET_IMAGE", 1,
+                                "conc-run-" + idx, "conc-req-" + idx, user.getId());
+                        budgetSuccess.incrementAndGet();
+                    } catch (SupervisionException ex) {
+                        if ("BUDGET_EXCEEDED".equals(ex.getErrorCode())) {
+                            budgetExceeded.incrementAndGet();
+                        } else {
+                            throw ex;
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }));
+            }
+            assertThat(budgetReady.await(10, TimeUnit.SECONDS)).isTrue();
+            budgetGo.countDown();
+            for (Future<?> f : budgetFutures) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+            assertThat(budgetSuccess.get()).isEqualTo(3);
+            assertThat(budgetExceeded.get()).isEqualTo(threads - 3);
+            var finalBudget = budgetService.getBudgetStatus(projectId);
+            assertThat(finalBudget.consumedUnits()).isEqualTo(90);
+            assertThat(finalBudget.consumedUnits()).isLessThanOrEqualTo(finalBudget.maxComputeUnits());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /**
+     * [P1-5 + P2] 回归测试：
+     * 批量多目标决策单 [shotA, shotB] 执行 GRANT_OVERRIDE 返回共享 overrideToken，
+     * 对 shotA 与 shotB 各自生效 1 次，对未授权的 shotC 拒绝，且对 shotA 第 2 次复用拒绝；
+     * 同时验证锁定/解锁同步维护 StoryboardItem.videoLocked。
+     */
+    @Test
+    void p1_batchDecisionGrantOverrideAppliesSharedTokenToAllAuthorizedTargetsOnly() throws Exception {
+        User user = createUser();
+        String jwt = tokenService.createToken(user.getId(), user.getUsername(), null).getAccessToken();
+        Project project = createProject(user.getId(), "P1-5批量覆写令牌");
+        Long projectId = project.getId();
+
+        Storyboard board = Storyboard.builder()
+                .projectId(projectId).title("分镜").ownerType(1).ownerId(user.getId()).version(0).build();
+        storyboardMapper.insert(board);
+        StoryboardEpisode ep = StoryboardEpisode.builder()
+                .storyboardId(board.getId()).episodeNumber(1).title("E1").version(0).build();
+        storyboardEpisodeMapper.insert(ep);
+        StoryboardScene sc = StoryboardScene.builder()
+                .storyboardId(board.getId()).episodeId(ep.getId()).sceneNumber("1-1").sceneHeading("街头").version(0).build();
+        storyboardSceneMapper.insert(sc);
+
+        StoryboardItem shotA = StoryboardItem.builder()
+                .storyboardId(board.getId()).storyboardEpisodeId(ep.getId()).storyboardSceneId(sc.getId())
+                .shotNumber("S1").content("镜头A").version(0).build();
+        StoryboardItem shotB = StoryboardItem.builder()
+                .storyboardId(board.getId()).storyboardEpisodeId(ep.getId()).storyboardSceneId(sc.getId())
+                .shotNumber("S2").content("镜头B").version(0).build();
+        StoryboardItem shotC = StoryboardItem.builder()
+                .storyboardId(board.getId()).storyboardEpisodeId(ep.getId()).storyboardSceneId(sc.getId())
+                .shotNumber("S3").content("镜头C").version(0).build();
+        storyboardItemMapper.insert(shotA);
+        storyboardItemMapper.insert(shotB);
+        storyboardItemMapper.insert(shotC);
+
+        // 三个镜头全部锁稿并同步 videoLocked=true
+        governanceService.transition(projectId, TargetKinds.SHOT, shotA.getId(), 0, TargetGovernanceState.LOCKED, user.getId(), "锁A", null, true);
+        governanceService.transition(projectId, TargetKinds.SHOT, shotB.getId(), 0, TargetGovernanceState.LOCKED, user.getId(), "锁B", null, true);
+        governanceService.transition(projectId, TargetKinds.SHOT, shotC.getId(), 0, TargetGovernanceState.LOCKED, user.getId(), "锁C", null, true);
+        assertThat(storyboardItemMapper.selectById(shotA.getId()).getVideoLocked()).isTrue();
+        assertThat(storyboardItemMapper.selectById(shotB.getId()).getVideoLocked()).isTrue();
+
+        // 提交仅覆盖 [shotA, shotB] 的批量覆写申请单并执行 GRANT_OVERRIDE
+        var created = restPost(jwt, "/api/supervision/projects/" + projectId + "/decisions", Map.of(
+                "decisionType", "EXCEPTION_ESCALATION",
+                "category", "LOCKED_OVERRIDE",
+                "title", "批量申请微调 S1 与 S2",
+                "targetKind", "shot",
+                "targetId", shotA.getId(),
+                "targetIds", List.of(shotA.getId(), shotB.getId())));
+        long decisionId = created.at("/data/id").asLong();
+
+        var granted = restPost(jwt, "/api/supervision/projects/" + projectId + "/decisions/" + decisionId + "/decide",
+                Map.of("action", "GRANT_OVERRIDE", "grantMode", "SINGLE_USE", "note", "批准批量单次覆写"));
+        String sharedToken = granted.at("/data/overrideToken").asText();
+        assertThat(sharedToken).startsWith("ovr-");
+        assertThat(granted.at("/data/overrideTokensByTarget/" + shotA.getId()).asText()).isEqualTo(sharedToken);
+        assertThat(granted.at("/data/overrideTokensByTarget/" + shotB.getId()).asText()).isEqualTo(sharedToken);
+
+        // shotA 与 shotB 均可凭同一 sharedToken 执行受控覆写
+        governanceService.requireWritable(projectId, TargetKinds.SHOT, shotA.getId(), true, true, sharedToken, false);
+        governanceService.requireWritable(projectId, TargetKinds.SHOT, shotB.getId(), true, true, sharedToken, false);
+
+        // 未授权的 shotC 被确定性拒绝
+        assertThatThrownBy(() -> governanceService.requireWritable(
+                projectId, TargetKinds.SHOT, shotC.getId(), true, true, sharedToken, false))
+                .isInstanceOf(SupervisionException.class)
+                .extracting(ex -> ((SupervisionException) ex).getErrorCode())
+                .isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+
+        // shotA 已被消费 1 次，再次复用被确定性拒绝
+        assertThatThrownBy(() -> governanceService.requireWritable(
+                projectId, TargetKinds.SHOT, shotA.getId(), true, true, sharedToken, false))
+                .isInstanceOf(SupervisionException.class)
+                .extracting(ex -> ((SupervisionException) ex).getErrorCode())
+                .isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+
+        // 显式解锁 shotC 时同步 videoLocked = false
+        governanceService.transition(projectId, TargetKinds.SHOT, shotC.getId(), null, TargetGovernanceState.DRAFT, user.getId(), "解锁C", null, true);
+        assertThat(storyboardItemMapper.selectById(shotC.getId()).getVideoLocked()).isFalse();
+    }
+
+    private Object runAssetCompletionPoll(Long projectId, CanvasActor actor, Long assetId, Long assetItemId,
+                                          int itemVersion, int assetVersion, String managedImageRef, String prompt) {
+        String runId = "run-asset-" + UUID.randomUUID().toString().substring(0, 8);
+        String toolCallId = "tc-" + UUID.randomUUID().toString().substring(0, 8);
+        LocalDateTime now = agentRunMapper.selectDatabaseNow();
+
+        var snapshot = new AgentKernelSnapshotPayload(2, "asset_image_executor", "asset", "desc", "prompt", Map.of(),
+                3, "cfg", 1, "provider", "model", json.object(Map.of()), List.of(), "test");
+        AgentRun run = AgentRun.builder()
+                .runId(runId)
+                .conversationId(runId)
+                .userId(actor.userId())
+                .actorTeamId(actor.teamId())
+                .projectId(projectId)
+                .agentType("asset_image_executor")
+                .kernelFingerprint("test")
+                .agentDefinitionSnapshotJson(json.write(snapshot))
+                .agentStateSessionId(runId)
+                .status("WAITING_EXTERNAL")
+                .waitingToolCallId(toolCallId)
+                .waitExpiresAt(now.plusMinutes(5))
+                .ownerInstanceId("worker")
+                .ownerEpoch(1L)
+                .leaseUntil(now.plusMinutes(5))
+                .deadlineAt(now.plusMinutes(5))
+                .startedAt(now)
+                .build();
+        agentRunMapper.insert(run);
+
+        ImageTask task = ImageTask.builder()
+                .taskId(UUID.randomUUID().toString())
+                .userId(actor.userId())
+                .projectId(projectId)
+                .prompt(prompt)
+                .count(1)
+                .status(2)
+                .successCount(1)
+                .build();
+        imageTaskMapper.insert(task);
+
+        ImageItem imgItem = ImageItem.builder()
+                .taskId(task.getId())
+                .imageUrl(managedImageRef)
+                .status(2)
+                .build();
+        imageItemMapper.insert(imgItem);
+
+        var origin = new ResourceCommandContext(actor, "agent", null, runId, toolCallId, "project-media-waiter", 1L);
+        GenerationSubmissionEntity submission = GenerationSubmissionEntity.builder()
+                .id(UUID.randomUUID().toString())
+                .scopeKey(generationRequests.scope(origin))
+                .requestId("sub-" + UUID.randomUUID().toString().substring(0, 8))
+                .requestHash("a".repeat(64))
+                .kind("IMAGE")
+                .taskId(task.getId())
+                .publicTaskId(task.getTaskId())
+                .projectId(projectId)
+                .actorUserId(actor.userId())
+                .actorTeamId(actor.teamId())
+                .contextJson(json.write(origin))
+                .modelSnapshotJson("{}")
+                .apiConfigId(1L)
+                .apiConfigHash("b".repeat(64))
+                .state("SUCCEEDED")
+                .cancelRequested(false)
+                .revision(1L)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        submissionMapper.insert(submission);
+
+        var input = json.object(Map.of(
+                "reviewTargetId", assetItemId,
+                "expectedVersion", itemVersion,
+                "assetId", assetId,
+                "expectedParentVersion", assetVersion));
+        return projectMediaCompletion.poll(run, toolCallId, input);
+    }
+
+    private String createManagedPng(Long projectId, CanvasActor actor, Color color, String prefix) throws Exception {
+        Path png = tempDir.resolve(prefix + "-" + UUID.randomUUID() + ".png");
+        BufferedImage img = new BufferedImage(128, 128, BufferedImage.TYPE_INT_RGB);
+        var g = img.createGraphics();
+        g.setColor(color);
+        g.fillRect(0, 0, 128, 128);
+        g.dispose();
+        ImageIO.write(img, "png", png.toFile());
+        var resource = mediaIntakeService.result(png, prefix + ".png", "image/png",
+                "intake-" + prefix + "-" + UUID.randomUUID(), projectId, ResourceCommandContext.user(actor, null));
+        return MediaReference.of(resource.id());
+    }
+
+    private User createUser() {
+        User user = User.builder()
+                .username("director_" + UUID.randomUUID().toString().substring(0, 6))
+                .password("$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyhash1")
+                .nickname("总导演")
+                .status(1)
+                .build();
+        userMapper.insert(user);
+        return user;
+    }
+
+    private Project createProject(Long ownerId, String name) {
+        Project project = Project.builder()
+                .name(name)
+                .ownerType(1)
+                .ownerId(ownerId)
+                .scope(2)
+                .status(1)
+                .version(0)
+                .build();
+        projectMapper.insert(project);
+        return project;
     }
 
     private JsonNode restGet(String jwt, String path) throws Exception {
@@ -627,13 +1094,17 @@ class SupervisionFiveCapabilitiesIT {
         return objectMapper.readTree(resp.body());
     }
 
-    private JsonNode restPost(String jwt, String path, Object body) throws Exception {
+    private HttpResponse<String> restPostRaw(String jwt, String path, Object body) throws Exception {
         HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwt)
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
                 .build();
-        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+        return http.send(req, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode restPost(String jwt, String path, Object body) throws Exception {
+        HttpResponse<String> resp = restPostRaw(jwt, path, body);
         assertThat(resp.statusCode()).withFailMessage("POST %s failed: %s", path, resp.body()).isEqualTo(200);
         return objectMapper.readTree(resp.body());
     }

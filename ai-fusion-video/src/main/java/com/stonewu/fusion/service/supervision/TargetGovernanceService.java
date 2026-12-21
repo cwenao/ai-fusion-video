@@ -2,16 +2,25 @@ package com.stonewu.fusion.service.supervision;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.OverrideAuthorizationEntity;
 import com.stonewu.fusion.entity.supervision.TargetGovernanceEntity;
+import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.supervision.OverrideAuthorizationMapper;
 import com.stonewu.fusion.mapper.supervision.TargetGovernanceMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -19,14 +28,42 @@ import java.util.UUID;
  * 能力一：目标状态机、锁稿基线、乐观锁版本校验与已锁定成品覆写保护
  */
 @Service
-@RequiredArgsConstructor
 public class TargetGovernanceService {
     private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
     };
 
     private final TargetGovernanceMapper governanceMapper;
     private final OverrideAuthorizationMapper overrideMapper;
+    private final StoryboardItemMapper storyboardItemMapper;
+    private final PlatformTransactionManager transactionManager;
     private final CanvasJson json;
+
+    @Autowired
+    public TargetGovernanceService(TargetGovernanceMapper governanceMapper,
+                                   OverrideAuthorizationMapper overrideMapper,
+                                   ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+                                   ObjectProvider<PlatformTransactionManager> transactionManagerProvider,
+                                   CanvasJson json) {
+        this.governanceMapper = governanceMapper;
+        this.overrideMapper = overrideMapper;
+        this.storyboardItemMapper = storyboardItemMapperProvider == null
+                ? null
+                : storyboardItemMapperProvider.getIfAvailable();
+        this.transactionManager = transactionManagerProvider == null
+                ? null
+                : transactionManagerProvider.getIfAvailable();
+        this.json = json;
+    }
+
+    public TargetGovernanceService(TargetGovernanceMapper governanceMapper,
+                                   OverrideAuthorizationMapper overrideMapper,
+                                   CanvasJson json) {
+        this.governanceMapper = governanceMapper;
+        this.overrideMapper = overrideMapper;
+        this.storyboardItemMapper = null;
+        this.transactionManager = null;
+        this.json = json;
+    }
 
     public record TargetKey(String targetKind, Long targetId) {
         public TargetKey {
@@ -101,8 +138,39 @@ public class TargetGovernanceService {
                 .createTime(now)
                 .updateTime(now)
                 .build();
-        governanceMapper.insert(created);
-        return created;
+        try {
+            governanceMapper.insert(created);
+            return created;
+        } catch (DuplicateKeyException duplicate) {
+            TargetGovernanceEntity raced = find(projectId, normalized, targetId);
+            if (raced != null) {
+                return raced;
+            }
+            throw duplicate;
+        }
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public TargetGovernanceEntity lockRowForUpdate(Long projectId, String targetKind, Long targetId) {
+        String normalized = TargetKinds.normalize(targetKind);
+        if (find(projectId, normalized, targetId) == null) {
+            ensureRowExistsInNewTransaction(projectId, normalized, targetId);
+        }
+        TargetGovernanceEntity locked = governanceMapper.selectForUpdate(projectId, normalized, targetId);
+        if (locked != null) {
+            return locked;
+        }
+        return getOrCreate(projectId, normalized, targetId);
+    }
+
+    private void ensureRowExistsInNewTransaction(Long projectId, String targetKind, Long targetId) {
+        if (transactionManager == null) {
+            governanceMapper.insertIgnoreIfAbsent(projectId, targetKind, targetId);
+            return;
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        template.executeWithoutResult(status -> governanceMapper.insertIgnoreIfAbsent(projectId, targetKind, targetId));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -111,7 +179,7 @@ public class TargetGovernanceService {
                                          Long actorId, String reason, String overrideToken,
                                          boolean humanAction) {
         String normalized = TargetKinds.normalize(targetKind);
-        TargetGovernanceEntity entity = getOrCreate(projectId, normalized, targetId);
+        TargetGovernanceEntity entity = lockRowForUpdate(projectId, normalized, targetId);
         int currentVersion = entity.getVersion() == null ? 0 : entity.getVersion();
         if (expectedVersion != null && !expectedVersion.equals(currentVersion)) {
             throw SupervisionException.versionConflict(normalized, targetId, expectedVersion, currentVersion);
@@ -146,6 +214,7 @@ public class TargetGovernanceService {
             }
         }
         updateWithVersionCheck(entity, currentVersion);
+        syncShotVideoLock(normalized, targetId, nextState == TargetGovernanceState.LOCKED);
         return toSnapshot(entity);
     }
 
@@ -153,7 +222,7 @@ public class TargetGovernanceService {
     public GovernanceSnapshot markDirty(Long projectId, String targetKind, Long targetId,
                                         String sourceKind, Long sourceId, String reason) {
         String normalized = TargetKinds.normalize(targetKind);
-        TargetGovernanceEntity entity = getOrCreate(projectId, normalized, targetId);
+        TargetGovernanceEntity entity = lockRowForUpdate(projectId, normalized, targetId);
         int currentVersion = entity.getVersion() == null ? 0 : entity.getVersion();
         entity.setState(TargetGovernanceState.DIRTY.name());
         entity.setDirtyReason(reason);
@@ -162,6 +231,7 @@ public class TargetGovernanceService {
         entity.setVersion(currentVersion + 1);
         entity.setUpdateTime(LocalDateTime.now());
         updateWithVersionCheck(entity, currentVersion);
+        syncShotVideoLock(normalized, targetId, false);
         return toSnapshot(entity);
     }
 
@@ -169,7 +239,7 @@ public class TargetGovernanceService {
     public GovernanceSnapshot recordPrecheckOutcome(Long projectId, String targetKind, Long targetId,
                                                     boolean passed, List<String> defectCodes, String note) {
         String normalized = TargetKinds.normalize(targetKind);
-        TargetGovernanceEntity entity = getOrCreate(projectId, normalized, targetId);
+        TargetGovernanceEntity entity = lockRowForUpdate(projectId, normalized, targetId);
         int currentVersion = entity.getVersion() == null ? 0 : entity.getVersion();
         entity.setRevisionCount((entity.getRevisionCount() == null ? 0 : entity.getRevisionCount()) + 1);
         if (passed) {
@@ -196,7 +266,7 @@ public class TargetGovernanceService {
                                                    TargetGovernanceState state, List<String> defectTags,
                                                    String timecode, String note, Long actorId) {
         String normalized = TargetKinds.normalize(targetKind);
-        TargetGovernanceEntity entity = getOrCreate(projectId, normalized, targetId);
+        TargetGovernanceEntity entity = lockRowForUpdate(projectId, normalized, targetId);
         int currentVersion = entity.getVersion() == null ? 0 : entity.getVersion();
         LocalDateTime now = LocalDateTime.now();
         entity.setState(state.name());
@@ -219,6 +289,7 @@ public class TargetGovernanceService {
         }
         entity.setUpdateTime(now);
         updateWithVersionCheck(entity, currentVersion);
+        syncShotVideoLock(normalized, targetId, state == TargetGovernanceState.LOCKED);
         return toSnapshot(entity);
     }
 
@@ -227,40 +298,87 @@ public class TargetGovernanceService {
                                                                   String targetKind, Long targetId,
                                                                   String grantMode, Long grantedBy,
                                                                   String reason, int ttlMinutes) {
-        String normalized = TargetKinds.normalize(targetKind);
-        String mode = "UNLOCK".equalsIgnoreCase(grantMode) ? "UNLOCK" : "SINGLE_USE";
-        LocalDateTime now = LocalDateTime.now();
-        String token = "ovr-" + UUID.randomUUID().toString().replace("-", "");
-        OverrideAuthorizationEntity auth = OverrideAuthorizationEntity.builder()
-                .authToken(token)
-                .projectId(projectId)
-                .decisionId(decisionId)
-                .targetKind(normalized)
-                .targetId(targetId)
-                .grantMode(mode)
-                .grantedBy(grantedBy)
-                .reason(reason)
-                .remainingUses("UNLOCK".equals(mode) ? 100 : 1)
-                .expiresAt(now.plusMinutes(Math.max(5, ttlMinutes)))
-                .createTime(now)
-                .build();
-        overrideMapper.insert(auth);
-        if ("UNLOCK".equals(mode)) {
-            TargetGovernanceEntity existing = find(projectId, normalized, targetId);
-            if (existing != null && TargetGovernanceState.parse(existing.getState()).isProtected()) {
-                int currentVersion = existing.getVersion() == null ? 0 : existing.getVersion();
-                existing.setState(TargetGovernanceState.DRAFT.name());
-                existing.setLockReason("已由人类决策台解锁：" + (reason == null ? "" : reason));
-                existing.setVersion(currentVersion + 1);
-                existing.setUpdateTime(now);
-                updateWithVersionCheck(existing, currentVersion);
-            }
-        }
-        return auth;
+        return issueOverrideAuthorizations(projectId, decisionId, targetKind, List.of(targetId),
+                grantMode, grantedBy, reason, ttlMinutes).getFirst();
     }
 
     /**
-     * 覆写保护：检查目标是否处于 LOCKED / APPROVED 状态，或被要求对已有定稿媒体执行重生成。
+     * 为批量决策单签发同一批次共享覆写令牌：每个目标独立记录剩余消费次数，不可越界用于未授权目标。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public List<OverrideAuthorizationEntity> issueOverrideAuthorizations(Long projectId, Long decisionId,
+                                                                         String targetKind, List<Long> targetIds,
+                                                                         String grantMode, Long grantedBy,
+                                                                         String reason, int ttlMinutes) {
+        if (targetIds == null || targetIds.isEmpty()) {
+            throw SupervisionException.invalid("签发覆写授权至少需要一个目标");
+        }
+        String normalized = TargetKinds.normalize(targetKind);
+        String mode = "UNLOCK".equalsIgnoreCase(grantMode) ? "UNLOCK" : "SINGLE_USE";
+        LocalDateTime now = LocalDateTime.now();
+        String sharedToken = "ovr-" + UUID.randomUUID().toString().replace("-", "");
+        List<Long> uniqueIds = targetIds.stream().distinct().toList();
+        List<OverrideAuthorizationEntity> created = new ArrayList<>();
+
+        for (Long targetId : uniqueIds) {
+            OverrideAuthorizationEntity auth = OverrideAuthorizationEntity.builder()
+                    .authToken(sharedToken)
+                    .projectId(projectId)
+                    .decisionId(decisionId)
+                    .targetKind(normalized)
+                    .targetId(targetId)
+                    .grantMode(mode)
+                    .grantedBy(grantedBy)
+                    .reason(reason)
+                    .remainingUses("UNLOCK".equals(mode) ? 100 : 1)
+                    .expiresAt(now.plusMinutes(Math.max(5, ttlMinutes)))
+                    .createTime(now)
+                    .build();
+            overrideMapper.insert(auth);
+            created.add(auth);
+
+            if ("UNLOCK".equals(mode)) {
+                TargetGovernanceEntity existing = lockRowForUpdate(projectId, normalized, targetId);
+                if (TargetGovernanceState.parse(existing.getState()).isProtected()) {
+                    int currentVersion = existing.getVersion() == null ? 0 : existing.getVersion();
+                    existing.setState(TargetGovernanceState.DRAFT.name());
+                    existing.setLockReason("已由人类决策台解锁：" + (reason == null ? "" : reason));
+                    existing.setVersion(currentVersion + 1);
+                    existing.setUpdateTime(now);
+                    updateWithVersionCheck(existing, currentVersion);
+                }
+                syncShotVideoLock(normalized, targetId, false);
+            }
+        }
+        return created;
+    }
+
+    /**
+     * 无副作用校验目标是否可写（不消费单次覆写令牌），用于参数/跨项目归属校验之前的前置预检。
+     */
+    public void verifyWritableWithoutConsume(Long projectId, String targetKind, Long targetId,
+                                             boolean hasFinalizedMedia, boolean regenerateRequested,
+                                             String overrideToken, boolean humanOverride) {
+        if (humanOverride) {
+            return;
+        }
+        String normalized = TargetKinds.normalize(targetKind);
+        TargetGovernanceEntity existing = find(projectId, normalized, targetId);
+        TargetGovernanceState state = existing == null
+                ? TargetGovernanceState.DRAFT
+                : TargetGovernanceState.parse(existing.getState());
+        boolean protectedByState = state.isProtected();
+        boolean protectedByFinalMedia = hasFinalizedMedia && regenerateRequested
+                && (state == TargetGovernanceState.LOCKED || state == TargetGovernanceState.APPROVED);
+        if (!protectedByState && !protectedByFinalMedia) {
+            return;
+        }
+        requireValidOverrideRow(projectId, normalized, targetId, state.name(), overrideToken);
+    }
+
+    /**
+     * 覆写保护：检查目标是否处于 LOCKED / APPROVED 状态，或被要求对已有定稿媒体执行重生成；
+     * 若携带有效覆写令牌，原子消费 1 次使用额度。
      */
     @Transactional(rollbackFor = Exception.class)
     public void requireWritable(Long projectId, String targetKind, Long targetId,
@@ -283,24 +401,31 @@ public class TargetGovernanceService {
         consumeOverrideOrThrow(projectId, normalized, targetId, state.name(), overrideToken);
     }
 
-    private void consumeOverrideOrThrow(Long projectId, String targetKind, Long targetId,
-                                        String state, String overrideToken) {
+    private OverrideAuthorizationEntity requireValidOverrideRow(Long projectId, String targetKind, Long targetId,
+                                                                String state, String overrideToken) {
         if (overrideToken == null || overrideToken.isBlank()) {
             throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
         }
         OverrideAuthorizationEntity auth = overrideMapper.selectOne(
                 Wrappers.<OverrideAuthorizationEntity>lambdaQuery()
-                        .eq(OverrideAuthorizationEntity::getAuthToken, overrideToken.trim()));
+                        .eq(OverrideAuthorizationEntity::getAuthToken, overrideToken.trim())
+                        .eq(OverrideAuthorizationEntity::getProjectId, projectId)
+                        .eq(OverrideAuthorizationEntity::getTargetKind, targetKind)
+                        .eq(OverrideAuthorizationEntity::getTargetId, targetId));
         LocalDateTime now = LocalDateTime.now();
         if (auth == null
-                || !projectId.equals(auth.getProjectId())
-                || !targetKind.equals(auth.getTargetKind())
-                || !targetId.equals(auth.getTargetId())
                 || (auth.getExpiresAt() != null && auth.getExpiresAt().isBefore(now))
                 || auth.getRemainingUses() == null
                 || auth.getRemainingUses() <= 0) {
             throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
         }
+        return auth;
+    }
+
+    private void consumeOverrideOrThrow(Long projectId, String targetKind, Long targetId,
+                                        String state, String overrideToken) {
+        OverrideAuthorizationEntity auth = requireValidOverrideRow(projectId, targetKind, targetId, state, overrideToken);
+        LocalDateTime now = LocalDateTime.now();
         int nextUses = auth.getRemainingUses() - 1;
         int updated = overrideMapper.update(null,
                 Wrappers.<OverrideAuthorizationEntity>lambdaUpdate()
@@ -311,6 +436,25 @@ public class TargetGovernanceService {
         if (updated == 0) {
             throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
         }
+        // 已获授权单次覆写/重生成分镜视频时，放行 ShotVideoState 的底片锁定检查，同时保留 afv_target_governance=LOCKED 防止后续未授权修改
+        syncShotVideoLock(targetKind, targetId, false);
+    }
+
+    private void syncShotVideoLock(String targetKind, Long targetId, boolean locked) {
+        if (storyboardItemMapper == null || !TargetKinds.SHOT.equals(targetKind) || targetId == null) {
+            return;
+        }
+        StoryboardItem shot = storyboardItemMapper.selectById(targetId);
+        if (shot == null) {
+            return;
+        }
+        var update = Wrappers.<StoryboardItem>lambdaUpdate()
+                .eq(StoryboardItem::getId, targetId)
+                .set(StoryboardItem::getVideoLocked, locked);
+        if (locked && (shot.getVideoReviewStatus() == null || !"APPROVED".equals(shot.getVideoReviewStatus()))) {
+            update.set(StoryboardItem::getVideoReviewStatus, "APPROVED");
+        }
+        storyboardItemMapper.update(null, update);
     }
 
     private void updateWithVersionCheck(TargetGovernanceEntity entity, int expectedVersion) {

@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -30,7 +31,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * 验证能力二多模态/技术预检：使用真实 FFmpeg/FFprobe 样本校验正常视频通过进入待审队列，
- * 黑屏/静音/时长偏移/字幕错位废片被精准拦截为 PRECHECK_FAILED，并在连续返修超限后自动升级至决策台。
+ * 黑屏/静音/时长偏移/字幕错位废片被精准拦截为 PRECHECK_FAILED，并在连续返修超限后自动升级至决策台，
+ * 同时校验仅允许解析托管 media:// 引用并拒绝宿主机非托管路径。
  */
 class MediaPrecheckServiceTests {
     private final ObjectMapper mapper = new ObjectMapper();
@@ -67,9 +69,9 @@ class MediaPrecheckServiceTests {
                         1L, 7L, "shot", 101L, "IN_REVIEW", 1, null, null, null, null, null, null,
                         1, 0, List.of(), "ok", null, LocalDateTime.now()));
 
-        var report = service.runPrecheck(new MediaPrecheckService.PrecheckRequest(
-                7L, "shot", 101L, null, "/media/healthy.mp4", sample,
-                2.0, "雨夜来信", "雨夜来信", true, 8L), null);
+        var report = service.runLocalFilePrecheck(new MediaPrecheckService.PrecheckRequest(
+                7L, "shot", 101L, null, "media://3d1a27c5-440e-4b20-b024-99bfaf259ba2",
+                2.0, "雨夜来信", "雨夜来信", true, 8L), sample);
 
         assertThat(report.passed()).isTrue();
         assertThat(report.status()).isEqualTo("PRECHECK_PASSED");
@@ -99,9 +101,9 @@ class MediaPrecheckServiceTests {
                         2L, 7L, "shot", 102L, "PRECHECK_FAILED", 6, null, null, null, null, null, null,
                         6, reworks.incrementAndGet(), List.of("BLACK_SCREEN_DETECTED"), "failed", null, LocalDateTime.now()));
 
-        var report = service.runPrecheck(new MediaPrecheckService.PrecheckRequest(
-                7L, "shot", 102L, null, "/media/bad.mp4", badVideo,
-                8.0, "主角推开旧书店木门", "完全无关的字幕", true, 8L), null);
+        var report = service.runLocalFilePrecheck(new MediaPrecheckService.PrecheckRequest(
+                7L, "shot", 102L, null, "media://3d1a27c5-440e-4b20-b024-99bfaf259ba2",
+                8.0, "主角推开旧书店木门", "完全无关的字幕", true, 8L), badVideo);
 
         assertThat(report.passed()).isFalse();
         assertThat(report.status()).isEqualTo("PRECHECK_FAILED");
@@ -117,6 +119,21 @@ class MediaPrecheckServiceTests {
         verify(decisionMapper).insert(captor.capture());
         assertThat(captor.getValue().getDecisionType()).isEqualTo("EXCEPTION_ESCALATION");
         assertThat(captor.getValue().getCategory()).isEqualTo("REWORK_LIMIT");
+    }
+
+    @Test
+    void extractsManagedMediaReferenceAndRejectsNonManagedHostPaths() {
+        String uuid = "3d1a27c5-440e-4b20-b024-99bfaf259ba2";
+        var fromUrl = new MediaPrecheckService.PrecheckRequest(
+                7L, "shot", 101L, null, "media://" + uuid, null, null, null, false, 8L);
+        assertThat(service.resolveManagedMediaId(fromUrl, "shot")).isEqualTo(uuid);
+
+        var hostPathReq = new MediaPrecheckService.PrecheckRequest(
+                7L, "shot", 101L, null, "/etc/passwd", null, null, null, false, 8L);
+        assertThatThrownBy(() -> service.resolveManagedMediaId(hostPathReq, "shot"))
+                .isInstanceOf(SupervisionException.class)
+                .extracting(ex -> ((SupervisionException) ex).getErrorCode())
+                .isEqualTo("INVALID_ARGUMENT");
     }
 
     private void runFfmpeg(String... args) throws Exception {

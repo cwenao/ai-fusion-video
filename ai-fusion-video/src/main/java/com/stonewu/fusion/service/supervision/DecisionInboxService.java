@@ -85,6 +85,7 @@ public class DecisionInboxService {
             Long decidedBy,
             LocalDateTime decidedAt,
             String overrideToken,
+            Map<String, String> overrideTokensByTarget,
             int version,
             LocalDateTime createTime,
             LocalDateTime updateTime) {
@@ -236,13 +237,11 @@ public class DecisionInboxService {
                         ? "UNLOCK"
                         : "SINGLE_USE";
                 int ttlMinutes = req.overrideTtlMinutes() == null ? 60 : req.overrideTtlMinutes();
-                for (Long targetId : affectedIds) {
-                    OverrideAuthorizationEntity auth = governanceService.issueOverrideAuthorization(
-                            projectId, decisionId, entity.getTargetKind(), targetId, mode, actorId,
-                            note.isBlank() ? "决策台批准覆写授权" : note, ttlMinutes);
-                    if (overrideToken == null) {
-                        overrideToken = auth.getAuthToken();
-                    }
+                List<OverrideAuthorizationEntity> authorizations = governanceService.issueOverrideAuthorizations(
+                        projectId, decisionId, entity.getTargetKind(), affectedIds, mode, actorId,
+                        note.isBlank() ? "决策台批准覆写授权" : note, ttlMinutes);
+                if (!authorizations.isEmpty()) {
+                    overrideToken = authorizations.getFirst().getAuthToken();
                 }
             }
             case "APPROVE_BUDGET_TOPUP" -> {
@@ -300,6 +299,12 @@ public class DecisionInboxService {
         Map<String, Object> evidence = (entity.getEvidenceJson() == null || entity.getEvidenceJson().isBlank())
                 ? Map.of()
                 : json.read(entity.getEvidenceJson(), MAP_TYPE);
+        Map<String, String> overrideTokensByTarget = new LinkedHashMap<>();
+        if (entity.getOverrideToken() != null && !entity.getOverrideToken().isBlank()) {
+            for (Long tid : targetIds) {
+                overrideTokensByTarget.put(String.valueOf(tid), entity.getOverrideToken());
+            }
+        }
         return new DecisionView(
                 entity.getId(),
                 entity.getProjectId(),
@@ -320,6 +325,7 @@ public class DecisionInboxService {
                 entity.getDecidedBy(),
                 entity.getDecidedAt(),
                 entity.getOverrideToken(),
+                overrideTokensByTarget,
                 entity.getVersion() == null ? 0 : entity.getVersion(),
                 entity.getCreateTime(),
                 entity.getUpdateTime());

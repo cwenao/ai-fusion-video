@@ -4,16 +4,24 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stonewu.fusion.entity.asset.AssetItem;
+import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
 import com.stonewu.fusion.entity.supervision.MediaPrecheckEntity;
 import com.stonewu.fusion.entity.supervision.TargetReviewEventEntity;
+import com.stonewu.fusion.mapper.asset.AssetItemMapper;
+import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.supervision.DecisionInboxMapper;
 import com.stonewu.fusion.mapper.supervision.MediaPrecheckMapper;
 import com.stonewu.fusion.mapper.supervision.TargetReviewEventMapper;
+import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaContentReader;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
+import com.stonewu.fusion.service.media.MediaReference;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -29,6 +37,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -36,6 +45,7 @@ import java.util.regex.Pattern;
 /**
  * 能力二：成片入审前多模态/技术预检服务
  * 严格遵循数据库与 I/O 边界：FFprobe / FFmpeg 耗时分析在事务外执行，结果持久化在短事务中完成。
+ * 外部入口仅允许对归属当前项目的托管媒体（mediaResourceId 或 media://...）执行预检，杜绝宿主机任意路径探测。
  */
 @Service
 public class MediaPrecheckService {
@@ -52,18 +62,25 @@ public class MediaPrecheckService {
     private final TargetReviewEventMapper reviewEventMapper;
     private final DecisionInboxMapper decisionMapper;
     private final MediaContentReader mediaContentReader;
+    private final MediaResourceRepository mediaResources;
+    private final StoryboardItemMapper storyboardItemMapper;
+    private final AssetItemMapper assetItemMapper;
     private final PlatformTransactionManager transactionManager;
     private final ObjectMapper mapper;
     private final CanvasJson json;
     private final String ffmpegPath;
     private final String ffprobePath;
 
+    @Autowired
     public MediaPrecheckService(
             MediaPrecheckMapper precheckMapper,
             TargetGovernanceService governanceService,
             TargetReviewEventMapper reviewEventMapper,
             DecisionInboxMapper decisionMapper,
             MediaContentReader mediaContentReader,
+            ObjectProvider<MediaResourceRepository> mediaResourcesProvider,
+            ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+            ObjectProvider<AssetItemMapper> assetItemMapperProvider,
             PlatformTransactionManager transactionManager,
             ObjectMapper mapper,
             CanvasJson json,
@@ -74,6 +91,37 @@ public class MediaPrecheckService {
         this.reviewEventMapper = reviewEventMapper;
         this.decisionMapper = decisionMapper;
         this.mediaContentReader = mediaContentReader;
+        this.mediaResources = mediaResourcesProvider == null ? null : mediaResourcesProvider.getIfAvailable();
+        this.storyboardItemMapper = storyboardItemMapperProvider == null
+                ? null : storyboardItemMapperProvider.getIfAvailable();
+        this.assetItemMapper = assetItemMapperProvider == null
+                ? null : assetItemMapperProvider.getIfAvailable();
+        this.transactionManager = transactionManager;
+        this.mapper = mapper;
+        this.json = json;
+        this.ffmpegPath = ffmpegPath;
+        this.ffprobePath = ffprobePath;
+    }
+
+    MediaPrecheckService(
+            MediaPrecheckMapper precheckMapper,
+            TargetGovernanceService governanceService,
+            TargetReviewEventMapper reviewEventMapper,
+            DecisionInboxMapper decisionMapper,
+            MediaContentReader mediaContentReader,
+            PlatformTransactionManager transactionManager,
+            ObjectMapper mapper,
+            CanvasJson json,
+            String ffmpegPath,
+            String ffprobePath) {
+        this.precheckMapper = precheckMapper;
+        this.governanceService = governanceService;
+        this.reviewEventMapper = reviewEventMapper;
+        this.decisionMapper = decisionMapper;
+        this.mediaContentReader = mediaContentReader;
+        this.mediaResources = null;
+        this.storyboardItemMapper = null;
+        this.assetItemMapper = null;
         this.transactionManager = transactionManager;
         this.mapper = mapper;
         this.json = json;
@@ -90,7 +138,6 @@ public class MediaPrecheckService {
             Long targetId,
             String mediaResourceId,
             String mediaUrl,
-            Path localFilePath,
             Double expectedDurationSec,
             String expectedDialogue,
             String recognizedSubtitleText,
@@ -123,24 +170,44 @@ public class MediaPrecheckService {
     }
 
     /**
-     * 耗时媒体预检入口：显式拒绝外层事务，先运行 FFprobe/FFmpeg，再在短事务内落库并流转状态机。
+     * 对外安全预检入口：仅允许读取归属当前项目的托管媒体（mediaResourceId 或 media://...），经 MediaContentReader 鉴权。
      */
     public PrecheckReport runPrecheck(PrecheckRequest req, CanvasActor actor) {
         MediaIoBoundary.requireOutsideTransaction();
+        if (actor == null) {
+            throw SupervisionException.invalid("缺少执行身份，无法读取托管媒体");
+        }
         String normalizedKind = TargetKinds.normalize(req.targetKind());
+        String resolvedMediaId = resolveManagedMediaId(req, normalizedKind);
+        if (resolvedMediaId == null || resolvedMediaId.isBlank()) {
+            throw SupervisionException.invalid("缺少可预检的托管媒体编号（请提供 mediaResourceId 或绑定 media:// 媒体）");
+        }
+        if (mediaResources != null) {
+            var row = mediaResources.get(resolvedMediaId, false);
+            if (!Objects.equals(row.resource().projectId(), req.projectId())) {
+                throw new SupervisionException(403, "ACCESS_DENIED", "托管媒体不属于当前项目，禁止跨项目预检",
+                        Map.of("mediaResourceId", resolvedMediaId, "projectId", String.valueOf(req.projectId())));
+            }
+        }
         Path tempFile = null;
         try {
-            Path targetFile = req.localFilePath();
-            if (targetFile == null && req.mediaResourceId() != null && !req.mediaResourceId().isBlank() && actor != null) {
-                tempFile = Files.createTempFile("afv-precheck-", ".media");
-                mediaContentReader.copy(req.mediaResourceId(), actor, tempFile, MAX_MEDIA_BYTES);
-                targetFile = tempFile;
-            }
-            if (targetFile == null || !Files.isRegularFile(targetFile)) {
-                throw SupervisionException.invalid("缺少可供预检的媒体文件或托管媒体编号");
-            }
-            AnalysisOutcome analysis = analyzeMediaFile(targetFile, req);
-            return persistOutcome(req, normalizedKind, analysis);
+            tempFile = Files.createTempFile("afv-precheck-", ".media");
+            mediaContentReader.copy(resolvedMediaId, actor, tempFile, MAX_MEDIA_BYTES);
+            AnalysisOutcome analysis = analyzeMediaFile(tempFile, req);
+            PrecheckRequest persistedReq = new PrecheckRequest(
+                    req.projectId(),
+                    normalizedKind,
+                    req.targetId(),
+                    resolvedMediaId,
+                    req.mediaUrl() != null && !req.mediaUrl().isBlank()
+                            ? req.mediaUrl()
+                            : MediaReference.of(resolvedMediaId),
+                    req.expectedDurationSec(),
+                    req.expectedDialogue(),
+                    req.recognizedSubtitleText(),
+                    req.expectAudio(),
+                    req.actorId());
+            return persistOutcome(persistedReq, normalizedKind, analysis);
         } catch (IOException ioError) {
             throw SupervisionException.invalid("媒体技术预检执行失败: " + ioError.getMessage());
         } finally {
@@ -152,6 +219,68 @@ public class MediaPrecheckService {
                 }
             }
         }
+    }
+
+    /**
+     * 仅供包内单元测试直接分析测试临时视频样本，不对外暴露至 REST 或 MCP。
+     */
+    PrecheckReport runLocalFilePrecheck(PrecheckRequest req, Path localFile) {
+        MediaIoBoundary.requireOutsideTransaction();
+        String normalizedKind = TargetKinds.normalize(req.targetKind());
+        if (localFile == null || !Files.isRegularFile(localFile)) {
+            throw SupervisionException.invalid("测试媒体样本文件不存在");
+        }
+        try {
+            AnalysisOutcome analysis = analyzeMediaFile(localFile, req);
+            return persistOutcome(req, normalizedKind, analysis);
+        } catch (IOException ioError) {
+            throw SupervisionException.invalid("媒体技术预检执行失败: " + ioError.getMessage());
+        }
+    }
+
+    String resolveManagedMediaId(PrecheckRequest req, String normalizedKind) {
+        if (req.mediaResourceId() != null && !req.mediaResourceId().isBlank()) {
+            String candidate = req.mediaResourceId().trim();
+            if (MediaReference.managed(candidate)) {
+                return MediaReference.id(candidate);
+            }
+            if (!candidate.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+                throw SupervisionException.invalid("托管媒体编号格式无效");
+            }
+            return candidate;
+        }
+        if (req.mediaUrl() != null && !req.mediaUrl().isBlank()) {
+            if (MediaReference.managed(req.mediaUrl().trim())) {
+                return MediaReference.id(req.mediaUrl().trim());
+            }
+            throw SupervisionException.invalid("仅支持对项目托管媒体（media://... 或 mediaResourceId）执行预检");
+        }
+        String boundUrl = lookupBoundMediaUrl(normalizedKind, req.targetId());
+        if (boundUrl != null && MediaReference.managed(boundUrl.trim())) {
+            return MediaReference.id(boundUrl.trim());
+        }
+        return null;
+    }
+
+    private String lookupBoundMediaUrl(String normalizedKind, Long targetId) {
+        if (targetId == null) {
+            return null;
+        }
+        if (TargetKinds.SHOT.equals(normalizedKind) && storyboardItemMapper != null) {
+            StoryboardItem shot = storyboardItemMapper.selectById(targetId);
+            if (shot == null) {
+                return null;
+            }
+            if (shot.getGeneratedVideoUrl() != null && !shot.getGeneratedVideoUrl().isBlank()) {
+                return shot.getGeneratedVideoUrl();
+            }
+            return shot.getVideoUrl();
+        }
+        if (TargetKinds.ASSET_ITEM.equals(normalizedKind) && assetItemMapper != null) {
+            AssetItem item = assetItemMapper.selectById(targetId);
+            return item == null ? null : item.getImageUrl();
+        }
+        return null;
     }
 
     public PrecheckReport getLatest(Long projectId, String targetKind, Long targetId) {

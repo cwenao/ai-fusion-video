@@ -28,9 +28,11 @@ import com.stonewu.fusion.mapper.supervision.TargetGovernanceMapper;
 import com.stonewu.fusion.mapper.supervision.TargetReviewEventMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -118,8 +120,48 @@ public class BudgetObservabilityService {
                 .version(0)
                 .updateTime(LocalDateTime.now())
                 .build();
-        budgetMapper.insert(created);
-        return created;
+        try {
+            budgetMapper.insert(created);
+            return created;
+        } catch (DuplicateKeyException duplicate) {
+            ProjectBudgetEntity raced = budgetMapper.selectOne(
+                    Wrappers.<ProjectBudgetEntity>lambdaQuery().eq(ProjectBudgetEntity::getProjectId, projectId));
+            if (raced != null) {
+                return raced;
+            }
+            throw duplicate;
+        }
+    }
+
+    private ProjectBudgetEntity lockBudgetForUpdate(Long projectId) {
+        ProjectBudgetEntity existing = budgetMapper.selectOne(
+                Wrappers.<ProjectBudgetEntity>lambdaQuery().eq(ProjectBudgetEntity::getProjectId, projectId));
+        if (existing == null) {
+            ensureBudgetRowExistsInNewTransaction(projectId);
+        }
+        ProjectBudgetEntity locked = budgetMapper.selectByProjectIdForUpdate(projectId);
+        return locked != null ? locked : getOrCreateBudget(projectId);
+    }
+
+    private void ensureBudgetRowExistsInNewTransaction(Long projectId) {
+        if (transactionManager == null) {
+            budgetMapper.insertIgnoreIfAbsent(projectId);
+            return;
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        template.executeWithoutResult(status -> budgetMapper.insertIgnoreIfAbsent(projectId));
+    }
+
+    public boolean isRunAlreadyCharged(Long projectId, String runId) {
+        if (projectId == null || runId == null || runId.isBlank()) {
+            return false;
+        }
+        Long count = ledgerMapper.selectCount(Wrappers.<ComputeLedgerEntity>lambdaQuery()
+                .eq(ComputeLedgerEntity::getProjectId, projectId)
+                .eq(ComputeLedgerEntity::getRunId, runId.trim())
+                .ne(ComputeLedgerEntity::getOperationType, "BUDGET_TOPUP"));
+        return count != null && count > 0;
     }
 
     public BudgetStatus getBudgetStatus(Long projectId) {
@@ -135,7 +177,7 @@ public class BudgetObservabilityService {
     @Transactional(rollbackFor = Exception.class)
     public BudgetStatus updateBudgetConfig(Long projectId, Integer maxComputeUnits, Integer warningThresholdPct,
                                            Integer imageUnitCost, Integer videoUnitCost, Boolean hardStopEnabled) {
-        ProjectBudgetEntity budget = getOrCreateBudget(projectId);
+        ProjectBudgetEntity budget = lockBudgetForUpdate(projectId);
         if (maxComputeUnits != null) {
             if (maxComputeUnits < 0) {
                 throw SupervisionException.invalid("预算上限不能为负数");
@@ -168,7 +210,7 @@ public class BudgetObservabilityService {
         if (additionalUnits <= 0) {
             throw SupervisionException.invalid("追加算力单元数必须大于 0");
         }
-        ProjectBudgetEntity budget = getOrCreateBudget(projectId);
+        ProjectBudgetEntity budget = lockBudgetForUpdate(projectId);
         int currentMax = budget.getMaxComputeUnits() == null ? 0 : budget.getMaxComputeUnits();
         budget.setMaxComputeUnits(currentMax + additionalUnits);
         budget.setVersion((budget.getVersion() == null ? 0 : budget.getVersion()) + 1);
@@ -188,17 +230,20 @@ public class BudgetObservabilityService {
     }
 
     /**
-     * Budget Gate 硬拦截校验并扣减预算。
+     * Budget Gate 硬拦截校验并扣减预算（InnoDB 行级排他锁防并发超扣与丢账，按 runId 自动去重）。
      * 注意：若超预算，需在独立新事务持久化决策台审批项，避免随外层业务回滚丢失。
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public BudgetStatus checkAndConsume(Long projectId, String operationType, int targetCount,
                                         String runId, String requestId, Long actorId) {
         if (projectId == null) {
             return null;
         }
         int safeCount = Math.max(1, targetCount);
-        ProjectBudgetEntity budget = getOrCreateBudget(projectId);
+        ProjectBudgetEntity budget = lockBudgetForUpdate(projectId);
+        if (runId != null && !runId.isBlank() && isRunAlreadyCharged(projectId, runId)) {
+            return getBudgetStatus(projectId);
+        }
         int unitCost = "STORYBOARD_VIDEO".equalsIgnoreCase(operationType)
                 ? (budget.getVideoUnitCost() == null ? 50 : budget.getVideoUnitCost())
                 : (budget.getImageUnitCost() == null ? 10 : budget.getImageUnitCost());
@@ -227,7 +272,7 @@ public class BudgetObservabilityService {
 
         ledgerMapper.insert(ComputeLedgerEntity.builder()
                 .projectId(projectId)
-                .runId(runId)
+                .runId(runId == null || runId.isBlank() ? null : runId.trim())
                 .requestId(requestId)
                 .operationType(operationType)
                 .targetCount(safeCount)

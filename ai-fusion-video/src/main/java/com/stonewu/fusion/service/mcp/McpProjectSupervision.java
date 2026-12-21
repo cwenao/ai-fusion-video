@@ -18,7 +18,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -116,7 +115,6 @@ class McpProjectSupervision {
                 long targetId = id(args, "targetId");
                 String mediaResourceId = args.path("mediaResourceId").asText(null);
                 String mediaUrl = args.path("mediaUrl").asText(null);
-                String localFilePath = args.path("localFilePath").asText(null);
                 Double expectedDurationSec = args.has("expectedDurationSec")
                         ? args.path("expectedDurationSec").asDouble() : null;
                 String expectedDialogue = args.path("expectedDialogue").asText(null);
@@ -124,7 +122,6 @@ class McpProjectSupervision {
                 boolean expectAudio = args.path("expectAudio").asBoolean(false);
                 var req = new MediaPrecheckService.PrecheckRequest(
                         projectId, targetKind, targetId, mediaResourceId, mediaUrl,
-                        localFilePath == null || localFilePath.isBlank() ? null : Path.of(localFilePath),
                         expectedDurationSec, expectedDialogue, recognizedSubtitle, expectAudio, actorId);
                 var report = precheckService.runPrecheck(req, grant.actor());
                 yield json.object(report);

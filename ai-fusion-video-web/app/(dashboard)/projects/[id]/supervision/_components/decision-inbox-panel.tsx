@@ -30,6 +30,10 @@ import {
 } from "@/lib/api/supervision";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import {
+  filterDecisions,
+  resolveDecisionTypeForCategory,
+} from "@/lib/supervision-helpers";
+import {
   DECISION_CATEGORY_LABELS,
   DecisionStatusBadge,
   formatDateTime,
@@ -94,14 +98,9 @@ export function DecisionInboxPanel({ projectId, decisions, loading, onRefresh }:
   const [newTargetId, setNewTargetId] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const filtered = decisions.filter((item) => {
-    if (statusFilter !== "ALL" && item.status !== statusFilter) {
-      return false;
-    }
-    if (typeFilter !== "ALL" && item.decisionType !== typeFilter) {
-      return false;
-    }
-    return true;
+  const filtered = filterDecisions(decisions, {
+    status: statusFilter,
+    decisionType: typeFilter,
   });
 
   const handleCreate = async () => {
@@ -109,10 +108,7 @@ export function DecisionInboxPanel({ projectId, decisions, loading, onRefresh }:
       toast.error("请填写决策事项标题");
       return;
     }
-    const isException =
-      newCategory === "REWORK_LIMIT" ||
-      newCategory === "LOCKED_OVERRIDE" ||
-      newCategory === "BUDGET_EXCEEDED";
+    const decisionType = resolveDecisionTypeForCategory(newCategory);
     const parsedTargetId = newTargetId.trim() ? Number(newTargetId.trim()) : undefined;
     if (newTargetKind !== "NONE" && (!parsedTargetId || Number.isNaN(parsedTargetId))) {
       toast.error("请输入有效的目标数字 ID");
@@ -121,7 +117,7 @@ export function DecisionInboxPanel({ projectId, decisions, loading, onRefresh }:
     try {
       setCreating(true);
       await supervisionApi.submitDecision(projectId, {
-        decisionType: isException ? "EXCEPTION_ESCALATION" : "MILESTONE_LOCK",
+        decisionType,
         category: newCategory,
         title: newTitle.trim(),
         summary: newSummary.trim() || undefined,

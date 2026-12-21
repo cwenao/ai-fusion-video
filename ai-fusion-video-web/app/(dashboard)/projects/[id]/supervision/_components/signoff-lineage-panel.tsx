@@ -25,6 +25,10 @@ import {
 } from "@/lib/api/supervision";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import {
+  buildBatchApprovePayload,
+  buildBatchRejectPayload,
+} from "@/lib/supervision-helpers";
+import {
   formatDateTime,
   formatTargetLabel,
   GovernanceStateBadge,
@@ -85,15 +89,10 @@ export function SignOffLineagePanel({
     }
     try {
       setSubmitting(true);
-      await supervisionApi.batchSignOff(projectId, {
-        approvals: selectedItems.map((item) => ({
-          targetKind: item.targetKind,
-          targetId: item.targetId,
-          note: "人类审片一键批量放行并锁稿",
-        })),
-        rejections: [],
-        lockApproved: true,
-      });
+      await supervisionApi.batchSignOff(
+        projectId,
+        buildBatchApprovePayload(selectedItems),
+      );
       toast.success(`已批量放行并锁稿 ${selectedItems.length} 项`);
       setSelectedKeys([]);
       await onRefresh();
@@ -115,17 +114,10 @@ export function SignOffLineagePanel({
     }
     try {
       setSubmitting(true);
-      await supervisionApi.batchSignOff(projectId, {
-        approvals: [],
-        rejections: selectedItems.map((item) => ({
-          targetKind: item.targetKind,
-          targetId: item.targetId,
-          defectTags: rejectTags,
-          timecode: rejectTimecode.trim() || undefined,
-          note: rejectNote.trim() || undefined,
-        })),
-        lockApproved: false,
-      });
+      await supervisionApi.batchSignOff(
+        projectId,
+        buildBatchRejectPayload(selectedItems, rejectTags, rejectTimecode, rejectNote),
+      );
       toast.success(`已打回 ${selectedItems.length} 项并回流缺陷约束至项目记忆库`);
       setSelectedKeys([]);
       setRejectTags([]);

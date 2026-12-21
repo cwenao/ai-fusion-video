@@ -122,6 +122,7 @@ export interface DecisionView {
   decidedBy: number | null;
   decidedAt: string | null;
   overrideToken: string | null;
+  overrideTokensByTarget?: Record<string, string>;
   version: number;
   createTime: string;
   updateTime: string;

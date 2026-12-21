@@ -54,6 +54,9 @@ public class GovernanceMutationObserver implements ResourceMutationObserver {
         }
         SupervisionRequestContext.Scope scope = SupervisionRequestContext.current();
         Long actorId = context == null || context.actor() == null ? null : context.actor().userId();
+        boolean trustedWriteback = scope.trustedSystemWriteback()
+                && context != null
+                && "system".equals(context.origin());
 
         for (ResourceChange change : mutation.changes()) {
             if (change.projectId() == null || !GOVERNED_TYPES.contains(change.resourceType())) {
@@ -65,20 +68,22 @@ public class GovernanceMutationObserver implements ResourceMutationObserver {
             String kind = TargetKinds.from(change.resourceType());
             long targetId = change.resourceId();
 
-            // 1. 并发租约冲突校验
-            leaseService.requireWriteAllowed(change.projectId(), kind, targetId, scope.holderId());
+            if (!trustedWriteback) {
+                // 1. 并发租约冲突校验
+                leaseService.requireWriteAllowed(change.projectId(), kind, targetId, scope.holderId());
 
-            // 2. 锁稿基线覆写保护校验
-            governanceService.requireWritable(
-                    change.projectId(),
-                    kind,
-                    targetId,
-                    false,
-                    false,
-                    scope.overrideToken(),
-                    scope.humanOverride());
+                // 2. 锁稿基线覆写保护校验
+                governanceService.requireWritable(
+                        change.projectId(),
+                        kind,
+                        targetId,
+                        false,
+                        false,
+                        scope.overrideToken(),
+                        scope.humanOverride());
+            }
 
-            // 3. 上游场次/资产发生实质变更时自动触发下游血缘级联标脏
+            // 3. 上游场次/资产发生实质变更时自动触发下游血缘级联标脏（包含已授权的异步生成回填）
             if (UPSTREAM_CASCADE_TYPES.contains(change.resourceType()) && !change.changedFields().isEmpty()) {
                 String reason = "上游 " + kind + " #" + targetId + " 字段变更（"
                         + String.join(", ", change.changedFields()) + "）";

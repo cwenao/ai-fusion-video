@@ -28,6 +28,7 @@ import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import com.stonewu.fusion.service.resource.model.ResourceCommandReceipt;
 import com.stonewu.fusion.service.resource.model.ResourceSnapshot;
 import com.stonewu.fusion.service.storyboard.ShotVideoState;
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
@@ -179,8 +180,8 @@ public class ProjectMediaCompletion {
             fields.put("sourceType", 2);
         }
         var command = versions.patch(run, requestId, binding, resource, fields);
-        var receipt = commands.patch(command,
-                new ResourceCommandContext(actor, "system", null, run.getRunId(), toolCallId, null, null));
+        var receipt = SupervisionRequestContext.runAsTrustedSystemWriteback(() -> commands.patch(command,
+                new ResourceCommandContext(actor, "system", null, run.getRunId(), toolCallId, null, null)));
         var result = json.object(Map.of("status", "success", "state", "SUCCEEDED", "taskId", submission.publicTaskId(),
                 binding.target() == Target.ASSET ? "assetItemId" : "storyboardItemId", binding.id(),
                 video ? "videoUrl" : "imageUrl", media, "commandId", receipt.commandId()));

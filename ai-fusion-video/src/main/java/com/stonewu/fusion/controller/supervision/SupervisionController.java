@@ -30,7 +30,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -176,7 +175,6 @@ public class SupervisionController {
             Long targetId,
             String mediaResourceId,
             String mediaUrl,
-            String localFilePath,
             Double expectedDurationSec,
             String expectedDialogue,
             String recognizedSubtitleText,
@@ -201,16 +199,12 @@ public class SupervisionController {
             @RequestBody PrecheckRunReq req) {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
-        Path localPath = (req.localFilePath() == null || req.localFilePath().isBlank())
-                ? null
-                : Path.of(req.localFilePath());
         MediaPrecheckService.PrecheckRequest precheckReq = new MediaPrecheckService.PrecheckRequest(
                 projectId,
                 req.targetKind(),
                 req.targetId(),
                 req.mediaResourceId(),
                 req.mediaUrl(),
-                localPath,
                 req.expectedDurationSec(),
                 req.expectedDialogue(),
                 req.recognizedSubtitleText(),

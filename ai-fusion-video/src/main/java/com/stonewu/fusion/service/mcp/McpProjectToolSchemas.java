@@ -427,12 +427,12 @@ class McpProjectToolSchemas {
             }
             case GOVERNANCE_LEASE_RENEW -> {
                 required(params, required, "leaseToken", SHORT_TOKEN);
-                params.put("holderId", SHORT_TOKEN);
+                required(params, required, "holderId", SHORT_TOKEN);
                 params.put("ttlSeconds", integer(10, 3600));
             }
             case GOVERNANCE_LEASE_RELEASE -> {
                 required(params, required, "leaseToken", SHORT_TOKEN);
-                params.put("holderId", SHORT_TOKEN);
+                required(params, required, "holderId", SHORT_TOKEN);
             }
             case GOVERNANCE_LEASE_LIST -> {
                 params.put("targetKind", GOVERNANCE_TARGET_KIND);
@@ -447,7 +447,6 @@ class McpProjectToolSchemas {
                 required(params, required, "targetId", ID);
                 params.put("mediaResourceId", MEDIA_ID);
                 params.put("mediaUrl", TEXT);
-                params.put("localFilePath", TEXT);
                 params.put("expectedDurationSec", Map.of("type", "number", "minimum", 0.1, "maximum", 86400));
                 params.put("expectedDialogue", TEXT);
                 params.put("recognizedSubtitleText", TEXT);
