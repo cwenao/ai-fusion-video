@@ -36,12 +36,22 @@ public final class RetakeTimeline {
             }
         }
 
+        private long scaledTicks(int frames, int timescale) {
+            return Math.multiplyExact((long) frames * denominator, timescale);
+        }
+
         long ticks(int frames, int timescale) {
-            long units = Math.multiplyExact((long) frames * denominator, timescale);
+            long units = scaledTicks(frames, timescale);
             if (units % numerator != 0) {
                 throw new BusinessException("原声采样点与工作区间无法精确对齐，请调整边界");
             }
             return units / numerator;
+        }
+
+        // 用同一分母比较两条轨道的终点，音轨须进入最后一帧且不能超出画面。
+        boolean endsInLastFrame(Audio audio, int frames) {
+            long end = Math.multiplyExact(audio.duration, numerator);
+            return end > scaledTicks(frames - 1, audio.timescale) && end <= scaledTicks(frames, audio.timescale);
         }
 
         int seconds(int frames) {
@@ -63,19 +73,29 @@ public final class RetakeTimeline {
             }
         }
 
-        void validateWork(Range work) {
+        Audio validateWork(Range work) {
             work.within(new Range(0, frames));
-            if (audio != null) {
-                long start = format.rate.ticks(work.start, audio.timescale);
-                long end = format.rate.ticks(work.end, audio.timescale);
-                if (!"aac".equals(audio.codec) || audio.start != 0 || audio.duration < end
-                        || work.end == frames && audio.duration != end) {
-                    throw new BusinessException("原声起点、长度或编码无法与画面对齐，请检查 AAC 原声和工作区间");
-                }
-                if (start != 0) {
-                    throw new BusinessException("带原声的底片须从第 0 帧开始，以保留音频起始包");
-                }
+            if (audio == null) {
+                return null;
             }
+            if (!"aac".equals(audio.codec) || audio.start != 0) {
+                throw new BusinessException("请使用从零开始的 AAC 原声");
+            }
+            if (work.start != 0) {
+                throw new BusinessException("带原声的底片须从第 0 帧开始，以保留音频起始包");
+            }
+            // 等长替换保留原声自身的终点。仅显式裁尾时，切点才必须落在整数采样点上。
+            if (work.end == frames) {
+                if (!format.rate.endsInLastFrame(audio, frames)) {
+                    throw new BusinessException("原声与画面结束时间不符，请检查原片或调整工作区间");
+                }
+                return audio;
+            }
+            long end = format.rate.ticks(work.end, audio.timescale);
+            if (audio.duration < end) {
+                throw new BusinessException("原声未覆盖工作区间，请前移出点");
+            }
+            return new Audio(audio.codec, audio.timescale, 0, end);
         }
     }
 

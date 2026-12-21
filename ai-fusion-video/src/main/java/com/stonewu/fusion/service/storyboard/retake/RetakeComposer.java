@@ -57,7 +57,7 @@ public class RetakeComposer {
                    List<Edit> edits, Runnable active) throws IOException {
         MediaIoBoundary.requireOutsideTransaction();
         var index = frames.inspect(base, active);
-        index.validateWork(work);
+        var sound = index.validateWork(work);
         var files = new ArrayList<>(List.of(base));
         var ids = new HashMap<String, Integer>();
         var lengths = new HashMap<String, Integer>();
@@ -82,7 +82,7 @@ public class RetakeComposer {
         Path directory = base.getParent();
         Path master = directory.resolve("master.mp4");
         Path preview = directory.resolve("preview.mp4");
-        runner.run(command(index, work, files, ids, pieces, master), directory, master, active);
+        runner.run(command(index, sound, files, ids, pieces, master), directory, master, active);
         var result = frames.inspect(master, active);
         index.compatible(result);
         if (result.frames() != work.length() || result.timescale() != index.timescale()) {
@@ -101,33 +101,28 @@ public class RetakeComposer {
             }
             cursor += expected.size();
         }
-        int packets = checkSound(base, master, index, result, work, active);
+        int packets = checkSound(base, master, sound, result.audio(), active);
         runner.run(List.of(ffmpeg, "-v", "error", "-xerror", "-y", "-i", master.toString(),
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-fps_mode", "passthrough",
                 "-c:a", "copy", "-movflags", "+faststart", preview.toString()), directory, preview, active);
         return new Output(master, preview, frames.extract(master, List.of(0), active).get(0), cursor, packets);
     }
 
-    private int checkSound(Path base, Path master, Index index, Index result, Range work,
+    private int checkSound(Path base, Path master, Audio expected, Audio actual,
                            Runnable active) throws IOException {
-        if (index.audio() == null && result.audio() == null) {
+        if (expected == null && actual == null) {
             return 0;
         }
-        var audio = index.audio();
-        if (audio != null) {
-            long until = index.format().rate().ticks(work.end(), audio.timescale());
-            var expected = new Audio(audio.codec(), audio.timescale(), 0, until);
-            if (expected.equals(result.audio())) {
-                var packets = frames.audio(base, until, active);
-                if (packets.equals(frames.audio(master, until, active))) {
-                    return packets.size();
-                }
+        if (expected != null && expected.equals(actual)) {
+            var packets = frames.audio(base, expected.duration(), active);
+            if (packets.equals(frames.audio(master, expected.duration(), active))) {
+                return packets.size();
             }
         }
         throw new BusinessException("原声包、有效长度或时间戳不一致，无法无损应用");
     }
 
-    private List<String> command(Index index, Range work, List<Path> files, Map<String, Integer> ids,
+    private List<String> command(Index index, Audio sound, List<Path> files, Map<String, Integer> ids,
                                  List<Piece> pieces, Path master) {
         var args = new ArrayList<>(List.of(ffmpeg, "-v", "error", "-xerror", "-y"));
         for (var file : files) {
@@ -148,12 +143,14 @@ public class RetakeComposer {
                 .append(index.timescale()).append(",setpts=N*").append(rate.ticks(1, index.timescale())).append("[out]");
         args.addAll(List.of("-filter_complex", chain.toString(), "-map", "[out]", "-c:v", "libx264",
                 "-crf", "0", "-preset", "veryfast", "-fps_mode", "passthrough", "-video_track_timescale", String.valueOf(index.timescale())));
-        if (index.audio() != null) {
-            long ticks = rate.ticks(work.end(), index.audio().timescale());
-            String seconds = BigDecimal.valueOf(ticks).divide(BigDecimal.valueOf(index.audio().timescale()),
-                    6, RoundingMode.HALF_UP).toPlainString();
-            args.addAll(List.of("-map", "0:a:0", "-c:a", "copy", "-t", seconds,
-                    "-bsf:a", "setts=duration=min(DURATION\\," + ticks + "-PTS)"));
+        if (sound != null) {
+            args.addAll(List.of("-map", "0:a:0", "-c:a", "copy"));
+            if (sound.duration() < index.audio().duration()) {
+                String seconds = BigDecimal.valueOf(sound.duration()).divide(BigDecimal.valueOf(sound.timescale()),
+                        6, RoundingMode.HALF_UP).toPlainString();
+                args.addAll(List.of("-t", seconds,
+                        "-bsf:a", "setts=duration=min(DURATION\\," + sound.duration() + "-PTS)"));
+            }
         }
         args.addAll(List.of("-movflags", "+faststart", master.toString()));
         return args;
