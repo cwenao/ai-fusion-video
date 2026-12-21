@@ -44,13 +44,24 @@ public class RetakeComposer {
 
     public Path deflicker(Path base, Range range, int window, Runnable active) throws IOException {
         MediaIoBoundary.requireOutsideTransaction();
+        var index = frames.inspect(base, active);
         Path output = base.resolveSibling("deflicker-" + range.start() + ".mp4");
         String filter = "trim=start_frame=" + range.start() + ":end_frame=" + range.end()
                 + ",setpts=PTS-STARTPTS,deflicker=size=" + window + ":mode=am";
-        runner.run(List.of(ffmpeg, "-nostdin", "-v", "error", "-xerror", "-y", "-protocol_whitelist", "file",
-                "-i", base.toString(), "-map", "0:v:0", "-vf", filter, "-c:v", "libx264", "-crf", "0",
-                "-preset", "veryfast", "-fps_mode", "passthrough", output.toString()), base.getParent(), output, active);
+        var args = new ArrayList<>(List.of(ffmpeg, "-nostdin", "-v", "error", "-xerror", "-y", "-protocol_whitelist", "file",
+                "-i", base.toString(), "-map", "0:v:0", "-vf", filter));
+        losslessVideo(args, index);
+        args.add(output.toString());
+        runner.run(args, base.getParent(), output, active);
         return output;
+    }
+
+    // 拼接和去闪烁后仅有逐帧 PTS 时，封装器可能把最后一帧的起点当成片尾。按已核验的原片帧率写足末帧时长。
+    private void losslessVideo(List<String> args, Index index) {
+        var rate = index.format().rate();
+        args.addAll(List.of("-c:v", "libx264", "-crf", "0", "-preset", "veryfast",
+                "-fps_mode", "cfr", "-r:v", rate.numerator() + "/" + rate.denominator(),
+                "-video_track_timescale", String.valueOf(index.timescale())));
     }
 
     public Output compose(Path base, Map<String, Path> sources, Range work, List<Integer> cuts,
@@ -141,8 +152,8 @@ public class RetakeComposer {
         var rate = index.format().rate();
         chain.append(inputs).append("concat=n=").append(pieces.size()).append(":v=1:a=0,settb=1/")
                 .append(index.timescale()).append(",setpts=N*").append(rate.ticks(1, index.timescale())).append("[out]");
-        args.addAll(List.of("-filter_complex", chain.toString(), "-map", "[out]", "-c:v", "libx264",
-                "-crf", "0", "-preset", "veryfast", "-fps_mode", "passthrough", "-video_track_timescale", String.valueOf(index.timescale())));
+        args.addAll(List.of("-filter_complex", chain.toString(), "-map", "[out]"));
+        losslessVideo(args, index);
         if (sound != null) {
             args.addAll(List.of("-map", "0:a:0", "-c:a", "copy"));
             if (sound.duration() < index.audio().duration()) {
