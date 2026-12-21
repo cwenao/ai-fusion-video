@@ -123,7 +123,7 @@ public final class LocalModelCatalog {
                 try {
                     String runtime = tool == Tool.CAPTION ? recognition.probe(weights.getFirst()) : engine.probe(weights);
                     String digest = json.hash(Map.of("tool", tool, "weights", weights, "runtime", runtime,
-                            "adapter", tool == Tool.CAPTION ? "cli-psm7-oem1" : engine.script(), "protocol", 1));
+                            "adapter", tool == Tool.CAPTION ? CaptionEngine.ADAPTER : engine.script(), "protocol", 1));
                     tools.add(new Capability(tool, "READY", weights, runtime, digest));
                 } catch (IOException error) {
                     log.warn("离线工具未通过启动检查 {}", tool, error);
