@@ -1100,10 +1100,13 @@ public class AutonomyPolicyAndScreeningService {
                             humanAction),
                     actorId);
             signedOffRange = true;
-        } else if ("SWAP_TOURNAMENT_WINNER".equals(actionType)
-                && tournamentService != null
-                && req.tournamentSessionId() != null
-                && req.winnerCandidateId() != null) {
+        } else if ("SWAP_TOURNAMENT_WINNER".equals(actionType)) {
+            if (tournamentService == null
+                    || req.tournamentSessionId() == null || req.tournamentSessionId() <= 0
+                    || req.winnerCandidateId() == null || req.winnerCandidateId() <= 0) {
+                throw SupervisionException.invalid(
+                        "SWAP_TOURNAMENT_WINNER 必须提供有效的 tournamentSessionId 和 winnerCandidateId");
+            }
             tournamentService.resolveSession(
                     projectId,
                     req.tournamentSessionId(),

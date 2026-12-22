@@ -39,6 +39,7 @@ import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.model.MediaResource;
 import com.stonewu.fusion.service.supervision.AestheticMemoryService;
 import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
+import com.stonewu.fusion.service.supervision.CanonicalTargetKey;
 import com.stonewu.fusion.service.supervision.DecisionInboxService;
 import com.stonewu.fusion.service.supervision.PartialSignOffService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
@@ -59,6 +60,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -70,6 +72,8 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -215,6 +219,23 @@ class Phase3bSupervisionServicesTests {
                 new CanvasActor(7L, 1L), false))
                 .isInstanceOf(SupervisionException.class)
                 .satisfies(ex -> assertThat(((SupervisionException) ex).getCode()).isEqualTo(400));
+
+        // targetDurationSec 拒绝 NaN / Infinity / 非正数
+        when(ownershipHelper.findOwnedShot(10L, 55L)).thenReturn(null);
+        assertThatThrownBy(() -> router.classifyAndRouteShot(
+                10L,
+                new ModelTierCapabilityRouterService.ClassifyAndRouteRequest(
+                        null, 55L, null, null, 1, 50, false, 1, null, null, List.of(), null,
+                        Double.NaN, false, Map.of())))
+                .isInstanceOf(SupervisionException.class)
+                .satisfies(ex -> assertThat(((SupervisionException) ex).getCode()).isEqualTo(400));
+        assertThatThrownBy(() -> router.classifyAndRouteShot(
+                10L,
+                new ModelTierCapabilityRouterService.ClassifyAndRouteRequest(
+                        null, 55L, null, null, 1, 50, false, 1, null, null, List.of(), null,
+                        Double.POSITIVE_INFINITY, false, Map.of())))
+                .isInstanceOf(SupervisionException.class)
+                .satisfies(ex -> assertThat(((SupervisionException) ex).getCode()).isEqualTo(400));
     }
 
     @Test
@@ -316,6 +337,15 @@ class Phase3bSupervisionServicesTests {
         assertThat(action.shotRelativeMs()).isEqualTo(1200L);
         assertThat(action.repairPrescription()).isNotNull();
         assertThat(action.repairPrescription().id()).isEqualTo(901L);
+
+        // 6) SWAP_TOURNAMENT_WINNER 缺参必须显式报 400（禁止静默跳过落假批注）
+        assertThatThrownBy(() -> service.submitScreeningAction(1L,
+                new AutonomyPolicyAndScreeningService.SubmitScreeningActionRequest(
+                        5L, 12L, null, 4500L, null, null, "SWAP_TOURNAMENT_WINNER",
+                        "切换赛马胜者", List.of(), null, false, null, null, null, null, null, null),
+                7L, true))
+                .isInstanceOf(SupervisionException.class)
+                .satisfies(ex -> assertThat(((SupervisionException) ex).getCode()).isEqualTo(400));
     }
 
     @Test
@@ -362,22 +392,33 @@ class Phase3bSupervisionServicesTests {
                 .status("RUNNING").activeCircuitBreaks(0).version(0).build();
         SeasonEpisodeDagNodeEntity nEp1 = SeasonEpisodeDagNodeEntity.builder()
                 .id(101L).batchId(10L).projectId(1L).episodeNumber(1).stageCode("EP_VIDEO_GENERATION")
-                .dependsOnNodeIdsJson("[]").sharedAssetIdsJson("[900]").status("SUCCEEDED").estimatedUnits(200).build();
+                .dependsOnNodeIdsJson("[]").sharedAssetIdsJson("[\"ASSET:900\"]").status("SUCCEEDED").estimatedUnits(200).build();
         SeasonEpisodeDagNodeEntity nEp2 = SeasonEpisodeDagNodeEntity.builder()
                 .id(102L).batchId(10L).projectId(1L).episodeNumber(2).stageCode("EP_VIDEO_GENERATION")
-                .dependsOnNodeIdsJson("[]").sharedAssetIdsJson("[900]").status("READY").estimatedUnits(240).build();
+                .dependsOnNodeIdsJson("[]").sharedAssetIdsJson("[\"ASSET:900\"]").status("READY").estimatedUnits(240).build();
         SeasonEpisodeDagNodeEntity nEp3Indep = SeasonEpisodeDagNodeEntity.builder()
                 .id(103L).batchId(10L).projectId(1L).episodeNumber(3).stageCode("EP_VIDEO_GENERATION")
-                .dependsOnNodeIdsJson("[]").sharedAssetIdsJson("[999]").status("READY").estimatedUnits(180).build();
+                .dependsOnNodeIdsJson("[]").sharedAssetIdsJson("[\"ASSET:999\"]").status("READY").estimatedUnits(180).build();
 
+        when(ownershipHelper.requireOwnedBatch(1L, 10L)).thenReturn(batch);
         when(batchMapper.selectByIdForUpdate(10L)).thenReturn(batch);
         when(nodeMapper.selectBatchNodesForUpdate(10L)).thenReturn(List.of(nEp1, nEp2, nEp3Indep));
         when(ownershipHelper.validateTargetOwnership(1L, "asset", 900L)).thenReturn("asset");
+        when(ownershipHelper.validateTargetOwnership(1L, "storyboardScene", 900L)).thenReturn("storyboardScene");
         doAnswer(inv -> {
             CrossEpisodeCircuitEventEntity e = inv.getArgument(0);
             e.setId(555L);
             return 1;
         }).when(circuitMapper).insert(any(CrossEpisodeCircuitEventEntity.class));
+
+        // 跨表同号防碰撞：标脏 storyboardScene #900 绝不能误冻结仅引用 ASSET:900 的第 2 集节点
+        when(batchMapper.selectList(any())).thenReturn(List.of(batch));
+        var noCollision = service.autoTripCircuitsForDirtyAssets(
+                1L, TargetKinds.STORYBOARD_SCENE, 900L,
+                Set.of(new CanonicalTargetKey.DirtyTargetRef(TargetKinds.STORYBOARD_SCENE, 900L)),
+                "同号场景标脏");
+        assertThat(noCollision).isEmpty();
+        assertThat(nEp2.getStatus()).isEqualTo("READY");
 
         var tripped = service.tripCircuitBreaker(
                 1L, 10L, new SeasonBatchDagAndCircuitBreakerService.TripCircuitRequest(
@@ -393,7 +434,29 @@ class Phase3bSupervisionServicesTests {
                 .dirtyTargetKind("asset").dirtyTargetId(900L)
                 .affectedEpisodeNumbersJson("[2]").frozenNodeIdsJson("[102]")
                 .preventedWasteUnits(240).status("TRIPPED").build();
+        when(circuitMapper.selectOne(any())).thenReturn(storedEvent);
         when(circuitMapper.selectByIdForUpdate(555L)).thenReturn(storedEvent);
+
+        // 手动重复 trip 同一目标保持幂等：不新增事件、不二次累加计数、不重发 Outbox
+        var repeatTrip = service.tripCircuitBreaker(
+                1L, 10L, new SeasonBatchDagAndCircuitBreakerService.TripCircuitRequest(
+                        1, "asset", 900L, "重复熔断", false), 7L);
+        assertThat(repeatTrip.id()).isEqualTo(555L);
+        assertThat(batch.getActiveCircuitBreaks()).isEqualTo(1);
+        verify(circuitMapper, times(1)).insert(any(CrossEpisodeCircuitEventEntity.class));
+        verify(outboxService, times(1)).publishEvent(
+                eq(1L), eq(null), eq(Phase2bEventTypes.CROSS_EPISODE_CIRCUIT_TRIPPED),
+                eq("seasonBatch"), eq(10L), any());
+
+        // 跨项目 linkedRunId 必须在 completeDagNode 被拦截为 403 ACCESS_DENIED
+        when(ownershipHelper.requireOwnedProductionRun(1L, 7777L))
+                .thenThrow(new SupervisionException(403, "ACCESS_DENIED", "Production Run 不属于当前项目", Map.of()));
+        assertThatThrownBy(() -> service.completeDagNode(
+                1L, 10L, 103L,
+                new SeasonBatchDagAndCircuitBreakerService.CompleteNodeRequest("SUCCEEDED", 10, 7777L, "w1")))
+                .isInstanceOf(SupervisionException.class)
+                .satisfies(ex -> assertThat(((SupervisionException) ex).getCode()).isEqualTo(403));
+        verify(nodeMapper, never()).updateById(nEp3Indep);
         when(govService.getSnapshot(1L, "asset", 900L)).thenReturn(
                 new TargetGovernanceService.GovernanceSnapshot(
                         1L, 1L, "asset", 900L, TargetGovernanceState.DIRTY.name(), 2,

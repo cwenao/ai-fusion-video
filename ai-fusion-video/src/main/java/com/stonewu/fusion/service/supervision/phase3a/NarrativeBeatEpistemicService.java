@@ -38,6 +38,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -379,6 +380,13 @@ public class NarrativeBeatEpistemicService {
                 if (existing == null) {
                     throw raced;
                 }
+            }
+        }
+        if (existing != null) {
+            if (existing.getEpisodeId() != null && !Objects.equals(existing.getEpisodeId(), req.episodeId())) {
+                String oldEpKind = ownership.resolveEpisodeTargetKind(projectId, existing.getEpisodeId());
+                ownership.requireControlledWriteAllowed(projectId, oldEpKind, existing.getEpisodeId(),
+                        false, false, null, null, humanAction);
             }
         }
         int currentVersion = orZero(existing.getVersion());

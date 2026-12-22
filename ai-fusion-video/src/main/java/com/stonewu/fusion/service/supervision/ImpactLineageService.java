@@ -38,6 +38,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -363,27 +364,22 @@ public class ImpactLineageService {
                     normalizedSource, sourceId, payload);
         }
 
-        // 跨阶段闭环 G：共享资产标脏同事务自动检查 RUNNING 的整季批次并实时触发跨集血缘熔断（零重复发布）
+        // 跨阶段闭环 G：共享资产标脏同事务自动检查 RUNNING/CIRCUIT_BROKEN 的整季批次并按带类型引用键实时熔断（零碰撞、零重复发布）
         SeasonBatchDagAndCircuitBreakerService seasonDagService = seasonDagServiceProvider == null
                 ? null : seasonDagServiceProvider.getIfAvailable();
         if (seasonDagService != null) {
-            Set<Long> sharedAssetIds = new HashSet<>();
-            if (TargetKinds.ASSET.equals(normalizedSource)
-                    || TargetKinds.ASSET_ITEM.equals(normalizedSource)
-                    || TargetKinds.SCRIPT_SCENE.equals(normalizedSource)
-                    || TargetKinds.STORYBOARD_SCENE.equals(normalizedSource)
-                    || "bibleSceneRig".equalsIgnoreCase(normalizedSource)) {
-                sharedAssetIds.add(sourceId);
+            Set<CanonicalTargetKey.DirtyTargetRef> dirtyTargets = new LinkedHashSet<>();
+            if (CanonicalTargetKey.isCrossEpisodeTrackableKind(normalizedSource)) {
+                dirtyTargets.add(new CanonicalTargetKey.DirtyTargetRef(normalizedSource, sourceId));
             }
             for (TargetGovernanceService.GovernanceSnapshot snap : marked) {
-                if (TargetKinds.ASSET.equals(snap.targetKind())
-                        || TargetKinds.ASSET_ITEM.equals(snap.targetKind())) {
-                    sharedAssetIds.add(snap.targetId());
+                if (CanonicalTargetKey.isCrossEpisodeTrackableKind(snap.targetKind())) {
+                    dirtyTargets.add(new CanonicalTargetKey.DirtyTargetRef(snap.targetKind(), snap.targetId()));
                 }
             }
-            if (!sharedAssetIds.isEmpty()) {
+            if (!dirtyTargets.isEmpty()) {
                 seasonDagService.autoTripCircuitsForDirtyAssets(
-                        projectId, normalizedSource, sourceId, sharedAssetIds, safeReason);
+                        projectId, normalizedSource, sourceId, dirtyTargets, safeReason);
             }
         }
 

@@ -2,21 +2,29 @@ package com.stonewu.fusion.service.supervision.phase3b;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.stonewu.fusion.entity.asset.AssetItem;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
+import com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity;
+import com.stonewu.fusion.entity.supervision.phase2a.BibleSceneRigEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.CrossEpisodeCircuitEventEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.SeasonBatchRunEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.SeasonDryRunReportEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.SeasonEpisodeDagNodeEntity;
+import com.stonewu.fusion.mapper.asset.AssetItemMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.BibleSceneRigMapper;
 import com.stonewu.fusion.mapper.supervision.phase3b.CrossEpisodeCircuitEventMapper;
 import com.stonewu.fusion.mapper.supervision.phase3b.SeasonBatchRunMapper;
 import com.stonewu.fusion.mapper.supervision.phase3b.SeasonDryRunReportMapper;
 import com.stonewu.fusion.mapper.supervision.phase3b.SeasonEpisodeDagNodeMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
+import com.stonewu.fusion.service.supervision.CanonicalTargetKey;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceState;
+import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase2b.VariantTournamentService;
@@ -42,7 +50,8 @@ import java.util.TreeSet;
 
 /**
  * 模块 3B-3：整季多集并行制片 DAG、零算力试算沙盒与跨集血缘实时熔断器。
- * 并发与死锁防护铁律：所有写操作严格遵循确定性加锁顺序：batch_run -> batch DAG nodes -> circuit_event -> target_governance。
+ * 并发与死锁防护铁律：所有写操作全局严格遵循单一确定性加锁顺序：
+ * afv_target_governance -> afv_season_batch_run (id ASC) -> afv_season_episode_dag_node (id ASC) -> afv_cross_episode_circuit_event。
  */
 @Service
 public class SeasonBatchDagAndCircuitBreakerService {
@@ -84,6 +93,9 @@ public class SeasonBatchDagAndCircuitBreakerService {
     private final TargetGovernanceService governanceService;
     private final ReactiveEventOutboxService eventOutboxService;
     private final Phase3bOwnershipHelper ownershipHelper;
+    private final AssetItemMapper assetItemMapper;
+    private final BibleSceneRigMapper sceneRigMapper;
+    private final BibleCharacterVariantMapper characterVariantMapper;
     private final CanvasJson json;
 
     @Autowired
@@ -99,6 +111,9 @@ public class SeasonBatchDagAndCircuitBreakerService {
             TargetGovernanceService governanceService,
             ReactiveEventOutboxService eventOutboxService,
             Phase3bOwnershipHelper ownershipHelper,
+            ObjectProvider<AssetItemMapper> assetItemMapperProvider,
+            ObjectProvider<BibleSceneRigMapper> sceneRigMapperProvider,
+            ObjectProvider<BibleCharacterVariantMapper> characterVariantMapperProvider,
             CanvasJson json) {
         this.batchMapper = batchMapper;
         this.nodeMapper = nodeMapper;
@@ -112,7 +127,29 @@ public class SeasonBatchDagAndCircuitBreakerService {
         this.governanceService = governanceService;
         this.eventOutboxService = eventOutboxService;
         this.ownershipHelper = ownershipHelper;
+        this.assetItemMapper = assetItemMapperProvider == null ? null : assetItemMapperProvider.getIfAvailable();
+        this.sceneRigMapper = sceneRigMapperProvider == null ? null : sceneRigMapperProvider.getIfAvailable();
+        this.characterVariantMapper = characterVariantMapperProvider == null
+                ? null : characterVariantMapperProvider.getIfAvailable();
         this.json = json;
+    }
+
+    public SeasonBatchDagAndCircuitBreakerService(
+            SeasonBatchRunMapper batchMapper,
+            SeasonEpisodeDagNodeMapper nodeMapper,
+            CrossEpisodeCircuitEventMapper circuitMapper,
+            SeasonDryRunReportMapper dryRunMapper,
+            ModelTierCapabilityRouterService routerService,
+            AutonomyPolicyAndScreeningService autonomyService,
+            BudgetObservabilityService budgetService,
+            ObjectProvider<VariantTournamentService> tournamentServiceProvider,
+            TargetGovernanceService governanceService,
+            ReactiveEventOutboxService eventOutboxService,
+            Phase3bOwnershipHelper ownershipHelper,
+            CanvasJson json) {
+        this(batchMapper, nodeMapper, circuitMapper, dryRunMapper, routerService, autonomyService, budgetService,
+                tournamentServiceProvider, governanceService, eventOutboxService, ownershipHelper,
+                null, null, null, json);
     }
 
     public record DryRunRequest(
@@ -166,6 +203,7 @@ public class SeasonBatchDagAndCircuitBreakerService {
             String stageCode,
             List<Long> dependsOnNodeIds,
             List<Long> sharedAssetIds,
+            List<String> sharedTargetRefs,
             String claimedByWorker,
             Long linkedRunId,
             String status,
@@ -459,7 +497,8 @@ public class SeasonBatchDagAndCircuitBreakerService {
         // 第一遍创建全部节点以获得自增 ID
         for (int epNum : episodes) {
             StoryboardEpisode ep = epByNum.get(epNum);
-            List<Long> sharedAssets = resolveSharedAssetsForEpisode(projectId, ep, explicitShared.get(epNum));
+            List<String> sharedTargetRefs = resolveSharedTargetRefsForEpisode(
+                    projectId, ep, explicitShared.get(epNum));
             Map<String, SeasonEpisodeDagNodeEntity> stageMap = new LinkedHashMap<>();
             for (String stage : EPISODE_STAGES) {
                 int estUnits = switch (stage) {
@@ -475,7 +514,7 @@ public class SeasonBatchDagAndCircuitBreakerService {
                         .episodeId(ep == null ? null : ep.getId())
                         .stageCode(stage)
                         .dependsOnNodeIdsJson(json.write(List.of()))
-                        .sharedAssetIdsJson(json.write(sharedAssets))
+                        .sharedAssetIdsJson(json.write(sharedTargetRefs))
                         .status("PENDING")
                         .estimatedUnits(estUnits)
                         .actualUnits(0)
@@ -579,6 +618,9 @@ public class SeasonBatchDagAndCircuitBreakerService {
             throw SupervisionException.invalid("不支持的节点完结状态: " + nextStatus);
         }
         int actualUnits = req.actualUnits() == null ? 0 : Math.max(0, req.actualUnits());
+        if (req.linkedRunId() != null) {
+            ownershipHelper.requireOwnedProductionRun(projectId, req.linkedRunId());
+        }
 
         // 确定性锁序：先锁 batch，再锁全部 batch 节点
         SeasonBatchRunEntity batch = batchMapper.selectByIdForUpdate(batchId);
@@ -647,8 +689,9 @@ public class SeasonBatchDagAndCircuitBreakerService {
 
     /**
      * 跨集血缘实时熔断器：
-     * 原子冻结批次中其他集数依赖 dirtyTargetId 的 PENDING/READY/RUNNING 节点，
-     * 未引用该脏资产的独立集数节点不受影响继续运行，并写入 CROSS_EPISODE_CIRCUIT_TRIPPED Outbox 事件。
+     * 全局锁序 afv_target_governance -> afv_season_batch_run (id ASC) -> afv_season_episode_dag_node (id ASC) -> afv_cross_episode_circuit_event。
+     * 按规范化带类型键 (targetKind, targetId) 精确匹配，杜绝跨表主键碰撞；
+     * 同 (batchId, dirtyTargetKind, dirtyTargetId) 已处于 TRIPPED 时保持幂等，不重复建单、不二次累加计数或重发 Outbox。
      */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public CircuitEventView tripCircuitBreaker(Long projectId, Long batchId, TripCircuitRequest req, Long actorId) {
@@ -657,12 +700,19 @@ public class SeasonBatchDagAndCircuitBreakerService {
         }
         String dirtyKind = ownershipHelper.validateTargetOwnership(
                 projectId, req.dirtyTargetKind(), req.dirtyTargetId());
+        String dirtyCanonicalKey = CanonicalTargetKey.format(dirtyKind, req.dirtyTargetId());
         int sourceEp = req.sourceEpisodeNumber() == null ? 0 : req.sourceEpisodeNumber();
         String reason = (req.reason() == null || req.reason().isBlank())
                 ? "第 " + sourceEp + " 集触发上游资产 " + dirtyKind + " #" + req.dirtyTargetId() + " 变更标脏"
                 : req.reason().trim();
 
-        // 确定性锁序：batch -> nodes -> target_governance
+        // 先无锁预检批次存在性与项目归属，再严格按全局锁序先锁 afv_target_governance
+        ownershipHelper.requireOwnedBatch(projectId, batchId);
+        if (req.markTargetDirty() == null || Boolean.TRUE.equals(req.markTargetDirty())) {
+            governanceService.markDirty(projectId, dirtyKind, req.dirtyTargetId(), dirtyKind, req.dirtyTargetId(), reason);
+        }
+
+        // 确定性锁序：batch -> nodes -> circuit_event
         SeasonBatchRunEntity batch = batchMapper.selectByIdForUpdate(batchId);
         if (batch == null) {
             throw SupervisionException.notFound("整季批次 #" + batchId + " 不存在");
@@ -670,6 +720,8 @@ public class SeasonBatchDagAndCircuitBreakerService {
         ownershipHelper.requireProjectMatch(projectId, batch.getProjectId(), "整季批次", batchId);
 
         List<SeasonEpisodeDagNodeEntity> nodes = nodeMapper.selectBatchNodesForUpdate(batchId);
+        CrossEpisodeCircuitEventEntity existingActive = findActiveCircuitEventForUpdate(
+                projectId, batchId, dirtyKind, req.dirtyTargetId());
         LocalDateTime now = LocalDateTime.now();
 
         Set<Integer> affectedEpisodes = new TreeSet<>();
@@ -684,8 +736,8 @@ public class SeasonBatchDagAndCircuitBreakerService {
             if (!FREEZABLE_NODE_STATUSES.contains(node.getStatus())) {
                 continue;
             }
-            List<Long> sharedAssets = parseLongList(node.getSharedAssetIdsJson());
-            if (!sharedAssets.contains(req.dirtyTargetId())) {
+            Set<String> sharedRefs = parseSharedTargetRefs(node.getSharedAssetIdsJson());
+            if (!sharedRefs.contains(dirtyCanonicalKey)) {
                 continue;
             }
             node.setStatus("FROZEN_CIRCUIT_BREAK");
@@ -698,8 +750,15 @@ public class SeasonBatchDagAndCircuitBreakerService {
             preventedWaste += Math.max(0, safeInt(node.getEstimatedUnits()));
         }
 
-        if (req.markTargetDirty() == null || Boolean.TRUE.equals(req.markTargetDirty())) {
-            governanceService.markDirty(projectId, dirtyKind, req.dirtyTargetId(), dirtyKind, req.dirtyTargetId(), reason);
+        if (existingActive != null) {
+            if (!frozenNodeIds.isEmpty()) {
+                mergeFrozenIntoExistingCircuitEvent(existingActive, affectedEpisodes, frozenNodeIds, preventedWaste);
+                batch.setStatus("CIRCUIT_BROKEN");
+                batch.setVersion(safeInt(batch.getVersion()) + 1);
+                batch.setUpdateTime(now);
+                batchMapper.updateById(batch);
+            }
+            return toCircuitView(existingActive);
         }
 
         CrossEpisodeCircuitEventEntity event = CrossEpisodeCircuitEventEntity.builder()
@@ -742,49 +801,51 @@ public class SeasonBatchDagAndCircuitBreakerService {
 
     /**
      * 跨阶段闭环 G 自动熔断入口：供 ImpactLineageService.propagateDirty 在同一事务内调用。
-     * 严格遵循确定性锁序（batch 按 ID 升序 -> batch DAG nodes -> circuit_event），不回写 target_governance，
-     * 同一 (batchId, dirtyTargetKind, dirtyTargetId) 已处于 TRIPPED 时幂等跳过，保证零重复事件发布。
+     * 调用方已按全局锁序锁定 afv_target_governance；此处严格按 batch (id ASC) -> batch DAG nodes (id ASC) -> circuit_event 加锁。
+     * 覆盖 RUNNING 与 CIRCUIT_BROKEN 活跃批次，且仅按规范化带类型引用键精确比对，杜绝跨表主键碰撞与重复事件发布。
      */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public List<CircuitEventView> autoTripCircuitsForDirtyAssets(Long projectId,
                                                                  String dirtyTargetKind,
                                                                  Long dirtyTargetId,
-                                                                 Set<Long> matchedAssetIds,
+                                                                 Set<CanonicalTargetKey.DirtyTargetRef> matchedTargets,
                                                                  String reason) {
-        if (projectId == null || dirtyTargetId == null || matchedAssetIds == null || matchedAssetIds.isEmpty()) {
+        if (projectId == null || dirtyTargetId == null || matchedTargets == null || matchedTargets.isEmpty()) {
             return List.of();
         }
-        List<SeasonBatchRunEntity> runningBatches = batchMapper.selectList(
+        String normalizedDirtyKind = CanonicalTargetKey.normalizeKind(dirtyTargetKind);
+        Set<String> matchedCanonicalKeys = new LinkedHashSet<>();
+        for (CanonicalTargetKey.DirtyTargetRef ref : matchedTargets) {
+            if (ref != null) {
+                matchedCanonicalKeys.add(ref.canonicalKey());
+            }
+        }
+        if (matchedCanonicalKeys.isEmpty()) {
+            return List.of();
+        }
+        List<SeasonBatchRunEntity> activeBatches = batchMapper.selectList(
                 Wrappers.<SeasonBatchRunEntity>lambdaQuery()
                         .eq(SeasonBatchRunEntity::getProjectId, projectId)
-                        .eq(SeasonBatchRunEntity::getStatus, "RUNNING")
+                        .in(SeasonBatchRunEntity::getStatus, List.of("RUNNING", "CIRCUIT_BROKEN"))
                         .orderByAsc(SeasonBatchRunEntity::getId));
-        if (runningBatches == null || runningBatches.isEmpty()) {
+        if (activeBatches == null || activeBatches.isEmpty()) {
             return List.of();
         }
         String safeReason = (reason == null || reason.isBlank())
-                ? "上游共享资产 " + dirtyTargetKind + " #" + dirtyTargetId + " 标脏触发自动跨集熔断"
+                ? "上游共享资产 " + normalizedDirtyKind + " #" + dirtyTargetId + " 标脏触发自动跨集熔断"
                 : reason.trim();
         LocalDateTime now = LocalDateTime.now();
         List<CircuitEventView> trippedEvents = new ArrayList<>();
 
-        for (SeasonBatchRunEntity candidate : runningBatches) {
+        for (SeasonBatchRunEntity candidate : activeBatches) {
             SeasonBatchRunEntity batch = batchMapper.selectByIdForUpdate(candidate.getId());
-            if (batch == null || !"RUNNING".equals(batch.getStatus())) {
+            if (batch == null || (!"RUNNING".equals(batch.getStatus()) && !"CIRCUIT_BROKEN".equals(batch.getStatus()))) {
                 continue;
             }
-            Long existingActive = circuitMapper.selectCount(
-                    Wrappers.<CrossEpisodeCircuitEventEntity>lambdaQuery()
-                            .eq(CrossEpisodeCircuitEventEntity::getProjectId, projectId)
-                            .eq(CrossEpisodeCircuitEventEntity::getBatchId, batch.getId())
-                            .eq(CrossEpisodeCircuitEventEntity::getDirtyTargetKind, dirtyTargetKind)
-                            .eq(CrossEpisodeCircuitEventEntity::getDirtyTargetId, dirtyTargetId)
-                            .eq(CrossEpisodeCircuitEventEntity::getStatus, "TRIPPED"));
-            if (existingActive != null && existingActive > 0) {
-                continue;
-            }
-
             List<SeasonEpisodeDagNodeEntity> nodes = nodeMapper.selectBatchNodesForUpdate(batch.getId());
+            CrossEpisodeCircuitEventEntity existingActive = findActiveCircuitEventForUpdate(
+                    projectId, batch.getId(), normalizedDirtyKind, dirtyTargetId);
+
             Set<Integer> affectedEpisodes = new TreeSet<>();
             List<Long> frozenNodeIds = new ArrayList<>();
             int preventedWaste = 0;
@@ -794,8 +855,8 @@ public class SeasonBatchDagAndCircuitBreakerService {
                 if (epNum == 0 || !FREEZABLE_NODE_STATUSES.contains(node.getStatus())) {
                     continue;
                 }
-                List<Long> sharedAssets = parseLongList(node.getSharedAssetIdsJson());
-                boolean hitsDirty = sharedAssets.stream().anyMatch(matchedAssetIds::contains);
+                Set<String> sharedRefs = parseSharedTargetRefs(node.getSharedAssetIdsJson());
+                boolean hitsDirty = sharedRefs.stream().anyMatch(matchedCanonicalKeys::contains);
                 if (!hitsDirty) {
                     continue;
                 }
@@ -809,6 +870,18 @@ public class SeasonBatchDagAndCircuitBreakerService {
                 preventedWaste += Math.max(0, safeInt(node.getEstimatedUnits()));
             }
 
+            if (existingActive != null) {
+                if (!frozenNodeIds.isEmpty()) {
+                    mergeFrozenIntoExistingCircuitEvent(
+                            existingActive, affectedEpisodes, frozenNodeIds, preventedWaste);
+                    batch.setStatus("CIRCUIT_BROKEN");
+                    batch.setVersion(safeInt(batch.getVersion()) + 1);
+                    batch.setUpdateTime(now);
+                    batchMapper.updateById(batch);
+                }
+                continue;
+            }
+
             if (frozenNodeIds.isEmpty()) {
                 continue;
             }
@@ -817,7 +890,7 @@ public class SeasonBatchDagAndCircuitBreakerService {
                     .projectId(projectId)
                     .batchId(batch.getId())
                     .sourceEpisodeNumber(0)
-                    .dirtyTargetKind(dirtyTargetKind)
+                    .dirtyTargetKind(normalizedDirtyKind)
                     .dirtyTargetId(dirtyTargetId)
                     .affectedEpisodeNumbersJson(json.write(new ArrayList<>(affectedEpisodes)))
                     .frozenNodeIdsJson(json.write(frozenNodeIds))
@@ -838,7 +911,7 @@ public class SeasonBatchDagAndCircuitBreakerService {
             payload.put("circuitEventId", event.getId());
             payload.put("batchId", batch.getId());
             payload.put("sourceEpisodeNumber", 0);
-            payload.put("dirtyTargetKind", dirtyTargetKind);
+            payload.put("dirtyTargetKind", normalizedDirtyKind);
             payload.put("dirtyTargetId", dirtyTargetId);
             payload.put("affectedEpisodeNumbers", new ArrayList<>(affectedEpisodes));
             payload.put("frozenNodeIds", frozenNodeIds);
@@ -852,6 +925,42 @@ public class SeasonBatchDagAndCircuitBreakerService {
             trippedEvents.add(toCircuitView(event));
         }
         return trippedEvents;
+    }
+
+    private CrossEpisodeCircuitEventEntity findActiveCircuitEventForUpdate(Long projectId, Long batchId,
+                                                                           String dirtyTargetKind, Long dirtyTargetId) {
+        CrossEpisodeCircuitEventEntity found = circuitMapper.selectOne(
+                Wrappers.<CrossEpisodeCircuitEventEntity>lambdaQuery()
+                        .eq(CrossEpisodeCircuitEventEntity::getProjectId, projectId)
+                        .eq(CrossEpisodeCircuitEventEntity::getBatchId, batchId)
+                        .eq(CrossEpisodeCircuitEventEntity::getDirtyTargetKind, dirtyTargetKind)
+                        .eq(CrossEpisodeCircuitEventEntity::getDirtyTargetId, dirtyTargetId)
+                        .eq(CrossEpisodeCircuitEventEntity::getStatus, "TRIPPED")
+                        .orderByAsc(CrossEpisodeCircuitEventEntity::getId)
+                        .last("LIMIT 1"));
+        if (found == null) {
+            return null;
+        }
+        CrossEpisodeCircuitEventEntity locked = circuitMapper.selectByIdForUpdate(found.getId());
+        if (locked != null && "TRIPPED".equals(locked.getStatus())) {
+            return locked;
+        }
+        return null;
+    }
+
+    private void mergeFrozenIntoExistingCircuitEvent(CrossEpisodeCircuitEventEntity existingActive,
+                                                     Set<Integer> newEpisodes,
+                                                     List<Long> newFrozenNodeIds,
+                                                     int addedPreventedWaste) {
+        TreeSet<Integer> mergedEpisodes = new TreeSet<>(parseIntList(existingActive.getAffectedEpisodeNumbersJson()));
+        mergedEpisodes.addAll(newEpisodes);
+        Set<Long> mergedNodes = new LinkedHashSet<>(parseLongList(existingActive.getFrozenNodeIdsJson()));
+        mergedNodes.addAll(newFrozenNodeIds);
+        existingActive.setAffectedEpisodeNumbersJson(json.write(new ArrayList<>(mergedEpisodes)));
+        existingActive.setFrozenNodeIdsJson(json.write(new ArrayList<>(mergedNodes)));
+        existingActive.setPreventedWasteUnits(
+                safeInt(existingActive.getPreventedWasteUnits()) + Math.max(0, addedPreventedWaste));
+        circuitMapper.updateById(existingActive);
     }
 
     /**
@@ -979,30 +1088,103 @@ public class SeasonBatchDagAndCircuitBreakerService {
                 .toList();
     }
 
-    private List<Long> resolveSharedAssetsForEpisode(Long projectId, StoryboardEpisode ep, List<Long> explicit) {
-        Set<Long> result = new LinkedHashSet<>();
-        if (explicit != null) {
-            result.addAll(explicit);
-        }
-        if (ep != null) {
-            List<StoryboardItem> shots = ownershipHelper.findProjectStoryboardItemsByEpisode(projectId, ep.getId());
-            for (StoryboardItem s : shots) {
-                if (s.getSceneAssetItemId() != null) {
-                    result.add(s.getSceneAssetItemId());
-                }
-                if (s.getCharacterIds() != null && !s.getCharacterIds().isBlank()) {
-                    try {
-                        List<Long> chars = json.read(s.getCharacterIds(), LONG_LIST);
-                        if (chars != null) {
-                            result.addAll(chars);
-                        }
-                    } catch (RuntimeException ignored) {
-                        // 忽略损坏的历史 JSON
-                    }
+    private List<String> resolveSharedTargetRefsForEpisode(Long projectId, StoryboardEpisode ep,
+                                                           List<Long> explicitAssetIds) {
+        Set<String> refs = new LinkedHashSet<>();
+        Set<Long> parentCharacterAssetIds = new LinkedHashSet<>();
+        if (explicitAssetIds != null) {
+            for (Long assetId : explicitAssetIds) {
+                if (assetId != null && assetId > 0) {
+                    refs.add(CanonicalTargetKey.format(TargetKinds.ASSET, assetId));
                 }
             }
         }
-        return new ArrayList<>(result);
+        if (ep == null) {
+            return new ArrayList<>(refs);
+        }
+        List<StoryboardItem> shots = ownershipHelper.findProjectStoryboardItemsByEpisode(projectId, ep.getId());
+        Set<Long> sceneIds = new LinkedHashSet<>();
+        for (StoryboardItem s : shots) {
+            if (s.getStoryboardSceneId() != null && s.getStoryboardSceneId() > 0) {
+                sceneIds.add(s.getStoryboardSceneId());
+                refs.add(CanonicalTargetKey.format(TargetKinds.STORYBOARD_SCENE, s.getStoryboardSceneId()));
+            }
+            if (s.getSceneAssetItemId() != null && s.getSceneAssetItemId() > 0) {
+                addAssetItemAndParentRef(projectId, s.getSceneAssetItemId(), refs, null);
+            }
+            for (Long charItemId : parseSafeLongList(s.getCharacterIds())) {
+                addAssetItemAndParentRef(projectId, charItemId, refs, parentCharacterAssetIds);
+            }
+            for (Long propItemId : parseSafeLongList(s.getPropIds())) {
+                addAssetItemAndParentRef(projectId, propItemId, refs, null);
+            }
+        }
+        if (sceneRigMapper != null && !sceneIds.isEmpty()) {
+            List<BibleSceneRigEntity> rigs = sceneRigMapper.selectList(
+                    Wrappers.<BibleSceneRigEntity>lambdaQuery()
+                            .eq(BibleSceneRigEntity::getProjectId, projectId)
+                            .in(BibleSceneRigEntity::getSceneId, sceneIds));
+            for (BibleSceneRigEntity rig : rigs) {
+                if (rig.getId() != null && rig.getId() > 0) {
+                    refs.add(CanonicalTargetKey.format(CanonicalTargetKey.SCENE_RIG, rig.getId()));
+                }
+                for (Long propAssetId : parseSafeLongList(rig.getPresentPropAssetIdsJson())) {
+                    ownershipHelper.verifyOptionalAssetOwnership(projectId, propAssetId, "场景道具资产");
+                    refs.add(CanonicalTargetKey.format(TargetKinds.ASSET, propAssetId));
+                }
+            }
+        }
+        if (characterVariantMapper != null && ep.getEpisodeNumber() != null && !parentCharacterAssetIds.isEmpty()) {
+            int epNum = ep.getEpisodeNumber();
+            List<BibleCharacterVariantEntity> variants = characterVariantMapper.selectList(
+                    Wrappers.<BibleCharacterVariantEntity>lambdaQuery()
+                            .eq(BibleCharacterVariantEntity::getProjectId, projectId)
+                            .eq(BibleCharacterVariantEntity::getActive, 1)
+                            .in(BibleCharacterVariantEntity::getCharacterAssetId, parentCharacterAssetIds));
+            for (BibleCharacterVariantEntity variant : variants) {
+                int fromEp = variant.getFromEpisode() == null ? 1 : variant.getFromEpisode();
+                int toEp = variant.getToEpisode() == null ? Integer.MAX_VALUE : variant.getToEpisode();
+                if (variant.getId() != null && epNum >= fromEp && epNum <= toEp) {
+                    refs.add(CanonicalTargetKey.format(CanonicalTargetKey.CHARACTER_VARIANT, variant.getId()));
+                }
+            }
+        }
+        return new ArrayList<>(refs);
+    }
+
+    private void addAssetItemAndParentRef(Long projectId, Long assetItemId,
+                                          Set<String> refs, Set<Long> parentCollector) {
+        if (assetItemId == null || assetItemId <= 0) {
+            return;
+        }
+        ownershipHelper.validateTargetOwnership(projectId, TargetKinds.ASSET_ITEM, assetItemId);
+        refs.add(CanonicalTargetKey.format(TargetKinds.ASSET_ITEM, assetItemId));
+        if (assetItemMapper == null) {
+            return;
+        }
+        AssetItem item = assetItemMapper.selectById(assetItemId);
+        if (item != null && item.getAssetId() != null && item.getAssetId() > 0) {
+            ownershipHelper.verifyOptionalAssetOwnership(projectId, item.getAssetId(), "子资产所属主资产");
+            refs.add(CanonicalTargetKey.format(TargetKinds.ASSET, item.getAssetId()));
+            if (parentCollector != null) {
+                parentCollector.add(item.getAssetId());
+            }
+        }
+    }
+
+    private List<Long> parseSafeLongList(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<Long> ids = json.read(raw, LONG_LIST);
+            if (ids == null) {
+                return List.of();
+            }
+            return ids.stream().filter(id -> id != null && id > 0).toList();
+        } catch (RuntimeException ignored) {
+            return List.of();
+        }
     }
 
     private void updateDeps(SeasonEpisodeDagNodeEntity node, List<Long> depIds) {
@@ -1059,6 +1241,14 @@ public class SeasonBatchDagAndCircuitBreakerService {
     }
 
     private DagNodeView toNodeView(SeasonEpisodeDagNodeEntity n) {
+        Set<String> refs = parseSharedTargetRefs(n.getSharedAssetIdsJson());
+        List<Long> assetOnlyIds = new ArrayList<>();
+        for (String refKey : refs) {
+            CanonicalTargetKey.DirtyTargetRef parsed = CanonicalTargetKey.parse(refKey);
+            if (TargetKinds.ASSET.equals(parsed.targetKind())) {
+                assetOnlyIds.add(parsed.targetId());
+            }
+        }
         return new DagNodeView(
                 n.getId(),
                 n.getBatchId(),
@@ -1067,7 +1257,8 @@ public class SeasonBatchDagAndCircuitBreakerService {
                 n.getEpisodeId(),
                 n.getStageCode(),
                 parseLongList(n.getDependsOnNodeIdsJson()),
-                parseLongList(n.getSharedAssetIdsJson()),
+                assetOnlyIds,
+                new ArrayList<>(refs),
                 n.getClaimedByWorker(),
                 n.getLinkedRunId(),
                 n.getStatus(),
@@ -1075,6 +1266,22 @@ public class SeasonBatchDagAndCircuitBreakerService {
                 safeInt(n.getActualUnits()),
                 n.getFreezeReason(),
                 n.getUpdatedAt());
+    }
+
+    private Set<String> parseSharedTargetRefs(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Set.of();
+        }
+        List<String> list = json.read(raw, STRING_LIST);
+        if (list == null || list.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String entry : list) {
+            CanonicalTargetKey.DirtyTargetRef parsed = CanonicalTargetKey.parse(entry);
+            normalized.add(parsed.canonicalKey());
+        }
+        return normalized;
     }
 
     private CircuitEventView toCircuitView(CrossEpisodeCircuitEventEntity e) {

@@ -5,6 +5,7 @@ import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
+import com.stonewu.fusion.entity.supervision.phase2b.ProductionRunEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.AutonomyGovernancePolicyEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.CrossEpisodeCircuitEventEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.ModelCapabilityProfileEntity;
@@ -17,6 +18,7 @@ import com.stonewu.fusion.mapper.asset.AssetMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
+import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
 import com.stonewu.fusion.mapper.supervision.phase3b.CrossEpisodeCircuitEventMapper;
 import com.stonewu.fusion.mapper.supervision.phase3b.ModelCapabilityProfileMapper;
 import com.stonewu.fusion.mapper.supervision.phase3b.ScreeningRoomNoteMapper;
@@ -54,6 +56,7 @@ public class Phase3bOwnershipHelper {
     private final SeasonBatchRunMapper batchRunMapper;
     private final SeasonEpisodeDagNodeMapper dagNodeMapper;
     private final CrossEpisodeCircuitEventMapper circuitEventMapper;
+    private final ProductionRunMapper productionRunMapper;
 
     @Autowired
     public Phase3bOwnershipHelper(
@@ -68,7 +71,8 @@ public class Phase3bOwnershipHelper {
             ObjectProvider<ScreeningRoomNoteMapper> screeningNoteMapperProvider,
             ObjectProvider<SeasonBatchRunMapper> batchRunMapperProvider,
             ObjectProvider<SeasonEpisodeDagNodeMapper> dagNodeMapperProvider,
-            ObjectProvider<CrossEpisodeCircuitEventMapper> circuitEventMapperProvider) {
+            ObjectProvider<CrossEpisodeCircuitEventMapper> circuitEventMapperProvider,
+            ObjectProvider<ProductionRunMapper> productionRunMapperProvider) {
         this.baseValidator = baseValidator;
         this.storyboardMapper = storyboardMapperProvider == null ? null : storyboardMapperProvider.getIfAvailable();
         this.storyboardEpisodeMapper = storyboardEpisodeMapperProvider == null
@@ -83,6 +87,8 @@ public class Phase3bOwnershipHelper {
         this.batchRunMapper = batchRunMapperProvider == null ? null : batchRunMapperProvider.getIfAvailable();
         this.dagNodeMapper = dagNodeMapperProvider == null ? null : dagNodeMapperProvider.getIfAvailable();
         this.circuitEventMapper = circuitEventMapperProvider == null ? null : circuitEventMapperProvider.getIfAvailable();
+        this.productionRunMapper = productionRunMapperProvider == null
+                ? null : productionRunMapperProvider.getIfAvailable();
     }
 
     public Phase3bOwnershipHelper(
@@ -103,6 +109,7 @@ public class Phase3bOwnershipHelper {
         this.batchRunMapper = null;
         this.dagNodeMapper = null;
         this.circuitEventMapper = null;
+        this.productionRunMapper = null;
     }
 
     public void requireProjectMatch(Long expectedProjectId, Long actualProjectId, String entityName, Object entityId) {
@@ -260,6 +267,21 @@ public class Phase3bOwnershipHelper {
             throw SupervisionException.notFound("熔断事件 #" + eventId + " 不存在");
         }
         requireProjectMatch(projectId, entity.getProjectId(), "跨集熔断事件", eventId);
+        return entity;
+    }
+
+    public ProductionRunEntity requireOwnedProductionRun(Long projectId, Long runId) {
+        if (runId == null || runId <= 0) {
+            throw SupervisionException.invalid("linkedRunId 必须为正整数");
+        }
+        if (productionRunMapper == null) {
+            throw SupervisionException.notFound("Production Run #" + runId + " 不存在");
+        }
+        ProductionRunEntity entity = productionRunMapper.selectById(runId);
+        if (entity == null) {
+            throw SupervisionException.notFound("Production Run #" + runId + " 不存在");
+        }
+        requireProjectMatch(projectId, entity.getProjectId(), "Production Run", runId);
         return entity;
     }
 

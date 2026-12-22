@@ -12,4 +12,6 @@ public interface ModelCapabilityProfileMapper extends BaseMapper<ModelCapability
     ModelCapabilityProfileEntity selectByKeyForUpdate(@Param("projectId") Long projectId,
                                                       @Param("modelCode") String modelCode,
                                                       @Param("generationMode") String generationMode);
+
+    int insertIgnoreIfAbsent(ModelCapabilityProfileEntity entity);
 }

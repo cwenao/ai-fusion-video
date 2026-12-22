@@ -68,6 +68,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -428,5 +429,65 @@ class Phase3aSupervisionServicesTests {
                 ACTOR_ID, false))
                 .isInstanceOf(SupervisionException.class)
                 .extracting("errorCode").isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+    }
+
+    @Test
+    void routeDialoguePerformanceResetsGatePassedWhenSwitchingFromOsToOnScreenLipsync() {
+        Storyboard sb = Storyboard.builder().id(10L).projectId(PROJECT_A).build();
+        StoryboardItem shot = StoryboardItem.builder().id(1002L).storyboardId(10L).storyboardSceneId(500L).build();
+        when(storyboardMapper.selectById(10L)).thenReturn(sb);
+        when(storyboardItemMapper.selectById(1002L)).thenReturn(shot);
+
+        PerformanceDialogueTrackEntity existingOs = PerformanceDialogueTrackEntity.builder()
+                .id(55L)
+                .projectId(PROJECT_A)
+                .shotId(1002L)
+                .deliveryMode("INNER_MONOLOGUE_OS")
+                .dialogueText("内心话")
+                .lipsyncAlignmentScore(96)
+                .gatePassed(1)
+                .lastIssuesJson("[{\"code\":\"OLD\",\"severity\":\"WARN\",\"message\":\"old\"}]")
+                .version(1)
+                .build();
+        when(dialogueMapper.selectForUpdate(PROJECT_A, 1002L)).thenReturn(existingOs);
+
+        var updated = soundscapeService.routeDialoguePerformance(
+                PROJECT_A,
+                new PerformanceSoundscapeMasteringService.DialogueRouteRequest(
+                        1002L, null, "ON_SCREEN_LIPSYNC", "当面质问", "ANGRY",
+                        Map.of(), null, null, false, null, null, null),
+                ACTOR_ID, true);
+
+        assertThat(updated.deliveryMode()).isEqualTo("ON_SCREEN_LIPSYNC");
+        assertThat(updated.gatePassed()).isFalse();
+        assertThat(updated.lipsyncAlignmentScore()).isNull();
+        assertThat(updated.issues()).isEmpty();
+    }
+
+    @Test
+    void upsertEpisodeContractChecksControlledWriteOnPreviousEpisodeIdWhenChanged() {
+        NarrativeEpisodeContractEntity existing = NarrativeEpisodeContractEntity.builder()
+                .id(7L)
+                .projectId(PROJECT_A)
+                .episodeNumber(1)
+                .episodeId(301L)
+                .openingHookType("ACTION_HOOK")
+                .version(0)
+                .build();
+        when(contractMapper.selectForUpdate(PROJECT_A, 1)).thenReturn(existing);
+        doThrow(SupervisionException.lockedOverwrite(TargetKinds.STORYBOARD_EPISODE, 301L, "LOCKED"))
+                .when(governanceService).requireWritable(eq(PROJECT_A), eq(TargetKinds.STORYBOARD_EPISODE),
+                        eq(301L), eq(false), eq(false), any(), eq(false));
+
+        assertThatThrownBy(() -> narrativeService.upsertEpisodeContract(
+                PROJECT_A,
+                new NarrativeBeatEpistemicService.EpisodeContractUpsertRequest(
+                        1, null, "ACTION_HOOK", 3.0, 90.0, 30.0, 15.0,
+                        null, null, false, List.of(), null),
+                ACTOR_ID, false))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("errorCode").isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+        verify(governanceService).requireWritable(PROJECT_A, TargetKinds.STORYBOARD_EPISODE, 301L,
+                false, false, null, false);
     }
 }

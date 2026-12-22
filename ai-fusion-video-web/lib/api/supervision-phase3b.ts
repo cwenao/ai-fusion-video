@@ -291,6 +291,7 @@ export interface DagNodeView {
   stageCode: string;
   dependsOnNodeIds: number[];
   sharedAssetIds: number[];
+  sharedTargetRefs?: string[];
   claimedByWorker: string | null;
   linkedRunId: number | null;
   status: string;

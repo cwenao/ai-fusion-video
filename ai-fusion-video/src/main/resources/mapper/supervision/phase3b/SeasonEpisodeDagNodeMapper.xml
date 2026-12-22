@@ -14,7 +14,7 @@
         SELECT *
         FROM afv_season_episode_dag_node
         WHERE batch_id = #{batchId}
-        ORDER BY episode_number ASC, id ASC
+        ORDER BY id ASC
         FOR UPDATE
     </select>
 </mapper>

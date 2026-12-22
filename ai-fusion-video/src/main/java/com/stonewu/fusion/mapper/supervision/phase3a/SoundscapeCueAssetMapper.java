@@ -9,4 +9,6 @@ import org.apache.ibatis.annotations.Param;
 public interface SoundscapeCueAssetMapper extends BaseMapper<SoundscapeCueAssetEntity> {
     SoundscapeCueAssetEntity selectForUpdate(@Param("projectId") Long projectId,
                                              @Param("cueCode") String cueCode);
+
+    int insertIgnoreIfAbsent(SoundscapeCueAssetEntity entity);
 }

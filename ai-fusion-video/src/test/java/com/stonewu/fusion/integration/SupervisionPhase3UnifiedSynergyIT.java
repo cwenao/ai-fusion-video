@@ -14,6 +14,7 @@ import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.storyboard.StoryboardScene;
 import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
+import com.stonewu.fusion.entity.supervision.phase2b.ProductionRunEntity;
 import com.stonewu.fusion.entity.system.User;
 import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.stonewu.fusion.mapper.asset.AssetMapper;
@@ -26,6 +27,7 @@ import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardSceneMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.EventOutboxMapper;
+import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
 import com.stonewu.fusion.mapper.system.UserMapper;
 import com.stonewu.fusion.security.TokenService;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
@@ -76,9 +78,14 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -150,6 +157,8 @@ class SupervisionPhase3UnifiedSynergyIT {
     StoryboardItemMapper storyboardItemMapper;
     @Autowired
     EventOutboxMapper outboxMapper;
+    @Autowired
+    ProductionRunMapper productionRunMapper;
     @Autowired
     TokenService tokenService;
     @Autowired
@@ -436,6 +445,11 @@ class SupervisionPhase3UnifiedSynergyIT {
                         sbEp.getId(), mixPlan.id(), 320, 180, 24, false, null, null), actor, true);
         assertThat(masterJob.masteredVideoMediaId()).isNotBlank();
         assertThat(countEvents(projectId, Phase2bEventTypes.EPISODE_MASTER_RENDERED)).isEqualTo(1L);
+        EventOutboxEntity masterEvent = outboxMapper.selectOne(Wrappers.<EventOutboxEntity>lambdaQuery()
+                .eq(EventOutboxEntity::getProjectId, projectId)
+                .eq(EventOutboxEntity::getEventType, Phase2bEventTypes.EPISODE_MASTER_RENDERED)
+                .last("LIMIT 1"));
+        assertThat(masterEvent.getAggregateKind()).isEqualTo(TargetKinds.STORYBOARD_EPISODE);
 
         timelineService.upsertTimelineManifest(projectId, new AnimaticAndTimelineService.TimelineManifestUpsertRequest(
                 sbEp.getId(), sbScene.getId(), "EP1 协同时间线", 24, 320, 180,
@@ -461,9 +475,9 @@ class SupervisionPhase3UnifiedSynergyIT {
                 new SeasonBatchDagAndCircuitBreakerService.CreateBatchRequest(
                         "P3U-AUTO-TRIP", "自动熔断验收批次", List.of(1, 2, 3, 4), 3, 5000, "BALANCED_SHOWRUNNER",
                         Map.of(
-                                "1", List.of(lin.getId(), linItem.getId()),
-                                "2", List.of(lin.getId(), linItem.getId()),
-                                "3", List.of(lin.getId(), linItem.getId()),
+                                "1", List.of(lin.getId()),
+                                "2", List.of(lin.getId()),
+                                "3", List.of(lin.getId()),
                                 "4", List.of(independent.getId())),
                         240));
         assertThat(batch.status()).isEqualTo("RUNNING");
@@ -483,6 +497,238 @@ class SupervisionPhase3UnifiedSynergyIT {
                 .isEqualTo("PENDING");
         assertThat(governanceService.getSnapshot(projectId, TargetKinds.ASSET_ITEM, linItem.getId()).state())
                 .isEqualTo(TargetGovernanceState.DIRTY.name());
+    }
+
+    @Test
+    void verifiesReworkConcurrencyDeadlockSafetyAntiCollisionAndValidationGuards() throws Exception {
+        User user = User.builder()
+                .username("p3r-" + UUID.randomUUID().toString().substring(0, 8))
+                .password("$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyhash1")
+                .nickname("Phase3返修回归导演").status(1).build();
+        userMapper.insert(user);
+        CanvasActor actor = new CanvasActor(user.getId(), null);
+        String jwt = tokenService.createToken(user.getId(), user.getUsername(), null).getAccessToken();
+
+        Project projectA = Project.builder()
+                .name("Phase 3 返修项目A").ownerType(1).ownerId(user.getId()).scope(2).status(1).version(0).build();
+        projectMapper.insert(projectA);
+        Long projectId = projectA.getId();
+        Project projectB = Project.builder()
+                .name("Phase 3 返修项目B").ownerType(1).ownerId(user.getId()).scope(2).status(1).version(0).build();
+        projectMapper.insert(projectB);
+
+        Asset assetA = Asset.builder().userId(user.getId()).projectId(projectId).type("character").name("共享角色A")
+                .ownerType(1).ownerId(user.getId()).version(0).build();
+        Asset assetB = Asset.builder().userId(user.getId()).projectId(projectId).type("character").name("共享角色B")
+                .ownerType(1).ownerId(user.getId()).version(0).build();
+        Asset assetC = Asset.builder().userId(user.getId()).projectId(projectId).type("character").name("碰撞测试角色C")
+                .ownerType(1).ownerId(user.getId()).version(0).build();
+        assetMapper.insert(assetA);
+        assetMapper.insert(assetB);
+        assetMapper.insert(assetC);
+
+        Storyboard sb = Storyboard.builder().projectId(projectId).title("返修分镜").version(0).build();
+        storyboardMapper.insert(sb);
+        StoryboardEpisode ep1 = StoryboardEpisode.builder().storyboardId(sb.getId())
+                .episodeNumber(1).title("E1").version(0).build();
+        storyboardEpisodeMapper.insert(ep1);
+        // 插入一个独立场次并对齐某个资产 ID（确保 storyboardScene.id == assetC.id，用于跨表同号防碰撞实证）
+        StoryboardScene collidingScene = null;
+        for (int i = 0; i < 32; i++) {
+            StoryboardScene sc = StoryboardScene.builder().storyboardId(sb.getId()).episodeId(ep1.getId())
+                    .sceneNumber("R-" + i).sceneHeading("碰撞测试场次" + i).sortOrder(i).version(0).build();
+            storyboardSceneMapper.insert(sc);
+            if (sc.getId().equals(assetC.getId())) {
+                collidingScene = sc;
+                break;
+            }
+            if (sc.getId() > assetC.getId()) {
+                assetC = Asset.builder().userId(user.getId()).projectId(projectId).type("character")
+                        .name("碰撞对齐角色" + sc.getId()).ownerType(1).ownerId(user.getId()).version(0).build();
+                assetMapper.insert(assetC);
+                if (assetC.getId().equals(sc.getId())) {
+                    collidingScene = sc;
+                    break;
+                }
+            }
+        }
+        assertThat(collidingScene).isNotNull();
+        assertThat(collidingScene.getId()).isEqualTo(assetC.getId());
+        StoryboardScene shotScene = StoryboardScene.builder().storyboardId(sb.getId()).episodeId(ep1.getId())
+                .sceneNumber("R-SHOTS").sceneHeading("普通分镜场次").sortOrder(99).version(0).build();
+        storyboardSceneMapper.insert(shotScene);
+
+        String dlgWav = ingestSampleAudio(projectId, actor, 1.5, "p3r-dlg.wav");
+        List<StoryboardItem> shots = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            StoryboardItem shot = StoryboardItem.builder()
+                    .storyboardId(sb.getId()).storyboardEpisodeId(ep1.getId())
+                    .storyboardSceneId(shotScene.getId()).sortOrder(i).shotNumber("R-" + (i + 1))
+                    .duration(BigDecimal.valueOf(3.0)).content("动作测试" + i).dialogue("台词" + i).version(0).build();
+            storyboardItemMapper.insert(shot);
+            shots.add(shot);
+        }
+
+        // 1) 跨表同号主键防碰撞：节点 2 仅引用 ASSET:assetC.id，标脏同号 storyboardScene 绝不误冻结
+        var antiCollisionBatch = seasonDagService.createAndStartBatch(projectId,
+                new SeasonBatchDagAndCircuitBreakerService.CreateBatchRequest(
+                        "P3R-ANTICOLLIDE", "防碰撞批次", List.of(1, 2, 3), 3, 5000, "BALANCED_SHOWRUNNER",
+                        Map.of(
+                                "1", List.of(assetA.getId()),
+                                "2", List.of(assetC.getId()),
+                                "3", List.of(assetB.getId())),
+                        200));
+        lineageService.propagateDirty(projectId, TargetKinds.STORYBOARD_SCENE, collidingScene.getId(),
+                "同号场次标脏", user.getId());
+        var afterSceneDirty = seasonDagService.getBatch(projectId, antiCollisionBatch.id());
+        assertThat(afterSceneDirty.status()).isEqualTo("RUNNING");
+        assertThat(afterSceneDirty.circuitEvents()).isEmpty();
+        assertThat(afterSceneDirty.nodes().stream()
+                .filter(n -> n.episodeNumber() == 2 && "EP_SCRIPT_STORYBOARD".equals(n.stageCode()))
+                .findFirst().orElseThrow().status())
+                .isEqualTo("PENDING");
+
+        // 2) 并发双线程：一边手动 tripCircuitBreaker(assetA)，一边 propagateDirty(assetA) -> 零死锁且幂等
+        ExecutorService racePool = Executors.newFixedThreadPool(2);
+        CountDownLatch raceLatch = new CountDownLatch(1);
+        Future<SeasonBatchDagAndCircuitBreakerService.CircuitEventView> manualTripF = racePool.submit(() -> {
+            raceLatch.await();
+            return seasonDagService.tripCircuitBreaker(
+                    projectId, antiCollisionBatch.id(),
+                    new SeasonBatchDagAndCircuitBreakerService.TripCircuitRequest(
+                            0, TargetKinds.ASSET, assetA.getId(), "并发手动熔断A", true),
+                    user.getId());
+        });
+        Future<ImpactLineageService.ImpactReport> autoTripF = racePool.submit(() -> {
+            raceLatch.await();
+            return lineageService.propagateDirty(
+                    projectId, TargetKinds.ASSET, assetA.getId(), "并发血缘标脏A", user.getId());
+        });
+        raceLatch.countDown();
+        assertThat(manualTripF.get(15, TimeUnit.SECONDS)).isNotNull();
+        assertThat(autoTripF.get(15, TimeUnit.SECONDS)).isNotNull();
+        racePool.shutdownNow();
+
+        var afterRace = seasonDagService.getBatch(projectId, antiCollisionBatch.id());
+        assertThat(afterRace.status()).isEqualTo("CIRCUIT_BROKEN");
+        assertThat(afterRace.activeCircuitBreaks()).isEqualTo(1);
+        assertThat(afterRace.circuitEvents()).hasSize(1);
+        assertThat(countEvents(projectId, Phase2bEventTypes.CROSS_EPISODE_CIRCUIT_TRIPPED)).isEqualTo(1L);
+
+        // 3) 批次已处于 CIRCUIT_BROKEN（因资产 A），此时共享资产 B 标脏仍能准确冻结依赖资产 B 的第 3 集节点
+        lineageService.propagateDirty(projectId, TargetKinds.ASSET, assetB.getId(), "第二个脏资产B", user.getId());
+        var afterSecondDirty = seasonDagService.getBatch(projectId, antiCollisionBatch.id());
+        assertThat(afterSecondDirty.status()).isEqualTo("CIRCUIT_BROKEN");
+        assertThat(afterSecondDirty.activeCircuitBreaks()).isEqualTo(2);
+        assertThat(afterSecondDirty.nodes().stream()
+                .filter(n -> n.episodeNumber() == 3 && "EP_SCRIPT_STORYBOARD".equals(n.stageCode()))
+                .findFirst().orElseThrow().status())
+                .isEqualTo("FROZEN_CIRCUIT_BREAK");
+        assertThat(countEvents(projectId, Phase2bEventTypes.CROSS_EPISODE_CIRCUIT_TRIPPED)).isEqualTo(2L);
+
+        // 4) 多线程冷启动 DuplicateKeyException 韧性：并发 classifyAndRouteShot / reportRouteOutcome / registerSoundscapeCue
+        StoryboardItem coldShot = shots.getFirst();
+        ExecutorService coldPool = Executors.newFixedThreadPool(4);
+        CountDownLatch coldLatch1 = new CountDownLatch(1);
+        List<Future<?>> routeFutures = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            routeFutures.add(coldPool.submit(() -> {
+                coldLatch1.await();
+                return routerService.classifyAndRouteShot(projectId,
+                        new ModelTierCapabilityRouterService.ClassifyAndRouteRequest(
+                                ep1.getId(), coldShot.getId(), "A_CORE", null, 2, 50, true, 1,
+                                null, null, List.of(), null, 3.0, false, Map.of()));
+            }));
+        }
+        coldLatch1.countDown();
+        for (Future<?> f : routeFutures) {
+            assertThat(f.get(15, TimeUnit.SECONDS)).isNotNull();
+        }
+
+        // 先串行路由全部 4 个镜头到同一尚未建项目定制画像行的模型，再 4 线程并发首次 recordProfileOutcomeForProject
+        for (StoryboardItem s : shots) {
+            routerService.classifyAndRouteShot(projectId,
+                    new ModelTierCapabilityRouterService.ClassifyAndRouteRequest(
+                            ep1.getId(), s.getId(), "A_CORE", null, 2, 50, true, 1,
+                            null, null, List.of(), null, 3.0, false, Map.of()));
+        }
+        CountDownLatch coldLatch2 = new CountDownLatch(1);
+        List<Future<ModelTierCapabilityRouterService.OutcomeReportResult>> outcomeFutures = new ArrayList<>();
+        for (StoryboardItem s : shots) {
+            outcomeFutures.add(coldPool.submit(() -> {
+                coldLatch2.await();
+                return routerService.reportRouteOutcomeAndFallback(projectId,
+                        new ModelTierCapabilityRouterService.ReportOutcomeRequest(
+                                s.getId(), "FIRST_PASS_APPROVED", null, Map.of()),
+                        user.getId());
+            }));
+        }
+        coldLatch2.countDown();
+        int maxAttempts = 0;
+        for (Future<ModelTierCapabilityRouterService.OutcomeReportResult> f : outcomeFutures) {
+            maxAttempts = Math.max(maxAttempts, f.get(15, TimeUnit.SECONDS).updatedProfile().attemptCount());
+        }
+        assertThat(maxAttempts).isEqualTo(4);
+
+        CountDownLatch coldLatch3 = new CountDownLatch(1);
+        List<Future<?>> cueFutures = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            cueFutures.add(coldPool.submit(() -> {
+                coldLatch3.await();
+                return soundscapeService.registerSoundscapeCue(projectId,
+                        new PerformanceSoundscapeMasteringService.SoundscapeCueRegisterRequest(
+                                "COLD-RACE-CUE", "BGM", "并发冷启动" + idx, List.of("紧张"), 100, 0,
+                                dlgWav, null, null, null),
+                        actor);
+            }));
+        }
+        coldLatch3.countDown();
+        for (Future<?> f : cueFutures) {
+            assertThat(f.get(15, TimeUnit.SECONDS)).isNotNull();
+        }
+        coldPool.shutdownNow();
+
+        // 5) routeDialoguePerformance 从 INNER_MONOLOGUE_OS 切为 ON_SCREEN_LIPSYNC 后 gatePassed 重置为 false
+        var osTrack = soundscapeService.routeDialoguePerformance(projectId,
+                new PerformanceSoundscapeMasteringService.DialogueRouteRequest(
+                        coldShot.getId(), assetA.getId(), "INNER_MONOLOGUE_OS", "先闭嘴独白", "CALM",
+                        Map.of(), dlgWav, null, false, null, null, null),
+                user.getId(), true);
+        assertThat(osTrack.gatePassed()).isTrue();
+        var lipsyncTrack = soundscapeService.routeDialoguePerformance(projectId,
+                new PerformanceSoundscapeMasteringService.DialogueRouteRequest(
+                        coldShot.getId(), assetA.getId(), "ON_SCREEN_LIPSYNC", "切回正面口型", "ALERT",
+                        Map.of(), dlgWav, null, false, null, null, null),
+                user.getId(), true);
+        assertThat(lipsyncTrack.gatePassed()).isFalse();
+        assertThat(lipsyncTrack.lipsyncAlignmentScore()).isNull();
+
+        // 6) submitScreeningAction(SWAP_TOURNAMENT_WINNER) 缺参返回 HTTP 400
+        HttpResponse<String> badSwap = postJson(
+                "/api/projects/" + projectId + "/supervision/phase3b/screening/actions", jwt,
+                Map.of("actionType", "SWAP_TOURNAMENT_WINNER", "directorComment", "缺参测试"));
+        assertThat(badSwap.statusCode()).isEqualTo(400);
+
+        // 7) completeDagNode 跨项目 linkedRunId 返回 HTTP 403
+        ProductionRunEntity foreignRun = ProductionRunEntity.builder()
+                .projectId(projectB.getId())
+                .runCode("FOREIGN-" + UUID.randomUUID().toString().substring(0, 8))
+                .directorAgentId("agent-b")
+                .currentStageCode("DRAFT")
+                .status("RUNNING")
+                .version(0)
+                .createdBy(user.getId())
+                .build();
+        productionRunMapper.insert(foreignRun);
+        Long rootNodeId = afterSecondDirty.nodes().stream()
+                .filter(n -> n.episodeNumber() == 0).findFirst().orElseThrow().id();
+        HttpResponse<String> idorComplete = postJson(
+                "/api/projects/" + projectId + "/supervision/phase3b/season/batches/"
+                        + antiCollisionBatch.id() + "/nodes/" + rootNodeId + "/complete",
+                jwt,
+                Map.of("status", "SUCCEEDED", "actualUnits", 0, "linkedRunId", foreignRun.getId()));
+        assertThat(idorComplete.statusCode()).isEqualTo(403);
     }
 
     private long countEvents(Long projectId, String eventType) {

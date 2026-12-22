@@ -8,4 +8,17 @@
           AND cue_code = #{cueCode}
         FOR UPDATE
     </select>
+
+    <insert id="insertIgnoreIfAbsent"
+            parameterType="com.stonewu.fusion.entity.supervision.phase3a.SoundscapeCueAssetEntity">
+        INSERT IGNORE INTO afv_soundscape_cue_asset (
+            project_id, cue_code, category, title, mood_tags_json,
+            bpm, hit_point_ms, audio_media_id, duration_ms,
+            version, updated_by, create_time, update_time
+        ) VALUES (
+            #{projectId}, #{cueCode}, #{category}, #{title}, #{moodTagsJson},
+            #{bpm}, #{hitPointMs}, #{audioMediaId}, #{durationMs},
+            #{version}, #{updatedBy}, #{createTime}, #{updateTime}
+        )
+    </insert>
 </mapper>

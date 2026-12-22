@@ -116,6 +116,32 @@ test("screening workspace client and panel surface Loop G mastered LUFS and narr
   assert.ok(panelSource.includes("narrativeBeatTypes"));
 });
 
+test("ShowrunnerScreeningAutonomyPanel defaults alsoCalibrateTaste to false and only sends taste fields when opted in", () => {
+  const panelSource = fs.readFileSync(
+    path.join(
+      webRoot,
+      "app/(dashboard)/projects/[id]/supervision/_components/ShowrunnerScreeningAutonomyPanel.tsx",
+    ),
+    "utf8",
+  );
+  assert.ok(
+    panelSource.includes("useState(false)") && panelSource.includes("alsoCalibrateTaste"),
+    "alsoCalibrateTaste must be an explicit boolean state defaulting to false",
+  );
+  assert.ok(
+    panelSource.includes("同步记入 VLM 审美纠偏样本"),
+    "ROUTE_REPAIR must render an explicit checkbox label for taste calibration opt-in",
+  );
+  assert.ok(
+    !panelSource.includes('alsoCalibrateTaste: actionType === "ROUTE_REPAIR"'),
+    "ROUTE_REPAIR must not unconditionally force alsoCalibrateTaste=true",
+  );
+  assert.ok(
+    panelSource.includes('actionType === "CALIBRATE_TASTE" || (actionType === "ROUTE_REPAIR" && alsoCalibrateTaste)'),
+    "taste calibration fields must only be sent for CALIBRATE_TASTE or opted-in ROUTE_REPAIR",
+  );
+});
+
 test("SKILL.md stays 100% verbatim aligned with McpProjectTool.java and all 16 Event Outbox types", () => {
   const toolJava = fs.readFileSync(
     path.join(repoRoot, "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectTool.java"),

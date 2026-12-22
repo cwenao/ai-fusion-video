@@ -9,4 +9,23 @@
           AND shot_id = #{shotId}
         FOR UPDATE
     </select>
+
+    <insert id="insertIgnoreIfAbsent"
+            parameterType="com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity">
+        INSERT IGNORE INTO afv_shot_tier_routing_plan (
+            project_id, episode_id, shot_id, shot_tier, shot_archetype,
+            selected_model_code, selected_generation_mode, dialect_family,
+            tournament_branch_count, budget_pool_target, estimated_compute_units,
+            compiled_dialect_prompt, reference_bindings_json, fallback_chain_json,
+            attempt_index, last_failure_code, rendered_media_id, status,
+            create_time, update_time
+        ) VALUES (
+            #{projectId}, #{episodeId}, #{shotId}, #{shotTier}, #{shotArchetype},
+            #{selectedModelCode}, #{selectedGenerationMode}, #{dialectFamily},
+            #{tournamentBranchCount}, #{budgetPoolTarget}, #{estimatedComputeUnits},
+            #{compiledDialectPrompt}, #{referenceBindingsJson}, #{fallbackChainJson},
+            #{attemptIndex}, #{lastFailureCode}, #{renderedMediaId}, #{status},
+            #{createTime}, #{updateTime}
+        )
+    </insert>
 </mapper>

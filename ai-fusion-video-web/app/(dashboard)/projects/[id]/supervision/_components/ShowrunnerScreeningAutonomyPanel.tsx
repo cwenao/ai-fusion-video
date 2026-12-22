@@ -6,6 +6,7 @@ import { Clapperboard, Loader2, RefreshCw, ShieldAlert, SlidersHorizontal } from
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -78,6 +79,7 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
   const [fallbackShotId, setFallbackShotId] = useState("");
   const [actionType, setActionType] = useState<ScreeningActionType>("ROUTE_REPAIR");
   const [directorComment, setDirectorComment] = useState("");
+  const [alsoCalibrateTaste, setAlsoCalibrateTaste] = useState(false);
   const [tasteOverrideType, setTasteOverrideType] = useState<TasteOverrideType>("REJECT_FALSE_PASS");
   const [tasteDimension, setTasteDimension] = useState<TasteDimension>("CHARACTER_FACE_TEXTURE");
   const [tasteTag, setTasteTag] = useState("PLASTIC_OVER_SMOOTH_FACE");
@@ -131,6 +133,8 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
       return;
     }
     const parsedFallback = fallbackShotId.trim() ? Number(fallbackShotId) : undefined;
+    const shouldIncludeTaste =
+      actionType === "CALIBRATE_TASTE" || (actionType === "ROUTE_REPAIR" && alsoCalibrateTaste);
     try {
       setSubmittingAction(true);
       const res = await supervisionPhase3bApi.submitScreeningAction(projectId, {
@@ -146,10 +150,14 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
         fallbackShotId: parsedFallback,
         actionType,
         directorComment: directorComment.trim(),
-        alsoCalibrateTaste: actionType === "ROUTE_REPAIR",
-        tasteOverrideType,
-        tasteDimension,
-        tasteTag: tasteTag.trim() || "DIRECTOR_SCREENING_OVERRIDE",
+        ...(actionType === "ROUTE_REPAIR" ? { alsoCalibrateTaste } : {}),
+        ...(shouldIncludeTaste
+          ? {
+              tasteOverrideType,
+              tasteDimension,
+              tasteTag: tasteTag.trim() || "DIRECTOR_SCREENING_OVERRIDE",
+            }
+          : {}),
       });
       toast.success(
         res.repairPrescription
@@ -395,52 +403,68 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
                 </SelectContent>
               </Select>
             </div>
-            <div className="flex min-w-0 flex-col gap-2">
-              <Label htmlFor="taste-type">审美纠偏方向</Label>
-              <Select
-                items={TASTE_OVERRIDE_ITEMS}
-                value={tasteOverrideType}
-                onValueChange={(v) => setTasteOverrideType((v ?? "REJECT_FALSE_PASS") as TasteOverrideType)}
-              >
-                <SelectTrigger id="taste-type" className="w-full">
-                  <SelectValue placeholder="选择方向" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {TASTE_OVERRIDE_ITEMS.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex min-w-0 flex-col gap-2">
-              <Label htmlFor="taste-dim">审美维度</Label>
-              <Select
-                items={TASTE_DIMENSION_ITEMS}
-                value={tasteDimension}
-                onValueChange={(v) => setTasteDimension((v ?? "CHARACTER_FACE_TEXTURE") as TasteDimension)}
-              >
-                <SelectTrigger id="taste-dim" className="w-full">
-                  <SelectValue placeholder="选择维度" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {TASTE_DIMENSION_ITEMS.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex min-w-0 flex-col gap-2 sm:col-span-2">
-              <Label htmlFor="taste-tag">审美标签</Label>
-              <Input id="taste-tag" value={tasteTag} onChange={(e) => setTasteTag(e.target.value)} />
-            </div>
+            {actionType === "ROUTE_REPAIR" && (
+              <div className="flex items-center gap-2 sm:col-span-2">
+                <Checkbox
+                  id="also-calibrate-taste"
+                  checked={alsoCalibrateTaste}
+                  onCheckedChange={(checked) => setAlsoCalibrateTaste(checked === true)}
+                />
+                <Label htmlFor="also-calibrate-taste" className="cursor-pointer font-normal">
+                  同步记入 VLM 审美纠偏样本
+                </Label>
+              </div>
+            )}
+            {(actionType === "CALIBRATE_TASTE" || (actionType === "ROUTE_REPAIR" && alsoCalibrateTaste)) && (
+              <>
+                <div className="flex min-w-0 flex-col gap-2">
+                  <Label htmlFor="taste-type">审美纠偏方向</Label>
+                  <Select
+                    items={TASTE_OVERRIDE_ITEMS}
+                    value={tasteOverrideType}
+                    onValueChange={(v) => setTasteOverrideType((v ?? "REJECT_FALSE_PASS") as TasteOverrideType)}
+                  >
+                    <SelectTrigger id="taste-type" className="w-full">
+                      <SelectValue placeholder="选择方向" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {TASTE_OVERRIDE_ITEMS.map((item) => (
+                          <SelectItem key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex min-w-0 flex-col gap-2">
+                  <Label htmlFor="taste-dim">审美维度</Label>
+                  <Select
+                    items={TASTE_DIMENSION_ITEMS}
+                    value={tasteDimension}
+                    onValueChange={(v) => setTasteDimension((v ?? "CHARACTER_FACE_TEXTURE") as TasteDimension)}
+                  >
+                    <SelectTrigger id="taste-dim" className="w-full">
+                      <SelectValue placeholder="选择维度" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {TASTE_DIMENSION_ITEMS.map((item) => (
+                          <SelectItem key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex min-w-0 flex-col gap-2 sm:col-span-2">
+                  <Label htmlFor="taste-tag">审美标签</Label>
+                  <Input id="taste-tag" value={tasteTag} onChange={(e) => setTasteTag(e.target.value)} />
+                </div>
+              </>
+            )}
             <div className="flex min-w-0 flex-col gap-2 sm:col-span-2">
               <Label htmlFor="screening-comment">总导演批注</Label>
               <Textarea

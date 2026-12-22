@@ -9,4 +9,6 @@ import org.apache.ibatis.annotations.Param;
 public interface ShotTierRoutingPlanMapper extends BaseMapper<ShotTierRoutingPlanEntity> {
     ShotTierRoutingPlanEntity selectByProjectAndShotForUpdate(@Param("projectId") Long projectId,
                                                              @Param("shotId") Long shotId);
+
+    int insertIgnoreIfAbsent(ShotTierRoutingPlanEntity entity);
 }

@@ -29,8 +29,10 @@ import com.stonewu.fusion.service.supervision.phase3a.NarrativeBeatEpistemicServ
 import com.stonewu.fusion.service.supervision.phase3a.SpatialStageBlockingService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -313,46 +315,60 @@ public class ModelTierCapabilityRouterService {
         LocalDateTime now = LocalDateTime.now();
 
         ModelCapabilityProfileEntity existing = profileMapper.selectByKeyForUpdate(projectId, modelCode, mode);
-        if (existing != null) {
-            existing.setDialectFamily(dialect);
-            existing.setDisplayName(trimToNull(req.displayName()));
-            existing.setMinDurationSec(scale2(minDur));
-            existing.setMaxDurationSec(scale2(maxDur));
-            existing.setCostUnitsPerSec(scale3(cost));
-            existing.setPriorAlpha(priorAlpha);
-            existing.setPriorBeta(priorBeta);
-            existing.setSmoothedWinRate(calculateSmoothedWinRate(
-                    priorAlpha, priorBeta,
-                    safeInt(existing.getAttemptCount()),
-                    safeInt(existing.getFirstPassCount())));
-            existing.setFallbackModelCode(fallback);
-            existing.setEnabled(enabled);
-            existing.setUpdateTime(now);
-            profileMapper.updateById(existing);
-            return toProfileView(existing);
+        if (existing == null) {
+            ModelCapabilityProfileEntity created = ModelCapabilityProfileEntity.builder()
+                    .projectId(projectId)
+                    .modelCode(modelCode)
+                    .generationMode(mode)
+                    .dialectFamily(dialect)
+                    .displayName(trimToNull(req.displayName()))
+                    .minDurationSec(scale2(minDur))
+                    .maxDurationSec(scale2(maxDur))
+                    .costUnitsPerSec(scale3(cost))
+                    .priorAlpha(priorAlpha)
+                    .priorBeta(priorBeta)
+                    .attemptCount(0)
+                    .firstPassCount(0)
+                    .smoothedWinRate(calculateSmoothedWinRate(priorAlpha, priorBeta, 0, 0))
+                    .fallbackModelCode(fallback)
+                    .enabled(enabled)
+                    .createTime(now)
+                    .updateTime(now)
+                    .build();
+            if (transactionManager != null) {
+                Integer inserted = executeInNewTransaction(() -> profileMapper.insertIgnoreIfAbsent(created));
+                existing = profileMapper.selectByKeyForUpdate(projectId, modelCode, mode);
+                if (existing != null && inserted != null && inserted > 0) {
+                    return toProfileView(existing);
+                }
+            } else {
+                try {
+                    profileMapper.insert(created);
+                    return toProfileView(created);
+                } catch (DuplicateKeyException raced) {
+                    existing = profileMapper.selectByKeyForUpdate(projectId, modelCode, mode);
+                    if (existing == null) {
+                        throw raced;
+                    }
+                }
+            }
         }
-
-        ModelCapabilityProfileEntity created = ModelCapabilityProfileEntity.builder()
-                .projectId(projectId)
-                .modelCode(modelCode)
-                .generationMode(mode)
-                .dialectFamily(dialect)
-                .displayName(trimToNull(req.displayName()))
-                .minDurationSec(scale2(minDur))
-                .maxDurationSec(scale2(maxDur))
-                .costUnitsPerSec(scale3(cost))
-                .priorAlpha(priorAlpha)
-                .priorBeta(priorBeta)
-                .attemptCount(0)
-                .firstPassCount(0)
-                .smoothedWinRate(calculateSmoothedWinRate(priorAlpha, priorBeta, 0, 0))
-                .fallbackModelCode(fallback)
-                .enabled(enabled)
-                .createTime(now)
-                .updateTime(now)
-                .build();
-        profileMapper.insert(created);
-        return toProfileView(created);
+        existing.setDialectFamily(dialect);
+        existing.setDisplayName(trimToNull(req.displayName()));
+        existing.setMinDurationSec(scale2(minDur));
+        existing.setMaxDurationSec(scale2(maxDur));
+        existing.setCostUnitsPerSec(scale3(cost));
+        existing.setPriorAlpha(priorAlpha);
+        existing.setPriorBeta(priorBeta);
+        existing.setSmoothedWinRate(calculateSmoothedWinRate(
+                priorAlpha, priorBeta,
+                safeInt(existing.getAttemptCount()),
+                safeInt(existing.getFirstPassCount())));
+        existing.setFallbackModelCode(fallback);
+        existing.setEnabled(enabled);
+        existing.setUpdateTime(now);
+        profileMapper.updateById(existing);
+        return toProfileView(existing);
     }
 
     public List<ModelProfileView> listProfiles(Long projectId) {
@@ -435,10 +451,17 @@ public class ModelTierCapabilityRouterService {
         int motionScore = req.motionIntensityScore() != null
                 ? Math.max(0, Math.min(100, req.motionIntensityScore()))
                 : estimateMotionIntensity(shot);
-        double durationSec = req.targetDurationSec() != null && req.targetDurationSec() > 0
-                ? req.targetDurationSec()
-                : (shot != null && shot.getDuration() != null && shot.getDuration().doubleValue() > 0
-                        ? shot.getDuration().doubleValue() : 3.5);
+        double durationSec;
+        if (req.targetDurationSec() != null) {
+            if (!Double.isFinite(req.targetDurationSec()) || req.targetDurationSec() <= 0) {
+                throw SupervisionException.invalid("targetDurationSec 必须为有限正数");
+            }
+            durationSec = req.targetDurationSec();
+        } else if (shot != null && shot.getDuration() != null && shot.getDuration().doubleValue() > 0) {
+            durationSec = shot.getDuration().doubleValue();
+        } else {
+            durationSec = 3.5;
+        }
 
         String effectiveExplicitArchetype = req.explicitArchetype();
         if ((effectiveExplicitArchetype == null || effectiveExplicitArchetype.isBlank()) && hasHeroNarrativeBeat) {
@@ -485,49 +508,63 @@ public class ModelTierCapabilityRouterService {
         LocalDateTime now = LocalDateTime.now();
 
         ShotTierRoutingPlanEntity existing = planMapper.selectByProjectAndShotForUpdate(projectId, req.shotId());
-        if (existing != null) {
-            existing.setEpisodeId(resolvedEpisodeId);
-            existing.setShotTier(tier);
-            existing.setShotArchetype(archetype);
-            existing.setSelectedModelCode(chosen.getModelCode());
-            existing.setSelectedGenerationMode(chosen.getGenerationMode());
-            existing.setDialectFamily(chosen.getDialectFamily());
-            existing.setTournamentBranchCount(branchCount);
-            existing.setBudgetPoolTarget(poolTarget);
-            existing.setEstimatedComputeUnits(estimatedUnits);
-            existing.setCompiledDialectPrompt(compiledPrompt);
-            existing.setReferenceBindingsJson(json.write(refBindings));
-            existing.setFallbackChainJson(json.write(fallbackChain));
-            existing.setAttemptIndex(0);
-            existing.setLastFailureCode(null);
-            existing.setStatus("ROUTED");
-            existing.setUpdateTime(now);
-            planMapper.updateById(existing);
-            return toPlanView(existing, recipeBonus);
+        if (existing == null) {
+            ShotTierRoutingPlanEntity created = ShotTierRoutingPlanEntity.builder()
+                    .projectId(projectId)
+                    .episodeId(resolvedEpisodeId)
+                    .shotId(req.shotId())
+                    .shotTier(tier)
+                    .shotArchetype(archetype)
+                    .selectedModelCode(chosen.getModelCode())
+                    .selectedGenerationMode(chosen.getGenerationMode())
+                    .dialectFamily(chosen.getDialectFamily())
+                    .tournamentBranchCount(branchCount)
+                    .budgetPoolTarget(poolTarget)
+                    .estimatedComputeUnits(estimatedUnits)
+                    .compiledDialectPrompt(compiledPrompt)
+                    .referenceBindingsJson(json.write(refBindings))
+                    .fallbackChainJson(json.write(fallbackChain))
+                    .attemptIndex(0)
+                    .status("ROUTED")
+                    .createTime(now)
+                    .updateTime(now)
+                    .build();
+            if (transactionManager != null) {
+                Integer inserted = executeInNewTransaction(() -> planMapper.insertIgnoreIfAbsent(created));
+                existing = planMapper.selectByProjectAndShotForUpdate(projectId, req.shotId());
+                if (existing != null && inserted != null && inserted > 0) {
+                    return toPlanView(existing, recipeBonus);
+                }
+            } else {
+                try {
+                    planMapper.insert(created);
+                    return toPlanView(created, recipeBonus);
+                } catch (DuplicateKeyException raced) {
+                    existing = planMapper.selectByProjectAndShotForUpdate(projectId, req.shotId());
+                    if (existing == null) {
+                        throw raced;
+                    }
+                }
+            }
         }
-
-        ShotTierRoutingPlanEntity created = ShotTierRoutingPlanEntity.builder()
-                .projectId(projectId)
-                .episodeId(resolvedEpisodeId)
-                .shotId(req.shotId())
-                .shotTier(tier)
-                .shotArchetype(archetype)
-                .selectedModelCode(chosen.getModelCode())
-                .selectedGenerationMode(chosen.getGenerationMode())
-                .dialectFamily(chosen.getDialectFamily())
-                .tournamentBranchCount(branchCount)
-                .budgetPoolTarget(poolTarget)
-                .estimatedComputeUnits(estimatedUnits)
-                .compiledDialectPrompt(compiledPrompt)
-                .referenceBindingsJson(json.write(refBindings))
-                .fallbackChainJson(json.write(fallbackChain))
-                .attemptIndex(0)
-                .status("ROUTED")
-                .createTime(now)
-                .updateTime(now)
-                .build();
-        planMapper.insert(created);
-        return toPlanView(created, recipeBonus);
+        existing.setEpisodeId(resolvedEpisodeId);
+        existing.setShotTier(tier);
+        existing.setShotArchetype(archetype);
+        existing.setSelectedModelCode(chosen.getModelCode());
+        existing.setSelectedGenerationMode(chosen.getGenerationMode());
+        existing.setDialectFamily(chosen.getDialectFamily());
+        existing.setTournamentBranchCount(branchCount);
+        existing.setBudgetPoolTarget(poolTarget);
+        existing.setEstimatedComputeUnits(estimatedUnits);
+        existing.setCompiledDialectPrompt(compiledPrompt);
+        existing.setReferenceBindingsJson(json.write(refBindings));
+        existing.setFallbackChainJson(json.write(fallbackChain));
+        existing.setAttemptIndex(0);
+        existing.setLastFailureCode(null);
+        existing.setStatus("ROUTED");
+        existing.setUpdateTime(now);
+        planMapper.updateById(existing);
+        return toPlanView(existing, recipeBonus);
     }
 
     /**
@@ -991,8 +1028,42 @@ public class ModelTierCapabilityRouterService {
                     .createTime(now)
                     .updateTime(now)
                     .build();
-            profileMapper.insert(cloned);
-            return cloned;
+            if (transactionManager != null) {
+                ModelCapabilityProfileEntity seed = ModelCapabilityProfileEntity.builder()
+                        .projectId(projectId)
+                        .modelCode(modelCode)
+                        .generationMode(generationMode)
+                        .dialectFamily(base == null ? "STRUCTURED_8SLOT_H3" : base.getDialectFamily())
+                        .displayName(base == null ? modelCode : base.getDisplayName())
+                        .minDurationSec(base == null ? BigDecimal.valueOf(1.50) : base.getMinDurationSec())
+                        .maxDurationSec(base == null ? BigDecimal.valueOf(6.00) : base.getMaxDurationSec())
+                        .costUnitsPerSec(base == null ? BigDecimal.valueOf(6.000) : base.getCostUnitsPerSec())
+                        .priorAlpha(priorA)
+                        .priorBeta(priorB)
+                        .attemptCount(0)
+                        .firstPassCount(0)
+                        .smoothedWinRate(calculateSmoothedWinRate(priorA, priorB, 0, 0))
+                        .fallbackModelCode(base == null ? null : base.getFallbackModelCode())
+                        .enabled(base == null ? 1 : base.getEnabled())
+                        .createTime(now)
+                        .updateTime(now)
+                        .build();
+                executeInNewTransaction(() -> profileMapper.insertIgnoreIfAbsent(seed));
+                projectRow = profileMapper.selectByKeyForUpdate(projectId, modelCode, generationMode);
+                if (projectRow == null) {
+                    throw SupervisionException.notFound("初始化项目模型画像失败: " + modelCode);
+                }
+            } else {
+                try {
+                    profileMapper.insert(cloned);
+                    return cloned;
+                } catch (DuplicateKeyException raced) {
+                    projectRow = profileMapper.selectByKeyForUpdate(projectId, modelCode, generationMode);
+                    if (projectRow == null) {
+                        throw raced;
+                    }
+                }
+            }
         }
         int attempts = safeInt(projectRow.getAttemptCount()) + 1;
         int passes = safeInt(projectRow.getFirstPassCount()) + (firstPass ? 1 : 0);
@@ -1003,6 +1074,13 @@ public class ModelTierCapabilityRouterService {
         projectRow.setUpdateTime(now);
         profileMapper.updateById(projectRow);
         return projectRow;
+    }
+
+    private Integer executeInNewTransaction(Supplier<Integer> action) {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        template.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        return template.execute(status -> action.get());
     }
 
     private List<ModelCapabilityProfileEntity> resolveEffectiveProfiles(Long projectId) {

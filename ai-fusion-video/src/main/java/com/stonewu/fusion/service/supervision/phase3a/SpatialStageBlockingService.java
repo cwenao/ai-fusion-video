@@ -370,6 +370,12 @@ public class SpatialStageBlockingService {
     public SceneSpatialValidationReport validateSceneSpatialContinuity(Long projectId, Long sceneId,
                                                                        Double maxStepMeters,
                                                                        boolean persistFlags) {
+        return validateSceneSpatialContinuityInternal(projectId, sceneId, maxStepMeters, persistFlags);
+    }
+
+    SceneSpatialValidationReport validateSceneSpatialContinuityInternal(Long projectId, Long sceneId,
+                                                                        Double maxStepMeters,
+                                                                        boolean persistFlags) {
         ownership.requireProjectId(projectId);
         if (sceneId == null || sceneId <= 0) {
             throw SupervisionException.invalid("sceneId 必须为正整数");
@@ -535,7 +541,7 @@ public class SpatialStageBlockingService {
             throw SupervisionException.notFound("该镜头尚未配置 2.5D 舞台走位方案: shotId=" + req.shotId());
         }
 
-        SceneSpatialValidationReport validation = validateSceneSpatialContinuity(
+        SceneSpatialValidationReport validation = validateSceneSpatialContinuityInternal(
                 projectId, plan.getSceneId(), DEFAULT_TELEPORT_THRESHOLD_M, false);
         BlockingPlanView planView = validation.plans().stream()
                 .filter(p -> Objects.equals(p.shotId(), req.shotId()))

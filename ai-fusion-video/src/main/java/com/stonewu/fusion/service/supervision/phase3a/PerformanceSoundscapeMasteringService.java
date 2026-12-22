@@ -31,6 +31,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -48,6 +49,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -354,6 +356,10 @@ public class PerformanceSoundscapeMasteringService {
             throw SupervisionException.versionConflict("performanceDialogue", existing.getId(),
                     req.expectedVersion(), currentVersion);
         }
+        boolean modeChanged = !Objects.equals(existing.getDeliveryMode(), deliveryMode);
+        boolean audioChanged = audioMediaId != null && !Objects.equals(existing.getDialogueAudioMediaId(), audioMediaId);
+        boolean videoChanged = videoMediaId != null && !Objects.equals(existing.getLipsyncVideoMediaId(), videoMediaId);
+        boolean mediaOrModeChanged = modeChanged || audioChanged || videoChanged;
         existing.setCharacterAssetId(req.characterAssetId());
         existing.setDeliveryMode(deliveryMode);
         existing.setDialogueText(trimOrNull(req.dialogueText()));
@@ -364,6 +370,16 @@ public class PerformanceSoundscapeMasteringService {
         }
         if (videoMediaId != null) {
             existing.setLipsyncVideoMediaId(videoMediaId);
+        }
+        if (mediaOrModeChanged) {
+            if (audioChanged) {
+                existing.setSpeechStartMs(0);
+                existing.setSpeechEndMs(0);
+                existing.setEnvelopeBinsJson("[]");
+            }
+            existing.setLipsyncAlignmentScore(null);
+            existing.setLastIssuesJson("[]");
+            existing.setGatePassed(isClosedMouthMode(deliveryMode) ? 1 : 0);
         }
         existing.setMouthGuardPromptClause(mouthClause);
         existing.setVersion(currentVersion + 1);
@@ -635,6 +651,7 @@ public class PerformanceSoundscapeMasteringService {
         }
 
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return tx.execute(status -> {
             LocalDateTime now = LocalDateTime.now();
             SoundscapeCueAssetEntity existing = cueMapper.selectForUpdate(projectId, code);
@@ -654,8 +671,17 @@ public class PerformanceSoundscapeMasteringService {
                         .createTime(now)
                         .updateTime(now)
                         .build();
-                cueMapper.insert(created);
-                return toCueView(created);
+                TransactionTemplate insertTx = new TransactionTemplate(transactionManager);
+                insertTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                insertTx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+                Integer inserted = insertTx.execute(insertStatus -> cueMapper.insertIgnoreIfAbsent(created));
+                existing = cueMapper.selectForUpdate(projectId, code);
+                if (existing == null) {
+                    throw new SupervisionException(500, "SOUNDSCAPE_CUE_FAILED", "声景素材初始化失败: " + code, Map.of());
+                }
+                if (inserted != null && inserted > 0) {
+                    return toCueView(existing);
+                }
             }
             int currentVersion = orZero(existing.getVersion());
             if (req.expectedVersion() != null && !req.expectedVersion().equals(currentVersion)) {
@@ -1086,9 +1112,9 @@ public class PerformanceSoundscapeMasteringService {
             Long mixPlanIdFinal = mixPlan == null ? null : mixPlan.getId();
             TransactionTemplate tx = new TransactionTemplate(transactionManager);
             return tx.execute(status -> {
+                String episodeTargetKind = ownership.resolveEpisodeTargetKind(projectId, req.episodeId());
                 if (syncManifest && manifest != null) {
-                    String targetKind = ownership.resolveEpisodeTargetKind(projectId, req.episodeId());
-                    ownership.requireControlledWriteAllowed(projectId, targetKind, req.episodeId(),
+                    ownership.requireControlledWriteAllowed(projectId, episodeTargetKind, req.episodeId(),
                             false, false, req.holderId(), req.overrideToken(), humanAction);
                     manifest.setRoughCutMediaId(ingested.id());
                     manifest.setRoughCutStale(0);
@@ -1132,7 +1158,7 @@ public class PerformanceSoundscapeMasteringService {
                             projectId,
                             null,
                             Phase2bEventTypes.EPISODE_MASTER_RENDERED,
-                            TargetKinds.STORYBOARD_EPISODE,
+                            episodeTargetKind,
                             req.episodeId(),
                             payload);
                 }
