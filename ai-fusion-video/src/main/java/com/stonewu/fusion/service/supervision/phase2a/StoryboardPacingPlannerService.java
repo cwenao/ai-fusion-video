@@ -10,6 +10,7 @@ import com.stonewu.fusion.mapper.supervision.phase2a.PromptShotSpecMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.ShotPlanContinuityLinkMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.VoiceDialogueAudioMapper;
 import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -51,6 +52,7 @@ public class StoryboardPacingPlannerService {
     private final StoryboardItemMapper storyboardItemMapper;
     private final SeriesBibleService bibleService;
     private final Phase2aManagedMediaHelper mediaHelper;
+    private final Phase2bOwnershipValidator ownershipValidator;
 
     @Autowired
     public StoryboardPacingPlannerService(
@@ -59,7 +61,8 @@ public class StoryboardPacingPlannerService {
             PromptShotSpecMapper promptSpecMapper,
             ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
             SeriesBibleService bibleService,
-            Phase2aManagedMediaHelper mediaHelper) {
+            Phase2aManagedMediaHelper mediaHelper,
+            ObjectProvider<Phase2bOwnershipValidator> ownershipValidatorProvider) {
         this.linkMapper = linkMapper;
         this.dialogueAudioMapper = dialogueAudioMapper;
         this.promptSpecMapper = promptSpecMapper;
@@ -67,6 +70,18 @@ public class StoryboardPacingPlannerService {
                 ? null : storyboardItemMapperProvider.getIfAvailable();
         this.bibleService = bibleService;
         this.mediaHelper = mediaHelper;
+        this.ownershipValidator = ownershipValidatorProvider == null ? null : ownershipValidatorProvider.getIfAvailable();
+    }
+
+    public StoryboardPacingPlannerService(
+            ShotPlanContinuityLinkMapper linkMapper,
+            VoiceDialogueAudioMapper dialogueAudioMapper,
+            PromptShotSpecMapper promptSpecMapper,
+            ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+            SeriesBibleService bibleService,
+            Phase2aManagedMediaHelper mediaHelper) {
+        this(linkMapper, dialogueAudioMapper, promptSpecMapper, storyboardItemMapperProvider,
+                bibleService, mediaHelper, null);
     }
 
     public record AdherenceProfile(
@@ -189,6 +204,11 @@ public class StoryboardPacingPlannerService {
         if (req.fromShotId().equals(req.toShotId())) {
             throw SupervisionException.invalid("前序镜头与后序镜头不能相同");
         }
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, req.sceneId());
+            ownershipValidator.verifyOptionalShotOwnership(projectId, req.fromShotId());
+            ownershipValidator.verifyOptionalShotOwnership(projectId, req.toShotId());
+        }
         String mode = normalizeLinkMode(req.transitionLinkMode());
         String verifiedTailMedia = null;
         if (req.tailFrameMediaId() != null && !req.tailFrameMediaId().isBlank()) {
@@ -267,6 +287,9 @@ public class StoryboardPacingPlannerService {
     }
 
     public List<ContinuityLinkView> listContinuityLinks(Long projectId, Long sceneId) {
+        if (sceneId != null && ownershipValidator != null) {
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, sceneId);
+        }
         var query = Wrappers.<ShotPlanContinuityLinkEntity>lambdaQuery()
                 .eq(ShotPlanContinuityLinkEntity::getProjectId, projectId);
         if (sceneId != null) {
@@ -652,7 +675,17 @@ public class StoryboardPacingPlannerService {
     }
 
     private List<ShotPlanInput> resolveShots(Long projectId, Long sceneId, List<ShotPlanInput> inlineShots) {
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, sceneId);
+        }
         if (inlineShots != null && !inlineShots.isEmpty()) {
+            if (ownershipValidator != null) {
+                for (ShotPlanInput item : inlineShots) {
+                    if (item != null && item.shotId() != null) {
+                        ownershipValidator.verifyOptionalShotOwnership(projectId, item.shotId());
+                    }
+                }
+            }
             return inlineShots;
         }
         if (sceneId == null || storyboardItemMapper == null) {

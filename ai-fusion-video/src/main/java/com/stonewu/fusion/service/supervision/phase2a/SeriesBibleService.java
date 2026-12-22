@@ -3,6 +3,7 @@ package com.stonewu.fusion.service.supervision.phase2a;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.asset.Asset;
+import com.stonewu.fusion.entity.script.Script;
 import com.stonewu.fusion.entity.script.ScriptEpisode;
 import com.stonewu.fusion.entity.script.ScriptSceneItem;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
@@ -16,6 +17,7 @@ import com.stonewu.fusion.entity.supervision.phase2a.ShotPlanContinuityLinkEntit
 import com.stonewu.fusion.entity.supervision.phase2a.VlmCriticReportEntity;
 import com.stonewu.fusion.mapper.asset.AssetMapper;
 import com.stonewu.fusion.mapper.script.ScriptEpisodeMapper;
+import com.stonewu.fusion.mapper.script.ScriptMapper;
 import com.stonewu.fusion.mapper.script.ScriptSceneItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
@@ -31,6 +33,7 @@ import com.stonewu.fusion.service.supervision.AestheticMemoryService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -73,12 +76,14 @@ public class SeriesBibleService {
     private final TargetGovernanceService governanceService;
     private final TargetReviewEventMapper reviewEventMapper;
     private final AssetMapper assetMapper;
+    private final ScriptMapper scriptMapper;
     private final ScriptEpisodeMapper scriptEpisodeMapper;
     private final ScriptSceneItemMapper scriptSceneMapper;
     private final StoryboardEpisodeMapper storyboardEpisodeMapper;
     private final StoryboardSceneMapper storyboardSceneMapper;
     private final StoryboardItemMapper storyboardItemMapper;
     private final ShotRecipeFlywheelService recipeFlywheelService;
+    private final Phase2bOwnershipValidator ownershipValidator;
     private final CanvasJson json;
 
     @Autowired
@@ -93,12 +98,14 @@ public class SeriesBibleService {
             TargetGovernanceService governanceService,
             TargetReviewEventMapper reviewEventMapper,
             ObjectProvider<AssetMapper> assetMapperProvider,
+            ObjectProvider<ScriptMapper> scriptMapperProvider,
             ObjectProvider<ScriptEpisodeMapper> scriptEpisodeMapperProvider,
             ObjectProvider<ScriptSceneItemMapper> scriptSceneMapperProvider,
             ObjectProvider<StoryboardEpisodeMapper> storyboardEpisodeMapperProvider,
             ObjectProvider<StoryboardSceneMapper> storyboardSceneMapperProvider,
             ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
             ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider,
+            ObjectProvider<Phase2bOwnershipValidator> ownershipValidatorProvider,
             CanvasJson json) {
         this.variantMapper = variantMapper;
         this.sceneRigMapper = sceneRigMapper;
@@ -110,12 +117,14 @@ public class SeriesBibleService {
         this.governanceService = governanceService;
         this.reviewEventMapper = reviewEventMapper;
         this.assetMapper = assetMapperProvider == null ? null : assetMapperProvider.getIfAvailable();
+        this.scriptMapper = scriptMapperProvider == null ? null : scriptMapperProvider.getIfAvailable();
         this.scriptEpisodeMapper = scriptEpisodeMapperProvider == null ? null : scriptEpisodeMapperProvider.getIfAvailable();
         this.scriptSceneMapper = scriptSceneMapperProvider == null ? null : scriptSceneMapperProvider.getIfAvailable();
         this.storyboardEpisodeMapper = storyboardEpisodeMapperProvider == null ? null : storyboardEpisodeMapperProvider.getIfAvailable();
         this.storyboardSceneMapper = storyboardSceneMapperProvider == null ? null : storyboardSceneMapperProvider.getIfAvailable();
         this.storyboardItemMapper = storyboardItemMapperProvider == null ? null : storyboardItemMapperProvider.getIfAvailable();
         this.recipeFlywheelService = recipeFlywheelProvider == null ? null : recipeFlywheelProvider.getIfAvailable();
+        this.ownershipValidator = ownershipValidatorProvider == null ? null : ownershipValidatorProvider.getIfAvailable();
         this.json = json;
     }
 
@@ -138,9 +147,9 @@ public class SeriesBibleService {
             CanvasJson json) {
         this(variantMapper, sceneRigMapper, continuityLinkMapper, promptSpecMapper, criticReportMapper,
                 mediaHelper, aestheticMemoryService, governanceService, reviewEventMapper,
-                assetMapperProvider, scriptEpisodeMapperProvider, scriptSceneMapperProvider,
+                assetMapperProvider, null, scriptEpisodeMapperProvider, scriptSceneMapperProvider,
                 storyboardEpisodeMapperProvider, storyboardSceneMapperProvider, storyboardItemMapperProvider,
-                null, json);
+                null, null, json);
     }
 
     public record CharacterVariantUpsertRequest(
@@ -369,6 +378,9 @@ public class SeriesBibleService {
 
     public List<CharacterVariantView> listCharacterVariants(Long projectId, Long characterAssetId,
                                                             Integer episodeNumber, Integer sceneNumber) {
+        if (characterAssetId != null && ownershipValidator != null) {
+            ownershipValidator.verifyOptionalAssetOwnership(projectId, characterAssetId, "角色资产");
+        }
         List<CharacterVariantView> all = listAllCharacterVariants(projectId);
         List<CharacterVariantView> filtered = new ArrayList<>();
         for (CharacterVariantView view : all) {
@@ -392,6 +404,9 @@ public class SeriesBibleService {
         if (req == null || req.sceneId() == null || req.sceneId() <= 0) {
             throw SupervisionException.invalid("场次编号 sceneId 必须为正整数");
         }
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, req.sceneId());
+        }
         String lighting = requireNonBlank(req.lightingDirection(), "主光源方向 lightingDirection 不能为空");
         String colorTemp = requireNonBlank(req.colorTempTag(), "主色温标签 colorTempTag 不能为空");
         String axisRule = requireNonBlank(req.axis180Rule(), "180度空间轴线约定 axis180Rule 不能为空");
@@ -409,6 +424,10 @@ public class SeriesBibleService {
             for (Map.Entry<String, String> entry : req.characterVariantMap().entrySet()) {
                 if (entry.getKey() != null && !entry.getKey().isBlank()
                         && entry.getValue() != null && !entry.getValue().isBlank()) {
+                    Long charAssetId = tryParseLong(entry.getKey());
+                    if (charAssetId != null) {
+                        verifyAssetInProject(projectId, charAssetId, "场次角色资产");
+                    }
                     variantMap.put(entry.getKey().trim(), entry.getValue().trim());
                 }
             }
@@ -495,18 +514,28 @@ public class SeriesBibleService {
      */
     public ContextPackView getContextPack(Long projectId, Long episodeId, Long sceneId,
                                           Long shotId, Integer tokenBudgetChars) {
-        StoryboardItem shot = (shotId != null && storyboardItemMapper != null)
-                ? storyboardItemMapper.selectById(shotId) : null;
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalShotOwnership(projectId, shotId);
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, sceneId);
+            ownershipValidator.verifyOptionalEpisodeOwnership(projectId, episodeId);
+        }
+        StoryboardItem shot = ownershipValidator != null
+                ? ownershipValidator.findOwnedShot(projectId, shotId)
+                : ((shotId != null && storyboardItemMapper != null) ? storyboardItemMapper.selectById(shotId) : null);
         Long resolvedSceneId = sceneId != null ? sceneId : (shot == null ? null : shot.getStoryboardSceneId());
         Long resolvedEpisodeId = episodeId != null ? episodeId : (shot == null ? null : shot.getStoryboardEpisodeId());
 
-        StoryboardScene sbScene = (resolvedSceneId != null && storyboardSceneMapper != null)
-                ? storyboardSceneMapper.selectById(resolvedSceneId) : null;
+        StoryboardScene sbScene = ownershipValidator != null
+                ? ownershipValidator.findOwnedStoryboardScene(projectId, resolvedSceneId)
+                : ((resolvedSceneId != null && storyboardSceneMapper != null)
+                        ? storyboardSceneMapper.selectById(resolvedSceneId) : null);
         if (resolvedEpisodeId == null && sbScene != null) {
             resolvedEpisodeId = sbScene.getEpisodeId();
         }
-        StoryboardEpisode sbEpisode = (resolvedEpisodeId != null && storyboardEpisodeMapper != null)
-                ? storyboardEpisodeMapper.selectById(resolvedEpisodeId) : null;
+        StoryboardEpisode sbEpisode = ownershipValidator != null
+                ? ownershipValidator.findOwnedStoryboardEpisode(projectId, resolvedEpisodeId)
+                : ((resolvedEpisodeId != null && storyboardEpisodeMapper != null)
+                        ? storyboardEpisodeMapper.selectById(resolvedEpisodeId) : null);
 
         int episodeNumber = resolveEpisodeNumber(sbEpisode, resolvedSceneId, projectId);
         int sceneOrder = resolveSceneOrder(sbScene);
@@ -516,7 +545,7 @@ public class SeriesBibleService {
             episodeNumber = sceneRig.episodeNumber();
         }
 
-        String scriptSnippet = buildScriptSnippet(sbEpisode, sbScene, shot, resolvedEpisodeId, resolvedSceneId);
+        String scriptSnippet = buildScriptSnippet(projectId, sbEpisode, sbScene, shot, resolvedEpisodeId, resolvedSceneId);
         List<CharacterVariantView> activeVariants = resolveEffectiveCharacterVariants(
                 projectId, episodeNumber, sceneOrder, sceneRig, shot);
         NeighborHandoffView handoff = resolveNeighborHandoff(projectId, resolvedSceneId, shot);
@@ -727,11 +756,15 @@ public class SeriesBibleService {
             }
         }
         if (prevShotId != null && prevShotNumber == null && storyboardItemMapper != null) {
-            StoryboardItem prev = storyboardItemMapper.selectById(prevShotId);
+            StoryboardItem prev = ownershipValidator != null
+                    ? ownershipValidator.findOwnedShot(projectId, prevShotId)
+                    : storyboardItemMapper.selectById(prevShotId);
             prevShotNumber = prev == null ? null : prev.getShotNumber();
         }
         if (nextShotId != null && nextShotNumber == null && storyboardItemMapper != null) {
-            StoryboardItem next = storyboardItemMapper.selectById(nextShotId);
+            StoryboardItem next = ownershipValidator != null
+                    ? ownershipValidator.findOwnedShot(projectId, nextShotId)
+                    : storyboardItemMapper.selectById(nextShotId);
             nextShotNumber = next == null ? null : next.getShotNumber();
         }
 
@@ -804,8 +837,14 @@ public class SeriesBibleService {
         return defects;
     }
 
-    private String buildScriptSnippet(StoryboardEpisode sbEpisode, StoryboardScene sbScene,
+    private String buildScriptSnippet(Long projectId, StoryboardEpisode sbEpisode, StoryboardScene sbScene,
                                       StoryboardItem shot, Long episodeId, Long sceneId) {
+        Script projectScript = scriptMapper == null ? null : scriptMapper.selectOne(
+                Wrappers.<Script>lambdaQuery()
+                        .eq(Script::getProjectId, projectId)
+                        .last("LIMIT 1"));
+        Long projectScriptId = projectScript == null ? null : projectScript.getId();
+
         StringBuilder sb = new StringBuilder();
         if (sbEpisode != null) {
             sb.append("【第").append(sbEpisode.getEpisodeNumber()).append("集】")
@@ -813,9 +852,10 @@ public class SeriesBibleService {
             if (sbEpisode.getSynopsis() != null && !sbEpisode.getSynopsis().isBlank()) {
                 sb.append(sbEpisode.getSynopsis().trim()).append("\n");
             }
-            if (sbEpisode.getScriptEpisodeId() != null && scriptEpisodeMapper != null) {
+            if (sbEpisode.getScriptEpisodeId() != null && scriptEpisodeMapper != null && projectScriptId != null) {
                 ScriptEpisode sEp = scriptEpisodeMapper.selectById(sbEpisode.getScriptEpisodeId());
-                if (sEp != null && sEp.getSynopsis() != null && !sEp.getSynopsis().isBlank()) {
+                if (sEp != null && Objects.equals(projectScriptId, sEp.getScriptId())
+                        && sEp.getSynopsis() != null && !sEp.getSynopsis().isBlank()) {
                     sb.append("剧本分集梗概：").append(sEp.getSynopsis().trim()).append("\n");
                 }
             }
@@ -823,9 +863,10 @@ public class SeriesBibleService {
         if (sbScene != null) {
             sb.append("【场次 ").append(sbScene.getSceneNumber() == null ? sbScene.getId() : sbScene.getSceneNumber())
                     .append("】").append(sbScene.getSceneHeading() == null ? "" : sbScene.getSceneHeading()).append("\n");
-            if (scriptSceneMapper != null && sbScene.getSceneNumber() != null) {
+            if (scriptSceneMapper != null && projectScriptId != null && sbScene.getSceneNumber() != null) {
                 ScriptSceneItem matchedScriptScene = scriptSceneMapper.selectOne(
                         Wrappers.<ScriptSceneItem>lambdaQuery()
+                                .eq(ScriptSceneItem::getScriptId, projectScriptId)
                                 .eq(ScriptSceneItem::getSceneNumber, sbScene.getSceneNumber())
                                 .last("LIMIT 1"));
                 if (matchedScriptScene != null) {
@@ -837,18 +878,22 @@ public class SeriesBibleService {
                     }
                 }
             }
-        } else if (sceneId != null && scriptSceneMapper != null) {
-            ScriptSceneItem sScene = scriptSceneMapper.selectById(sceneId);
-            if (sScene != null) {
+        } else if (sceneId != null && scriptSceneMapper != null && projectScriptId != null) {
+            ScriptSceneItem sScene = ownershipValidator != null
+                    ? ownershipValidator.findOwnedScriptScene(projectId, sceneId)
+                    : scriptSceneMapper.selectById(sceneId);
+            if (sScene != null && Objects.equals(projectScriptId, sScene.getScriptId())) {
                 sb.append("【剧本场次 ").append(sScene.getSceneNumber()).append("】")
                         .append(sScene.getSceneHeading() == null ? "" : sScene.getSceneHeading()).append("\n");
                 if (sScene.getSceneDescription() != null) {
                     sb.append(sScene.getSceneDescription().trim()).append("\n");
                 }
             }
-        } else if (episodeId != null && scriptEpisodeMapper != null) {
-            ScriptEpisode sEp = scriptEpisodeMapper.selectById(episodeId);
-            if (sEp != null) {
+        } else if (episodeId != null && scriptEpisodeMapper != null && projectScriptId != null) {
+            ScriptEpisode sEp = ownershipValidator != null
+                    ? ownershipValidator.findOwnedScriptEpisode(projectId, episodeId)
+                    : scriptEpisodeMapper.selectById(episodeId);
+            if (sEp != null && Objects.equals(projectScriptId, sEp.getScriptId())) {
                 sb.append("【剧本第").append(sEp.getEpisodeNumber()).append("集】")
                         .append(sEp.getTitle() == null ? "" : sEp.getTitle()).append("\n");
                 if (sEp.getSynopsis() != null) {
@@ -1017,8 +1062,14 @@ public class SeriesBibleService {
             return;
         }
         Asset asset = assetMapper.selectById(assetId);
-        if (asset == null || !projectId.equals(asset.getProjectId())) {
-            throw SupervisionException.notFound(label + " #" + assetId + " 不存在或不属于当前项目");
+        if (asset == null) {
+            throw SupervisionException.notFound(label + " #" + assetId + " 不存在");
+        }
+        if (!projectId.equals(asset.getProjectId())) {
+            throw new SupervisionException(403, "ACCESS_DENIED",
+                    label + " #" + assetId + " 不属于当前项目，禁止跨项目引用",
+                    Map.of("targetKind", TargetKinds.ASSET, "targetId", String.valueOf(assetId),
+                            "projectId", String.valueOf(projectId)));
         }
     }
 

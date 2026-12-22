@@ -240,7 +240,8 @@ public class Phase2aSupervisionController {
             @RequestBody AnimaticAndTimelineService.DialogueAudioBindRequest req) {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
-        return CommonResult.success(timelineService.bindDialogueAudio(projectId, req, actor));
+        boolean humanAction = access.canManageProject(projectId, actor);
+        return CommonResult.success(timelineService.bindDialogueAudio(projectId, req, actor, humanAction));
     }
 
     @Operation(summary = "查询声明式多轨时间线清单列表")
@@ -298,8 +299,10 @@ public class Phase2aSupervisionController {
             @RequestBody HotSwapRequest req) {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
+        boolean humanAction = access.canManageProject(projectId, actor);
         return CommonResult.success(timelineService.refreshShotMediaOnTimeline(
-                projectId, req.episodeId(), req.shotId(), req.newMediaId(), req.expectedVersion(), actor.userId()));
+                projectId, req.episodeId(), req.shotId(), req.newMediaId(),
+                req.expectedVersion(), actor.userId(), humanAction));
     }
 
     @Operation(summary = "真实 FFmpeg 渲染多轨粗剪成片并生成总时间码映射表")

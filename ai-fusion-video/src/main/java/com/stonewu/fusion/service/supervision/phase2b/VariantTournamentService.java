@@ -564,10 +564,9 @@ public class VariantTournamentService {
         if (existing != null) {
             return existing;
         }
-        BudgetObservabilityService.BudgetStatus total = budgetService.getBudgetStatus(projectId);
-        int maxTotal = Math.max(100, total.maxComputeUnits());
-        int defaultExploration = Math.max(100, (int) Math.round(maxTotal * 0.3));
-        int defaultProduction = Math.max(100, maxTotal - defaultExploration);
+        int[] defaultQuotas = calculateDefaultPoolQuotas(projectId);
+        int defaultExploration = defaultQuotas[0];
+        int defaultProduction = defaultQuotas[1];
         LocalDateTime now = LocalDateTime.now();
         BudgetPoolAllocationEntity created = BudgetPoolAllocationEntity.builder()
                 .projectId(projectId)
@@ -606,8 +605,9 @@ public class VariantTournamentService {
     }
 
     private void ensurePoolRowExistsInNewTransaction(Long projectId) {
-        int defaultExploration = 300;
-        int defaultProduction = 700;
+        int[] defaultQuotas = calculateDefaultPoolQuotas(projectId);
+        int defaultExploration = defaultQuotas[0];
+        int defaultProduction = defaultQuotas[1];
         if (transactionManager == null) {
             poolMapper.insertIgnoreIfAbsent(projectId, defaultExploration, defaultProduction);
             return;
@@ -616,6 +616,14 @@ public class VariantTournamentService {
         template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         template.executeWithoutResult(status -> poolMapper.insertIgnoreIfAbsent(
                 projectId, defaultExploration, defaultProduction));
+    }
+
+    private int[] calculateDefaultPoolQuotas(Long projectId) {
+        BudgetObservabilityService.BudgetStatus total = budgetService.getBudgetStatus(projectId);
+        int maxTotal = total == null ? 1000 : Math.max(100, total.maxComputeUnits());
+        int defaultExploration = Math.max(100, (int) Math.round(maxTotal * 0.3));
+        int defaultProduction = Math.max(100, maxTotal - defaultExploration);
+        return new int[]{defaultExploration, defaultProduction};
     }
 
     private Long runInNewTransaction(Supplier<Long> action) {

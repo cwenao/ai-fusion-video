@@ -17,6 +17,7 @@ import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -70,6 +71,7 @@ public class VideoPromptCompilerService {
     private final TargetGovernanceService governanceService;
     private final TargetLeaseService leaseService;
     private final ShotRecipeFlywheelService recipeFlywheelService;
+    private final Phase2bOwnershipValidator ownershipValidator;
     private final CanvasJson json;
 
     @Autowired
@@ -85,6 +87,7 @@ public class VideoPromptCompilerService {
             TargetGovernanceService governanceService,
             TargetLeaseService leaseService,
             ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider,
+            ObjectProvider<Phase2bOwnershipValidator> ownershipValidatorProvider,
             CanvasJson json) {
         this.specMapper = specMapper;
         this.linkMapper = linkMapper;
@@ -98,6 +101,7 @@ public class VideoPromptCompilerService {
         this.governanceService = governanceService;
         this.leaseService = leaseService;
         this.recipeFlywheelService = recipeFlywheelProvider == null ? null : recipeFlywheelProvider.getIfAvailable();
+        this.ownershipValidator = ownershipValidatorProvider == null ? null : ownershipValidatorProvider.getIfAvailable();
         this.json = json;
     }
 
@@ -115,7 +119,7 @@ public class VideoPromptCompilerService {
             CanvasJson json) {
         this(specMapper, linkMapper, dialogueAudioMapper, storyboardItemMapperProvider,
                 bibleService, pacingPlanner, aestheticMemoryService, mediaHelper,
-                governanceService, leaseService, null, json);
+                governanceService, leaseService, null, null, json);
     }
 
     public record VideoPromptSlots(
@@ -233,6 +237,11 @@ public class VideoPromptCompilerService {
         if (req == null || req.shotId() == null || req.shotId() <= 0) {
             throw SupervisionException.invalid("shotId 必须为正整数");
         }
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalShotOwnership(projectId, req.shotId());
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, req.sceneId());
+            ownershipValidator.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
+        }
         String effectiveHolder = req.holderId() != null
                 ? req.holderId() : SupervisionRequestContext.current().holderId();
         String effectiveOverride = req.overrideToken() != null
@@ -242,7 +251,9 @@ public class VideoPromptCompilerService {
         governanceService.requireWritable(
                 projectId, TargetKinds.SHOT, req.shotId(), true, true, effectiveOverride, humanAction);
 
-        StoryboardItem shot = storyboardItemMapper == null ? null : storyboardItemMapper.selectById(req.shotId());
+        StoryboardItem shot = ownershipValidator != null
+                ? ownershipValidator.findOwnedShot(projectId, req.shotId())
+                : (storyboardItemMapper == null ? null : storyboardItemMapper.selectById(req.shotId()));
         Long resolvedSceneId = req.sceneId() != null ? req.sceneId()
                 : (shot == null ? null : shot.getStoryboardSceneId());
         Long resolvedEpisodeId = req.episodeId() != null ? req.episodeId()
@@ -528,6 +539,9 @@ public class VideoPromptCompilerService {
     }
 
     public PromptShotSpecView getPromptSpec(Long projectId, Long shotId) {
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalShotOwnership(projectId, shotId);
+        }
         PromptShotSpecEntity entity = specMapper.selectOne(
                 Wrappers.<PromptShotSpecEntity>lambdaQuery()
                         .eq(PromptShotSpecEntity::getProjectId, projectId)
@@ -537,6 +551,9 @@ public class VideoPromptCompilerService {
     }
 
     public List<PromptShotSpecView> listPromptSpecs(Long projectId, Long sceneId) {
+        if (sceneId != null && ownershipValidator != null) {
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, sceneId);
+        }
         var query = Wrappers.<PromptShotSpecEntity>lambdaQuery()
                 .eq(PromptShotSpecEntity::getProjectId, projectId);
         if (sceneId != null) {
@@ -552,6 +569,10 @@ public class VideoPromptCompilerService {
     public CompletenessGateReport evaluateCompletenessGate(Long projectId, CompletenessGateRequest req) {
         if (req == null) {
             throw SupervisionException.invalid("完整度门禁请求不能为空");
+        }
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalShotOwnership(projectId, req.shotId());
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, req.sceneId());
         }
         int threshold = req.minPassScore() == null ? DEFAULT_PASS_THRESHOLD
                 : Math.max(50, Math.min(100, req.minPassScore()));

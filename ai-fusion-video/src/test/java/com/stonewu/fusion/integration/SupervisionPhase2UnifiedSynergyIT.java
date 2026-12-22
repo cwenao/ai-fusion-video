@@ -12,6 +12,7 @@ import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.storyboard.StoryboardScene;
+import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
 import com.stonewu.fusion.entity.system.User;
 import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.stonewu.fusion.mapper.asset.AssetMapper;
@@ -23,6 +24,7 @@ import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardSceneMapper;
+import com.stonewu.fusion.mapper.supervision.phase2b.EventOutboxMapper;
 import com.stonewu.fusion.mapper.system.UserMapper;
 import com.stonewu.fusion.security.TokenService;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
@@ -30,15 +32,21 @@ import com.stonewu.fusion.service.mcp.McpProjectCredentials;
 import com.stonewu.fusion.service.media.MediaIntakeService;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
+import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
 import com.stonewu.fusion.service.supervision.ImpactLineageService;
 import com.stonewu.fusion.service.supervision.PartialSignOffService;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService;
+import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
 import com.stonewu.fusion.service.supervision.phase2a.StoryboardPacingPlannerService;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
+import com.stonewu.fusion.service.supervision.phase2b.VariantTournamentService;
 import com.stonewu.fusion.service.supervision.phase2b.WebhookUrlValidator;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -70,6 +78,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -165,6 +174,16 @@ class SupervisionPhase2UnifiedSynergyIT {
     ShotRecipeFlywheelService recipeFlywheelService;
     @Autowired
     ReactiveEventOutboxService eventOutboxService;
+    @Autowired
+    EventOutboxMapper eventOutboxMapper;
+    @Autowired
+    TargetGovernanceService governanceService;
+    @Autowired
+    TargetLeaseService leaseService;
+    @Autowired
+    BudgetObservabilityService budgetService;
+    @Autowired
+    VariantTournamentService tournamentService;
     @Autowired
     ObjectMapper objectMapper;
 
@@ -634,6 +653,335 @@ class SupervisionPhase2UnifiedSynergyIT {
         }
     }
 
+    @Test
+    void securityHardeningGovernanceGuardsBudgetTopUpAndOutboxReliability() throws Exception {
+        String webhookSecret = "whsec_hardening_regression_777";
+        CopyOnWriteArrayList<ReceivedWebhook> received = new CopyOnWriteArrayList<>();
+        HttpServer webhookServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        webhookServer.createContext("/hardening-hook", exchange -> {
+            byte[] bytes = exchange.getRequestBody().readAllBytes();
+            received.add(new ReceivedWebhook(
+                    exchange.getRequestHeaders().getFirst(ReactiveEventOutboxService.HEADER_EVENT),
+                    exchange.getRequestHeaders().getFirst(ReactiveEventOutboxService.HEADER_DELIVERY_ID),
+                    exchange.getRequestHeaders().getFirst(ReactiveEventOutboxService.HEADER_SIGNATURE),
+                    new String(bytes, StandardCharsets.UTF_8)));
+            byte[] ack = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, ack.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(ack);
+            }
+        });
+        webhookServer.start();
+
+        try {
+            User user = createUser();
+            CanvasActor actor = new CanvasActor(user.getId(), null);
+            String jwt = tokenService.createToken(user.getId(), user.getUsername(), null).getAccessToken();
+
+            // 项目 B 先插入 sceneNumber="1-1"，用于验证同场次号绝不串读
+            Project projectB = createProject(user.getId(), "隔离项目 B");
+            Long projectBId = projectB.getId();
+            Script scriptB = Script.builder()
+                    .projectId(projectBId).title("项目 B 机密剧本").ownerType(1).ownerId(user.getId()).scope(2).version(0).build();
+            scriptMapper.insert(scriptB);
+            ScriptEpisode sEpB = ScriptEpisode.builder()
+                    .scriptId(scriptB.getId()).episodeNumber(1).title("B-第1集").synopsis("PROJECT_B_SECRET_SYNOPSIS").version(0).build();
+            scriptEpisodeMapper.insert(sEpB);
+            ScriptSceneItem sSceneB = ScriptSceneItem.builder()
+                    .scriptId(scriptB.getId()).episodeId(sEpB.getId()).sceneNumber("1-1")
+                    .sceneHeading("B-外景").sceneDescription("PROJECT_B_SECRET_SCRIPT_TEXT").version(0).build();
+            scriptSceneMapper.insert(sSceneB);
+
+            Storyboard sbB = Storyboard.builder().projectId(projectBId).title("B分镜").version(0).build();
+            storyboardMapper.insert(sbB);
+            StoryboardEpisode sbEpB = StoryboardEpisode.builder()
+                    .storyboardId(sbB.getId()).episodeNumber(1).title("B第1集").version(0).build();
+            storyboardEpisodeMapper.insert(sbEpB);
+            StoryboardScene sbSceneB = StoryboardScene.builder()
+                    .storyboardId(sbB.getId()).episodeId(sbEpB.getId()).sceneNumber("1-1").sceneHeading("B场次").version(0).build();
+            storyboardSceneMapper.insert(sbSceneB);
+            StoryboardItem shotB = StoryboardItem.builder()
+                    .storyboardId(sbB.getId()).storyboardEpisodeId(sbEpB.getId()).storyboardSceneId(sbSceneB.getId())
+                    .shotNumber("1-1").shotType("MCU").duration(BigDecimal.valueOf(3.5))
+                    .content("项目B原始镜").videoPrompt("PROJECT_B_SAFE_PROMPT").sortOrder(1).version(0).build();
+            storyboardItemMapper.insert(shotB);
+
+            // 项目 A 同样拥有 sceneNumber="1-1"
+            Project projectA = createProject(user.getId(), "主测项目 A");
+            Long projectAId = projectA.getId();
+            String mcpTokenA = mcpCredentials.issue(
+                    projectAId.toString(), actor, "hardening-a-rw", McpProjectCredentials.READ_WRITE, 3600).token();
+
+            Script scriptA = Script.builder()
+                    .projectId(projectAId).title("项目 A 剧本").ownerType(1).ownerId(user.getId()).scope(2).version(0).build();
+            scriptMapper.insert(scriptA);
+            ScriptEpisode sEpA = ScriptEpisode.builder()
+                    .scriptId(scriptA.getId()).episodeNumber(1).title("A-第1集").synopsis("PROJECT_A_SYNOPSIS").version(0).build();
+            scriptEpisodeMapper.insert(sEpA);
+            ScriptSceneItem sSceneA = ScriptSceneItem.builder()
+                    .scriptId(scriptA.getId()).episodeId(sEpA.getId()).sceneNumber("1-1")
+                    .sceneHeading("A-外景").sceneDescription("PROJECT_A_UNIQUE_SCRIPT_TEXT").version(0).build();
+            scriptSceneMapper.insert(sSceneA);
+
+            Storyboard sbA = Storyboard.builder().projectId(projectAId).title("A分镜").version(0).build();
+            storyboardMapper.insert(sbA);
+            StoryboardEpisode sbEpA = StoryboardEpisode.builder()
+                    .storyboardId(sbA.getId()).episodeNumber(1).title("A第1集").version(0).build();
+            storyboardEpisodeMapper.insert(sbEpA);
+            StoryboardScene sbSceneA = StoryboardScene.builder()
+                    .storyboardId(sbA.getId()).episodeId(sbEpA.getId()).sceneNumber("1-1").sceneHeading("A场次").version(0).build();
+            storyboardSceneMapper.insert(sbSceneA);
+
+            String videoA1 = ingestGeneratedVideo(projectAId, actor, "a-shot1.mp4", false);
+            String videoA2 = ingestGeneratedVideo(projectAId, actor, "a-shot1-v2.mp4", false);
+            StoryboardItem shotA = StoryboardItem.builder()
+                    .storyboardId(sbA.getId()).storyboardEpisodeId(sbEpA.getId()).storyboardSceneId(sbSceneA.getId())
+                    .shotNumber("1-1").shotType("MCU").duration(BigDecimal.valueOf(3.2))
+                    .content("项目A镜头").videoUrl(MediaReference.of(videoA1)).sortOrder(1).version(0).build();
+            storyboardItemMapper.insert(shotA);
+
+            // ==================== [P1-1] 跨项目 IDOR 读写拦截（全部 403 ACCESS_DENIED 且项目 B 零篡改） ====================
+            HttpResponse<String> idorCompile = restPostRaw(jwt,
+                    "/api/projects/" + projectAId + "/supervision/phase2a/prompts/compile",
+                    Map.of("shotId", shotB.getId(), "syncToStoryboard", true, "targetDurationSec", 4.0,
+                            "slots", Map.of("atomicActionArc", "恶意覆盖项目B")));
+            assertThat(idorCompile.statusCode()).isEqualTo(403);
+            assertThat(objectMapper.readTree(idorCompile.body()).at("/data/errorCode").asText()).isEqualTo("ACCESS_DENIED");
+
+            HttpResponse<String> idorAudio = restPostRaw(jwt,
+                    "/api/projects/" + projectAId + "/supervision/phase2a/dialogue-audio/bind",
+                    Map.of("shotId", shotB.getId(), "generateGuideTrack", true, "guideDurationSec", 6.0,
+                            "dialogueText", "恶意篡改台词", "syncShotDuration", true));
+            assertThat(idorAudio.statusCode()).isEqualTo(403);
+            assertThat(objectMapper.readTree(idorAudio.body()).at("/data/errorCode").asText()).isEqualTo("ACCESS_DENIED");
+
+            HttpResponse<String> idorContext = restGetRaw(jwt,
+                    "/api/projects/" + projectAId + "/supervision/phase2a/context-pack?shotId=" + shotB.getId());
+            assertThat(idorContext.statusCode()).isEqualTo(403);
+            assertThat(objectMapper.readTree(idorContext.body()).at("/data/errorCode").asText()).isEqualTo("ACCESS_DENIED");
+
+            HttpResponse<String> idorValidate = restPostRaw(jwt,
+                    "/api/projects/" + projectAId + "/supervision/phase2a/shot-plan/validate",
+                    Map.of("sceneId", sbSceneB.getId()));
+            assertThat(idorValidate.statusCode()).isEqualTo(403);
+            assertThat(objectMapper.readTree(idorValidate.body()).at("/data/errorCode").asText()).isEqualTo("ACCESS_DENIED");
+
+            HttpResponse<String> idorAnimatic = restPostRaw(jwt,
+                    "/api/projects/" + projectAId + "/supervision/phase2a/timeline/animatic/render",
+                    Map.of("sceneId", sbSceneB.getId(), "episodeId", sbEpB.getId()));
+            assertThat(idorAnimatic.statusCode()).isEqualTo(403);
+            assertThat(objectMapper.readTree(idorAnimatic.body()).at("/data/errorCode").asText()).isEqualTo("ACCESS_DENIED");
+
+            // 校验项目 B 镜头数据零篡改
+            StoryboardItem shotBAfter = storyboardItemMapper.selectById(shotB.getId());
+            assertThat(shotBAfter.getVideoPrompt()).isEqualTo("PROJECT_B_SAFE_PROMPT");
+            assertThat(shotBAfter.getDuration().doubleValue()).isEqualTo(3.5);
+
+            // ==================== [P1-2] 同场次号 "1-1" 下 ScriptSceneItem 严格按本项目 Script 隔离 ====================
+            JsonNode ctxA = restGet(jwt,
+                    "/api/projects/" + projectAId + "/supervision/phase2a/context-pack?sceneId=" + sbSceneA.getId());
+            String snippetA = ctxA.at("/data/scriptSnippet").asText();
+            assertThat(snippetA).contains("PROJECT_A_UNIQUE_SCRIPT_TEXT");
+            assertThat(snippetA).doesNotContain("PROJECT_B_SECRET_SCRIPT_TEXT");
+
+            // ==================== [P1-3] AnimaticAndTimelineService 并发租约 + LOCKED 锁稿防覆写 ====================
+            JsonNode tlRes = mcpCall(mcpTokenA, "fusion_timeline_manifest_upsert", Map.of(
+                    "projectId", String.valueOf(projectAId),
+                    "requestId", "h-tl-1",
+                    "episodeId", String.valueOf(sbEpA.getId()),
+                    "sceneId", String.valueOf(sbSceneA.getId()),
+                    "title", "锁稿保护测试时间线",
+                    "videoClips", List.of(Map.of(
+                            "shotId", String.valueOf(shotA.getId()), "shotNumber", "1-1",
+                            "sceneId", String.valueOf(sbSceneA.getId()), "mediaResourceId", videoA1,
+                            "mediaKind", "VIDEO", "trimInSec", 0.0, "trimOutSec", 2.0, "playbackRate", 1.0))));
+            assertThat(tlRes.path("ok").asBoolean()).isTrue();
+            long manifestAId = tlRes.at("/data/manifest/id").asLong();
+
+            // 锁定 shotA 并由 worker-alpha 持有并发租约
+            governanceService.transition(projectAId, TargetKinds.SHOT, shotA.getId(),
+                    null, TargetGovernanceState.LOCKED, user.getId(), "终稿锁定", null, true);
+            leaseService.acquire(projectAId, List.of(new TargetLeaseService.LeaseTarget(TargetKinds.SHOT, shotA.getId())),
+                    "worker-alpha", "disp-alpha", 300, "独占测试");
+
+            // 1) 异主无租约调用 hot-swap / dialogue_audio_bind / L1 autoApply 均触发 LEASE_CONFLICT
+            JsonNode hsLeaseFail = mcpCall(mcpTokenA, "fusion_timeline_hot_swap_shot", Map.of(
+                    "projectId", String.valueOf(projectAId), "requestId", "h-hs-lease-1",
+                    "shotId", String.valueOf(shotA.getId()), "newMediaId", videoA2, "holderId", "worker-beta"));
+            assertThat(hsLeaseFail.path("ok").asBoolean()).isFalse();
+            assertThat(hsLeaseFail.at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
+
+            JsonNode voLeaseFail = mcpCall(mcpTokenA, "fusion_dialogue_audio_bind", Map.of(
+                    "projectId", String.valueOf(projectAId), "requestId", "h-vo-lease-1",
+                    "shotId", String.valueOf(shotA.getId()), "generateGuideTrack", true, "guideDurationSec", 2.5,
+                    "syncShotDuration", true, "holderId", "worker-beta"));
+            assertThat(voLeaseFail.path("ok").asBoolean()).isFalse();
+            assertThat(voLeaseFail.at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
+
+            JsonNode l1LeaseFail = mcpCall(mcpTokenA, "fusion_repair_annotate_and_compile", Map.of(
+                    "projectId", String.valueOf(projectAId), "requestId", "h-l1-lease-1",
+                    "targetKind", "shot", "targetId", String.valueOf(shotA.getId()),
+                    "directorComment", "结尾拖沓切点割裂", "preferredLevel", "L1_TIMELINE_AUDIO_TRIM",
+                    "autoApplyL1ToTimeline", true, "timelineManifestId", String.valueOf(manifestAId),
+                    "holderId", "worker-beta"));
+            assertThat(l1LeaseFail.path("ok").asBoolean()).isFalse();
+            assertThat(l1LeaseFail.at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
+
+            // 2) 匹配 holderId 但无 overrideToken -> 全部被 LOCKED_OVERWRITE_FORBIDDEN 拦截
+            JsonNode hsLockFail = mcpCall(mcpTokenA, "fusion_timeline_hot_swap_shot", Map.of(
+                    "projectId", String.valueOf(projectAId), "requestId", "h-hs-lock-1",
+                    "shotId", String.valueOf(shotA.getId()), "newMediaId", videoA2, "holderId", "worker-alpha"));
+            assertThat(hsLockFail.path("ok").asBoolean()).isFalse();
+            assertThat(hsLockFail.at("/error/code").asText()).isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+
+            JsonNode voLockFail = mcpCall(mcpTokenA, "fusion_dialogue_audio_bind", Map.of(
+                    "projectId", String.valueOf(projectAId), "requestId", "h-vo-lock-1",
+                    "shotId", String.valueOf(shotA.getId()), "generateGuideTrack", true, "guideDurationSec", 2.5,
+                    "syncShotDuration", true, "holderId", "worker-alpha"));
+            assertThat(voLockFail.path("ok").asBoolean()).isFalse();
+            assertThat(voLockFail.at("/error/code").asText()).isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+
+            JsonNode l1LockFail = mcpCall(mcpTokenA, "fusion_repair_annotate_and_compile", Map.of(
+                    "projectId", String.valueOf(projectAId), "requestId", "h-l1-lock-1",
+                    "targetKind", "shot", "targetId", String.valueOf(shotA.getId()),
+                    "directorComment", "结尾拖沓切点割裂", "preferredLevel", "L1_TIMELINE_AUDIO_TRIM",
+                    "autoApplyL1ToTimeline", true, "timelineManifestId", String.valueOf(manifestAId),
+                    "holderId", "worker-alpha"));
+            assertThat(l1LockFail.path("ok").asBoolean()).isFalse();
+            assertThat(l1LockFail.at("/error/code").asText()).isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+
+            // 3) 经人类决策台签发有效 overrideToken 后，携带 holderId + overrideToken 全部放行
+            String tok1 = issueOverrideTokenForShot(jwt, projectAId, shotA.getId());
+            JsonNode hsAllowed = mcpCall(mcpTokenA, "fusion_timeline_hot_swap_shot", Map.of(
+                    "projectId", String.valueOf(projectAId), "requestId", "h-hs-ok-1",
+                    "shotId", String.valueOf(shotA.getId()), "newMediaId", videoA2,
+                    "holderId", "worker-alpha", "overrideToken", tok1));
+            assertThat(hsAllowed.path("ok").asBoolean()).isTrue();
+
+            String tok2 = issueOverrideTokenForShot(jwt, projectAId, shotA.getId());
+            JsonNode voAllowed = mcpCall(mcpTokenA, "fusion_dialogue_audio_bind", Map.of(
+                    "projectId", String.valueOf(projectAId), "requestId", "h-vo-ok-1",
+                    "shotId", String.valueOf(shotA.getId()), "generateGuideTrack", true, "guideDurationSec", 2.4,
+                    "syncShotDuration", true, "holderId", "worker-alpha", "overrideToken", tok2));
+            assertThat(voAllowed.path("ok").asBoolean()).isTrue();
+
+            String tok3 = issueOverrideTokenForShot(jwt, projectAId, shotA.getId());
+            JsonNode l1Allowed = mcpCall(mcpTokenA, "fusion_repair_annotate_and_compile", Map.of(
+                    "projectId", String.valueOf(projectAId), "requestId", "h-l1-ok-1",
+                    "targetKind", "shot", "targetId", String.valueOf(shotA.getId()),
+                    "directorComment", "结尾拖沓切点割裂", "preferredLevel", "L1_TIMELINE_AUDIO_TRIM",
+                    "autoApplyL1ToTimeline", true, "timelineManifestId", String.valueOf(manifestAId),
+                    "holderId", "worker-alpha", "overrideToken", tok3));
+            assertThat(l1Allowed.path("ok").asBoolean()).isTrue();
+            assertThat(l1Allowed.at("/data/prescription/status").asText()).isEqualTo("APPLIED");
+
+            // ==================== [P1-4] EXPLORATION_POOL 超限 -> 决策台 APPROVE_BUDGET_TOPUP 提额 -> 扣池放行 ====================
+            tournamentService.updateBudgetPools(projectAId,
+                    new VariantTournamentService.UpdateBudgetPoolsRequest(20, 500, true));
+            JsonNode tSess = mcpCall(mcpTokenA, "fusion_tournament_create", Map.of(
+                    "projectId", String.valueOf(projectAId), "requestId", "h-tour-1",
+                    "targetKind", "shot", "targetId", String.valueOf(shotA.getId()),
+                    "anchorType", "VIDEO_PROMPT_VARIANT", "title", "预算池提额闭环赛马"));
+            long tourSessionId = tSess.at("/data/session/id").asLong();
+
+            JsonNode overPool = mcpCall(mcpTokenA, "fusion_tournament_candidate_submit", Map.of(
+                    "projectId", String.valueOf(projectAId), "requestId", "h-tour-c1-fail",
+                    "sessionId", String.valueOf(tourSessionId), "branchLabel", "A", "computeUnitsCost", 30));
+            assertThat(overPool.path("ok").asBoolean()).isFalse();
+            assertThat(overPool.at("/error/code").asText()).isEqualTo("EXPLORATION_POOL_EXCEEDED");
+            long topUpDecisionId = Long.parseLong(overPool.at("/error/details/decisionId").asText());
+
+            JsonNode topUpDecided = restPost(jwt,
+                    "/api/supervision/projects/" + projectAId + "/decisions/" + topUpDecisionId + "/decide",
+                    Map.of("action", "APPROVE_BUDGET_TOPUP", "approvedBudgetUnits", 50, "note", "批准探索池扩容 50 单元"));
+            assertThat(topUpDecided.at("/data/status").asText()).isEqualTo("BUDGET_APPROVED");
+
+            VariantTournamentService.BudgetPoolStatus poolAfterTopUp = tournamentService.getBudgetPoolStatus(projectAId);
+            assertThat(poolAfterTopUp.explorationQuota()).isEqualTo(70);
+
+            JsonNode afterTopUpSubmit = mcpCall(mcpTokenA, "fusion_tournament_candidate_submit", Map.of(
+                    "projectId", String.valueOf(projectAId), "requestId", "h-tour-c1-ok",
+                    "sessionId", String.valueOf(tourSessionId), "branchLabel", "A", "computeUnitsCost", 30));
+            assertThat(afterTopUpSubmit.path("ok").asBoolean()).isTrue();
+            assertThat(tournamentService.getBudgetPoolStatus(projectAId).explorationConsumed()).isEqualTo(30);
+
+            // ==================== [P2-2] L3 返修仅产生 1 条 LINEAGE_DIRTY_PROPAGATED 事件 ====================
+            lineageService.syncFromProject(projectAId);
+            long beforeL3Count = eventOutboxMapper.selectCount(Wrappers.<EventOutboxEntity>lambdaQuery()
+                    .eq(EventOutboxEntity::getProjectId, projectAId)
+                    .eq(EventOutboxEntity::getEventType, Phase2bEventTypes.LINEAGE_DIRTY_PROPAGATED));
+            JsonNode l3Res = restPost(jwt,
+                    "/api/projects/" + projectAId + "/supervision/phase2b/repair/annotate-and-compile",
+                    Map.of("targetKind", "shot", "targetId", shotA.getId(),
+                            "directorComment", "动作塞太多时长过长需要打回上游拆镜",
+                            "defectTags", List.of("SCRIPT_DRIFT"),
+                            "upstreamSourceKind", "storyboardScene", "upstreamSourceId", sbSceneA.getId()));
+            assertThat(l3Res.at("/data/repairLevel").asText()).isEqualTo("L3_UPSTREAM_LINEAGE_DIRTY");
+            long afterL3Count = eventOutboxMapper.selectCount(Wrappers.<EventOutboxEntity>lambdaQuery()
+                    .eq(EventOutboxEntity::getProjectId, projectAId)
+                    .eq(EventOutboxEntity::getEventType, Phase2bEventTypes.LINEAGE_DIRTY_PROPAGATED));
+            assertThat(afterL3Count - beforeL3Count).isEqualTo(1L);
+
+            // ==================== [P2-1] & [P2-3] 项目级 /events/dispatch 隔离与滞留 PROCESSING 超时回收 ====================
+            String hookUrl = "http://127.0.0.1:" + webhookServer.getAddress().getPort() + "/hardening-hook";
+            eventOutboxService.upsertSubscription(projectAId, new ReactiveEventOutboxService.UpsertSubscriptionRequest(
+                    "hook-a", hookUrl, webhookSecret, List.of(), true, 5000, 3), user.getId());
+            eventOutboxService.upsertSubscription(projectBId, new ReactiveEventOutboxService.UpsertSubscriptionRequest(
+                    "hook-b", hookUrl, webhookSecret, List.of(), true, 5000, 3), user.getId());
+
+            // 模拟项目 A 一条崩溃滞留超过 10 分钟的 PROCESSING 事件 + 项目 B 一条 PENDING 事件
+            var staleEventA = eventOutboxService.publishEvent(projectAId, null,
+                    Phase2bEventTypes.GENERATION_COMPLETED, "shot", shotA.getId(), Map.of("tag", "stale-recovery"));
+            eventOutboxMapper.update(null, Wrappers.<EventOutboxEntity>lambdaUpdate()
+                    .eq(EventOutboxEntity::getId, staleEventA.id())
+                    .set(EventOutboxEntity::getStatus, "PROCESSING")
+                    .set(EventOutboxEntity::getLockedBy, "crashed-worker")
+                    .set(EventOutboxEntity::getLockedAt, LocalDateTime.now().minusMinutes(10)));
+
+            var pendingEventB = eventOutboxService.publishEvent(projectBId, null,
+                    Phase2bEventTypes.GENERATION_COMPLETED, "shot", shotB.getId(), Map.of("tag", "project-b-only"));
+
+            // 触发项目 A 手工 dispatch：应回收并投递项目 A 事件（含 staleEventA），绝不触碰项目 B 事件
+            JsonNode dispatchA = restPost(jwt,
+                    "/api/projects/" + projectAId + "/supervision/phase2b/events/dispatch?batchSize=50", Map.of());
+            assertThat(dispatchA.at("/data/deliveredCount").asInt()).isGreaterThanOrEqualTo(1);
+
+            EventOutboxEntity staleAfter = eventOutboxMapper.selectById(staleEventA.id());
+            assertThat(staleAfter.getStatus()).isEqualTo("DELIVERED");
+            EventOutboxEntity projectBAfter = eventOutboxMapper.selectById(pendingEventB.id());
+            assertThat(projectBAfter.getStatus()).isEqualTo("PENDING");
+
+            // ==================== [P2-4] 双预算池懒初始化按项目总预算 30%/70% 一致计算 ====================
+            Project projectC = createProject(user.getId(), "预算比例项目 C");
+            budgetService.updateBudgetConfig(projectC.getId(), 2000, 80, 10, 25, true);
+            VariantTournamentService.BudgetPoolStatus poolC = tournamentService.chargePool(
+                    projectC.getId(), VariantTournamentService.POOL_EXPLORATION, 10, "首次初始化扣池", user.getId());
+            assertThat(poolC.explorationQuota()).isEqualTo(600);
+            assertThat(poolC.productionQuota()).isEqualTo(1400);
+            assertThat(poolC.explorationConsumed()).isEqualTo(10);
+        } finally {
+            webhookServer.stop(0);
+        }
+    }
+
+    private String issueOverrideTokenForShot(String jwt, Long projectId, Long shotId) throws Exception {
+        JsonNode submit = restPost(jwt, "/api/supervision/projects/" + projectId + "/decisions", Map.of(
+                "decisionType", "EXCEPTION_ESCALATION",
+                "category", "LOCKED_OVERRIDE",
+                "title", "授权微创修改已锁镜头 #" + shotId,
+                "targetKind", "shot",
+                "targetId", shotId,
+                "targetIds", List.of(shotId),
+                "enforceGateCheck", false));
+        long decisionId = submit.at("/data/id").asLong();
+        JsonNode granted = restPost(jwt,
+                "/api/supervision/projects/" + projectId + "/decisions/" + decisionId + "/decide",
+                Map.of("action", "GRANT_OVERRIDE", "grantMode", "SINGLE_USE", "overrideTtlMinutes", 30, "note", "单次覆写授权"));
+        String token = granted.at("/data/overrideToken").asText();
+        assertThat(token).isNotBlank();
+        return token;
+    }
+
     // ==================== 测试数据与 HTTP/FFmpeg 辅助方法 ====================
 
     private User createUser() {
@@ -733,16 +1081,35 @@ class SupervisionPhase2UnifiedSynergyIT {
         }
     }
 
+    private JsonNode restGet(String jwt, String path) throws Exception {
+        HttpResponse<String> resp = restGetRaw(jwt, path);
+        assertThat(resp.statusCode()).as("GET %s failed: %s", path, resp.body()).isEqualTo(200);
+        return objectMapper.readTree(resp.body());
+    }
+
+    private HttpResponse<String> restGetRaw(String jwt, String path) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + path))
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwt)
+                .GET()
+                .build();
+        return http.send(req, HttpResponse.BodyHandlers.ofString());
+    }
+
     private JsonNode restPost(String jwt, String path, Object body) throws Exception {
+        HttpResponse<String> resp = restPostRaw(jwt, path, body);
+        assertThat(resp.statusCode()).as("POST %s failed: %s", path, resp.body()).isEqualTo(200);
+        return objectMapper.readTree(resp.body());
+    }
+
+    private HttpResponse<String> restPostRaw(String jwt, String path, Object body) throws Exception {
         HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + port + path))
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwt)
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
                 .build();
-        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-        assertThat(resp.statusCode()).as("POST %s failed: %s", path, resp.body()).isEqualTo(200);
-        return objectMapper.readTree(resp.body());
+        return http.send(req, HttpResponse.BodyHandlers.ofString());
     }
 
     private JsonNode mcpCall(String mcpToken, String toolName, Map<String, Object> arguments) throws Exception {

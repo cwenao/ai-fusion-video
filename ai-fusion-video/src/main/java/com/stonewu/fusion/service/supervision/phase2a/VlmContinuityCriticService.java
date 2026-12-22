@@ -14,6 +14,7 @@ import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -73,6 +74,7 @@ public class VlmContinuityCriticService {
     private final LocalDeterministicVisionAnalyzer localVisionAnalyzer;
     private final PlatformTransactionManager transactionManager;
     private final ReactiveEventOutboxService eventOutboxService;
+    private final Phase2bOwnershipValidator ownershipValidator;
     private final CanvasJson json;
 
     @Autowired
@@ -88,6 +90,7 @@ public class VlmContinuityCriticService {
             LocalDeterministicVisionAnalyzer localVisionAnalyzer,
             PlatformTransactionManager transactionManager,
             ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider,
+            ObjectProvider<Phase2bOwnershipValidator> ownershipValidatorProvider,
             CanvasJson json) {
         this.reportMapper = reportMapper;
         this.mediaHelper = mediaHelper;
@@ -100,6 +103,7 @@ public class VlmContinuityCriticService {
         this.localVisionAnalyzer = localVisionAnalyzer;
         this.transactionManager = transactionManager;
         this.eventOutboxService = eventOutboxProvider == null ? null : eventOutboxProvider.getIfAvailable();
+        this.ownershipValidator = ownershipValidatorProvider == null ? null : ownershipValidatorProvider.getIfAvailable();
         this.json = json;
     }
 
@@ -117,7 +121,7 @@ public class VlmContinuityCriticService {
             CanvasJson json) {
         this(reportMapper, mediaHelper, promptCompiler, pacingPlanner, aestheticMemoryService,
                 governanceService, decisionInboxService, remoteVisionProvider, localVisionAnalyzer,
-                transactionManager, null, json);
+                transactionManager, null, null, json);
     }
 
     public record CriticEvaluateRequest(
@@ -164,7 +168,9 @@ public class VlmContinuityCriticService {
         if (req == null || req.targetId() == null || req.targetId() <= 0) {
             throw SupervisionException.invalid("评审目标 targetId 必须为正整数");
         }
-        String normalizedKind = TargetKinds.normalize(req.targetKind());
+        String normalizedKind = ownershipValidator != null
+                ? ownershipValidator.validateTargetOwnership(projectId, req.targetKind(), req.targetId())
+                : TargetKinds.normalize(req.targetKind());
         String verifiedMediaId = mediaHelper.normalizeAndVerifyProjectMedia(projectId, req.mediaResourceId());
         List<String> verifiedRefIds = mediaHelper.verifyProjectMediaList(projectId, req.referenceMediaIds());
 
@@ -284,7 +290,9 @@ public class VlmContinuityCriticService {
     }
 
     public CriticReportView getLatest(Long projectId, String targetKind, Long targetId) {
-        String normalized = TargetKinds.normalize(targetKind);
+        String normalized = ownershipValidator != null
+                ? ownershipValidator.validateTargetOwnership(projectId, targetKind, targetId)
+                : TargetKinds.normalize(targetKind);
         VlmCriticReportEntity entity = reportMapper.selectOne(
                 Wrappers.<VlmCriticReportEntity>lambdaQuery()
                         .eq(VlmCriticReportEntity::getProjectId, projectId)
@@ -300,7 +308,10 @@ public class VlmContinuityCriticService {
         var query = Wrappers.<VlmCriticReportEntity>lambdaQuery()
                 .eq(VlmCriticReportEntity::getProjectId, projectId);
         if (targetKind != null && !targetKind.isBlank()) {
-            query.eq(VlmCriticReportEntity::getTargetKind, TargetKinds.normalize(targetKind));
+            String normalized = (targetId != null && ownershipValidator != null)
+                    ? ownershipValidator.validateTargetOwnership(projectId, targetKind, targetId)
+                    : TargetKinds.normalize(targetKind);
+            query.eq(VlmCriticReportEntity::getTargetKind, normalized);
         }
         if (targetId != null) {
             query.eq(VlmCriticReportEntity::getTargetId, targetId);

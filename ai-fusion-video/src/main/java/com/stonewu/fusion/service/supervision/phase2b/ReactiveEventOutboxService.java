@@ -60,6 +60,7 @@ public class ReactiveEventOutboxService {
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
     private static final int DEFAULT_MAX_ATTEMPTS = 5;
+    private static final long PROCESSING_RECOVERY_TIMEOUT_SECONDS = 300L;
 
     private final EventOutboxMapper outboxMapper;
     private final EventSubscriptionMapper subscriptionMapper;
@@ -395,15 +396,23 @@ public class ReactiveEventOutboxService {
     }
 
     /**
-     * 抢占并投递待发送 Outbox 事件（严格在数据库事务外发起 HTTP 出站请求，使用 FOR UPDATE SKIP LOCKED 防多 worker 重复投递）。
+     * 抢占并投递待发送 Outbox 事件（全局调度入口，兼容跨项目批量分发）。
      */
     public DispatchSummary dispatchPendingBatch(String workerId, int batchSize) {
+        return dispatchPendingBatch(null, workerId, batchSize);
+    }
+
+    /**
+     * 抢占并投递待发送 Outbox 事件（严格在数据库事务外发起 HTTP 出站请求，使用 FOR UPDATE SKIP LOCKED 防多 worker 重复投递；
+     * 传入 projectId 时仅抢占并统计该项目事件，同时自动回收超过 5 分钟未完成的滞留 PROCESSING 事件）。
+     */
+    public DispatchSummary dispatchPendingBatch(Long projectId, String workerId, int batchSize) {
         MediaIoBoundary.requireOutsideTransaction();
         String effectiveWorker = (workerId == null || workerId.isBlank())
                 ? "worker-" + UUID.randomUUID().toString().substring(0, 8)
                 : workerId.trim();
         int safeBatch = Math.min(Math.max(batchSize, 1), 100);
-        List<EventOutboxEntity> claimed = claimBatchInShortTransaction(effectiveWorker, safeBatch);
+        List<EventOutboxEntity> claimed = claimBatchInShortTransaction(projectId, effectiveWorker, safeBatch);
         if (claimed.isEmpty()) {
             return new DispatchSummary(0, 0, 0, 0);
         }
@@ -425,13 +434,15 @@ public class ReactiveEventOutboxService {
         return new DispatchSummary(claimed.size(), delivered, retried, deadLetters);
     }
 
-    private List<EventOutboxEntity> claimBatchInShortTransaction(String workerId, int batchSize) {
+    private List<EventOutboxEntity> claimBatchInShortTransaction(Long projectId, String workerId, int batchSize) {
         return runInTransaction(() -> {
-            List<EventOutboxEntity> batch = outboxMapper.selectPendingBatchForUpdateSkipLocked(batchSize);
+            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime staleBefore = now.minusSeconds(PROCESSING_RECOVERY_TIMEOUT_SECONDS);
+            List<EventOutboxEntity> batch = outboxMapper.selectPendingBatchForUpdateSkipLocked(
+                    projectId, batchSize, staleBefore);
             if (batch == null || batch.isEmpty()) {
                 return List.<EventOutboxEntity>of();
             }
-            LocalDateTime now = LocalDateTime.now();
             for (EventOutboxEntity event : batch) {
                 event.setStatus("PROCESSING");
                 event.setLockedBy(workerId);

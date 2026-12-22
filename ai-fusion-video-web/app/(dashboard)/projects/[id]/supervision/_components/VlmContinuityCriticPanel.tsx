@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Image from "next/image";
 import {
   AlertTriangle,
   Eye,
@@ -337,10 +338,13 @@ export function VlmContinuityCriticPanel({ projectId }: Props) {
                     <span className="font-mono text-muted-foreground">{selected.contactSheetMediaId ?? "—"}</span>
                   </div>
                   {sheetPreviewUrl ? (
-                    <img
+                    <Image
                       src={sheetPreviewUrl}
                       alt="抽帧宫格接触表预览"
-                      className="w-full rounded-lg border border-border/20 object-contain max-h-64"
+                      width={640}
+                      height={360}
+                      unoptimized
+                      className="w-full h-auto rounded-lg border border-border/20 object-contain max-h-64"
                     />
                   ) : (
                     <div className="py-10 text-center text-xs text-muted-foreground">
@@ -355,10 +359,13 @@ export function VlmContinuityCriticPanel({ projectId }: Props) {
                     尾帧接力锚点
                   </div>
                   {tailPreviewUrl ? (
-                    <img
+                    <Image
                       src={tailPreviewUrl}
                       alt="尾帧接力锚点预览"
-                      className="w-full rounded-lg border border-border/20 object-contain max-h-40"
+                      width={320}
+                      height={180}
+                      unoptimized
+                      className="w-full h-auto rounded-lg border border-border/20 object-contain max-h-40"
                     />
                   ) : (
                     <div className="py-6 text-center text-xs text-muted-foreground">

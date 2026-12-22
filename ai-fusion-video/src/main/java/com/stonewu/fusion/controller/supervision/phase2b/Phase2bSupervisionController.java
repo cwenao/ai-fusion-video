@@ -142,7 +142,8 @@ public class Phase2bSupervisionController {
             @RequestBody SurgicalRepairRouterService.AnnotateAndCompileRequest req) {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
-        return CommonResult.success(repairRouterService.annotateAndCompile(projectId, req, actor.userId()));
+        boolean humanAction = access.canManageProject(projectId, actor);
+        return CommonResult.success(repairRouterService.annotateAndCompile(projectId, req, actor.userId(), humanAction));
     }
 
     @Operation(summary = "查询项目微创返修处方列表")
@@ -164,8 +165,9 @@ public class Phase2bSupervisionController {
             @RequestBody(required = false) SurgicalRepairRouterService.AckPrescriptionRequest req) {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
+        boolean humanAction = access.canManageProject(projectId, actor);
         return CommonResult.success(repairRouterService.acknowledgePrescription(
-                projectId, prescriptionId, req, actor.userId()));
+                projectId, prescriptionId, req, actor.userId(), humanAction));
     }
 
     public record ApplyL1TimelineReq(Long manifestId) {
@@ -179,9 +181,10 @@ public class Phase2bSupervisionController {
             @RequestBody(required = false) ApplyL1TimelineReq req) {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
+        boolean humanAction = access.canManageProject(projectId, actor);
         Long manifestId = req == null ? null : req.manifestId();
         return CommonResult.success(repairRouterService.applyL1PrescriptionToTimeline(
-                projectId, prescriptionId, manifestId, actor.userId()));
+                projectId, prescriptionId, manifestId, actor.userId(), humanAction));
     }
 
     // ==================== 2B-2: Production Run 状态机与 Event Outbox 总线 ====================
@@ -313,13 +316,13 @@ public class Phase2bSupervisionController {
         return CommonResult.success(eventOutboxService.replayEvent(projectId, eventId));
     }
 
-    @Operation(summary = "手动触发一次 Outbox 待投递批次分发")
+    @Operation(summary = "手动触发一次当前项目的 Outbox 待投递批次分发")
     @PostMapping("/events/dispatch")
     public CommonResult<ReactiveEventOutboxService.DispatchSummary> dispatchPending(
             @PathVariable Long projectId,
             @RequestParam(defaultValue = "20") int batchSize) {
         access.requireProjectEditor(projectId, actors.current());
-        return CommonResult.success(eventOutboxService.dispatchPendingBatch("manual-api", batchSize));
+        return CommonResult.success(eventOutboxService.dispatchPendingBatch(projectId, "manual-api", batchSize));
     }
 
     // ==================== 2B-3: 创作轨迹透视与高胜率 ShotRecipe 自进化飞轮 ====================

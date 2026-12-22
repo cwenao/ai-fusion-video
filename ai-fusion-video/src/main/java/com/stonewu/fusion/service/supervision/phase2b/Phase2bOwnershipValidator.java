@@ -197,6 +197,117 @@ public class Phase2bOwnershipValidator {
         return shot;
     }
 
+    public StoryboardScene findOwnedStoryboardScene(Long projectId, Long sceneId) {
+        if (storyboardSceneMapper == null || sceneId == null) {
+            return null;
+        }
+        StoryboardScene scene = storyboardSceneMapper.selectById(sceneId);
+        if (scene == null) {
+            return null;
+        }
+        Long ownerProject = resolveStoryboardProjectId(scene.getStoryboardId());
+        if (ownerProject != null && !Objects.equals(projectId, ownerProject)) {
+            throw new SupervisionException(403, "ACCESS_DENIED",
+                    "分镜场次不属于当前项目，禁止跨项目访问",
+                    Map.of("targetKind", TargetKinds.STORYBOARD_SCENE, "targetId", String.valueOf(sceneId),
+                            "projectId", String.valueOf(projectId)));
+        }
+        return scene;
+    }
+
+    public StoryboardEpisode findOwnedStoryboardEpisode(Long projectId, Long episodeId) {
+        if (storyboardEpisodeMapper == null || episodeId == null) {
+            return null;
+        }
+        StoryboardEpisode episode = storyboardEpisodeMapper.selectById(episodeId);
+        if (episode == null) {
+            return null;
+        }
+        Long ownerProject = resolveStoryboardProjectId(episode.getStoryboardId());
+        if (ownerProject != null && !Objects.equals(projectId, ownerProject)) {
+            throw new SupervisionException(403, "ACCESS_DENIED",
+                    "分镜分集不属于当前项目，禁止跨项目访问",
+                    Map.of("targetKind", TargetKinds.STORYBOARD_EPISODE, "targetId", String.valueOf(episodeId),
+                            "projectId", String.valueOf(projectId)));
+        }
+        return episode;
+    }
+
+    public ScriptSceneItem findOwnedScriptScene(Long projectId, Long sceneId) {
+        if (scriptSceneMapper == null || scriptMapper == null || sceneId == null) {
+            return null;
+        }
+        ScriptSceneItem scene = scriptSceneMapper.selectById(sceneId);
+        if (scene == null) {
+            return null;
+        }
+        Script script = scene.getScriptId() == null ? null : scriptMapper.selectById(scene.getScriptId());
+        if (script != null && !Objects.equals(projectId, script.getProjectId())) {
+            throw new SupervisionException(403, "ACCESS_DENIED",
+                    "剧本场次不属于当前项目，禁止跨项目访问",
+                    Map.of("targetKind", TargetKinds.SCRIPT_SCENE, "targetId", String.valueOf(sceneId),
+                            "projectId", String.valueOf(projectId)));
+        }
+        return scene;
+    }
+
+    public ScriptEpisode findOwnedScriptEpisode(Long projectId, Long episodeId) {
+        if (scriptEpisodeMapper == null || scriptMapper == null || episodeId == null) {
+            return null;
+        }
+        ScriptEpisode episode = scriptEpisodeMapper.selectById(episodeId);
+        if (episode == null) {
+            return null;
+        }
+        Script script = episode.getScriptId() == null ? null : scriptMapper.selectById(episode.getScriptId());
+        if (script != null && !Objects.equals(projectId, script.getProjectId())) {
+            throw new SupervisionException(403, "ACCESS_DENIED",
+                    "剧本分集不属于当前项目，禁止跨项目访问",
+                    Map.of("targetKind", TargetKinds.SCRIPT_EPISODE, "targetId", String.valueOf(episodeId),
+                            "projectId", String.valueOf(projectId)));
+        }
+        return episode;
+    }
+
+    public void verifyOptionalShotOwnership(Long projectId, Long shotId) {
+        if (shotId != null) {
+            findOwnedShot(projectId, shotId);
+        }
+    }
+
+    public void verifyOptionalSceneOwnership(Long projectId, Long sceneId) {
+        if (sceneId == null) {
+            return;
+        }
+        StoryboardScene sbScene = findOwnedStoryboardScene(projectId, sceneId);
+        if (sbScene == null) {
+            findOwnedScriptScene(projectId, sceneId);
+        }
+    }
+
+    public void verifyOptionalEpisodeOwnership(Long projectId, Long episodeId) {
+        if (episodeId == null) {
+            return;
+        }
+        StoryboardEpisode sbEp = findOwnedStoryboardEpisode(projectId, episodeId);
+        if (sbEp == null) {
+            findOwnedScriptEpisode(projectId, episodeId);
+        }
+    }
+
+    public void verifyOptionalAssetOwnership(Long projectId, Long assetId, String label) {
+        if (assetMapper == null || assetId == null) {
+            return;
+        }
+        Asset asset = assetMapper.selectById(assetId);
+        if (asset != null && !Objects.equals(projectId, asset.getProjectId())) {
+            throw new SupervisionException(403, "ACCESS_DENIED",
+                    label + " 不属于当前项目，禁止跨项目引用",
+                    Map.of("targetKind", TargetKinds.ASSET, "targetId", String.valueOf(assetId),
+                            "projectId", String.valueOf(projectId)));
+        }
+    }
+
     private Long resolveTargetProjectId(String targetKind, Long targetId) {
         return switch (targetKind) {
             case TargetKinds.SCRIPT -> {

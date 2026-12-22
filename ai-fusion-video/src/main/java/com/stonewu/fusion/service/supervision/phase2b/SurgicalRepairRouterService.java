@@ -165,6 +165,13 @@ public class SurgicalRepairRouterService {
     @CacheEvict(value = "phase2bFlywheelMetrics", key = "#projectId")
     @Transactional(rollbackFor = Exception.class)
     public PrescriptionView annotateAndCompile(Long projectId, AnnotateAndCompileRequest req, Long actorId) {
+        return annotateAndCompile(projectId, req, actorId, false);
+    }
+
+    @CacheEvict(value = "phase2bFlywheelMetrics", key = "#projectId")
+    @Transactional(rollbackFor = Exception.class)
+    public PrescriptionView annotateAndCompile(Long projectId, AnnotateAndCompileRequest req,
+                                               Long actorId, boolean humanAction) {
         if (req == null) {
             throw SupervisionException.invalid("返修批注参数不能为空");
         }
@@ -259,7 +266,7 @@ public class SurgicalRepairRouterService {
                 && timelineService != null) {
             applyPatchToTimelineAndMarkApplied(
                     projectId, prescription, timelinePatch, req.timelineManifestId(),
-                    "L1 处方编译后自动直通声明式时间线并标记粗剪待重渲染", actorId, true);
+                    "L1 处方编译后自动直通声明式时间线并标记粗剪待重渲染", actorId, true, humanAction);
         }
 
         Map<String, Object> eventPayload = new LinkedHashMap<>();
@@ -302,6 +309,13 @@ public class SurgicalRepairRouterService {
     @Transactional(rollbackFor = Exception.class)
     public PrescriptionView acknowledgePrescription(Long projectId, Long prescriptionId,
                                                     AckPrescriptionRequest req, Long actorId) {
+        return acknowledgePrescription(projectId, prescriptionId, req, actorId, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public PrescriptionView acknowledgePrescription(Long projectId, Long prescriptionId,
+                                                    AckPrescriptionRequest req, Long actorId,
+                                                    boolean humanAction) {
         RepairPrescriptionEntity row = prescriptionMapper.selectById(prescriptionId);
         if (row == null) {
             throw SupervisionException.notFound("返修处方不存在");
@@ -323,7 +337,7 @@ public class SurgicalRepairRouterService {
                     : new LinkedHashMap<>(json.read(row.getTimelinePatchJson(), MAP_TYPE));
             if (!Boolean.TRUE.equals(patch.get("timelineApplied"))) {
                 applyPatchToTimelineAndMarkApplied(projectId, row, patch, null,
-                        req == null ? null : req.ackNote(), actorId, false);
+                        req == null ? null : req.ackNote(), actorId, false, humanAction);
                 RepairPinpointAnnotationEntity ann = annotationMapper.selectById(row.getAnnotationId());
                 return toView(row, ann);
             }
@@ -345,6 +359,13 @@ public class SurgicalRepairRouterService {
     @Transactional(rollbackFor = Exception.class)
     public PrescriptionView applyL1PrescriptionToTimeline(Long projectId, Long prescriptionId,
                                                           Long manifestId, Long actorId) {
+        return applyL1PrescriptionToTimeline(projectId, prescriptionId, manifestId, actorId, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public PrescriptionView applyL1PrescriptionToTimeline(Long projectId, Long prescriptionId,
+                                                          Long manifestId, Long actorId,
+                                                          boolean humanAction) {
         if (timelineService == null) {
             throw SupervisionException.invalid("声明式多轨时间线服务未装配");
         }
@@ -363,7 +384,7 @@ public class SurgicalRepairRouterService {
                 ? new LinkedHashMap<>()
                 : new LinkedHashMap<>(json.read(row.getTimelinePatchJson(), MAP_TYPE));
         applyPatchToTimelineAndMarkApplied(
-                projectId, row, patch, manifestId, "已一键应用 L1 微创裁剪与音频桥接至多轨粗剪时间线", actorId, true);
+                projectId, row, patch, manifestId, "已一键应用 L1 微创裁剪与音频桥接至多轨粗剪时间线", actorId, true, humanAction);
         RepairPinpointAnnotationEntity ann = annotationMapper.selectById(row.getAnnotationId());
         return toView(row, ann);
     }
@@ -374,7 +395,8 @@ public class SurgicalRepairRouterService {
                                                     Long manifestId,
                                                     String ackNote,
                                                     Long actorId,
-                                                    boolean requireManifest) {
+                                                    boolean requireManifest,
+                                                    boolean humanAction) {
         var applyReq = new AnimaticAndTimelineService.L1TimelinePatchRequest(
                 manifestId,
                 null,
@@ -386,8 +408,8 @@ public class SurgicalRepairRouterService {
                 readInt(patch, "jlCutAudioBridgeMs"),
                 patch.get("subtitlePatch") == null ? null : String.valueOf(patch.get("subtitlePatch")));
         AnimaticAndTimelineService.L1TimelinePatchResult result = requireManifest
-                ? timelineService.applyL1SurgicalPatch(projectId, applyReq, actorId)
-                : timelineService.applyL1SurgicalPatchIfManifestPresent(projectId, applyReq, actorId);
+                ? timelineService.applyL1SurgicalPatch(projectId, applyReq, actorId, humanAction)
+                : timelineService.applyL1SurgicalPatchIfManifestPresent(projectId, applyReq, actorId, humanAction);
 
         LocalDateTime now = LocalDateTime.now();
         if (result != null) {
@@ -624,8 +646,7 @@ public class SurgicalRepairRouterService {
         impact.put("affectedTargets", affected);
         impact.put("upstreamInstructions", buildUpstreamInstructions(req.directorComment(), sourceKind, sourceId));
 
-        eventOutboxService.publishEvent(projectId, null, Phase2bEventTypes.LINEAGE_DIRTY_PROPAGATED,
-                sourceKind, sourceId, impact);
+        // ImpactLineageService.propagateDirty 已在同事务发布 LINEAGE_DIRTY_PROPAGATED，避免重复发送
         return impact;
     }
 

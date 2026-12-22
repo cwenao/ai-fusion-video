@@ -23,7 +23,11 @@ import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.media.model.MediaResource;
 import com.stonewu.fusion.service.supervision.DecisionInboxService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.TargetLeaseService;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -79,6 +83,9 @@ public class AnimaticAndTimelineService {
     private final Phase2aManagedMediaHelper mediaHelper;
     private final StoryboardPacingPlannerService pacingPlanner;
     private final DecisionInboxService decisionInboxService;
+    private final TargetLeaseService leaseService;
+    private final TargetGovernanceService governanceService;
+    private final Phase2bOwnershipValidator ownershipValidator;
     private final PlatformTransactionManager transactionManager;
     private final CanvasJson json;
 
@@ -94,6 +101,9 @@ public class AnimaticAndTimelineService {
             Phase2aManagedMediaHelper mediaHelper,
             StoryboardPacingPlannerService pacingPlanner,
             DecisionInboxService decisionInboxService,
+            ObjectProvider<TargetLeaseService> leaseServiceProvider,
+            ObjectProvider<TargetGovernanceService> governanceServiceProvider,
+            ObjectProvider<Phase2bOwnershipValidator> ownershipValidatorProvider,
             PlatformTransactionManager transactionManager,
             CanvasJson json) {
         this.voiceCastMapper = voiceCastMapper;
@@ -107,6 +117,9 @@ public class AnimaticAndTimelineService {
         this.mediaHelper = mediaHelper;
         this.pacingPlanner = pacingPlanner;
         this.decisionInboxService = decisionInboxService;
+        this.leaseService = leaseServiceProvider == null ? null : leaseServiceProvider.getIfAvailable();
+        this.governanceService = governanceServiceProvider == null ? null : governanceServiceProvider.getIfAvailable();
+        this.ownershipValidator = ownershipValidatorProvider == null ? null : ownershipValidatorProvider.getIfAvailable();
         this.transactionManager = transactionManager;
         this.json = json;
     }
@@ -436,9 +449,25 @@ public class AnimaticAndTimelineService {
     // ==================== 2. 分镜台词音频与 FFprobe 时长锁 ====================
 
     public DialogueAudioView bindDialogueAudio(Long projectId, DialogueAudioBindRequest req, CanvasActor actor) {
+        return bindDialogueAudio(projectId, req, actor, false);
+    }
+
+    public DialogueAudioView bindDialogueAudio(Long projectId, DialogueAudioBindRequest req,
+                                               CanvasActor actor, boolean humanAction) {
         MediaIoBoundary.requireOutsideTransaction();
         if (req == null || req.shotId() == null || req.shotId() <= 0) {
             throw SupervisionException.invalid("shotId 必须为正整数");
+        }
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalShotOwnership(projectId, req.shotId());
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, req.sceneId());
+            ownershipValidator.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
+            ownershipValidator.verifyOptionalAssetOwnership(projectId, req.characterAssetId(), "角色资产");
+        }
+        // 事务外预先校验并发租约，避免跨 worker 冲突时浪费 FFmpeg/FFprobe I/O
+        SupervisionRequestContext.Scope preCtx = SupervisionRequestContext.current();
+        if (!preCtx.trustedSystemWriteback() && leaseService != null) {
+            leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(), preCtx.holderId());
         }
         boolean generateGuide = Boolean.TRUE.equals(req.generateGuideTrack());
         if (!generateGuide && (req.audioMediaId() == null || req.audioMediaId().isBlank())) {
@@ -476,7 +505,7 @@ public class AnimaticAndTimelineService {
             }
 
             String finalMediaId = resolvedMediaId;
-            return persistDialogueAudioTx(projectId, req, finalMediaId, generateGuide, probe, actor.userId());
+            return persistDialogueAudioTx(projectId, req, finalMediaId, generateGuide, probe, actor.userId(), humanAction);
         } catch (IOException ioError) {
             throw SupervisionException.invalid("台词音频探测或导轨生成失败: " + ioError.getMessage());
         } finally {
@@ -485,6 +514,9 @@ public class AnimaticAndTimelineService {
     }
 
     public List<DialogueAudioView> listDialogueAudios(Long projectId, Long sceneId) {
+        if (sceneId != null && ownershipValidator != null) {
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, sceneId);
+        }
         var query = Wrappers.<VoiceDialogueAudioEntity>lambdaQuery()
                 .eq(VoiceDialogueAudioEntity::getProjectId, projectId);
         if (sceneId != null) {
@@ -496,10 +528,14 @@ public class AnimaticAndTimelineService {
 
     private DialogueAudioView persistDialogueAudioTx(Long projectId, DialogueAudioBindRequest req,
                                                      String audioMediaId, boolean isGuide,
-                                                     Phase2aManagedMediaHelper.ProbeSummary probe, Long actorId) {
+                                                     Phase2aManagedMediaHelper.ProbeSummary probe,
+                                                     Long actorId, boolean humanAction) {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         return tx.execute(status -> {
-            StoryboardItem shot = storyboardItemMapper == null ? null : storyboardItemMapper.selectById(req.shotId());
+            requireShotWriteAuthorized(projectId, req.shotId(), humanAction);
+            StoryboardItem shot = ownershipValidator != null
+                    ? ownershipValidator.findOwnedShot(projectId, req.shotId())
+                    : (storyboardItemMapper == null ? null : storyboardItemMapper.selectById(req.shotId()));
             Long epId = req.episodeId() != null ? req.episodeId() : (shot == null ? null : shot.getStoryboardEpisodeId());
             Long scId = req.sceneId() != null ? req.sceneId() : (shot == null ? null : shot.getStoryboardSceneId());
 
@@ -584,11 +620,22 @@ public class AnimaticAndTimelineService {
         if (req == null || (req.episodeId() == null && req.sceneId() == null)) {
             throw SupervisionException.invalid("请至少指定 episodeId 或 sceneId 作为时间线作用域");
         }
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, req.sceneId());
+        }
         String scopeKey = buildScopeKey(req.episodeId(), req.sceneId());
         List<VideoClip> verifiedVideos = verifyVideoClips(projectId, req.videoClips());
         List<DialogueClip> verifiedDialogues = verifyDialogueClips(projectId, req.dialogueClips());
         List<BgmSfxClip> verifiedBgms = verifyBgmClips(projectId, req.bgmSfxClips());
         List<SubtitleCue> subtitles = req.subtitleCues() == null ? List.of() : req.subtitleCues();
+        if (ownershipValidator != null) {
+            for (SubtitleCue cue : subtitles) {
+                if (cue != null && cue.shotId() != null) {
+                    ownershipValidator.verifyOptionalShotOwnership(projectId, cue.shotId());
+                }
+            }
+        }
 
         List<TimecodeEntry> timecodeMap = buildTimecodeMap(verifiedVideos);
         double totalDuration = timecodeMap.isEmpty() ? 0.0 : timecodeMap.getLast().endSec();
@@ -658,6 +705,9 @@ public class AnimaticAndTimelineService {
     }
 
     public List<TimelineManifestView> listTimelineManifests(Long projectId, Long episodeId) {
+        if (episodeId != null && ownershipValidator != null) {
+            ownershipValidator.verifyOptionalEpisodeOwnership(projectId, episodeId);
+        }
         var query = Wrappers.<TimelineManifestEntity>lambdaQuery()
                 .eq(TimelineManifestEntity::getProjectId, projectId);
         if (episodeId != null) {
@@ -739,6 +789,10 @@ public class AnimaticAndTimelineService {
     }
 
     public PreVideoReadinessView getPreVideoReadiness(Long projectId, Long episodeId, Long sceneId) {
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalEpisodeOwnership(projectId, episodeId);
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, sceneId);
+        }
         String scopeKey = buildScopeKey(episodeId, sceneId);
         TimelineManifestEntity manifest = manifestMapper.selectOne(
                 Wrappers.<TimelineManifestEntity>lambdaQuery()
@@ -777,9 +831,21 @@ public class AnimaticAndTimelineService {
     @Transactional(rollbackFor = Exception.class)
     public HotSwapResult refreshShotMediaOnTimeline(Long projectId, Long episodeId, Long shotId,
                                                     String newMediaId, Integer expectedVersion, Long actorId) {
+        return refreshShotMediaOnTimeline(projectId, episodeId, shotId, newMediaId, expectedVersion, actorId, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public HotSwapResult refreshShotMediaOnTimeline(Long projectId, Long episodeId, Long shotId,
+                                                    String newMediaId, Integer expectedVersion,
+                                                    Long actorId, boolean humanAction) {
         if (shotId == null || shotId <= 0) {
             throw SupervisionException.invalid("shotId 必须为正整数");
         }
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalEpisodeOwnership(projectId, episodeId);
+            ownershipValidator.verifyOptionalShotOwnership(projectId, shotId);
+        }
+        requireShotWriteAuthorized(projectId, shotId, humanAction);
         String verifiedMediaId = mediaHelper.normalizeAndVerifyProjectMedia(projectId, newMediaId);
 
         List<TimelineManifestEntity> candidates = manifestMapper.selectList(
@@ -851,9 +917,20 @@ public class AnimaticAndTimelineService {
      */
     @Transactional(rollbackFor = Exception.class)
     public L1TimelinePatchResult applyL1SurgicalPatch(Long projectId, L1TimelinePatchRequest req, Long actorId) {
+        return applyL1SurgicalPatch(projectId, req, actorId, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public L1TimelinePatchResult applyL1SurgicalPatch(Long projectId, L1TimelinePatchRequest req,
+                                                      Long actorId, boolean humanAction) {
         if (req == null || req.shotId() == null || req.shotId() <= 0) {
             throw SupervisionException.invalid("应用 L1 时间线微调必须提供正整数 shotId");
         }
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
+            ownershipValidator.verifyOptionalShotOwnership(projectId, req.shotId());
+        }
+        requireShotWriteAuthorized(projectId, req.shotId(), humanAction);
         TimelineManifestEntity target = findAndLockManifestForShot(
                 projectId, req.manifestId(), req.episodeId(), req.shotId());
         if (target == null) {
@@ -869,20 +946,34 @@ public class AnimaticAndTimelineService {
     public L1TimelinePatchResult applyL1SurgicalPatchIfManifestPresent(Long projectId,
                                                                        L1TimelinePatchRequest req,
                                                                        Long actorId) {
+        return applyL1SurgicalPatchIfManifestPresent(projectId, req, actorId, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public L1TimelinePatchResult applyL1SurgicalPatchIfManifestPresent(Long projectId,
+                                                                       L1TimelinePatchRequest req,
+                                                                       Long actorId,
+                                                                       boolean humanAction) {
         if (req == null || req.shotId() == null || req.shotId() <= 0) {
             return null;
+        }
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
+            ownershipValidator.verifyOptionalShotOwnership(projectId, req.shotId());
         }
         TimelineManifestEntity target = findAndLockManifestForShot(
                 projectId, req.manifestId(), req.episodeId(), req.shotId());
         if (target == null) {
             return null;
         }
+        requireShotWriteAuthorized(projectId, req.shotId(), humanAction);
         return applyL1PatchOnLockedManifest(target, req, actorId);
     }
 
     private TimelineManifestEntity findAndLockManifestForShot(Long projectId, Long manifestId,
                                                               Long episodeId, Long shotId) {
         if (manifestId != null) {
+            requireManifest(projectId, manifestId);
             TimelineManifestEntity locked = manifestMapper.selectForUpdateById(projectId, manifestId);
             if (locked == null) {
                 throw SupervisionException.notFound("时间线清单 #" + manifestId + " 不存在");
@@ -1266,6 +1357,10 @@ public class AnimaticAndTimelineService {
         if (req.episodeId() == null && req.sceneId() == null) {
             throw SupervisionException.invalid("请提供 manifestId，或提供 episodeId / sceneId 自动构建时间线");
         }
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, req.sceneId());
+        }
         String scopeKey = buildScopeKey(req.episodeId(), req.sceneId());
         TimelineManifestEntity existing = manifestMapper.selectOne(
                 Wrappers.<TimelineManifestEntity>lambdaQuery()
@@ -1596,6 +1691,10 @@ public class AnimaticAndTimelineService {
         }
         List<VideoClip> verified = new ArrayList<>(clips.size());
         for (VideoClip c : clips) {
+            if (ownershipValidator != null) {
+                ownershipValidator.verifyOptionalShotOwnership(projectId, c.shotId());
+                ownershipValidator.verifyOptionalSceneOwnership(projectId, c.sceneId());
+            }
             String mediaId = (c.mediaResourceId() == null || c.mediaResourceId().isBlank())
                     ? null
                     : mediaHelper.normalizeAndVerifyProjectMedia(projectId, c.mediaResourceId());
@@ -1619,6 +1718,9 @@ public class AnimaticAndTimelineService {
         }
         List<DialogueClip> verified = new ArrayList<>(clips.size());
         for (DialogueClip c : clips) {
+            if (ownershipValidator != null) {
+                ownershipValidator.verifyOptionalShotOwnership(projectId, c.shotId());
+            }
             String mediaId = mediaHelper.normalizeAndVerifyProjectMedia(projectId, c.mediaResourceId());
             verified.add(new DialogueClip(
                     c.shotId(), mediaId, Math.max(0.0, round3(c.timelineStartSec())),
@@ -1676,6 +1778,10 @@ public class AnimaticAndTimelineService {
         if (episodeId == null && sceneId == null) {
             throw SupervisionException.invalid("请提供 manifestId，或提供 episodeId / sceneId");
         }
+        if (ownershipValidator != null) {
+            ownershipValidator.verifyOptionalEpisodeOwnership(projectId, episodeId);
+            ownershipValidator.verifyOptionalSceneOwnership(projectId, sceneId);
+        }
         String scopeKey = buildScopeKey(episodeId, sceneId);
         TimelineManifestEntity entity = manifestMapper.selectOne(
                 Wrappers.<TimelineManifestEntity>lambdaQuery()
@@ -1690,10 +1796,34 @@ public class AnimaticAndTimelineService {
 
     private TimelineManifestEntity requireManifest(Long projectId, Long manifestId) {
         TimelineManifestEntity entity = manifestMapper.selectById(manifestId);
-        if (entity == null || !projectId.equals(entity.getProjectId())) {
+        if (entity == null) {
             throw SupervisionException.notFound("时间线清单 #" + manifestId + " 不存在");
         }
+        if (!projectId.equals(entity.getProjectId())) {
+            throw new SupervisionException(403, "ACCESS_DENIED",
+                    "时间线清单 #" + manifestId + " 不属于当前项目，禁止跨项目访问",
+                    Map.of("entity", "timelineManifest", "entityId", String.valueOf(manifestId),
+                            "projectId", String.valueOf(projectId)));
+        }
         return entity;
+    }
+
+    private void requireShotWriteAuthorized(Long projectId, Long shotId, boolean humanAction) {
+        if (shotId == null) {
+            return;
+        }
+        SupervisionRequestContext.Scope ctx = SupervisionRequestContext.current();
+        if (ctx.trustedSystemWriteback()) {
+            return;
+        }
+        if (leaseService != null) {
+            leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, shotId, ctx.holderId());
+        }
+        if (governanceService != null) {
+            governanceService.requireWritable(
+                    projectId, TargetKinds.SHOT, shotId, true, true,
+                    ctx.overrideToken(), humanAction || ctx.humanOverride());
+        }
     }
 
     private List<VideoClip> readVideoClips(TimelineManifestEntity e) {
@@ -1724,8 +1854,14 @@ public class AnimaticAndTimelineService {
             return;
         }
         Asset asset = assetMapper.selectById(assetId);
-        if (asset == null || !projectId.equals(asset.getProjectId())) {
-            throw SupervisionException.notFound("角色资产 #" + assetId + " 不存在或不属于当前项目");
+        if (asset == null) {
+            throw SupervisionException.notFound("角色资产 #" + assetId + " 不存在");
+        }
+        if (!projectId.equals(asset.getProjectId())) {
+            throw new SupervisionException(403, "ACCESS_DENIED",
+                    "角色资产 #" + assetId + " 不属于当前项目，禁止跨项目引用",
+                    Map.of("targetKind", TargetKinds.ASSET, "targetId", String.valueOf(assetId),
+                            "projectId", String.valueOf(projectId)));
         }
     }
 

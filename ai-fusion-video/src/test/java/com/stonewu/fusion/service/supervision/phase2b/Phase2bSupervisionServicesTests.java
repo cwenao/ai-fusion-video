@@ -57,7 +57,9 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -251,6 +253,8 @@ class Phase2bSupervisionServicesTests {
         assertThat(l3.repairLevel()).isEqualTo(SurgicalRepairRouterService.LEVEL_L3);
         assertThat(l3.lineageImpact()).containsEntry("affectedCount", 1);
         verify(lineageService).propagateDirty(eq(5L), eq("storyboardScene"), eq(50L), anyString(), eq(1L));
+        // P2-2: 确认路由层不再重复发送第二条 LINEAGE_DIRTY_PROPAGATED（仅由 ImpactLineageService 发布）
+        verify(outbox, never()).publishEvent(eq(5L), any(), eq(Phase2bEventTypes.LINEAGE_DIRTY_PROPAGATED), any(), any(), any());
     }
 
     @Test
@@ -326,7 +330,7 @@ class Phase2bSupervisionServicesTests {
                 .targetUrl("http://127.0.0.1:19999/hook").secretKey("whsec_secret123")
                 .eventTypesJson("[\"TOURNAMENT_RESOLVED\"]").active(1).timeoutMs(3000).maxRetries(2).build();
 
-        when(outboxMapper.selectPendingBatchForUpdateSkipLocked(10)).thenReturn(List.of(event));
+        when(outboxMapper.selectPendingBatchForUpdateSkipLocked(isNull(), eq(10), any())).thenReturn(List.of(event));
         when(outboxMapper.selectByIdForUpdate(501L)).thenReturn(event);
         when(subMapper.selectList(any())).thenReturn(List.of(sub));
 
@@ -335,6 +339,41 @@ class Phase2bSupervisionServicesTests {
         assertThat(summary.deadLetterCount()).isEqualTo(1);
         assertThat(event.getStatus()).isEqualTo("DEAD_LETTER");
         assertThat(event.getAttemptCount()).isEqualTo(2);
+
+        // P2-1: 项目级 dispatch 仅传入当前 projectId
+        when(outboxMapper.selectPendingBatchForUpdateSkipLocked(eq(3L), eq(5), any())).thenReturn(List.of());
+        var projectScoped = outbox.dispatchPendingBatch(3L, "manual-api", 5);
+        assertThat(projectScoped.claimedCount()).isZero();
+        verify(outboxMapper).selectPendingBatchForUpdateSkipLocked(eq(3L), eq(5), any());
+    }
+
+    @Test
+    void lazyBudgetPoolInitComputes30And70PercentFromProjectTotalBudget() {
+        BudgetPoolAllocationMapper poolMapper = mock(BudgetPoolAllocationMapper.class);
+        TournamentSessionMapper sessionMapper = mock(TournamentSessionMapper.class);
+        TournamentCandidateMapper candidateMapper = mock(TournamentCandidateMapper.class);
+        AestheticMemoryMapper aestheticMapper = mock(AestheticMemoryMapper.class);
+        AestheticMemoryService aestheticService = mock(AestheticMemoryService.class);
+        BudgetObservabilityService budgetService = mock(BudgetObservabilityService.class);
+        Phase2bOwnershipValidator ownership = new Phase2bOwnershipValidator(null, null, null, null, null);
+        ReactiveEventOutboxService outbox = mock(ReactiveEventOutboxService.class);
+
+        when(budgetService.getBudgetStatus(42L)).thenReturn(new BudgetObservabilityService.BudgetStatus(
+                42L, 2000, 80, 0, 2000, 0.0, 10, 25, 0, 0, true, false, false, 1, List.of()));
+        BudgetPoolAllocationEntity initialized = BudgetPoolAllocationEntity.builder()
+                .id(1L).projectId(42L).explorationQuota(600).explorationConsumed(0)
+                .productionQuota(1400).productionConsumed(0).hardStopEnabled(1).version(0).build();
+        when(poolMapper.selectOne(any())).thenReturn(null);
+        when(poolMapper.selectByProjectIdForUpdate(42L)).thenReturn(initialized);
+
+        var service = new VariantTournamentService(
+                poolMapper, sessionMapper, candidateMapper, aestheticMapper, aestheticService,
+                budgetService, ownership, outbox, null, json);
+        var result = service.chargePool(42L, VariantTournamentService.POOL_EXPLORATION, 50, "探索", 1L);
+        verify(poolMapper).insertIgnoreIfAbsent(42L, 600, 1400);
+        assertThat(result.explorationQuota()).isEqualTo(600);
+        assertThat(result.productionQuota()).isEqualTo(1400);
+        assertThat(result.explorationConsumed()).isEqualTo(50);
     }
 
     @Test
