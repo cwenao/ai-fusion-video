@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase3a.EpistemicFactStateMapper">
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase3a.EpistemicFactStateEntity">
+        SELECT *
+        FROM afv_epistemic_fact_state
+        WHERE project_id = #{projectId}
+          AND fact_code = #{factCode}
+          AND character_asset_id = #{characterAssetId}
+        FOR UPDATE
+    </select>
+</mapper>
