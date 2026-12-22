@@ -15,6 +15,11 @@ import {
   Sparkles,
   Trophy,
   Workflow,
+  // === BEGIN PHASE 3A ===
+  Compass,
+  Mic2,
+  ScrollText,
+  // === END PHASE 3A ===
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { MainContentFrame } from "@/components/dashboard/main-content-frame";
@@ -53,6 +58,11 @@ import { AnimaticTimelinePanel } from "./_components/AnimaticTimelinePanel";
 import { AgentRuntimeEventBusPanel } from "./_components/AgentRuntimeEventBusPanel";
 import { TournamentSurgicalRepairPanel } from "./_components/TournamentSurgicalRepairPanel";
 import { TrajectoryRecipeFlywheelPanel } from "./_components/TrajectoryRecipeFlywheelPanel";
+// === BEGIN PHASE 3A ===
+import { NarrativeBeatEpistemicPanel } from "./_components/NarrativeBeatEpistemicPanel";
+import { SpatialStageBlockingPanel } from "./_components/SpatialStageBlockingPanel";
+import { PerformanceSoundscapeMasteringPanel } from "./_components/PerformanceSoundscapeMasteringPanel";
+// === END PHASE 3A ===
 
 function renderTabIcon(tab: SupervisionTabKey) {
   switch (tab) {
@@ -76,6 +86,14 @@ function renderTabIcon(tab: SupervisionTabKey) {
       return <Workflow className="size-4" />;
     case "phase2b-flywheel":
       return <Sparkles className="size-4" />;
+    // === BEGIN PHASE 3A ===
+    case "phase3a-narrative":
+      return <ScrollText className="size-4" />;
+    case "phase3a-stage-blocking":
+      return <Compass className="size-4" />;
+    case "phase3a-soundscape":
+      return <Mic2 className="size-4" />;
+    // === END PHASE 3A ===
   }
 }
 
@@ -361,6 +379,20 @@ export default function ProjectSupervisionPage() {
             <TabsContent value="phase2b-flywheel">
               <TrajectoryRecipeFlywheelPanel projectId={projectId} />
             </TabsContent>
+
+            {/* === BEGIN PHASE 3A === */}
+            <TabsContent value="phase3a-narrative">
+              <NarrativeBeatEpistemicPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="phase3a-stage-blocking">
+              <SpatialStageBlockingPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="phase3a-soundscape">
+              <PerformanceSoundscapeMasteringPanel projectId={projectId} />
+            </TabsContent>
+            {/* === END PHASE 3A === */}
           </Tabs>
         )}
       </motion.div>

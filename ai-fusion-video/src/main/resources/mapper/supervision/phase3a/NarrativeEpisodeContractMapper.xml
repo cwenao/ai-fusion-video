@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase3a.NarrativeEpisodeContractMapper">
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase3a.NarrativeEpisodeContractEntity">
+        SELECT *
+        FROM afv_narrative_episode_contract
+        WHERE project_id = #{projectId}
+          AND episode_number = #{episodeNumber}
+        FOR UPDATE
+    </select>
+</mapper>

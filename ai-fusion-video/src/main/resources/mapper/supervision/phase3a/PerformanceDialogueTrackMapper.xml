@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase3a.PerformanceDialogueTrackMapper">
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase3a.PerformanceDialogueTrackEntity">
+        SELECT *
+        FROM afv_performance_dialogue_track
+        WHERE project_id = #{projectId}
+          AND shot_id = #{shotId}
+        FOR UPDATE
+    </select>
+</mapper>
