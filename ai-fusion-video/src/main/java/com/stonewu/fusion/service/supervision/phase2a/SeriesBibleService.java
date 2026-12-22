@@ -35,6 +35,8 @@ import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
+import com.stonewu.fusion.service.supervision.phase3a.NarrativeBeatEpistemicService;
+import com.stonewu.fusion.service.supervision.phase3a.SpatialStageBlockingService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
@@ -84,6 +86,8 @@ public class SeriesBibleService {
     private final StoryboardItemMapper storyboardItemMapper;
     private final ShotRecipeFlywheelService recipeFlywheelService;
     private final Phase2bOwnershipValidator ownershipValidator;
+    private final ObjectProvider<NarrativeBeatEpistemicService> narrativeServiceProvider;
+    private final ObjectProvider<SpatialStageBlockingService> stageBlockingServiceProvider;
     private final CanvasJson json;
 
     @Autowired
@@ -106,6 +110,8 @@ public class SeriesBibleService {
             ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
             ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider,
             ObjectProvider<Phase2bOwnershipValidator> ownershipValidatorProvider,
+            ObjectProvider<NarrativeBeatEpistemicService> narrativeServiceProvider,
+            ObjectProvider<SpatialStageBlockingService> stageBlockingServiceProvider,
             CanvasJson json) {
         this.variantMapper = variantMapper;
         this.sceneRigMapper = sceneRigMapper;
@@ -125,7 +131,36 @@ public class SeriesBibleService {
         this.storyboardItemMapper = storyboardItemMapperProvider == null ? null : storyboardItemMapperProvider.getIfAvailable();
         this.recipeFlywheelService = recipeFlywheelProvider == null ? null : recipeFlywheelProvider.getIfAvailable();
         this.ownershipValidator = ownershipValidatorProvider == null ? null : ownershipValidatorProvider.getIfAvailable();
+        this.narrativeServiceProvider = narrativeServiceProvider;
+        this.stageBlockingServiceProvider = stageBlockingServiceProvider;
         this.json = json;
+    }
+
+    public SeriesBibleService(
+            BibleCharacterVariantMapper variantMapper,
+            BibleSceneRigMapper sceneRigMapper,
+            ShotPlanContinuityLinkMapper continuityLinkMapper,
+            PromptShotSpecMapper promptSpecMapper,
+            VlmCriticReportMapper criticReportMapper,
+            Phase2aManagedMediaHelper mediaHelper,
+            AestheticMemoryService aestheticMemoryService,
+            TargetGovernanceService governanceService,
+            TargetReviewEventMapper reviewEventMapper,
+            ObjectProvider<AssetMapper> assetMapperProvider,
+            ObjectProvider<ScriptMapper> scriptMapperProvider,
+            ObjectProvider<ScriptEpisodeMapper> scriptEpisodeMapperProvider,
+            ObjectProvider<ScriptSceneItemMapper> scriptSceneMapperProvider,
+            ObjectProvider<StoryboardEpisodeMapper> storyboardEpisodeMapperProvider,
+            ObjectProvider<StoryboardSceneMapper> storyboardSceneMapperProvider,
+            ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+            ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider,
+            ObjectProvider<Phase2bOwnershipValidator> ownershipValidatorProvider,
+            CanvasJson json) {
+        this(variantMapper, sceneRigMapper, continuityLinkMapper, promptSpecMapper, criticReportMapper,
+                mediaHelper, aestheticMemoryService, governanceService, reviewEventMapper,
+                assetMapperProvider, scriptMapperProvider, scriptEpisodeMapperProvider, scriptSceneMapperProvider,
+                storyboardEpisodeMapperProvider, storyboardSceneMapperProvider, storyboardItemMapperProvider,
+                recipeFlywheelProvider, ownershipValidatorProvider, null, null, json);
     }
 
     public SeriesBibleService(
@@ -258,6 +293,34 @@ public class SeriesBibleService {
             Map<String, String> promptSkeletonSummary) {
     }
 
+    public record NarrativeEpistemicSliceSummary(
+            int episodeNumber,
+            int beatOrder,
+            String openingHookType,
+            Double openingHookDeadlineSec,
+            int peakTensionScore,
+            String cliffhangerType,
+            List<String> activeForeshadowSummaries,
+            List<NarrativeBeatEpistemicService.CharacterEpistemicBrief> characters,
+            boolean truncated) {
+    }
+
+    public record StageBlockingSummary(
+            Long blockingPlanId,
+            Long sceneId,
+            Long shotId,
+            boolean geometricPassed,
+            Double primaryAxisSideSigned,
+            String rigPreset,
+            String elevation,
+            String compiledFramingAxisClause,
+            String handednessGuardClause,
+            String firstKeyframeMediaId,
+            String lastKeyframeMediaId,
+            String stageGuideMediaId,
+            List<String> actorScreenPositions) {
+    }
+
     public record ContextPackView(
             Long projectId,
             Long episodeId,
@@ -273,6 +336,8 @@ public class SeriesBibleService {
             List<String> directorDirectives,
             List<DefectSummaryItem> unresolvedDefects,
             List<RecommendedRecipeSummary> recommendedRecipes,
+            NarrativeEpistemicSliceSummary narrativeEpistemicSlice,
+            StageBlockingSummary stageBlockingSummary,
             Integer tokenBudgetChars,
             int estimatedChars,
             boolean trimmed,
@@ -567,11 +632,15 @@ public class SeriesBibleService {
         List<DefectSummaryItem> unresolvedDefects = collectUnresolvedDefects(projectId, resolvedSceneId, shotId);
         List<RecommendedRecipeSummary> recommendedRecipes = collectRecommendedRecipes(
                 projectId, sbScene, sceneRig, shot);
+        NarrativeEpistemicSliceSummary narrativeSlice = collectNarrativeEpistemicSlice(
+                projectId, episodeNumber, activeVariants, tokenBudgetChars);
+        StageBlockingSummary stageBlockingSummary = collectStageBlockingSummary(projectId, shotId);
 
         List<String> trimmedSections = new ArrayList<>();
         boolean trimmed = false;
         int estimatedChars = estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes);
+                positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes,
+                narrativeSlice, stageBlockingSummary);
 
         if (tokenBudgetChars != null && tokenBudgetChars > 0 && estimatedChars > tokenBudgetChars) {
             trimmed = true;
@@ -582,13 +651,31 @@ public class SeriesBibleService {
                 trimmedSections.add("scriptSnippet");
             }
             if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes) > budget
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes,
+                    narrativeSlice, stageBlockingSummary) > budget
+                    && narrativeSlice != null && narrativeSlice.activeForeshadowSummaries().size() > 1) {
+                narrativeSlice = new NarrativeEpistemicSliceSummary(
+                        narrativeSlice.episodeNumber(),
+                        narrativeSlice.beatOrder(),
+                        narrativeSlice.openingHookType(),
+                        narrativeSlice.openingHookDeadlineSec(),
+                        narrativeSlice.peakTensionScore(),
+                        narrativeSlice.cliffhangerType(),
+                        List.of(narrativeSlice.activeForeshadowSummaries().getFirst()),
+                        narrativeSlice.characters(),
+                        true);
+                trimmedSections.add("narrativeEpistemicSlice");
+            }
+            if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes,
+                    narrativeSlice, stageBlockingSummary) > budget
                     && recommendedRecipes.size() > 1) {
                 recommendedRecipes = new ArrayList<>(recommendedRecipes.subList(0, 1));
                 trimmedSections.add("recommendedRecipes");
             }
             if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes) > budget
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes,
+                    narrativeSlice, stageBlockingSummary) > budget
                     && !recommendedRecipes.isEmpty()) {
                 RecommendedRecipeSummary top = recommendedRecipes.getFirst();
                 recommendedRecipes = List.of(new RecommendedRecipeSummary(
@@ -603,25 +690,29 @@ public class SeriesBibleService {
                 }
             }
             if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes) > budget
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes,
+                    narrativeSlice, stageBlockingSummary) > budget
                     && positiveExemplars.size() > 2) {
                 positiveExemplars = new ArrayList<>(positiveExemplars.subList(0, 2));
                 trimmedSections.add("positiveExemplars");
             }
             if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes) > budget
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes,
+                    narrativeSlice, stageBlockingSummary) > budget
                     && negativeAvoidance.size() > 3) {
                 negativeAvoidance = new ArrayList<>(negativeAvoidance.subList(0, 3));
                 trimmedSections.add("negativeAvoidanceRules");
             }
             if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes) > budget
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes,
+                    narrativeSlice, stageBlockingSummary) > budget
                     && unresolvedDefects.size() > 3) {
                 unresolvedDefects = new ArrayList<>(unresolvedDefects.subList(0, 3));
                 trimmedSections.add("unresolvedDefects");
             }
             if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes) > budget
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes,
+                    narrativeSlice, stageBlockingSummary) > budget
                     && scriptSnippet.length() > 80) {
                 scriptSnippet = scriptSnippet.substring(0, 80) + "...[裁剪]";
                 if (!trimmedSections.contains("scriptSnippet")) {
@@ -629,7 +720,8 @@ public class SeriesBibleService {
                 }
             }
             estimatedChars = estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes);
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes,
+                    narrativeSlice, stageBlockingSummary);
         }
 
         return new ContextPackView(
@@ -647,6 +739,8 @@ public class SeriesBibleService {
                 directives,
                 unresolvedDefects,
                 recommendedRecipes,
+                narrativeSlice,
+                stageBlockingSummary,
                 tokenBudgetChars,
                 estimatedChars,
                 trimmed,
@@ -1010,6 +1104,79 @@ public class SeriesBibleService {
         return summaries;
     }
 
+    private NarrativeEpistemicSliceSummary collectNarrativeEpistemicSlice(Long projectId,
+                                                                          int episodeNumber,
+                                                                          List<CharacterVariantView> activeVariants,
+                                                                          Integer tokenBudgetChars) {
+        NarrativeBeatEpistemicService narrativeService = narrativeServiceProvider == null
+                ? null : narrativeServiceProvider.getIfAvailable();
+        if (narrativeService == null) {
+            return null;
+        }
+        List<Long> charAssetIds = activeVariants.stream()
+                .map(CharacterVariantView::characterAssetId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        int sliceBudget = tokenBudgetChars == null ? 1600 : Math.max(300, Math.min(1600, tokenBudgetChars / 3));
+        var slice = narrativeService.getNarrativeContextSlice(projectId, episodeNumber, 1, charAssetIds, sliceBudget);
+        var contract = narrativeService.getEpisodeContract(projectId, episodeNumber);
+        int peakTension = narrativeService.getEpisodePeakTension(projectId, episodeNumber);
+        if (contract == null && peakTension == 0
+                && slice.characters().isEmpty() && slice.activeForeshadowSummaries().isEmpty()) {
+            return null;
+        }
+        return new NarrativeEpistemicSliceSummary(
+                episodeNumber,
+                slice.beatOrder(),
+                contract == null ? null : contract.openingHookType(),
+                contract == null ? null : contract.openingHookDeadlineSec(),
+                peakTension,
+                contract == null ? null : contract.cliffhangerType(),
+                slice.activeForeshadowSummaries(),
+                slice.characters(),
+                slice.truncated());
+    }
+
+    private StageBlockingSummary collectStageBlockingSummary(Long projectId, Long shotId) {
+        if (shotId == null || shotId <= 0) {
+            return null;
+        }
+        SpatialStageBlockingService blockingService = stageBlockingServiceProvider == null
+                ? null : stageBlockingServiceProvider.getIfAvailable();
+        if (blockingService == null) {
+            return null;
+        }
+        var detail = blockingService.getBlockingDetail(projectId, shotId);
+        if (detail == null || detail.plan() == null) {
+            return null;
+        }
+        var plan = detail.plan();
+        var anchor = detail.anchorPair();
+        List<String> positions = new ArrayList<>();
+        if (plan.projection() != null && plan.projection().actors() != null) {
+            for (var actor : plan.projection().actors()) {
+                positions.add(actor.label() + ":" + actor.screenSlot()
+                        + "(" + actor.gazeDirection() + ",hand=" + actor.heldPropHand()
+                        + "/" + actor.propScreenSide() + ")");
+            }
+        }
+        return new StageBlockingSummary(
+                plan.id(),
+                plan.sceneId(),
+                plan.shotId(),
+                plan.geometricPassed(),
+                plan.projection() == null ? null : plan.projection().primaryAxisSideSigned(),
+                plan.camera() == null ? null : plan.camera().rigPreset(),
+                plan.camera() == null ? null : plan.camera().elevation(),
+                plan.projection() == null ? null : plan.projection().compiledFramingAxisClause(),
+                plan.projection() == null ? null : plan.projection().handednessGuardClause(),
+                anchor == null ? null : anchor.firstKeyframeMediaId(),
+                anchor == null ? null : anchor.lastKeyframeMediaId(),
+                anchor == null ? null : anchor.stageGuideMediaId(),
+                positions);
+    }
+
     private int estimateChars(String scriptSnippet,
                               List<CharacterVariantView> variants,
                               SceneRigView sceneRig,
@@ -1018,7 +1185,9 @@ public class SeriesBibleService {
                               List<String> avoidance,
                               List<String> directives,
                               List<DefectSummaryItem> defects,
-                              List<RecommendedRecipeSummary> recommendedRecipes) {
+                              List<RecommendedRecipeSummary> recommendedRecipes,
+                              NarrativeEpistemicSliceSummary narrativeSlice,
+                              StageBlockingSummary stageBlockingSummary) {
         int total = scriptSnippet == null ? 0 : scriptSnippet.length();
         for (CharacterVariantView v : variants) {
             total += safeLen(v.variantCode()) + safeLen(v.appearanceTraits()) + safeLen(v.costumeDamageTraits());
@@ -1052,6 +1221,28 @@ public class SeriesBibleService {
                 for (String val : r.promptSkeletonSummary().values()) {
                     total += safeLen(val);
                 }
+            }
+        }
+        if (narrativeSlice != null) {
+            total += safeLen(narrativeSlice.openingHookType()) + safeLen(narrativeSlice.cliffhangerType()) + 32;
+            for (String fs : narrativeSlice.activeForeshadowSummaries()) {
+                total += safeLen(fs);
+            }
+            for (var ch : narrativeSlice.characters()) {
+                total += safeLen(ch.characterName()) + 16;
+                for (var fact : ch.knownFacts()) {
+                    total += safeLen(fact.factCode()) + safeLen(fact.statement());
+                }
+                for (var secret : ch.forbiddenSecretFacts()) {
+                    total += safeLen(secret.factCode()) + safeLen(secret.statement());
+                }
+            }
+        }
+        if (stageBlockingSummary != null) {
+            total += safeLen(stageBlockingSummary.compiledFramingAxisClause())
+                    + safeLen(stageBlockingSummary.handednessGuardClause()) + 40;
+            for (String pos : stageBlockingSummary.actorScreenPositions()) {
+                total += safeLen(pos);
             }
         }
         return total;

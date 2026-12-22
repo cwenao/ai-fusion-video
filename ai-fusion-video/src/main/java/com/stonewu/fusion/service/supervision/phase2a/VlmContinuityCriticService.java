@@ -16,6 +16,7 @@ import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import com.stonewu.fusion.service.supervision.phase3b.AutonomyPolicyAndScreeningService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -75,6 +76,7 @@ public class VlmContinuityCriticService {
     private final PlatformTransactionManager transactionManager;
     private final ReactiveEventOutboxService eventOutboxService;
     private final Phase2bOwnershipValidator ownershipValidator;
+    private final ObjectProvider<AutonomyPolicyAndScreeningService> autonomyServiceProvider;
     private final CanvasJson json;
 
     @Autowired
@@ -91,6 +93,7 @@ public class VlmContinuityCriticService {
             PlatformTransactionManager transactionManager,
             ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider,
             ObjectProvider<Phase2bOwnershipValidator> ownershipValidatorProvider,
+            ObjectProvider<AutonomyPolicyAndScreeningService> autonomyServiceProvider,
             CanvasJson json) {
         this.reportMapper = reportMapper;
         this.mediaHelper = mediaHelper;
@@ -104,7 +107,27 @@ public class VlmContinuityCriticService {
         this.transactionManager = transactionManager;
         this.eventOutboxService = eventOutboxProvider == null ? null : eventOutboxProvider.getIfAvailable();
         this.ownershipValidator = ownershipValidatorProvider == null ? null : ownershipValidatorProvider.getIfAvailable();
+        this.autonomyServiceProvider = autonomyServiceProvider;
         this.json = json;
+    }
+
+    public VlmContinuityCriticService(
+            VlmCriticReportMapper reportMapper,
+            Phase2aManagedMediaHelper mediaHelper,
+            VideoPromptCompilerService promptCompiler,
+            StoryboardPacingPlannerService pacingPlanner,
+            AestheticMemoryService aestheticMemoryService,
+            TargetGovernanceService governanceService,
+            DecisionInboxService decisionInboxService,
+            OpenAiCompatibleVisionProvider remoteVisionProvider,
+            LocalDeterministicVisionAnalyzer localVisionAnalyzer,
+            PlatformTransactionManager transactionManager,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider,
+            ObjectProvider<Phase2bOwnershipValidator> ownershipValidatorProvider,
+            CanvasJson json) {
+        this(reportMapper, mediaHelper, promptCompiler, pacingPlanner, aestheticMemoryService,
+                governanceService, decisionInboxService, remoteVisionProvider, localVisionAnalyzer,
+                transactionManager, eventOutboxProvider, ownershipValidatorProvider, null, json);
     }
 
     public VlmContinuityCriticService(
@@ -132,7 +155,23 @@ public class VlmContinuityCriticService {
             Integer maxSelfHealAttempts,
             Integer minOverallScore,
             Integer minDimensionScore,
-            List<String> referenceMediaIds) {
+            List<String> referenceMediaIds,
+            Boolean autoEvaluateAutonomy,
+            List<String> tasteTags,
+            String shotTier,
+            String milestoneCategory) {
+        public CriticEvaluateRequest(
+                String targetKind,
+                Long targetId,
+                String mediaResourceId,
+                String gridLayout,
+                Integer maxSelfHealAttempts,
+                Integer minOverallScore,
+                Integer minDimensionScore,
+                List<String> referenceMediaIds) {
+            this(targetKind, targetId, mediaResourceId, gridLayout, maxSelfHealAttempts,
+                    minOverallScore, minDimensionScore, referenceMediaIds, null, null, null, null);
+        }
     }
 
     public record CriticReportView(
@@ -276,7 +315,8 @@ public class VlmContinuityCriticService {
             return persistEvaluationTransaction(
                     projectId, normalizedKind, req.targetId(), verifiedMediaId,
                     contactSheetMediaId, finalTailMediaId, maxSelfHeal, minOverall, minDim,
-                    evaluation, actor.userId());
+                    evaluation, actor.userId(),
+                    req.autoEvaluateAutonomy(), req.tasteTags(), req.shotTier(), req.milestoneCategory());
         } catch (IOException ioError) {
             throw SupervisionException.invalid("视觉连续性预审媒体处理失败: " + ioError.getMessage());
         } finally {
@@ -333,14 +373,20 @@ public class VlmContinuityCriticService {
             int minOverall,
             int minDim,
             MultimodalVisionProvider.VisionEvaluation eval,
-            Long actorId) {
+            Long actorId,
+            Boolean autoEvaluateAutonomy,
+            List<String> requestTasteTags,
+            String shotTier,
+            String milestoneCategory) {
         if (transactionManager == null) {
             return saveInCurrentTx(projectId, targetKind, targetId, mediaResourceId,
-                    contactSheetMediaId, tailFrameMediaId, maxSelfHeal, minOverall, minDim, eval, actorId);
+                    contactSheetMediaId, tailFrameMediaId, maxSelfHeal, minOverall, minDim, eval, actorId,
+                    autoEvaluateAutonomy, requestTasteTags, shotTier, milestoneCategory);
         }
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         return tx.execute(status -> saveInCurrentTx(projectId, targetKind, targetId, mediaResourceId,
-                contactSheetMediaId, tailFrameMediaId, maxSelfHeal, minOverall, minDim, eval, actorId));
+                contactSheetMediaId, tailFrameMediaId, maxSelfHeal, minOverall, minDim, eval, actorId,
+                autoEvaluateAutonomy, requestTasteTags, shotTier, milestoneCategory));
     }
 
     private CriticReportView saveInCurrentTx(
@@ -354,7 +400,11 @@ public class VlmContinuityCriticService {
             int minOverall,
             int minDim,
             MultimodalVisionProvider.VisionEvaluation eval,
-            Long actorId) {
+            Long actorId,
+            Boolean autoEvaluateAutonomy,
+            List<String> requestTasteTags,
+            String shotTier,
+            String milestoneCategory) {
         // 先锁定治理行保证同一目标并发预审严格串行，再读取最新报告序号
         governanceService.lockRowForUpdate(projectId, targetKind, targetId);
         VlmCriticReportEntity previous = reportMapper.selectLatestForUpdate(projectId, targetKind, targetId);
@@ -362,15 +412,115 @@ public class VlmContinuityCriticService {
         int prevConsecutiveFail = previous == null || previous.getConsecutiveFailures() == null
                 ? 0 : previous.getConsecutiveFailures();
 
+        // 跨阶段闭环 F：应用人类审美校准标尺（负面禁忌红牌扣分告警，正向认可修正误杀低分）
+        AutonomyPolicyAndScreeningService autonomyService = autonomyServiceProvider == null
+                ? null : autonomyServiceProvider.getIfAvailable();
+        Map<String, Object> mergedMetrics = new LinkedHashMap<>(eval.signalMetrics());
+        int rawOverallScore = eval.overallScore();
+        int effectiveOverallScore = rawOverallScore;
+        int charScore = eval.characterConsistencyScore();
+        int lightScore = eval.sceneLightingScore();
+        int framingScore = eval.framingCameraScore();
+        int actionScore = eval.actionCompletionScore();
+        int motionScore = eval.motionAnatomyScore();
+        String summaryText = eval.summary() == null ? "" : eval.summary();
         List<String> violated = new ArrayList<>(eval.violatedDimensions());
-        checkDimThreshold("characterConsistency", eval.characterConsistencyScore(), minDim, violated);
-        checkDimThreshold("sceneLightingContinuity", eval.sceneLightingScore(), minDim, violated);
-        checkDimThreshold("framingCameraAdherence", eval.framingCameraScore(), minDim, violated);
-        checkDimThreshold("actionBeatCompletion", eval.actionCompletionScore(), minDim, violated);
-        checkDimThreshold("motionAnatomyIntegrity", eval.motionAnatomyScore(), minDim, violated);
+        List<String> matchedTasteTags = List.of();
+        boolean tasteRedCard = false;
 
-        boolean passed = eval.overallScore() >= minOverall && violated.isEmpty();
+        if (autonomyService != null) {
+            List<String> hintTags = new ArrayList<>();
+            if (requestTasteTags != null) {
+                hintTags.addAll(requestTasteTags);
+            }
+            for (String v : violated) {
+                if (v != null && !v.isBlank()) {
+                    hintTags.add(v);
+                }
+            }
+            StringBuilder noteBuf = new StringBuilder(summaryText);
+            for (var df : eval.defectFrames()) {
+                if (df.detail() != null && !df.detail().isBlank()) {
+                    noteBuf.append(' ').append(df.detail());
+                }
+            }
+            AutonomyPolicyAndScreeningService.CalibrationEvaluation calibration =
+                    autonomyService.applyTasteCalibration(
+                            projectId, rawOverallScore, targetKind, targetId, hintTags, noteBuf.toString());
+            if (!calibration.matchedAnchorIds().isEmpty()) {
+                effectiveOverallScore = calibration.calibratedScore();
+                matchedTasteTags = calibration.matchedTags();
+                tasteRedCard = calibration.redCardTriggered();
+                mergedMetrics.put("rawOverallScore", rawOverallScore);
+                mergedMetrics.put("calibratedOverallScore", effectiveOverallScore);
+                mergedMetrics.put("tasteCalibrationDelta", calibration.totalDelta());
+                mergedMetrics.put("tasteRedCardTriggered", tasteRedCard);
+                mergedMetrics.put("matchedTasteTags", matchedTasteTags);
+                mergedMetrics.put("matchedTasteAnchorIds", calibration.matchedAnchorIds());
+
+                if (tasteRedCard) {
+                    if (!violated.contains("tasteCalibrationRedCard")) {
+                        violated.add("tasteCalibrationRedCard");
+                    }
+                    String alert = "【审美校准告警】命中负面禁忌 " + matchedTasteTags
+                            + "，评分由 " + rawOverallScore + " 调整为 " + effectiveOverallScore;
+                    mergedMetrics.put("tasteCalibrationAlert", alert);
+                    summaryText = summaryText.isBlank() ? alert : summaryText + " | " + alert;
+                } else if (calibration.totalDelta() > 0) {
+                    List<String> positiveDims = autonomyService.resolveMatchedPositiveDimensions(
+                            projectId, calibration.matchedAnchorIds());
+                    int boost = calibration.totalDelta();
+                    if (positiveDims.contains("CHARACTER_FACE_TEXTURE")) {
+                        charScore = Math.min(100, charScore + boost);
+                    }
+                    if (positiveDims.contains("LIGHTING_MOOD") || positiveDims.contains("COLOR_GRADING")) {
+                        lightScore = Math.min(100, lightScore + boost);
+                    }
+                    if (positiveDims.contains("CAMERA_PACING")) {
+                        framingScore = Math.min(100, framingScore + boost);
+                    }
+                    if (positiveDims.contains("MOTION_STYLE")) {
+                        motionScore = Math.min(100, motionScore + boost);
+                    }
+                    // 移除因风格化误杀且校准后已达标的基础维度标记
+                    if (charScore >= minDim) {
+                        violated.remove("characterConsistency");
+                    }
+                    if (lightScore >= minDim) {
+                        violated.remove("sceneLightingContinuity");
+                    }
+                    if (framingScore >= minDim) {
+                        violated.remove("framingCameraAdherence");
+                    }
+                    if (motionScore >= minDim) {
+                        violated.remove("motionAnatomyIntegrity");
+                    }
+                    String alert = "【审美校准修正】命中认可风格 " + matchedTasteTags
+                            + "（+" + boost + "分），评分由 " + rawOverallScore + " 修正为 " + effectiveOverallScore;
+                    mergedMetrics.put("tasteCalibrationAlert", alert);
+                    summaryText = summaryText.isBlank() ? alert : summaryText + " | " + alert;
+                } else if (calibration.totalDelta() < 0) {
+                    String alert = "【审美校准扣分】命中负面样本 " + matchedTasteTags
+                            + "（" + calibration.totalDelta() + "分），评分由 " + rawOverallScore
+                            + " 调整为 " + effectiveOverallScore;
+                    mergedMetrics.put("tasteCalibrationAlert", alert);
+                    summaryText = summaryText.isBlank() ? alert : summaryText + " | " + alert;
+                }
+            }
+        }
+
+        checkDimThreshold("characterConsistency", charScore, minDim, violated);
+        checkDimThreshold("sceneLightingContinuity", lightScore, minDim, violated);
+        checkDimThreshold("framingCameraAdherence", framingScore, minDim, violated);
+        checkDimThreshold("actionBeatCompletion", actionScore, minDim, violated);
+        checkDimThreshold("motionAnatomyIntegrity", motionScore, minDim, violated);
+
+        boolean passed = !tasteRedCard && effectiveOverallScore >= minOverall && violated.isEmpty();
         int consecutiveFailures = passed ? 0 : prevConsecutiveFail + 1;
+
+        boolean runAutonomy = autonomyService != null
+                && (Boolean.TRUE.equals(autoEvaluateAutonomy)
+                        || (autoEvaluateAutonomy == null && autonomyService.hasExplicitEnabledPolicy(projectId)));
 
         String verdict;
         Long decisionId = null;
@@ -383,35 +533,66 @@ public class VlmContinuityCriticService {
             verdict = VERDICT_SELF_HEAL;
         } else {
             verdict = VERDICT_ESCALATED;
-            Map<String, Object> evidence = new LinkedHashMap<>();
-            evidence.put("mediaResourceId", mediaResourceId);
-            evidence.put("contactSheetMediaId", contactSheetMediaId);
-            evidence.put("tailFrameMediaId", tailFrameMediaId);
-            evidence.put("overallScore", eval.overallScore());
-            evidence.put("consecutiveFailures", consecutiveFailures);
-            evidence.put("maxSelfHealAttempts", maxSelfHeal);
-            evidence.put("violatedDimensions", violated);
-            evidence.put("defectFrames", eval.defectFrames());
-            evidence.put("slotRepairSuggestions", eval.slotRepairSuggestions());
+            if (!runAutonomy) {
+                Map<String, Object> evidence = new LinkedHashMap<>();
+                evidence.put("mediaResourceId", mediaResourceId);
+                evidence.put("contactSheetMediaId", contactSheetMediaId);
+                evidence.put("tailFrameMediaId", tailFrameMediaId);
+                evidence.put("overallScore", effectiveOverallScore);
+                evidence.put("rawOverallScore", rawOverallScore);
+                evidence.put("consecutiveFailures", consecutiveFailures);
+                evidence.put("maxSelfHealAttempts", maxSelfHeal);
+                evidence.put("violatedDimensions", violated);
+                evidence.put("defectFrames", eval.defectFrames());
+                evidence.put("slotRepairSuggestions", eval.slotRepairSuggestions());
 
-            var decision = decisionInboxService.submit(
-                    projectId,
-                    new DecisionInboxService.SubmitDecisionRequest(
-                            "EXCEPTION_ESCALATION",
-                            "REWORK_LIMIT",
-                            "多模态视觉预审连续未通过升级：" + targetKind + " #" + targetId,
-                            "目标连续 " + consecutiveFailures + " 轮未通过视觉连续性预审（自愈上限 " + maxSelfHeal
-                                    + " 轮，综合分 " + eval.overallScore() + "，违规维度："
-                                    + String.join(", ", violated) + "），需总导演裁定。",
-                            targetKind,
-                            targetId,
-                            List.of(targetId),
-                            evidence,
-                            "VLM_CONTINUITY_CRITIC",
-                            null,
-                            false),
-                    actorId);
-            decisionId = decision.id();
+                var decision = decisionInboxService.submit(
+                        projectId,
+                        new DecisionInboxService.SubmitDecisionRequest(
+                                "EXCEPTION_ESCALATION",
+                                "REWORK_LIMIT",
+                                "多模态视觉预审连续未通过升级：" + targetKind + " #" + targetId,
+                                "目标连续 " + consecutiveFailures + " 轮未通过视觉连续性预审（自愈上限 " + maxSelfHeal
+                                        + " 轮，综合分 " + effectiveOverallScore + "，违规维度："
+                                        + String.join(", ", violated) + "），需总导演裁定。",
+                                targetKind,
+                                targetId,
+                                List.of(targetId),
+                                evidence,
+                                "VLM_CONTINUITY_CRITIC",
+                                null,
+                                false),
+                        actorId);
+                decisionId = decision.id();
+            }
+        }
+
+        // 跨阶段闭环 F：若项目配置了生效的自动驾驶策略，无缝衔接评估并自动签收达标 A/B 镜头
+        if (runAutonomy) {
+            AutonomyPolicyAndScreeningService.AutonomyDecisionView autonomyDecision =
+                    autonomyService.evaluateAutonomyGate(
+                            projectId,
+                            new AutonomyPolicyAndScreeningService.EvaluateAutonomyRequest(
+                                    null,
+                                    targetKind,
+                                    targetId,
+                                    milestoneCategory,
+                                    shotTier,
+                                    rawOverallScore,
+                                    violated.stream().noneMatch(v -> !"tasteCalibrationRedCard".equals(v)),
+                                    violated.size(),
+                                    0,
+                                    matchedTasteTags,
+                                    summaryText),
+                            actorId);
+            mergedMetrics.put("autonomyAuditId", autonomyDecision.auditId());
+            mergedMetrics.put("autonomyVerdict", autonomyDecision.verdict());
+            mergedMetrics.put("autonomyAutoApproved", autonomyDecision.autoApproved());
+            if (decisionId == null && autonomyDecision.decisionInboxId() != null) {
+                decisionId = autonomyDecision.decisionInboxId();
+            }
+            String autonomyNote = "【自动驾驶】" + autonomyDecision.verdict();
+            summaryText = summaryText.isBlank() ? autonomyNote : summaryText + " | " + autonomyNote;
         }
 
         VlmCriticReportEntity entity = VlmCriticReportEntity.builder()
@@ -425,19 +606,19 @@ public class VlmContinuityCriticService {
                 .attemptNo(nextAttempt)
                 .consecutiveFailures(consecutiveFailures)
                 .maxSelfHealAttempts(maxSelfHeal)
-                .overallScore(eval.overallScore())
-                .characterConsistencyScore(eval.characterConsistencyScore())
-                .sceneLightingScore(eval.sceneLightingScore())
-                .framingCameraScore(eval.framingCameraScore())
-                .actionCompletionScore(eval.actionCompletionScore())
-                .motionAnatomyScore(eval.motionAnatomyScore())
+                .overallScore(effectiveOverallScore)
+                .characterConsistencyScore(charScore)
+                .sceneLightingScore(lightScore)
+                .framingCameraScore(framingScore)
+                .actionCompletionScore(actionScore)
+                .motionAnatomyScore(motionScore)
                 .verdict(verdict)
                 .defectFramesJson(json.write(eval.defectFrames()))
                 .violatedDimensionsJson(json.write(violated))
                 .slotRepairSuggestionsJson(json.write(eval.slotRepairSuggestions()))
-                .signalMetricsJson(json.write(eval.signalMetrics()))
+                .signalMetricsJson(json.write(mergedMetrics))
                 .decisionId(decisionId)
-                .summary(eval.summary())
+                .summary(summaryText)
                 .actorId(actorId)
                 .createTime(LocalDateTime.now())
                 .build();
@@ -460,7 +641,9 @@ public class VlmContinuityCriticService {
             payload.put("attemptNo", nextAttempt);
             payload.put("consecutiveFailures", consecutiveFailures);
             payload.put("maxSelfHealAttempts", maxSelfHeal);
-            payload.put("overallScore", eval.overallScore());
+            payload.put("overallScore", effectiveOverallScore);
+            payload.put("rawOverallScore", rawOverallScore);
+            payload.put("tasteRedCardTriggered", tasteRedCard);
             payload.put("violatedDimensions", violated);
             payload.put("slotRepairSuggestions", eval.slotRepairSuggestions());
             if (decisionId != null) {

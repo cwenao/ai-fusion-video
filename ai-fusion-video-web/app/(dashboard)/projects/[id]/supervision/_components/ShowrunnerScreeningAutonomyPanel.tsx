@@ -136,7 +136,12 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
       const res = await supervisionPhase3bApi.submitScreeningAction(projectId, {
         episodeId: workspace?.episodeId ?? undefined,
         manifestId: workspace?.manifestId ?? undefined,
-        screeningMediaId: workspace?.roughCutMediaId ?? workspace?.animaticMediaId ?? undefined,
+        screeningMediaId:
+          workspace?.activePlaybackMediaId ??
+          workspace?.masteredVideoMediaId ??
+          workspace?.roughCutMediaId ??
+          workspace?.animaticMediaId ??
+          undefined,
         episodeTimecodeMs: Math.max(0, Number(selectedTimecodeMs) || 0),
         fallbackShotId: parsedFallback,
         actionType,
@@ -199,10 +204,27 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
             </div>
           </div>
           <div className="rounded-xl border border-border/30 bg-card/50 p-4 backdrop-blur-sm">
-            <div className="text-xs text-muted-foreground">看片时间轴镜头数</div>
-            <div className="mt-1 text-2xl font-semibold">{workspace.timelineShots.length}</div>
+            <div className="text-xs text-muted-foreground">当前看片母带与时长</div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-2xl font-semibold">
+                {workspace.measuredLufs != null ? `${workspace.measuredLufs.toFixed(1)} LUFS` : "未母带"}
+              </span>
+              {workspace.masteredQcPassed != null && (
+                <Badge variant={workspace.masteredQcPassed ? "default" : "destructive"}>
+                  {workspace.masteredQcPassed ? "母带达标" : "待调整"}
+                </Badge>
+              )}
+            </div>
             <div className="mt-1 text-xs text-muted-foreground">
-              总时长 {workspace.totalDurationSec.toFixed(2)}s
+              {workspace.masteredVideoMediaId
+                ? `母带已挂载 · 闪避 ${workspace.masteredDuckingWindowsCount ?? 0} · 口型检 ${workspace.masteredLipsyncCheckedShots ?? 0}`
+                : workspace.roughCutMediaId
+                  ? "回退粗剪预览"
+                  : workspace.animaticMediaId
+                    ? "回退预演预览"
+                    : "待渲染预览"}
+              {" · "}
+              {workspace.totalDurationSec.toFixed(2)}s
             </div>
           </div>
         </div>
@@ -320,6 +342,14 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
                   <span className="text-muted-foreground">
                     {shot.calibratedVlmScore != null ? `${shot.calibratedVlmScore}分` : "—"}
                   </span>
+                  {shot.dialogueDeliveryMode && (
+                    <Badge variant="outline">{shot.dialogueDeliveryMode}</Badge>
+                  )}
+                  {(shot.narrativeBeatTypes ?? []).slice(0, 1).map((beatType) => (
+                    <Badge key={beatType} variant="secondary">
+                      {beatType}
+                    </Badge>
+                  ))}
                 </button>
               );
             })}

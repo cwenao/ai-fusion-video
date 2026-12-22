@@ -22,7 +22,11 @@ import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
+import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
+import com.stonewu.fusion.service.supervision.phase3a.NarrativeBeatEpistemicService;
+import com.stonewu.fusion.service.supervision.phase3a.SpatialStageBlockingService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -93,6 +97,9 @@ public class ModelTierCapabilityRouterService {
     private final Phase2aManagedMediaHelper mediaHelper;
     private final Phase3bOwnershipHelper ownershipHelper;
     private final PlatformTransactionManager transactionManager;
+    private final ObjectProvider<NarrativeBeatEpistemicService> narrativeServiceProvider;
+    private final ObjectProvider<SpatialStageBlockingService> stageBlockingServiceProvider;
+    private final ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider;
     private final CanvasJson json;
 
     @Autowired
@@ -108,6 +115,9 @@ public class ModelTierCapabilityRouterService {
             Phase2aManagedMediaHelper mediaHelper,
             Phase3bOwnershipHelper ownershipHelper,
             PlatformTransactionManager transactionManager,
+            ObjectProvider<NarrativeBeatEpistemicService> narrativeServiceProvider,
+            ObjectProvider<SpatialStageBlockingService> stageBlockingServiceProvider,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider,
             CanvasJson json) {
         this.profileMapper = profileMapper;
         this.planMapper = planMapper;
@@ -121,7 +131,28 @@ public class ModelTierCapabilityRouterService {
         this.mediaHelper = mediaHelper;
         this.ownershipHelper = ownershipHelper;
         this.transactionManager = transactionManager;
+        this.narrativeServiceProvider = narrativeServiceProvider;
+        this.stageBlockingServiceProvider = stageBlockingServiceProvider;
+        this.eventOutboxProvider = eventOutboxProvider;
         this.json = json;
+    }
+
+    public ModelTierCapabilityRouterService(
+            ModelCapabilityProfileMapper profileMapper,
+            ShotTierRoutingPlanMapper planMapper,
+            ObjectProvider<PromptShotSpecMapper> promptSpecMapperProvider,
+            ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+            ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider,
+            DecisionInboxService decisionInboxService,
+            ObjectProvider<TargetLeaseService> leaseServiceProvider,
+            ObjectProvider<TargetGovernanceService> governanceServiceProvider,
+            Phase2aManagedMediaHelper mediaHelper,
+            Phase3bOwnershipHelper ownershipHelper,
+            PlatformTransactionManager transactionManager,
+            CanvasJson json) {
+        this(profileMapper, planMapper, promptSpecMapperProvider, storyboardItemMapperProvider,
+                recipeFlywheelProvider, decisionInboxService, leaseServiceProvider, governanceServiceProvider,
+                mediaHelper, ownershipHelper, transactionManager, null, null, null, json);
     }
 
     public record ModelProfileUpsertRequest(
@@ -253,6 +284,9 @@ public class ModelTierCapabilityRouterService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public ModelProfileView upsertProfile(Long projectId, ModelProfileUpsertRequest req) {
+        if (projectId == null || projectId <= 0) {
+            throw SupervisionException.invalid("projectId 必须为正整数，禁止覆盖平台默认画像");
+        }
         if (req == null) {
             throw SupervisionException.invalid("模型能力画像参数不能为空");
         }
@@ -337,6 +371,10 @@ public class ModelTierCapabilityRouterService {
         StoryboardItem shot = ownershipHelper.findOwnedShot(projectId, req.shotId());
         if (req.episodeId() != null) {
             ownershipHelper.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
+            if (shot != null && shot.getStoryboardEpisodeId() != null
+                    && !req.episodeId().equals(shot.getStoryboardEpisodeId())) {
+                throw SupervisionException.invalid("episodeId 与镜头所属分集不一致");
+            }
         }
         String firstFrameId = ownershipHelper.validateOptionalMediaReference(projectId, req.firstFrameMediaId(), null);
         String lastFrameId = ownershipHelper.validateOptionalMediaReference(projectId, req.lastFrameMediaId(), null);
@@ -345,12 +383,41 @@ public class ModelTierCapabilityRouterService {
             ownershipHelper.validateMediaList(projectId, req.subjectMediaIds());
         }
 
+        // 跨阶段闭环 E：联动读取 Phase 3A 首尾双关键帧锚点对，自动优先启用 FIRST_LAST_FRAME_FLF
+        String stageFirstKeyframeId = null;
+        String stageLastKeyframeId = null;
+        SpatialStageBlockingService blockingService = stageBlockingServiceProvider == null
+                ? null : stageBlockingServiceProvider.getIfAvailable();
+        if (blockingService != null) {
+            var blockingDetail = blockingService.getBlockingDetail(projectId, req.shotId());
+            if (blockingDetail != null && blockingDetail.anchorPair() != null) {
+                stageFirstKeyframeId = blockingDetail.anchorPair().firstKeyframeMediaId();
+                stageLastKeyframeId = blockingDetail.anchorPair().lastKeyframeMediaId();
+                if (firstFrameId == null && stageFirstKeyframeId != null && !stageFirstKeyframeId.isBlank()) {
+                    firstFrameId = stageFirstKeyframeId;
+                }
+                if (lastFrameId == null && stageLastKeyframeId != null && !stageLastKeyframeId.isBlank()) {
+                    lastFrameId = stageLastKeyframeId;
+                }
+            }
+        }
+
         if (firstFrameId == null && shot != null) {
             firstFrameId = extractManagedId(shot.getFirstFrameImageUrl(), shot.getImageUrl(), shot.getGeneratedImageUrl());
         }
         if (lastFrameId == null && shot != null) {
             lastFrameId = extractManagedId(shot.getLastFrameImageUrl());
         }
+
+        // 跨阶段闭环 E：关联高张力叙事节拍（黄金3s钩子/反转爽点/集末断章）自动提级 S_HERO
+        List<String> linkedBeatTypes = List.of();
+        NarrativeBeatEpistemicService narrativeService = narrativeServiceProvider == null
+                ? null : narrativeServiceProvider.getIfAvailable();
+        if (narrativeService != null) {
+            linkedBeatTypes = narrativeService.findBeatTypesForShot(projectId, req.shotId());
+        }
+        boolean hasHeroNarrativeBeat = linkedBeatTypes.stream().anyMatch(bt ->
+                "OPENING_3S_HOOK".equals(bt) || "REVERSAL_PAYOFF".equals(bt) || "CLIFFHANGER_CUT".equals(bt));
 
         Long resolvedEpisodeId = req.episodeId() != null
                 ? req.episodeId()
@@ -373,8 +440,16 @@ public class ModelTierCapabilityRouterService {
                 : (shot != null && shot.getDuration() != null && shot.getDuration().doubleValue() > 0
                         ? shot.getDuration().doubleValue() : 3.5);
 
-        String archetype = resolveArchetype(req.explicitArchetype(), shot, seqIndex, hasDialogue, motionScore);
+        String effectiveExplicitArchetype = req.explicitArchetype();
+        if ((effectiveExplicitArchetype == null || effectiveExplicitArchetype.isBlank()) && hasHeroNarrativeBeat) {
+            effectiveExplicitArchetype = linkedBeatTypes.contains("OPENING_3S_HOOK")
+                    ? "OPENING_HOOK" : "CLIMAX_ACTION";
+        }
+        String archetype = resolveArchetype(effectiveExplicitArchetype, shot, seqIndex, hasDialogue, motionScore);
         String tier = resolveTier(req.explicitTier(), archetype, seqIndex, hasDialogue, motionScore);
+        if ((req.explicitTier() == null || req.explicitTier().isBlank()) && hasHeroNarrativeBeat) {
+            tier = TIER_S;
+        }
         double recipeBonus = lookupRecipeWinRateBonus(projectId, archetype, durationSec);
 
         List<ModelCapabilityProfileEntity> activeProfiles = resolveEffectiveProfiles(projectId).stream()
@@ -392,6 +467,15 @@ public class ModelTierCapabilityRouterService {
         PromptShotSpecEntity spec = findPromptShotSpec(projectId, req.shotId());
         Map<String, Object> refBindings = buildReferenceBindings(
                 firstFrameId, lastFrameId, sceneMediaId, req.subjectMediaIds());
+        if (stageFirstKeyframeId != null && !stageFirstKeyframeId.isBlank()) {
+            refBindings.put("firstKeyframeMediaId", stageFirstKeyframeId);
+        }
+        if (stageLastKeyframeId != null && !stageLastKeyframeId.isBlank()) {
+            refBindings.put("lastKeyframeMediaId", stageLastKeyframeId);
+        }
+        if (!linkedBeatTypes.isEmpty()) {
+            refBindings.put("linkedNarrativeBeatTypes", linkedBeatTypes);
+        }
         String compiledPrompt = compileModelDialect(
                 chosen.getDialectFamily(), spec, shot, req.slotOverrides(), refBindings, durationSec, null);
 
@@ -598,6 +682,7 @@ public class ModelTierCapabilityRouterService {
                 String recompiled = compileModelDialect(
                         fallbackProfile.getDialectFamily(), spec, shot, req.slotOverrides(), refBindings, dur, null);
 
+                String previousModelCode = plan.getSelectedModelCode();
                 plan.setSelectedModelCode(fallbackProfile.getModelCode());
                 plan.setSelectedGenerationMode(fallbackProfile.getGenerationMode());
                 plan.setDialectFamily(fallbackProfile.getDialectFamily());
@@ -607,6 +692,24 @@ public class ModelTierCapabilityRouterService {
                 plan.setStatus("ROUTED_FALLBACK");
                 plan.setUpdateTime(now);
                 planMapper.updateById(plan);
+                ReactiveEventOutboxService eventOutbox = eventOutboxProvider == null
+                        ? null : eventOutboxProvider.getIfAvailable();
+                if (eventOutbox != null) {
+                    Map<String, Object> payload = new LinkedHashMap<>();
+                    payload.put("shotId", req.shotId());
+                    payload.put("fromModelCode", previousModelCode);
+                    payload.put("toModelCode", fallbackProfile.getModelCode());
+                    payload.put("toGenerationMode", fallbackProfile.getGenerationMode());
+                    payload.put("failureCode", outcome);
+                    payload.put("attemptIndex", nextIndex);
+                    eventOutbox.publishEvent(
+                            projectId,
+                            null,
+                            Phase2bEventTypes.MODEL_ROUTE_DEGRADED,
+                            TargetKinds.SHOT,
+                            req.shotId(),
+                            payload);
+                }
                 return new OutcomeReportResult(
                         toPlanView(plan, 0.0), toProfileView(updatedProfile), true, false, null);
             }

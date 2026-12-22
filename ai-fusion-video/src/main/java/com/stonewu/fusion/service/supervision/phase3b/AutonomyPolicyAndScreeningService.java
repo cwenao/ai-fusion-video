@@ -25,6 +25,7 @@ import com.stonewu.fusion.service.supervision.AestheticMemoryService;
 import com.stonewu.fusion.service.supervision.DecisionInboxService;
 import com.stonewu.fusion.service.supervision.PartialSignOffService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.service.supervision.TargetKinds;
@@ -34,6 +35,8 @@ import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase2b.SurgicalRepairRouterService;
 import com.stonewu.fusion.service.supervision.phase2b.VariantTournamentService;
+import com.stonewu.fusion.service.supervision.phase3a.NarrativeBeatEpistemicService;
+import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMasteringService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -98,6 +101,8 @@ public class AutonomyPolicyAndScreeningService {
     private final SurgicalRepairRouterService repairRouterService;
     private final VariantTournamentService tournamentService;
     private final Phase3bOwnershipHelper ownershipHelper;
+    private final ObjectProvider<PerformanceSoundscapeMasteringService> soundscapeServiceProvider;
+    private final ObjectProvider<NarrativeBeatEpistemicService> narrativeServiceProvider;
     private final CanvasJson json;
 
     @Autowired
@@ -120,6 +125,8 @@ public class AutonomyPolicyAndScreeningService {
             ObjectProvider<SurgicalRepairRouterService> repairRouterServiceProvider,
             ObjectProvider<VariantTournamentService> tournamentServiceProvider,
             Phase3bOwnershipHelper ownershipHelper,
+            ObjectProvider<PerformanceSoundscapeMasteringService> soundscapeServiceProvider,
+            ObjectProvider<NarrativeBeatEpistemicService> narrativeServiceProvider,
             CanvasJson json) {
         this.policyMapper = policyMapper;
         this.auditMapper = auditMapper;
@@ -144,7 +151,36 @@ public class AutonomyPolicyAndScreeningService {
         this.tournamentService = tournamentServiceProvider == null
                 ? null : tournamentServiceProvider.getIfAvailable();
         this.ownershipHelper = ownershipHelper;
+        this.soundscapeServiceProvider = soundscapeServiceProvider;
+        this.narrativeServiceProvider = narrativeServiceProvider;
         this.json = json;
+    }
+
+    public AutonomyPolicyAndScreeningService(
+            AutonomyGovernancePolicyMapper policyMapper,
+            AutonomyDecisionAuditMapper auditMapper,
+            TasteCalibrationAnchorMapper tasteAnchorMapper,
+            ScreeningRoomNoteMapper screeningNoteMapper,
+            ShotTierRoutingPlanMapper routingPlanMapper,
+            ObjectProvider<VlmCriticReportMapper> vlmCriticReportMapperProvider,
+            ObjectProvider<TimelineManifestMapper> timelineManifestMapperProvider,
+            ObjectProvider<DecisionInboxMapper> decisionInboxMapperProvider,
+            AestheticMemoryService aestheticMemoryService,
+            PartialSignOffService partialSignOffService,
+            DecisionInboxService decisionInboxService,
+            TargetGovernanceService governanceService,
+            ObjectProvider<TargetLeaseService> leaseServiceProvider,
+            ReactiveEventOutboxService eventOutboxService,
+            ObjectProvider<AnimaticAndTimelineService> timelineServiceProvider,
+            ObjectProvider<SurgicalRepairRouterService> repairRouterServiceProvider,
+            ObjectProvider<VariantTournamentService> tournamentServiceProvider,
+            Phase3bOwnershipHelper ownershipHelper,
+            CanvasJson json) {
+        this(policyMapper, auditMapper, tasteAnchorMapper, screeningNoteMapper, routingPlanMapper,
+                vlmCriticReportMapperProvider, timelineManifestMapperProvider, decisionInboxMapperProvider,
+                aestheticMemoryService, partialSignOffService, decisionInboxService, governanceService,
+                leaseServiceProvider, eventOutboxService, timelineServiceProvider, repairRouterServiceProvider,
+                tournamentServiceProvider, ownershipHelper, null, null, json);
     }
 
     public record UpsertPolicyRequest(
@@ -270,7 +306,10 @@ public class AutonomyPolicyAndScreeningService {
             Integer calibratedVlmScore,
             String vlmVerdict,
             String autonomyVerdict,
-            int noteCount) {
+            int noteCount,
+            List<String> narrativeBeatTypes,
+            String dialogueDeliveryMode,
+            Integer lipsyncAlignmentScore) {
     }
 
     public record ScreeningNoteView(
@@ -295,6 +334,14 @@ public class AutonomyPolicyAndScreeningService {
             Long manifestId,
             String roughCutMediaId,
             String animaticMediaId,
+            String masteredVideoMediaId,
+            Double measuredLufs,
+            Double measuredTruePeakDb,
+            Boolean masteredQcPassed,
+            Integer masteredDuckingWindowsCount,
+            Integer masteredSfxMixedCount,
+            Integer masteredLipsyncCheckedShots,
+            String activePlaybackMediaId,
             double totalDurationSec,
             int autonomySavedApprovalsCount,
             BigDecimal estimatedSavedUnits,
@@ -411,6 +458,33 @@ public class AutonomyPolicyAndScreeningService {
         return toPolicyView(row);
     }
 
+    public boolean hasExplicitEnabledPolicy(Long projectId) {
+        AutonomyGovernancePolicyEntity row = policyMapper.selectOne(
+                Wrappers.<AutonomyGovernancePolicyEntity>lambdaQuery()
+                        .eq(AutonomyGovernancePolicyEntity::getProjectId, projectId)
+                        .last("LIMIT 1"));
+        return row != null && row.getEnabled() != null && row.getEnabled() == 1;
+    }
+
+    public List<String> resolveMatchedPositiveDimensions(Long projectId, List<Long> anchorIds) {
+        if (anchorIds == null || anchorIds.isEmpty()) {
+            return List.of();
+        }
+        List<TasteCalibrationAnchorEntity> rows = tasteAnchorMapper.selectList(
+                Wrappers.<TasteCalibrationAnchorEntity>lambdaQuery()
+                        .eq(TasteCalibrationAnchorEntity::getProjectId, projectId)
+                        .in(TasteCalibrationAnchorEntity::getId, anchorIds)
+                        .eq(TasteCalibrationAnchorEntity::getActive, 1)
+                        .eq(TasteCalibrationAnchorEntity::getHumanOverrideType, "APPROVE_FALSE_FAIL"));
+        Set<String> dims = new LinkedHashSet<>();
+        for (TasteCalibrationAnchorEntity row : rows) {
+            if (row.getTasteDimension() != null && !row.getTasteDimension().isBlank()) {
+                dims.add(row.getTasteDimension());
+            }
+        }
+        return new ArrayList<>(dims);
+    }
+
     public List<AutonomyDecisionView> listDecisionAudits(Long projectId, Long episodeId, int limit) {
         if (episodeId != null) {
             ownershipHelper.verifyOptionalEpisodeOwnership(projectId, episodeId);
@@ -482,6 +556,22 @@ public class AutonomyPolicyAndScreeningService {
         aestheticMemoryService.createManualRule(
                 projectId, ruleType, ruleTitle, ruleContent, null, targetKind, req.targetId(), mediaRef, actorId);
 
+        if (eventOutboxService != null) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("anchorId", entity.getId());
+            payload.put("action", "RECORDED");
+            payload.put("targetKind", targetKind);
+            payload.put("targetId", req.targetId());
+            payload.put("humanOverrideType", overrideType);
+            payload.put("tasteDimension", dimension);
+            payload.put("tasteTag", tasteTag);
+            payload.put("scorePenaltyOrBoost", delta);
+            payload.put("active", true);
+            eventOutboxService.publishEvent(
+                    projectId, null, Phase2bEventTypes.TASTE_CALIBRATION_UPDATED,
+                    "tasteCalibration", entity.getId(), payload);
+        }
+
         return toTasteView(entity);
     }
 
@@ -501,6 +591,17 @@ public class AutonomyPolicyAndScreeningService {
         anchor.setActive(active ? 1 : 0);
         anchor.setUpdateTime(LocalDateTime.now());
         tasteAnchorMapper.updateById(anchor);
+        if (eventOutboxService != null) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("anchorId", anchor.getId());
+            payload.put("action", active ? "ENABLED" : "DISABLED");
+            payload.put("tasteDimension", anchor.getTasteDimension());
+            payload.put("tasteTag", anchor.getTasteTag());
+            payload.put("active", active);
+            eventOutboxService.publishEvent(
+                    projectId, null, Phase2bEventTypes.TASTE_CALIBRATION_UPDATED,
+                    "tasteCalibration", anchor.getId(), payload);
+        }
         return toTasteView(anchor);
     }
 
@@ -664,7 +765,8 @@ public class AutonomyPolicyAndScreeningService {
         Long decisionId = null;
         if (VERDICT_AUTO_APPROVED.equals(verdict)) {
             if (leaseService != null) {
-                leaseService.requireWriteAllowed(projectId, targetKind, req.targetId(), null);
+                leaseService.requireWriteAllowed(
+                        projectId, targetKind, req.targetId(), SupervisionRequestContext.current().holderId());
             }
             TargetGovernanceService.GovernanceSnapshot currentGov =
                     governanceService.getSnapshot(projectId, targetKind, req.targetId());
@@ -789,49 +891,95 @@ public class AutonomyPolicyAndScreeningService {
         }
 
         List<ScreeningTimelineShotView> timelineShots = new ArrayList<>();
+        List<AnimaticAndTimelineService.TimecodeEntry> timecodeEntries = List.of();
         if (manifest != null && manifest.getTimecodeMapJson() != null && !manifest.getTimecodeMapJson().isBlank()) {
-            List<AnimaticAndTimelineService.TimecodeEntry> entries = json.read(
-                    manifest.getTimecodeMapJson(), TIMECODE_LIST);
-            for (var entry : entries) {
-                ShotTierRoutingPlanEntity rp = entry.shotId() == null ? null : planByShot.get(entry.shotId());
-                VlmCriticReportEntity vlm = entry.shotId() == null
-                        ? null : findLatestVlmReport(projectId, TargetKinds.SHOT, entry.shotId());
-                Integer rawScore = vlm == null ? null : vlm.getOverallScore();
-                Integer calScore = rawScore == null
-                        ? null
-                        : applyTasteCalibration(projectId, rawScore, TargetKinds.SHOT, entry.shotId(), List.of(),
-                                vlm.getSummary()).calibratedScore();
-                timelineShots.add(new ScreeningTimelineShotView(
-                        entry.clipIndex(),
-                        entry.shotId(),
-                        entry.shotNumber(),
-                        Math.round(entry.startSec() * 1000.0),
-                        Math.round(entry.endSec() * 1000.0),
-                        entry.durationSec(),
-                        rp == null ? ModelTierCapabilityRouterService.TIER_A : rp.getShotTier(),
-                        rp == null ? "H3_STANDARD" : rp.getSelectedModelCode(),
-                        rp == null ? BigDecimal.valueOf(21.00) : rp.getEstimatedComputeUnits(),
-                        entry.mediaResourceId(),
-                        rawScore,
-                        calScore,
-                        vlm == null ? null : vlm.getVerdict(),
-                        entry.shotId() == null ? null : latestAutonomyByShot.get(entry.shotId()),
-                        entry.shotId() == null ? 0 : noteCountByShot.getOrDefault(entry.shotId(), 0)));
-            }
+            timecodeEntries = json.read(manifest.getTimecodeMapJson(), TIMECODE_LIST);
+        }
+        List<Long> timelineShotIds = timecodeEntries.stream()
+                .map(AnimaticAndTimelineService.TimecodeEntry::shotId)
+                .filter(id -> id != null && id > 0)
+                .distinct()
+                .toList();
+
+        // 跨阶段闭环 G：挂载 Phase 3A 叙事节拍标签、对白表演模式及最新 -14 LUFS 母带成片
+        Long resolvedEpisodeId = episodeId != null ? episodeId : (manifest == null ? null : manifest.getEpisodeId());
+        NarrativeBeatEpistemicService narrativeService = narrativeServiceProvider == null
+                ? null : narrativeServiceProvider.getIfAvailable();
+        Map<Long, List<String>> beatTypesByShot = (narrativeService == null || timelineShotIds.isEmpty())
+                ? Map.of() : narrativeService.findBeatTypesByShotIds(projectId, timelineShotIds);
+
+        PerformanceSoundscapeMasteringService soundscapeService = soundscapeServiceProvider == null
+                ? null : soundscapeServiceProvider.getIfAvailable();
+        Map<Long, PerformanceSoundscapeMasteringService.DialogueTrackView> dialogueByShot =
+                (soundscapeService == null || timelineShotIds.isEmpty())
+                        ? Map.of() : soundscapeService.getDialogueTracksByShotIds(projectId, timelineShotIds);
+
+        PerformanceSoundscapeMasteringService.MasteredEpisodeJobView masteredJob = soundscapeService == null
+                ? null : soundscapeService.getLatestMasteredJob(projectId, resolvedEpisodeId);
+
+        for (var entry : timecodeEntries) {
+            ShotTierRoutingPlanEntity rp = entry.shotId() == null ? null : planByShot.get(entry.shotId());
+            VlmCriticReportEntity vlm = entry.shotId() == null
+                    ? null : findLatestVlmReport(projectId, TargetKinds.SHOT, entry.shotId());
+            Integer rawScore = vlm == null ? null : extractRawScoreFromReport(vlm);
+            Integer calScore = vlm == null
+                    ? null
+                    : (hasCalibratedMetric(vlm)
+                            ? vlm.getOverallScore()
+                            : applyTasteCalibration(projectId, rawScore, TargetKinds.SHOT, entry.shotId(),
+                                    List.of(), vlm.getSummary()).calibratedScore());
+            List<String> beatTypes = entry.shotId() == null
+                    ? List.of() : beatTypesByShot.getOrDefault(entry.shotId(), List.of());
+            var dlgTrack = entry.shotId() == null ? null : dialogueByShot.get(entry.shotId());
+            timelineShots.add(new ScreeningTimelineShotView(
+                    entry.clipIndex(),
+                    entry.shotId(),
+                    entry.shotNumber(),
+                    Math.round(entry.startSec() * 1000.0),
+                    Math.round(entry.endSec() * 1000.0),
+                    entry.durationSec(),
+                    rp == null ? ModelTierCapabilityRouterService.TIER_A : rp.getShotTier(),
+                    rp == null ? "H3_STANDARD" : rp.getSelectedModelCode(),
+                    rp == null ? BigDecimal.valueOf(21.00) : rp.getEstimatedComputeUnits(),
+                    entry.mediaResourceId(),
+                    rawScore,
+                    calScore,
+                    vlm == null ? null : vlm.getVerdict(),
+                    entry.shotId() == null ? null : latestAutonomyByShot.get(entry.shotId()),
+                    entry.shotId() == null ? 0 : noteCountByShot.getOrDefault(entry.shotId(), 0),
+                    beatTypes,
+                    dlgTrack == null ? null : dlgTrack.deliveryMode(),
+                    dlgTrack == null ? null : dlgTrack.lipsyncAlignmentScore()));
         }
 
         List<VariantTournamentService.TournamentSessionView> comparisons = tournamentService == null
                 ? List.of()
                 : tournamentService.listSessions(projectId, null);
 
+        String roughCutMediaId = manifest == null ? null : manifest.getRoughCutMediaId();
+        String animaticMediaId = manifest == null ? null : manifest.getAnimaticMediaId();
+        String masteredMediaId = masteredJob == null ? null : masteredJob.masteredVideoMediaId();
+        String activePlayback = masteredMediaId != null && !masteredMediaId.isBlank()
+                ? masteredMediaId
+                : (roughCutMediaId != null && !roughCutMediaId.isBlank() ? roughCutMediaId : animaticMediaId);
+
         return new ScreeningWorkspaceView(
                 projectId,
-                episodeId != null ? episodeId : (manifest == null ? null : manifest.getEpisodeId()),
+                resolvedEpisodeId,
                 manifest == null ? null : manifest.getId(),
-                manifest == null ? null : manifest.getRoughCutMediaId(),
-                manifest == null ? null : manifest.getAnimaticMediaId(),
+                roughCutMediaId,
+                animaticMediaId,
+                masteredMediaId,
+                masteredJob == null ? null : masteredJob.measuredLufs(),
+                masteredJob == null ? null : masteredJob.measuredTruePeakDb(),
+                masteredJob == null ? null : masteredJob.qcPassed(),
+                masteredJob == null ? null : masteredJob.duckingWindowsCount(),
+                masteredJob == null ? null : masteredJob.sfxMixedCount(),
+                masteredJob == null ? null : masteredJob.lipsyncCheckedShots(),
+                activePlayback,
                 manifest == null || manifest.getTotalDurationSec() == null
-                        ? 0.0 : manifest.getTotalDurationSec().doubleValue(),
+                        ? (masteredJob == null ? 0.0 : masteredJob.durationMs() / 1000.0)
+                        : manifest.getTotalDurationSec().doubleValue(),
                 autoApprovedCount,
                 bTierSaved,
                 policy,
@@ -1007,6 +1155,9 @@ public class AutonomyPolicyAndScreeningService {
                 throw SupervisionException.notFound("时间线清单 #" + manifestId + " 不存在");
             }
             ownershipHelper.requireProjectMatch(projectId, m.getProjectId(), "时间线清单", manifestId);
+            if (episodeId != null && m.getEpisodeId() != null && !episodeId.equals(m.getEpisodeId())) {
+                throw SupervisionException.invalid("manifestId 与当前 episodeId 不匹配");
+            }
             return m;
         }
         if (episodeId != null) {
@@ -1041,10 +1192,32 @@ public class AutonomyPolicyAndScreeningService {
             return Math.min(100, Math.max(0, explicit));
         }
         VlmCriticReportEntity report = findLatestVlmReport(projectId, targetKind, targetId);
-        if (report != null && report.getOverallScore() != null) {
-            return report.getOverallScore();
+        Integer raw = extractRawScoreFromReport(report);
+        if (raw != null) {
+            return raw;
         }
         throw SupervisionException.invalid("请提供 rawVlmScore 或先对该目标运行 VLM 视觉连续性预审");
+    }
+
+    private Integer extractRawScoreFromReport(VlmCriticReportEntity report) {
+        if (report == null) {
+            return null;
+        }
+        if (report.getSignalMetricsJson() != null && !report.getSignalMetricsJson().isBlank()) {
+            Map<String, Object> metrics = json.read(report.getSignalMetricsJson(), MAP_TYPE);
+            if (metrics != null && metrics.get("rawOverallScore") instanceof Number num) {
+                return Math.min(100, Math.max(0, num.intValue()));
+            }
+        }
+        return report.getOverallScore();
+    }
+
+    private boolean hasCalibratedMetric(VlmCriticReportEntity report) {
+        if (report == null || report.getSignalMetricsJson() == null || report.getSignalMetricsJson().isBlank()) {
+            return false;
+        }
+        Map<String, Object> metrics = json.read(report.getSignalMetricsJson(), MAP_TYPE);
+        return metrics != null && metrics.get("calibratedOverallScore") instanceof Number;
     }
 
     private String resolveShotTierForAutonomy(String explicitTier, ShotTierRoutingPlanEntity plan) {

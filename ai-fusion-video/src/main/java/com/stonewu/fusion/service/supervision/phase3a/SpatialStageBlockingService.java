@@ -16,6 +16,8 @@ import com.stonewu.fusion.service.media.model.MediaResource;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
+import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -66,6 +68,7 @@ public class SpatialStageBlockingService {
     private final Phase2aManagedMediaHelper mediaHelper;
     private final Phase3aMediaSignalHelper signalHelper;
     private final PlatformTransactionManager transactionManager;
+    private final ReactiveEventOutboxService eventOutboxService;
     private final CanvasJson json;
 
     @Autowired
@@ -77,7 +80,8 @@ public class SpatialStageBlockingService {
             Phase2aManagedMediaHelper mediaHelper,
             Phase3aMediaSignalHelper signalHelper,
             PlatformTransactionManager transactionManager,
-            CanvasJson json) {
+            CanvasJson json,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider) {
         this.blockingMapper = blockingMapper;
         this.anchorMapper = anchorMapper;
         this.promptSpecMapper = promptSpecMapperProvider == null ? null : promptSpecMapperProvider.getIfAvailable();
@@ -86,6 +90,20 @@ public class SpatialStageBlockingService {
         this.signalHelper = signalHelper;
         this.transactionManager = transactionManager;
         this.json = json;
+        this.eventOutboxService = eventOutboxProvider == null ? null : eventOutboxProvider.getIfAvailable();
+    }
+
+    public SpatialStageBlockingService(
+            StageBlockingPlanMapper blockingMapper,
+            StageKeyframeAnchorPairMapper anchorMapper,
+            ObjectProvider<PromptShotSpecMapper> promptSpecMapperProvider,
+            Phase3aOwnershipHelper ownership,
+            Phase2aManagedMediaHelper mediaHelper,
+            Phase3aMediaSignalHelper signalHelper,
+            PlatformTransactionManager transactionManager,
+            CanvasJson json) {
+        this(blockingMapper, anchorMapper, promptSpecMapperProvider, ownership, mediaHelper,
+                signalHelper, transactionManager, json, null);
     }
 
     public record StageActorInput(
@@ -466,6 +484,25 @@ public class SpatialStageBlockingService {
                 blockingMapper.updateById(plan);
             }
             views.add(toBlockingViewWithOverride(plan, shotPassed, shotIssues));
+        }
+        if (persistFlags && axisCrossCount > 0 && eventOutboxService != null) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("sceneId", sceneId);
+            payload.put("shotCount", plans.size());
+            payload.put("axisCrossCount", axisCrossCount);
+            payload.put("teleportCount", teleportCount);
+            payload.put("blockedShotIds", allIssues.stream()
+                    .filter(i -> "GEOMETRIC_180_AXIS_CROSS".equals(i.code()))
+                    .map(SpatialIssue::shotId)
+                    .distinct()
+                    .toList());
+            eventOutboxService.publishEvent(
+                    projectId,
+                    null,
+                    Phase2bEventTypes.STAGE_AXIS_CROSS_BLOCKED,
+                    TargetKinds.STORYBOARD_SCENE,
+                    sceneId,
+                    payload);
         }
         return new SceneSpatialValidationReport(
                 projectId, sceneId, plans.size(), allIssues.isEmpty(), axisCrossCount, teleportCount, allIssues, views);

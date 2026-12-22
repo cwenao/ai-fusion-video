@@ -24,8 +24,12 @@ final class McpProjectPhase2bSchemas {
     private static final Map<String, Object> EVENT_TYPE = choice(
             "RUN_STAGE_UPDATED", "REVIEW_REQUESTED", "GENERATION_COMPLETED", "CRITIC_SELF_HEAL_REQUIRED",
             "DECISION_RESOLVED", "TOURNAMENT_RESOLVED", "REPAIR_PRESCRIPTION_ISSUED", "LINEAGE_DIRTY_PROPAGATED",
+            // === BEGIN PHASE 3A ===
+            "EPISODE_MASTER_RENDERED", "NARRATIVE_EPISTEMIC_BLOCKED", "STAGE_AXIS_CROSS_BLOCKED",
+            // === END PHASE 3A ===
             // === BEGIN PHASE 3B ===
-            "AUTONOMY_AUTO_APPROVED", "CROSS_EPISODE_CIRCUIT_TRIPPED", "CROSS_EPISODE_CIRCUIT_RECOVERED");
+            "MODEL_ROUTE_DEGRADED", "AUTONOMY_AUTO_APPROVED", "TASTE_CALIBRATION_UPDATED",
+            "CROSS_EPISODE_CIRCUIT_TRIPPED", "CROSS_EPISODE_CIRCUIT_RECOVERED");
             // === END PHASE 3B ===
 
     private McpProjectPhase2bSchemas() {
@@ -135,14 +139,14 @@ final class McpProjectPhase2bSchemas {
                 required(params, required, "subscriberName", SHORT_TOKEN);
                 required(params, required, "targetUrl", Map.of("type", "string", "minLength", 8, "maxLength", 1000));
                 params.put("secretKey", Map.of("type", "string", "minLength", 8, "maxLength", 255));
-                params.put("eventTypes", array(EVENT_TYPE, 0, 16));
+                params.put("eventTypes", array(EVENT_TYPE, 0, 32));
                 params.put("active", BOOLEAN);
                 params.put("timeoutMs", integer(500, 30_000));
                 params.put("maxRetries", integer(1, 10));
             }
             case EVENT_OUTBOX_PULL -> {
                 params.put("afterEventId", integer(0, Integer.MAX_VALUE));
-                params.put("eventTypes", array(EVENT_TYPE, 0, 16));
+                params.put("eventTypes", array(EVENT_TYPE, 0, 32));
                 params.put("runId", ID);
                 params.put("consumerId", SHORT_TOKEN);
                 params.put("limit", integer(1, 200));

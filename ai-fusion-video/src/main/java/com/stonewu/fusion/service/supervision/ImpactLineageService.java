@@ -25,6 +25,7 @@ import com.stonewu.fusion.mapper.supervision.TargetReviewEventMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import com.stonewu.fusion.service.supervision.phase3b.SeasonBatchDagAndCircuitBreakerService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -65,6 +66,7 @@ public class ImpactLineageService {
     private final StoryboardItemMapper storyboardItemMapper;
     private final CanvasJson json;
     private final ReactiveEventOutboxService eventOutboxService;
+    private final ObjectProvider<SeasonBatchDagAndCircuitBreakerService> seasonDagServiceProvider;
 
     @Autowired
     public ImpactLineageService(
@@ -81,7 +83,8 @@ public class ImpactLineageService {
             StoryboardSceneMapper storyboardSceneMapper,
             StoryboardItemMapper storyboardItemMapper,
             CanvasJson json,
-            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider) {
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider,
+            ObjectProvider<SeasonBatchDagAndCircuitBreakerService> seasonDagServiceProvider) {
         this.lineageMapper = lineageMapper;
         this.governanceMapper = governanceMapper;
         this.governanceService = governanceService;
@@ -96,6 +99,27 @@ public class ImpactLineageService {
         this.storyboardItemMapper = storyboardItemMapper;
         this.json = json;
         this.eventOutboxService = eventOutboxProvider == null ? null : eventOutboxProvider.getIfAvailable();
+        this.seasonDagServiceProvider = seasonDagServiceProvider;
+    }
+
+    public ImpactLineageService(
+            TargetLineageMapper lineageMapper,
+            TargetGovernanceMapper governanceMapper,
+            TargetGovernanceService governanceService,
+            TargetReviewEventMapper reviewEventMapper,
+            MediaPrecheckService precheckService,
+            ScriptMapper scriptMapper,
+            ScriptSceneItemMapper scriptSceneMapper,
+            AssetMapper assetMapper,
+            AssetItemMapper assetItemMapper,
+            StoryboardMapper storyboardMapper,
+            StoryboardSceneMapper storyboardSceneMapper,
+            StoryboardItemMapper storyboardItemMapper,
+            CanvasJson json,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider) {
+        this(lineageMapper, governanceMapper, governanceService, reviewEventMapper, precheckService,
+                scriptMapper, scriptSceneMapper, assetMapper, assetItemMapper, storyboardMapper,
+                storyboardSceneMapper, storyboardItemMapper, json, eventOutboxProvider, null);
     }
 
     public record NodeKey(String kind, Long id) {
@@ -337,6 +361,30 @@ public class ImpactLineageService {
             eventOutboxService.publishEvent(
                     projectId, null, Phase2bEventTypes.LINEAGE_DIRTY_PROPAGATED,
                     normalizedSource, sourceId, payload);
+        }
+
+        // 跨阶段闭环 G：共享资产标脏同事务自动检查 RUNNING 的整季批次并实时触发跨集血缘熔断（零重复发布）
+        SeasonBatchDagAndCircuitBreakerService seasonDagService = seasonDagServiceProvider == null
+                ? null : seasonDagServiceProvider.getIfAvailable();
+        if (seasonDagService != null) {
+            Set<Long> sharedAssetIds = new HashSet<>();
+            if (TargetKinds.ASSET.equals(normalizedSource)
+                    || TargetKinds.ASSET_ITEM.equals(normalizedSource)
+                    || TargetKinds.SCRIPT_SCENE.equals(normalizedSource)
+                    || TargetKinds.STORYBOARD_SCENE.equals(normalizedSource)
+                    || "bibleSceneRig".equalsIgnoreCase(normalizedSource)) {
+                sharedAssetIds.add(sourceId);
+            }
+            for (TargetGovernanceService.GovernanceSnapshot snap : marked) {
+                if (TargetKinds.ASSET.equals(snap.targetKind())
+                        || TargetKinds.ASSET_ITEM.equals(snap.targetKind())) {
+                    sharedAssetIds.add(snap.targetId());
+                }
+            }
+            if (!sharedAssetIds.isEmpty()) {
+                seasonDagService.autoTripCircuitsForDirtyAssets(
+                        projectId, normalizedSource, sourceId, sharedAssetIds, safeReason);
+            }
         }
 
         return new ImpactReport(projectId, normalizedSource, sourceId, safeReason, marked);

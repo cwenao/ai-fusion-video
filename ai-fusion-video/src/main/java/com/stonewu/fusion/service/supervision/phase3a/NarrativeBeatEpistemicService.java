@@ -18,7 +18,10 @@ import com.stonewu.fusion.mapper.supervision.phase3a.NarrativeEpisodeContractMap
 import com.stonewu.fusion.mapper.supervision.phase3a.NarrativeForeshadowLedgerMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.SupervisionException;
-import lombok.RequiredArgsConstructor;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
+import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,7 +44,6 @@ import java.util.Set;
  * 模块 3A-1：可执行漫剧叙事图谱、钩子爽点契约与跨集知情权防穿越引擎。
  */
 @Service
-@RequiredArgsConstructor
 public class NarrativeBeatEpistemicService {
     private static final Set<String> VALID_BEAT_TYPES = Set.of(
             "OPENING_3S_HOOK",
@@ -76,6 +78,35 @@ public class NarrativeBeatEpistemicService {
     private final EpistemicFactStateMapper epistemicMapper;
     private final Phase3aOwnershipHelper ownership;
     private final CanvasJson json;
+    private final ReactiveEventOutboxService eventOutboxService;
+
+    @Autowired
+    public NarrativeBeatEpistemicService(
+            NarrativeEpisodeContractMapper contractMapper,
+            NarrativeBeatNodeMapper beatMapper,
+            NarrativeForeshadowLedgerMapper foreshadowMapper,
+            EpistemicFactStateMapper epistemicMapper,
+            Phase3aOwnershipHelper ownership,
+            CanvasJson json,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider) {
+        this.contractMapper = contractMapper;
+        this.beatMapper = beatMapper;
+        this.foreshadowMapper = foreshadowMapper;
+        this.epistemicMapper = epistemicMapper;
+        this.ownership = ownership;
+        this.json = json;
+        this.eventOutboxService = eventOutboxProvider == null ? null : eventOutboxProvider.getIfAvailable();
+    }
+
+    public NarrativeBeatEpistemicService(
+            NarrativeEpisodeContractMapper contractMapper,
+            NarrativeBeatNodeMapper beatMapper,
+            NarrativeForeshadowLedgerMapper foreshadowMapper,
+            EpistemicFactStateMapper epistemicMapper,
+            Phase3aOwnershipHelper ownership,
+            CanvasJson json) {
+        this(contractMapper, beatMapper, foreshadowMapper, epistemicMapper, ownership, json, null);
+    }
 
     public record EmotionalArcNode(double atSec, int tensionScore, String label) {
     }
@@ -749,6 +780,23 @@ public class NarrativeBeatEpistemicService {
             contract.setUpdateTime(LocalDateTime.now());
             contractMapper.updateById(contract);
         }
+        if (persistResult && leakCount > 0 && eventOutboxService != null) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("episodeNumber", episodeNumber);
+            payload.put("leakCount", leakCount);
+            payload.put("retentionReadinessScore", score);
+            payload.put("issues", issues.stream()
+                    .filter(i -> "EPISTEMIC_KNOWLEDGE_LEAK".equals(i.code()))
+                    .map(NarrativeGateIssue::message)
+                    .toList());
+            eventOutboxService.publishEvent(
+                    projectId,
+                    null,
+                    Phase2bEventTypes.NARRATIVE_EPISTEMIC_BLOCKED,
+                    "scriptEpisode",
+                    contract == null ? (long) episodeNumber : (contract.getEpisodeId() == null ? contract.getId() : contract.getEpisodeId()),
+                    payload);
+        }
 
         return new NarrativeGateReport(
                 projectId,
@@ -905,6 +953,78 @@ public class NarrativeBeatEpistemicService {
 
         return new NarrativeContextSlice(
                 projectId, episodeNumber, beatOrder, budget, usedChars, truncated, charBriefs, activeThreads);
+    }
+
+    public EpisodeContractView getEpisodeContract(Long projectId, int episodeNumber) {
+        ownership.requireProjectId(projectId);
+        NarrativeEpisodeContractEntity entity = contractMapper.selectOne(
+                Wrappers.<NarrativeEpisodeContractEntity>lambdaQuery()
+                        .eq(NarrativeEpisodeContractEntity::getProjectId, projectId)
+                        .eq(NarrativeEpisodeContractEntity::getEpisodeNumber, episodeNumber)
+                        .last("LIMIT 1"));
+        return entity == null ? null : toContractView(entity);
+    }
+
+    public int getEpisodePeakTension(Long projectId, int episodeNumber) {
+        ownership.requireProjectId(projectId);
+        List<NarrativeBeatNodeEntity> beats = beatMapper.selectList(
+                Wrappers.<NarrativeBeatNodeEntity>lambdaQuery()
+                        .eq(NarrativeBeatNodeEntity::getProjectId, projectId)
+                        .eq(NarrativeBeatNodeEntity::getEpisodeNumber, episodeNumber));
+        int peak = 0;
+        for (NarrativeBeatNodeEntity b : beats) {
+            peak = Math.max(peak, orZero(b.getTensionScore()));
+        }
+        return peak;
+    }
+
+    public List<String> findBeatTypesForShot(Long projectId, Long shotId) {
+        ownership.requireProjectId(projectId);
+        if (shotId == null || shotId <= 0) {
+            return List.of();
+        }
+        List<NarrativeBeatNodeEntity> beats = beatMapper.selectList(
+                Wrappers.<NarrativeBeatNodeEntity>lambdaQuery()
+                        .eq(NarrativeBeatNodeEntity::getProjectId, projectId)
+                        .orderByAsc(NarrativeBeatNodeEntity::getEpisodeNumber)
+                        .orderByAsc(NarrativeBeatNodeEntity::getBeatOrder));
+        Set<String> matched = new LinkedHashSet<>();
+        for (NarrativeBeatNodeEntity beat : beats) {
+            List<Long> shotIds = readLongList(beat.getLinkedShotIdsJson());
+            if (shotIds.contains(shotId) && beat.getBeatType() != null && !beat.getBeatType().isBlank()) {
+                matched.add(beat.getBeatType());
+            }
+        }
+        return new ArrayList<>(matched);
+    }
+
+    public Map<Long, List<String>> findBeatTypesByShotIds(Long projectId, List<Long> shotIds) {
+        ownership.requireProjectId(projectId);
+        if (shotIds == null || shotIds.isEmpty()) {
+            return Map.of();
+        }
+        Set<Long> targetSet = new LinkedHashSet<>(shotIds);
+        List<NarrativeBeatNodeEntity> beats = beatMapper.selectList(
+                Wrappers.<NarrativeBeatNodeEntity>lambdaQuery()
+                        .eq(NarrativeBeatNodeEntity::getProjectId, projectId)
+                        .orderByAsc(NarrativeBeatNodeEntity::getEpisodeNumber)
+                        .orderByAsc(NarrativeBeatNodeEntity::getBeatOrder));
+        Map<Long, Set<String>> result = new LinkedHashMap<>();
+        for (NarrativeBeatNodeEntity beat : beats) {
+            if (beat.getBeatType() == null || beat.getBeatType().isBlank()) {
+                continue;
+            }
+            for (Long sid : readLongList(beat.getLinkedShotIdsJson())) {
+                if (targetSet.contains(sid)) {
+                    result.computeIfAbsent(sid, ignored -> new LinkedHashSet<>()).add(beat.getBeatType());
+                }
+            }
+        }
+        Map<Long, List<String>> immutable = new LinkedHashMap<>();
+        for (Map.Entry<Long, Set<String>> entry : result.entrySet()) {
+            immutable.put(entry.getKey(), new ArrayList<>(entry.getValue()));
+        }
+        return immutable;
     }
 
     private int evaluateOpeningHook(int ep, List<NarrativeBeatNodeEntity> beats,

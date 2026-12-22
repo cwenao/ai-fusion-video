@@ -24,6 +24,8 @@ import com.stonewu.fusion.service.media.model.MediaResource;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
+import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -83,6 +85,7 @@ public class PerformanceSoundscapeMasteringService {
     private final Phase2aManagedMediaHelper mediaHelper;
     private final Phase3aMediaSignalHelper signalHelper;
     private final PlatformTransactionManager transactionManager;
+    private final ReactiveEventOutboxService eventOutboxService;
     private final CanvasJson json;
 
     @Autowired
@@ -97,7 +100,8 @@ public class PerformanceSoundscapeMasteringService {
             Phase2aManagedMediaHelper mediaHelper,
             Phase3aMediaSignalHelper signalHelper,
             PlatformTransactionManager transactionManager,
-            CanvasJson json) {
+            CanvasJson json,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider) {
         this.dialogueMapper = dialogueMapper;
         this.cueMapper = cueMapper;
         this.mixPlanMapper = mixPlanMapper;
@@ -110,6 +114,24 @@ public class PerformanceSoundscapeMasteringService {
         this.signalHelper = signalHelper;
         this.transactionManager = transactionManager;
         this.json = json;
+        this.eventOutboxService = eventOutboxProvider == null ? null : eventOutboxProvider.getIfAvailable();
+    }
+
+    public PerformanceSoundscapeMasteringService(
+            PerformanceDialogueTrackMapper dialogueMapper,
+            SoundscapeCueAssetMapper cueMapper,
+            SoundscapeEpisodeMixPlanMapper mixPlanMapper,
+            MasteredEpisodeJobMapper masterJobMapper,
+            ObjectProvider<PromptShotSpecMapper> promptSpecMapperProvider,
+            ObjectProvider<TimelineManifestMapper> timelineManifestMapperProvider,
+            Phase3aOwnershipHelper ownership,
+            Phase2aManagedMediaHelper mediaHelper,
+            Phase3aMediaSignalHelper signalHelper,
+            PlatformTransactionManager transactionManager,
+            CanvasJson json) {
+        this(dialogueMapper, cueMapper, mixPlanMapper, masterJobMapper, promptSpecMapperProvider,
+                timelineManifestMapperProvider, ownership, mediaHelper, signalHelper,
+                transactionManager, json, null);
     }
 
     public record PerformanceIssue(String code, String severity, String message) {
@@ -352,6 +374,53 @@ public class PerformanceSoundscapeMasteringService {
             syncMouthGuardToPromptSpec(projectId, req.shotId(), mouthClause, actorId, now);
         }
         return toDialogueView(existing);
+    }
+
+    public DialogueTrackView getDialogueTrack(Long projectId, Long shotId) {
+        ownership.requireProjectId(projectId);
+        if (shotId == null || shotId <= 0) {
+            return null;
+        }
+        ownership.verifyOptionalShotOwnership(projectId, shotId);
+        PerformanceDialogueTrackEntity entity = dialogueMapper.selectOne(
+                Wrappers.<PerformanceDialogueTrackEntity>lambdaQuery()
+                        .eq(PerformanceDialogueTrackEntity::getProjectId, projectId)
+                        .eq(PerformanceDialogueTrackEntity::getShotId, shotId)
+                        .last("LIMIT 1"));
+        return entity == null ? null : toDialogueView(entity);
+    }
+
+    public Map<Long, DialogueTrackView> getDialogueTracksByShotIds(Long projectId, List<Long> shotIds) {
+        ownership.requireProjectId(projectId);
+        if (shotIds == null || shotIds.isEmpty()) {
+            return Map.of();
+        }
+        List<PerformanceDialogueTrackEntity> rows = dialogueMapper.selectList(
+                Wrappers.<PerformanceDialogueTrackEntity>lambdaQuery()
+                        .eq(PerformanceDialogueTrackEntity::getProjectId, projectId)
+                        .in(PerformanceDialogueTrackEntity::getShotId, shotIds));
+        Map<Long, DialogueTrackView> map = new LinkedHashMap<>();
+        for (PerformanceDialogueTrackEntity row : rows) {
+            map.put(row.getShotId(), toDialogueView(row));
+        }
+        return map;
+    }
+
+    public MasteredEpisodeJobView getLatestMasteredJob(Long projectId, Long episodeId) {
+        ownership.requireProjectId(projectId);
+        if (episodeId != null) {
+            ownership.verifyOptionalEpisodeOwnership(projectId, episodeId);
+        }
+        var query = Wrappers.<MasteredEpisodeJobEntity>lambdaQuery()
+                .eq(MasteredEpisodeJobEntity::getProjectId, projectId);
+        if (episodeId != null) {
+            query.eq(MasteredEpisodeJobEntity::getEpisodeId, episodeId);
+        }
+        query.orderByDesc(MasteredEpisodeJobEntity::getCreatedAt)
+                .orderByDesc(MasteredEpisodeJobEntity::getId)
+                .last("LIMIT 1");
+        MasteredEpisodeJobEntity entity = masterJobMapper.selectOne(query);
+        return entity == null ? null : toJobView(entity);
     }
 
     public List<DialogueTrackView> listDialogueTracks(Long projectId, Long episodeId) {
@@ -634,7 +703,11 @@ public class PerformanceSoundscapeMasteringService {
             throw SupervisionException.invalid("episodeId 必须为正整数");
         }
         ownership.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
-        ownership.verifyOptionalTimelineManifestOwnership(projectId, req.timelineManifestId());
+        TimelineManifestEntity manifest = ownership.verifyOptionalTimelineManifestOwnership(
+                projectId, req.timelineManifestId());
+        if (manifest != null && manifest.getEpisodeId() != null && !req.episodeId().equals(manifest.getEpisodeId())) {
+            throw SupervisionException.invalid("timelineManifestId 与当前 episodeId 不匹配");
+        }
         List<BgmSegment> bgmSegments = req.bgmSegments() == null ? List.of() : req.bgmSegments();
         for (BgmSegment seg : bgmSegments) {
             ownership.requireOwnedCue(projectId, seg.cueId());
@@ -755,6 +828,9 @@ public class PerformanceSoundscapeMasteringService {
         Long manifestId = mixPlan == null ? null : mixPlan.getTimelineManifestId();
         TimelineManifestEntity manifest = manifestId == null
                 ? null : ownership.verifyOptionalTimelineManifestOwnership(projectId, manifestId);
+        if (manifest != null && manifest.getEpisodeId() != null && !req.episodeId().equals(manifest.getEpisodeId())) {
+            throw SupervisionException.invalid("timelineManifestId 与当前 episodeId 不匹配");
+        }
         if (syncManifest && manifest != null) {
             String targetKind = ownership.resolveEpisodeTargetKind(projectId, req.episodeId());
             ownership.verifyControlledWriteAllowedWithoutConsume(projectId, targetKind, req.episodeId(),
@@ -1039,6 +1115,27 @@ public class PerformanceSoundscapeMasteringService {
                         .createdAt(LocalDateTime.now())
                         .build();
                 masterJobMapper.insert(job);
+                if (eventOutboxService != null) {
+                    Map<String, Object> payload = new LinkedHashMap<>();
+                    payload.put("jobId", job.getId());
+                    payload.put("episodeId", req.episodeId());
+                    payload.put("mixPlanId", mixPlanIdFinal);
+                    payload.put("masteredVideoMediaId", ingested.id());
+                    payload.put("durationMs", durationMs);
+                    payload.put("measuredLufs", loudness.integratedLufs());
+                    payload.put("measuredTruePeakDb", loudness.truePeakDb());
+                    payload.put("duckingWindowsCount", duckingWindows.size());
+                    payload.put("sfxMixedCount", finalSfxMixed);
+                    payload.put("lipsyncCheckedShots", finalLipsyncChecked);
+                    payload.put("qcPassed", qcPassed);
+                    eventOutboxService.publishEvent(
+                            projectId,
+                            null,
+                            Phase2bEventTypes.EPISODE_MASTER_RENDERED,
+                            TargetKinds.STORYBOARD_EPISODE,
+                            req.episodeId(),
+                            payload);
+                }
                 return toJobView(job);
             });
         } catch (IOException ioEx) {

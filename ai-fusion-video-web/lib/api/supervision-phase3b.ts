@@ -201,6 +201,9 @@ export interface ScreeningTimelineShotView {
   vlmVerdict: string | null;
   autonomyVerdict: string | null;
   noteCount: number;
+  narrativeBeatTypes: string[];
+  dialogueDeliveryMode: string | null;
+  lipsyncAlignmentScore: number | null;
 }
 
 export interface ScreeningNoteView {
@@ -225,6 +228,14 @@ export interface ScreeningWorkspaceView {
   manifestId: number | null;
   roughCutMediaId: string | null;
   animaticMediaId: string | null;
+  masteredVideoMediaId: string | null;
+  measuredLufs: number | null;
+  measuredTruePeakDb: number | null;
+  masteredQcPassed: boolean | null;
+  masteredDuckingWindowsCount: number | null;
+  masteredSfxMixedCount: number | null;
+  masteredLipsyncCheckedShots: number | null;
+  activePlaybackMediaId: string | null;
   totalDurationSec: number;
   autonomySavedApprovalsCount: number;
   estimatedSavedUnits: number;

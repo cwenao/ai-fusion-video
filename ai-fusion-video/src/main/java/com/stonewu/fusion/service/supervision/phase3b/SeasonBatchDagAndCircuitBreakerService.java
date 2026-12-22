@@ -741,6 +741,120 @@ public class SeasonBatchDagAndCircuitBreakerService {
     }
 
     /**
+     * 跨阶段闭环 G 自动熔断入口：供 ImpactLineageService.propagateDirty 在同一事务内调用。
+     * 严格遵循确定性锁序（batch 按 ID 升序 -> batch DAG nodes -> circuit_event），不回写 target_governance，
+     * 同一 (batchId, dirtyTargetKind, dirtyTargetId) 已处于 TRIPPED 时幂等跳过，保证零重复事件发布。
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public List<CircuitEventView> autoTripCircuitsForDirtyAssets(Long projectId,
+                                                                 String dirtyTargetKind,
+                                                                 Long dirtyTargetId,
+                                                                 Set<Long> matchedAssetIds,
+                                                                 String reason) {
+        if (projectId == null || dirtyTargetId == null || matchedAssetIds == null || matchedAssetIds.isEmpty()) {
+            return List.of();
+        }
+        List<SeasonBatchRunEntity> runningBatches = batchMapper.selectList(
+                Wrappers.<SeasonBatchRunEntity>lambdaQuery()
+                        .eq(SeasonBatchRunEntity::getProjectId, projectId)
+                        .eq(SeasonBatchRunEntity::getStatus, "RUNNING")
+                        .orderByAsc(SeasonBatchRunEntity::getId));
+        if (runningBatches == null || runningBatches.isEmpty()) {
+            return List.of();
+        }
+        String safeReason = (reason == null || reason.isBlank())
+                ? "上游共享资产 " + dirtyTargetKind + " #" + dirtyTargetId + " 标脏触发自动跨集熔断"
+                : reason.trim();
+        LocalDateTime now = LocalDateTime.now();
+        List<CircuitEventView> trippedEvents = new ArrayList<>();
+
+        for (SeasonBatchRunEntity candidate : runningBatches) {
+            SeasonBatchRunEntity batch = batchMapper.selectByIdForUpdate(candidate.getId());
+            if (batch == null || !"RUNNING".equals(batch.getStatus())) {
+                continue;
+            }
+            Long existingActive = circuitMapper.selectCount(
+                    Wrappers.<CrossEpisodeCircuitEventEntity>lambdaQuery()
+                            .eq(CrossEpisodeCircuitEventEntity::getProjectId, projectId)
+                            .eq(CrossEpisodeCircuitEventEntity::getBatchId, batch.getId())
+                            .eq(CrossEpisodeCircuitEventEntity::getDirtyTargetKind, dirtyTargetKind)
+                            .eq(CrossEpisodeCircuitEventEntity::getDirtyTargetId, dirtyTargetId)
+                            .eq(CrossEpisodeCircuitEventEntity::getStatus, "TRIPPED"));
+            if (existingActive != null && existingActive > 0) {
+                continue;
+            }
+
+            List<SeasonEpisodeDagNodeEntity> nodes = nodeMapper.selectBatchNodesForUpdate(batch.getId());
+            Set<Integer> affectedEpisodes = new TreeSet<>();
+            List<Long> frozenNodeIds = new ArrayList<>();
+            int preventedWaste = 0;
+
+            for (SeasonEpisodeDagNodeEntity node : nodes) {
+                int epNum = safeInt(node.getEpisodeNumber());
+                if (epNum == 0 || !FREEZABLE_NODE_STATUSES.contains(node.getStatus())) {
+                    continue;
+                }
+                List<Long> sharedAssets = parseLongList(node.getSharedAssetIdsJson());
+                boolean hitsDirty = sharedAssets.stream().anyMatch(matchedAssetIds::contains);
+                if (!hitsDirty) {
+                    continue;
+                }
+                node.setStatus("FROZEN_CIRCUIT_BREAK");
+                node.setFreezeReason(truncate(safeReason, 480));
+                node.setUpdatedAt(now);
+                nodeMapper.updateById(node);
+
+                affectedEpisodes.add(epNum);
+                frozenNodeIds.add(node.getId());
+                preventedWaste += Math.max(0, safeInt(node.getEstimatedUnits()));
+            }
+
+            if (frozenNodeIds.isEmpty()) {
+                continue;
+            }
+
+            CrossEpisodeCircuitEventEntity event = CrossEpisodeCircuitEventEntity.builder()
+                    .projectId(projectId)
+                    .batchId(batch.getId())
+                    .sourceEpisodeNumber(0)
+                    .dirtyTargetKind(dirtyTargetKind)
+                    .dirtyTargetId(dirtyTargetId)
+                    .affectedEpisodeNumbersJson(json.write(new ArrayList<>(affectedEpisodes)))
+                    .frozenNodeIdsJson(json.write(frozenNodeIds))
+                    .preventedWasteUnits(preventedWaste)
+                    .status("TRIPPED")
+                    .reason(truncate(safeReason, 980))
+                    .trippedAt(now)
+                    .build();
+            circuitMapper.insert(event);
+
+            batch.setActiveCircuitBreaks(safeInt(batch.getActiveCircuitBreaks()) + 1);
+            batch.setStatus("CIRCUIT_BROKEN");
+            batch.setVersion(safeInt(batch.getVersion()) + 1);
+            batch.setUpdateTime(now);
+            batchMapper.updateById(batch);
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("circuitEventId", event.getId());
+            payload.put("batchId", batch.getId());
+            payload.put("sourceEpisodeNumber", 0);
+            payload.put("dirtyTargetKind", dirtyTargetKind);
+            payload.put("dirtyTargetId", dirtyTargetId);
+            payload.put("affectedEpisodeNumbers", new ArrayList<>(affectedEpisodes));
+            payload.put("frozenNodeIds", frozenNodeIds);
+            payload.put("preventedWasteUnits", preventedWaste);
+            payload.put("autoTriggeredByLineage", true);
+            payload.put("reason", safeReason);
+            eventOutboxService.publishEvent(
+                    projectId, null, Phase2bEventTypes.CROSS_EPISODE_CIRCUIT_TRIPPED,
+                    "seasonBatch", batch.getId(), payload);
+
+            trippedEvents.add(toCircuitView(event));
+        }
+        return trippedEvents;
+    }
+
+    /**
      * 跨集血缘熔断解冻恢复：
      * 校验上游脏资产已脱离 DIRTY 状态后，精准将受冻结节点按依赖拓扑恢复为 READY / PENDING。
      */

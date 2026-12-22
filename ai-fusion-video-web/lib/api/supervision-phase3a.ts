@@ -441,6 +441,19 @@ export const supervisionPhase3aApi = {
   getSeasonHeartbeat(projectId: number) {
     return http.get<never, SeasonHeartbeatMap>(`${base(projectId)}/narrative/season-heartbeat`);
   },
+  getNarrativeContextSlice(
+    projectId: number,
+    params: {
+      episodeNumber: number;
+      beatOrder?: number;
+      characterAssetIds?: number[];
+      tokenBudgetChars?: number;
+    },
+  ) {
+    return http.get<never, Record<string, unknown>>(`${base(projectId)}/narrative/context-slice`, {
+      params,
+    });
+  },
   upsertBlockingPlan(
     projectId: number,
     payload: {
