@@ -53,6 +53,12 @@ import { AnimaticTimelinePanel } from "./_components/AnimaticTimelinePanel";
 import { AgentRuntimeEventBusPanel } from "./_components/AgentRuntimeEventBusPanel";
 import { TournamentSurgicalRepairPanel } from "./_components/TournamentSurgicalRepairPanel";
 import { TrajectoryRecipeFlywheelPanel } from "./_components/TrajectoryRecipeFlywheelPanel";
+// === BEGIN PHASE 3B ===
+import { PHASE3B_SUPERVISION_TABS, type Phase3bTabKey } from "@/lib/supervision-phase3b-helpers";
+import { ModelTierCapabilityRouterPanel } from "./_components/ModelTierCapabilityRouterPanel";
+import { ShowrunnerScreeningAutonomyPanel } from "./_components/ShowrunnerScreeningAutonomyPanel";
+import { SeasonBatchDagSimulatorPanel } from "./_components/SeasonBatchDagSimulatorPanel";
+// === END PHASE 3B ===
 
 function renderTabIcon(tab: SupervisionTabKey) {
   switch (tab) {
@@ -86,6 +92,9 @@ export default function ProjectSupervisionPage() {
 
   const [activeGroup, setActiveGroup] = useState<SupervisionGroupKey>("governance");
   const [activeTab, setActiveTab] = useState<SupervisionTabKey>("decisions");
+  // === BEGIN PHASE 3B ===
+  const [activePhase3bTab, setActivePhase3bTab] = useState<Phase3bTabKey>("screening-autonomy");
+  // === END PHASE 3B ===
 
   const [loading, setLoading] = useState(true);
   const [decisions, setDecisions] = useState<DecisionView[]>([]);
@@ -363,6 +372,38 @@ export default function ProjectSupervisionPage() {
             </TabsContent>
           </Tabs>
         )}
+
+        {/* === BEGIN PHASE 3B === */}
+        <section
+          aria-label="第三轮算力路由、自动驾驶看片室与整季并行调度"
+          className="space-y-4 border-t border-border/30 pt-6"
+        >
+          <Tabs
+            value={activePhase3bTab}
+            onValueChange={(next) => setActivePhase3bTab(next as Phase3bTabKey)}
+            className="space-y-4"
+          >
+            <div className="overflow-x-auto pb-1">
+              <TabsList>
+                {PHASE3B_SUPERVISION_TABS.map((tab) => (
+                  <TabsTrigger key={tab.key} value={tab.key}>
+                    {tab.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
+            <TabsContent value="screening-autonomy">
+              <ShowrunnerScreeningAutonomyPanel projectId={projectId} />
+            </TabsContent>
+            <TabsContent value="model-router">
+              <ModelTierCapabilityRouterPanel projectId={projectId} />
+            </TabsContent>
+            <TabsContent value="season-dag">
+              <SeasonBatchDagSimulatorPanel projectId={projectId} />
+            </TabsContent>
+          </Tabs>
+        </section>
+        {/* === END PHASE 3B === */}
       </motion.div>
     </MainContentFrame>
   );

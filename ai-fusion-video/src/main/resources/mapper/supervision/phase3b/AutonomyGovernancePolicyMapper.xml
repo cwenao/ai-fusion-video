@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase3b.AutonomyGovernancePolicyMapper">
+    <select id="selectByProjectForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase3b.AutonomyGovernancePolicyEntity">
+        SELECT *
+        FROM afv_autonomy_governance_policy
+        WHERE project_id = #{projectId}
+        FOR UPDATE
+    </select>
+
+    <insert id="insertIgnoreIfAbsent">
+        INSERT IGNORE INTO afv_autonomy_governance_policy (
+            project_id, profile_mode, b_tier_auto_approve_min_vlm, a_tier_auto_approve_min_vlm,
+            s_tier_require_human, mandatory_human_gates_json, max_critic_rule_divergence,
+            max_budget_overrun_pct, enabled, policy_version
+        ) VALUES (
+            #{projectId}, 'BALANCED_SHOWRUNNER', 82, 88,
+            1, #{mandatoryHumanGatesJson}, 18,
+            15, 1, 1
+        )
+    </insert>
+</mapper>
