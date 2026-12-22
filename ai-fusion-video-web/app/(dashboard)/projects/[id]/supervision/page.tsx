@@ -5,21 +5,22 @@ import { useParams } from "next/navigation";
 import {
   Activity,
   BookOpen,
+  Clapperboard,
+  Compass,
+  Cpu,
   Eye,
   Film,
   GitBranch,
   Inbox,
   Loader2,
+  Mic2,
+  Network,
   RefreshCw,
+  ScrollText,
   ShieldCheck,
   Sparkles,
   Trophy,
   Workflow,
-  // === BEGIN PHASE 3A ===
-  Compass,
-  Mic2,
-  ScrollText,
-  // === END PHASE 3A ===
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { MainContentFrame } from "@/components/dashboard/main-content-frame";
@@ -58,11 +59,12 @@ import { AnimaticTimelinePanel } from "./_components/AnimaticTimelinePanel";
 import { AgentRuntimeEventBusPanel } from "./_components/AgentRuntimeEventBusPanel";
 import { TournamentSurgicalRepairPanel } from "./_components/TournamentSurgicalRepairPanel";
 import { TrajectoryRecipeFlywheelPanel } from "./_components/TrajectoryRecipeFlywheelPanel";
-// === BEGIN PHASE 3A ===
 import { NarrativeBeatEpistemicPanel } from "./_components/NarrativeBeatEpistemicPanel";
 import { SpatialStageBlockingPanel } from "./_components/SpatialStageBlockingPanel";
 import { PerformanceSoundscapeMasteringPanel } from "./_components/PerformanceSoundscapeMasteringPanel";
-// === END PHASE 3A ===
+import { ModelTierCapabilityRouterPanel } from "./_components/ModelTierCapabilityRouterPanel";
+import { ShowrunnerScreeningAutonomyPanel } from "./_components/ShowrunnerScreeningAutonomyPanel";
+import { SeasonBatchDagSimulatorPanel } from "./_components/SeasonBatchDagSimulatorPanel";
 
 function renderTabIcon(tab: SupervisionTabKey) {
   switch (tab) {
@@ -86,14 +88,18 @@ function renderTabIcon(tab: SupervisionTabKey) {
       return <Workflow className="size-4" />;
     case "phase2b-flywheel":
       return <Sparkles className="size-4" />;
-    // === BEGIN PHASE 3A ===
     case "phase3a-narrative":
       return <ScrollText className="size-4" />;
     case "phase3a-stage-blocking":
       return <Compass className="size-4" />;
     case "phase3a-soundscape":
       return <Mic2 className="size-4" />;
-    // === END PHASE 3A ===
+    case "screening-autonomy":
+      return <Clapperboard className="size-4" />;
+    case "model-router":
+      return <Cpu className="size-4" />;
+    case "season-dag":
+      return <Network className="size-4" />;
   }
 }
 
@@ -203,7 +209,7 @@ export default function ProjectSupervisionPage() {
               <Badge variant="outline">{project?.name ?? `项目 #${projectId}`}</Badge>
             </div>
             <p className="text-sm text-muted-foreground">
-              统一编排治理锁稿、剧集圣经与视觉预剪、赛马微创返修及反应式事件飞轮。
+              统一编排治理锁稿、总导演看片与整季调度、剧集圣经与视觉预剪、叙事走位与声景母带及赛马飞轮。
             </p>
           </div>
           <Button variant="outline" onClick={loadAll} disabled={loading}>
@@ -380,7 +386,6 @@ export default function ProjectSupervisionPage() {
               <TrajectoryRecipeFlywheelPanel projectId={projectId} />
             </TabsContent>
 
-            {/* === BEGIN PHASE 3A === */}
             <TabsContent value="phase3a-narrative">
               <NarrativeBeatEpistemicPanel projectId={projectId} />
             </TabsContent>
@@ -392,7 +397,18 @@ export default function ProjectSupervisionPage() {
             <TabsContent value="phase3a-soundscape">
               <PerformanceSoundscapeMasteringPanel projectId={projectId} />
             </TabsContent>
-            {/* === END PHASE 3A === */}
+
+            <TabsContent value="screening-autonomy">
+              <ShowrunnerScreeningAutonomyPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="model-router">
+              <ModelTierCapabilityRouterPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="season-dag">
+              <SeasonBatchDagSimulatorPanel projectId={projectId} />
+            </TabsContent>
           </Tabs>
         )}
       </motion.div>

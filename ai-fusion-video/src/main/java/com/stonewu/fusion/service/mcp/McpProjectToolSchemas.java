@@ -246,6 +246,11 @@ class McpProjectToolSchemas {
             return McpProjectPhase2bSchemas.buildSchema(tool, params, required);
         }
         // === END PHASE 2B ===
+        // === BEGIN PHASE 3B ===
+        if (McpProjectPhase3bSchemas.handles(tool)) {
+            return McpProjectPhase3bSchemas.buildSchema(tool, params, required);
+        }
+        // === END PHASE 3B ===
         switch (tool) {
             case PRODUCTION_SCENE -> {
                 required(params, required, "sceneId", ID);

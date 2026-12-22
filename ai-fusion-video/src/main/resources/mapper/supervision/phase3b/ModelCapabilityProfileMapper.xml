@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase3b.ModelCapabilityProfileMapper">
+    <select id="selectByIdForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase3b.ModelCapabilityProfileEntity">
+        SELECT *
+        FROM afv_model_capability_profile
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByKeyForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase3b.ModelCapabilityProfileEntity">
+        SELECT *
+        FROM afv_model_capability_profile
+        WHERE project_id = #{projectId}
+          AND model_code = #{modelCode}
+          AND generation_mode = #{generationMode}
+        FOR UPDATE
+    </select>
+</mapper>

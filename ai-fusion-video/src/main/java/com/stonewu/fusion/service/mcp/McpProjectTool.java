@@ -146,8 +146,26 @@ enum McpProjectTool {
     SOUNDSCAPE_CUE_REGISTER(true, "注册同项目托管BGM/SFX声景素材，或通过FFmpeg合成标准原型声景音频"),
     SOUNDSCAPE_CUE_SEARCH(false, "按类别与情绪关键词检索项目声景库"),
     SOUNDSCAPE_MIX_PLAN_UPSERT(true, "新增或更新单集多轨声景混音编排（BGM段落、卡点SFX、人声闪避与-14 LUFS母带配置）"),
-    EPISODE_MASTER_RENDER(true, "事务外调用FFmpeg执行BGM闪避混音、卡点SFX、-14 LUFS标准化、ebur128实测与Java2D字幕成片渲染");
+    EPISODE_MASTER_RENDER(true, "事务外调用FFmpeg执行BGM闪避混音、卡点SFX、-14 LUFS标准化、ebur128实测与Java2D字幕成片渲染"),
     // === END PHASE 3A ===
+    // === BEGIN PHASE 3B ===
+    MODEL_PROFILE_UPSERT(true, "新增或覆盖项目级异构视频模型与生成模式能力画像"),
+    MODEL_PROFILE_LIST(false, "查询项目生效的异构视频模型能力画像与拉普拉斯平滑胜率"),
+    SHOT_TIER_CLASSIFY_AND_ROUTE(true, "对分镜执行 S/A/B 算力分级、异构多模型路由并确定性编译目标模型提示词方言"),
+    SHOT_ROUTE_REPORT_OUTCOME(true, "回填路由执行结果并平滑更新胜率，失败时沿降级链自动切换模型并重编译方言"),
+    SHOT_B_TIER_25D_RENDER(true, "在数据库事务外调用真实 FFmpeg 将同项目静态图渲染为 B 级 2.5D 微动过渡视频"),
+    AUTONOMY_POLICY_UPSERT(true, "配置项目级分级自动驾驶治理策略与强制人工审批里程碑"),
+    AUTONOMY_GATE_EVALUATE(true, "执行目标级自动驾驶放行或挂起裁决（含审美校准红牌与必审里程碑保护）"),
+    TASTE_CALIBRATION_RECORD(true, "记录人类推翻 VLM 的正负视觉审美校准样本并同步沉淀至项目审美记忆库"),
+    TASTE_CALIBRATION_PACK_GET(false, "获取项目当前生效的正负审美校准标尺、维度偏移与 Few-Shot 判例提示词"),
+    SCREENING_WORKSPACE_GET(false, "单次聚合获取总导演沉浸看片室（最新粗剪/预演、候选对照、五轨对齐镜头时间轴与省审统计）"),
+    SEASON_BATCH_DRY_RUN(true, "执行整季多集开工前零算力试算沙盒，输出算力区间、预算缺口与人类停靠点清单"),
+    SEASON_BATCH_CREATE_AND_START(true, "创建并启动整季多集并行制片 DAG 批次（含跨集衔接依赖与共享资产清单）"),
+    SEASON_DAG_CLAIM_NEXT(true, "并发安全领活下一个 READY 的整季 DAG 节点（严格受 max_parallel_episodes 约束）"),
+    SEASON_DAG_NODE_COMPLETE(true, "回填整季 DAG 节点完成状态并按拓扑自动解锁下游节点"),
+    SEASON_CIRCUIT_TRIP(true, "触发跨集血缘实时熔断器，原子冻结其他集数依赖脏资产的节点并记录避免浪费算力"),
+    SEASON_CIRCUIT_RECOVER(true, "校验上游脏资产已脱离 DIRTY 后精准解冻恢复跨集熔断节点");
+    // === END PHASE 3B ===
 
     final boolean write;
     final String description;
