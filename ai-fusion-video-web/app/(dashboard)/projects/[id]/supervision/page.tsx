@@ -4,16 +4,17 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import {
   Activity,
-  // === BEGIN PHASE 2A ===
   BookOpen,
   Eye,
   Film,
-  // === END PHASE 2A ===
   GitBranch,
   Inbox,
   Loader2,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
+  Trophy,
+  Workflow,
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { MainContentFrame } from "@/components/dashboard/main-content-frame";
@@ -35,21 +36,56 @@ import {
   type PipelineFunnel,
 } from "@/lib/api/supervision";
 import { toastApiError } from "@/lib/api/toast-api-error";
+import {
+  SUPERVISION_GROUPS,
+  findGroupForTab,
+  type SupervisionGroupKey,
+  type SupervisionTabKey,
+} from "@/lib/supervision-navigation";
 import { useProject } from "../project-context";
 import { DecisionInboxPanel } from "./_components/decision-inbox-panel";
 import { GatesPrecheckPanel } from "./_components/gates-precheck-panel";
 import { ObservabilityPanel } from "./_components/observability-panel";
 import { SignOffLineagePanel } from "./_components/signoff-lineage-panel";
-// === BEGIN PHASE 2A ===
 import { SeriesBiblePromptPanel } from "./_components/SeriesBiblePromptPanel";
 import { VlmContinuityCriticPanel } from "./_components/VlmContinuityCriticPanel";
 import { AnimaticTimelinePanel } from "./_components/AnimaticTimelinePanel";
-// === END PHASE 2A ===
+import { AgentRuntimeEventBusPanel } from "./_components/AgentRuntimeEventBusPanel";
+import { TournamentSurgicalRepairPanel } from "./_components/TournamentSurgicalRepairPanel";
+import { TrajectoryRecipeFlywheelPanel } from "./_components/TrajectoryRecipeFlywheelPanel";
+
+function renderTabIcon(tab: SupervisionTabKey) {
+  switch (tab) {
+    case "decisions":
+      return <Inbox className="size-4" />;
+    case "signoff":
+      return <GitBranch className="size-4" />;
+    case "gates":
+      return <ShieldCheck className="size-4" />;
+    case "observability":
+      return <Activity className="size-4" />;
+    case "bible-prompt":
+      return <BookOpen className="size-4" />;
+    case "vlm-critic":
+      return <Eye className="size-4" />;
+    case "animatic-timeline":
+      return <Film className="size-4" />;
+    case "phase2b-tournament":
+      return <Trophy className="size-4" />;
+    case "phase2b-runtime":
+      return <Workflow className="size-4" />;
+    case "phase2b-flywheel":
+      return <Sparkles className="size-4" />;
+  }
+}
 
 export default function ProjectSupervisionPage() {
   const projectId = Number(useParams().id);
   const { project } = useProject();
   const reduceMotion = useReducedMotion();
+
+  const [activeGroup, setActiveGroup] = useState<SupervisionGroupKey>("governance");
+  const [activeTab, setActiveTab] = useState<SupervisionTabKey>("decisions");
 
   const [loading, setLoading] = useState(true);
   const [decisions, setDecisions] = useState<DecisionView[]>([]);
@@ -114,6 +150,21 @@ export default function ProjectSupervisionPage() {
     void loadAll();
   }, [loadAll]);
 
+  const handleGroupSelect = (groupKey: SupervisionGroupKey) => {
+    setActiveGroup(groupKey);
+    const group = SUPERVISION_GROUPS.find((item) => item.key === groupKey);
+    if (group && !group.tabs.some((tab) => tab.key === activeTab)) {
+      setActiveTab(group.tabs[0].key);
+    }
+  };
+
+  const handleTabChange = (nextTab: string) => {
+    const typedTab = nextTab as SupervisionTabKey;
+    setActiveTab(typedTab);
+    setActiveGroup(findGroupForTab(typedTab));
+  };
+
+  const currentGroup = SUPERVISION_GROUPS.find((item) => item.key === activeGroup) ?? SUPERVISION_GROUPS[0];
   const pendingDecisions = decisions.filter((item) => item.status === "PENDING").length;
   const rerunCount = manifest?.totalRerunTargets ?? 0;
   const budgetPct = funnel?.budget?.usagePct ?? 0;
@@ -134,7 +185,7 @@ export default function ProjectSupervisionPage() {
               <Badge variant="outline">{project?.name ?? `项目 #${projectId}`}</Badge>
             </div>
             <p className="text-sm text-muted-foreground">
-              统一管理里程碑锁稿、异常升级裁决、镜头局部签收与血缘重跑清单、确定性 Gate 预检及算力护栏。
+              统一编排治理锁稿、剧集圣经与视觉预剪、赛马微创返修及反应式事件飞轮。
             </p>
           </div>
           <Button variant="outline" onClick={loadAll} disabled={loading}>
@@ -142,6 +193,50 @@ export default function ProjectSupervisionPage() {
             刷新全部
           </Button>
         </div>
+
+        {/* 一级域分组导航 */}
+        <nav
+          aria-label="监督能力域导航"
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-border/30 bg-card/50 p-1.5 backdrop-blur-sm"
+        >
+          {SUPERVISION_GROUPS.map((group) => {
+            const isSelected = group.key === activeGroup;
+            const badgeCount =
+              group.key === "governance" ? pendingDecisions + rerunCount : 0;
+            return (
+              <button
+                key={group.key}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => handleGroupSelect(group.key)}
+                className={
+                  isSelected
+                    ? "inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                    : "inline-flex h-9 items-center gap-2 rounded-lg px-3.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                }
+              >
+                <span>{group.label}</span>
+                <span
+                  className={
+                    isSelected
+                      ? "text-xs text-primary-foreground/80"
+                      : "text-xs text-muted-foreground/80"
+                  }
+                >
+                  {group.tabs.length}
+                </span>
+                {badgeCount > 0 && (
+                  <Badge variant={isSelected ? "secondary" : "destructive"}>
+                    {badgeCount}
+                  </Badge>
+                )}
+              </button>
+            );
+          })}
+          <span className="ml-auto hidden px-2 text-xs text-muted-foreground md:inline">
+            {currentGroup.description}
+          </span>
+        </nav>
 
         {/* 顶部关键状态摘要条 */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -184,41 +279,23 @@ export default function ProjectSupervisionPage() {
             <Loader2 className="size-6 animate-spin text-muted-foreground" />
           </div>
         ) : (
-          <Tabs defaultValue="decisions" className="space-y-4">
-            <TabsList>
-              <TabsTrigger value="decisions">
-                <Inbox className="size-4" />
-                监督决策台
-                {pendingDecisions > 0 && <Badge variant="secondary">{pendingDecisions}</Badge>}
-              </TabsTrigger>
-              <TabsTrigger value="signoff">
-                <GitBranch className="size-4" />
-                审片与血缘重跑
-                {rerunCount > 0 && <Badge variant="destructive">{rerunCount}</Badge>}
-              </TabsTrigger>
-              <TabsTrigger value="gates">
-                <ShieldCheck className="size-4" />
-                Gate 与预检租约
-              </TabsTrigger>
-              <TabsTrigger value="observability">
-                <Activity className="size-4" />
-                审美回流与算力护栏
-              </TabsTrigger>
-              {/* === BEGIN PHASE 2A === */}
-              <TabsTrigger value="bible-prompt">
-                <BookOpen className="size-4" />
-                圣经与提示词门禁
-              </TabsTrigger>
-              <TabsTrigger value="vlm-critic">
-                <Eye className="size-4" />
-                视觉连续性预审
-              </TabsTrigger>
-              <TabsTrigger value="animatic-timeline">
-                <Film className="size-4" />
-                Animatic 与多轨粗剪
-              </TabsTrigger>
-              {/* === END PHASE 2A === */}
-            </TabsList>
+          <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4">
+            <div className="overflow-x-auto pb-1">
+              <TabsList>
+                {currentGroup.tabs.map((tab) => (
+                  <TabsTrigger key={tab.key} value={tab.key}>
+                    {renderTabIcon(tab.key)}
+                    {tab.label}
+                    {tab.key === "decisions" && pendingDecisions > 0 && (
+                      <Badge variant="secondary">{pendingDecisions}</Badge>
+                    )}
+                    {tab.key === "signoff" && rerunCount > 0 && (
+                      <Badge variant="destructive">{rerunCount}</Badge>
+                    )}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
 
             <TabsContent value="decisions">
               <DecisionInboxPanel
@@ -261,7 +338,6 @@ export default function ProjectSupervisionPage() {
               />
             </TabsContent>
 
-            {/* === BEGIN PHASE 2A === */}
             <TabsContent value="bible-prompt">
               <SeriesBiblePromptPanel projectId={projectId} />
             </TabsContent>
@@ -273,7 +349,18 @@ export default function ProjectSupervisionPage() {
             <TabsContent value="animatic-timeline">
               <AnimaticTimelinePanel projectId={projectId} />
             </TabsContent>
-            {/* === END PHASE 2A === */}
+
+            <TabsContent value="phase2b-tournament">
+              <TournamentSurgicalRepairPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="phase2b-runtime">
+              <AgentRuntimeEventBusPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="phase2b-flywheel">
+              <TrajectoryRecipeFlywheelPanel projectId={projectId} />
+            </TabsContent>
           </Tabs>
         )}
       </motion.div>

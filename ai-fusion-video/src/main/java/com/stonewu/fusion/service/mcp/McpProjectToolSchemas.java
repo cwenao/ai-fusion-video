@@ -241,6 +241,11 @@ class McpProjectToolSchemas {
             params.put("requestId", pattern(REQUEST_PATTERN));
             required.add("requestId");
         }
+        // === BEGIN PHASE 2B ===
+        if (McpProjectPhase2bSchemas.handles(tool)) {
+            return McpProjectPhase2bSchemas.buildSchema(tool, params, required);
+        }
+        // === END PHASE 2B ===
         switch (tool) {
             case PRODUCTION_SCENE -> {
                 required(params, required, "sceneId", ID);
