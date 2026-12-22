@@ -51,12 +51,17 @@ class McpProjectTools {
     private final CanvasJson json;
     private final McpProjectProduction production;
     private final McpProjectSupervision supervision;
+    // === BEGIN PHASE 2A ===
+    private final McpProjectPhase2aSupervision phase2aSupervision;
+    // === END PHASE 2A ===
 
     @Autowired
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
                     McpProjectMedia media, McpProjectGeneration generation, McpProjectVideos videos,
                     StoryboardRetakes retakes, ResourceCommandService commands, CanvasJson json,
-                    McpProjectProduction production, McpProjectSupervision supervision) {
+                    McpProjectProduction production, McpProjectSupervision supervision,
+                    // === BEGIN PHASE 2A ===
+                    McpProjectPhase2aSupervision phase2aSupervision) {
         this.credentials = credentials;
         this.schemas = schemas;
         this.resources = resources;
@@ -68,7 +73,17 @@ class McpProjectTools {
         this.json = json;
         this.production = production;
         this.supervision = supervision;
+        this.phase2aSupervision = phase2aSupervision;
     }
+
+    McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
+                    McpProjectMedia media, McpProjectGeneration generation, McpProjectVideos videos,
+                    StoryboardRetakes retakes, ResourceCommandService commands, CanvasJson json,
+                    McpProjectProduction production, McpProjectSupervision supervision) {
+        this(credentials, schemas, resources, media, generation, videos, retakes, commands, json, production,
+                supervision, null);
+    }
+    // === END PHASE 2A ===
 
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
                     McpProjectMedia media, McpProjectGeneration generation, McpProjectVideos videos,
@@ -205,6 +220,19 @@ class McpProjectTools {
                 }
                 yield Outcome.read(supervision.execute(tool, grant, args, key));
             }
+            // === BEGIN PHASE 2A ===
+            case BIBLE_VARIANT_UPSERT, BIBLE_SCENE_RIG_UPSERT, CONTEXT_PACK_GET,
+                 SHOT_PLAN_VALIDATE, VIDEO_PROMPT_COMPILE, VIDEO_PROMPT_COMPLETENESS_GATE,
+                 VLM_CRITIC_EVALUATE, VLM_CRITIC_GET,
+                 VOICE_CAST_UPSERT, DIALOGUE_AUDIO_BIND, ANIMATIC_RENDER,
+                 TIMELINE_MANIFEST_UPSERT, TIMELINE_HOT_SWAP_SHOT, TIMELINE_RENDER_ROUGH_CUT,
+                 TIMELINE_RESOLVE_TIMECODE -> {
+                if (phase2aSupervision == null) {
+                    throw new IllegalStateException("Phase 2A 项目监督服务未装配");
+                }
+                yield Outcome.read(phase2aSupervision.execute(tool, grant, args, key));
+            }
+            // === END PHASE 2A ===
         };
     }
 

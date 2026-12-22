@@ -25,6 +25,9 @@ public class DecisionInboxService {
     public static final Set<String> DECISION_TYPES = Set.of("MILESTONE_LOCK", "EXCEPTION_ESCALATION");
     public static final Set<String> CATEGORIES = Set.of(
             "SYNOPSIS", "EPISODE_SCRIPT", "ASSET_LOOKDEV", "EPISODE_CUT",
+            // === BEGIN PHASE 2A ===
+            "ANIMATIC_PRE_VIZ",
+            // === END PHASE 2A ===
             "REWORK_LIMIT", "LOCKED_OVERRIDE", "BUDGET_EXCEEDED");
     public static final Set<String> ACTIONS = Set.of(
             "APPROVE_AND_LOCK", "REJECT_WITH_INSTRUCTIONS", "GRANT_OVERRIDE", "UNLOCK", "APPROVE_BUDGET_TOPUP");

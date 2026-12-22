@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase2a.ShotPlanContinuityLinkMapper">
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase2a.ShotPlanContinuityLinkEntity">
+        SELECT *
+        FROM afv_shot_plan_continuity_link
+        WHERE project_id = #{projectId}
+          AND from_shot_id = #{fromShotId}
+          AND to_shot_id = #{toShotId}
+        FOR UPDATE
+    </select>
+</mapper>

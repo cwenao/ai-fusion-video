@@ -4,6 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import {
   Activity,
+  // === BEGIN PHASE 2A ===
+  BookOpen,
+  Eye,
+  Film,
+  // === END PHASE 2A ===
   GitBranch,
   Inbox,
   Loader2,
@@ -35,6 +40,11 @@ import { DecisionInboxPanel } from "./_components/decision-inbox-panel";
 import { GatesPrecheckPanel } from "./_components/gates-precheck-panel";
 import { ObservabilityPanel } from "./_components/observability-panel";
 import { SignOffLineagePanel } from "./_components/signoff-lineage-panel";
+// === BEGIN PHASE 2A ===
+import { SeriesBiblePromptPanel } from "./_components/SeriesBiblePromptPanel";
+import { VlmContinuityCriticPanel } from "./_components/VlmContinuityCriticPanel";
+import { AnimaticTimelinePanel } from "./_components/AnimaticTimelinePanel";
+// === END PHASE 2A ===
 
 export default function ProjectSupervisionPage() {
   const projectId = Number(useParams().id);
@@ -194,6 +204,20 @@ export default function ProjectSupervisionPage() {
                 <Activity className="size-4" />
                 审美回流与算力护栏
               </TabsTrigger>
+              {/* === BEGIN PHASE 2A === */}
+              <TabsTrigger value="bible-prompt">
+                <BookOpen className="size-4" />
+                圣经与提示词门禁
+              </TabsTrigger>
+              <TabsTrigger value="vlm-critic">
+                <Eye className="size-4" />
+                视觉连续性预审
+              </TabsTrigger>
+              <TabsTrigger value="animatic-timeline">
+                <Film className="size-4" />
+                Animatic 与多轨粗剪
+              </TabsTrigger>
+              {/* === END PHASE 2A === */}
             </TabsList>
 
             <TabsContent value="decisions">
@@ -236,6 +260,20 @@ export default function ProjectSupervisionPage() {
                 onRefresh={loadAll}
               />
             </TabsContent>
+
+            {/* === BEGIN PHASE 2A === */}
+            <TabsContent value="bible-prompt">
+              <SeriesBiblePromptPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="vlm-critic">
+              <VlmContinuityCriticPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="animatic-timeline">
+              <AnimaticTimelinePanel projectId={projectId} />
+            </TabsContent>
+            {/* === END PHASE 2A === */}
           </Tabs>
         )}
       </motion.div>

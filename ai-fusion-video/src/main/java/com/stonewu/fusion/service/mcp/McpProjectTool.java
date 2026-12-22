@@ -92,7 +92,24 @@ enum McpProjectTool {
     LINEAGE_SYNC(true, "同步或登记项目全链路创作血缘图（剧本场次 -> 资产 -> 分镜镜头 -> 视频）"),
     LINEAGE_MANIFEST_GET(false, "获取最小重跑清单（Minimal Re-run Manifest），精准列出 REJECTED/DIRTY/PRECHECK_FAILED 目标及原因"),
     AESTHETIC_CONTEXT_GET(false, "拉取项目级人类审美与连续性约束上下文（正向标杆、高频缺陷规避与导演指令）供生成注入"),
-    OBSERVABILITY_FUNNEL_GET(false, "查询项目工序漏斗、Gate 一次通过率、缺陷热点及算力预算消耗状态");
+    OBSERVABILITY_FUNNEL_GET(false, "查询项目工序漏斗、Gate 一次通过率、缺陷热点及算力预算消耗状态"),
+    // === BEGIN PHASE 2A ===
+    BIBLE_VARIANT_UPSERT(true, "新增或更新剧集圣经角色跨集跨场状态变体，并强制校验定妆参考媒体同项目归属"),
+    BIBLE_SCENE_RIG_UPSERT(true, "新增或更新场次连续性锚点包 SceneRig（主视觉基准图、主光源色温、180°空间轴线与在场道具）"),
+    CONTEXT_PACK_GET(false, "单次聚合获取工序级 Context Pack（剧本片段、生效角色变体、SceneRig、邻镜尾帧接力、审美约束与未解决缺陷，支持 tokenBudgetChars 裁剪）"),
+    SHOT_PLAN_VALIDATE(false, "校验分镜时长物理遵循窗口、单节拍过载、冲突运镜、台词时长溢出与连续短镜碎切割裂风险，并输出原子拆镜接力提案"),
+    VIDEO_PROMPT_COMPILE(true, "将 8 维结构化提示词槽位与剧集圣经/上镜尾帧确定性编译为 H3 视频提示词与参考媒体绑定清单"),
+    VIDEO_PROMPT_COMPLETENESS_GATE(false, "对 8 维结构化提示词或自由文本提示词执行 0-100 完整度与连续性确定性门禁审查并输出补齐处方"),
+    VLM_CRITIC_EVALUATE(true, "对托管成片执行真实 FFmpeg 抽帧宫格接触表 + 尾帧提取 + 5 维视觉连续性预审与前置自愈/超限升级路由"),
+    VLM_CRITIC_GET(false, "读取指定目标最近一次多模态视觉连续性预审报告、宫格媒体 ID、尾帧锚点与自愈处方"),
+    VOICE_CAST_UPSERT(true, "新增或更新角色音色锚点配置（voiceCode、语速倍率、默认情绪与样音）"),
+    DIALOGUE_AUDIO_BIND(true, "绑定分镜配音音频或合成占位导轨，通过真实 FFprobe 测量时长并回写驱动分镜时长校验"),
+    ANIMATIC_RENDER(true, "调用真实 FFmpeg 合成 2D Animatic 动态故事板预演视频并可选发起 ANIMATIC_PRE_VIZ 里程碑锁稿"),
+    TIMELINE_MANIFEST_UPSERT(true, "新增或更新声明式多轨粗剪时间线清单（视频轨、J/L-Cut 对白轨、BGM 闪避轨与字幕轨）"),
+    TIMELINE_HOT_SWAP_SHOT(true, "在保留原有音频桥接与时间线拓扑前提下热替换单个分镜成片素材并标记粗剪待重渲染"),
+    TIMELINE_RENDER_ROUGH_CUT(true, "调用真实 FFmpeg 按时间线清单渲染多轨粗剪成片并生成总时间码反查映射表"),
+    TIMELINE_RESOLVE_TIMECODE(false, "根据粗剪总进度条秒数精确反查所属镜头 shotId、镜号与镜内相对时间戳");
+    // === END PHASE 2A ===
 
     final boolean write;
     final String description;
