@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper">
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity">
+        SELECT *
+        FROM afv_bible_character_variant
+        WHERE project_id = #{projectId}
+          AND character_asset_id = #{characterAssetId}
+          AND variant_code = #{variantCode}
+        FOR UPDATE
+    </select>
+</mapper>

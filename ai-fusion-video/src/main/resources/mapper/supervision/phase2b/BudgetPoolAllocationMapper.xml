@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase2b.BudgetPoolAllocationMapper">
+    <insert id="insertIgnoreIfAbsent">
+        INSERT IGNORE INTO afv_budget_pool_allocation (
+            project_id, exploration_quota, exploration_consumed,
+            production_quota, production_consumed, hard_stop_enabled,
+            version, create_time, update_time
+        ) VALUES (
+            #{projectId}, #{explorationQuota}, 0,
+            #{productionQuota}, 0, 1,
+            0, NOW(), NOW()
+        )
+    </insert>
+
+    <select id="selectByProjectIdForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase2b.BudgetPoolAllocationEntity">
+        SELECT *
+        FROM afv_budget_pool_allocation
+        WHERE project_id = #{projectId}
+        FOR UPDATE
+    </select>
+</mapper>

@@ -68,6 +68,9 @@ class McpProjectToolSchemas {
     private static final Map<String, Object> DECISION_TYPE = choice("MILESTONE_LOCK", "EXCEPTION_ESCALATION");
     private static final Map<String, Object> DECISION_CATEGORY = choice(
             "SYNOPSIS", "EPISODE_SCRIPT", "ASSET_LOOKDEV", "EPISODE_CUT",
+            // === BEGIN PHASE 2A ===
+            "ANIMATIC_PRE_VIZ",
+            // === END PHASE 2A ===
             "REWORK_LIMIT", "LOCKED_OVERRIDE", "BUDGET_EXCEEDED");
     private static final Map<String, Object> SHORT_TOKEN = Map.of("type", "string", "minLength", 1, "maxLength", 128);
 
@@ -238,6 +241,11 @@ class McpProjectToolSchemas {
             params.put("requestId", pattern(REQUEST_PATTERN));
             required.add("requestId");
         }
+        // === BEGIN PHASE 2B ===
+        if (McpProjectPhase2bSchemas.handles(tool)) {
+            return McpProjectPhase2bSchemas.buildSchema(tool, params, required);
+        }
+        // === END PHASE 2B ===
         switch (tool) {
             case PRODUCTION_SCENE -> {
                 required(params, required, "sceneId", ID);
@@ -486,6 +494,14 @@ class McpProjectToolSchemas {
             }
             case LINEAGE_MANIFEST_GET, AESTHETIC_CONTEXT_GET, OBSERVABILITY_FUNNEL_GET -> {
             }
+            // === BEGIN PHASE 2A ===
+            case BIBLE_VARIANT_UPSERT, BIBLE_SCENE_RIG_UPSERT, CONTEXT_PACK_GET,
+                 SHOT_PLAN_VALIDATE, VIDEO_PROMPT_COMPILE, VIDEO_PROMPT_COMPLETENESS_GATE,
+                 VLM_CRITIC_EVALUATE, VLM_CRITIC_GET,
+                 VOICE_CAST_UPSERT, DIALOGUE_AUDIO_BIND, ANIMATIC_RENDER,
+                 TIMELINE_MANIFEST_UPSERT, TIMELINE_HOT_SWAP_SHOT, TIMELINE_RENDER_ROUGH_CUT,
+                 TIMELINE_RESOLVE_TIMECODE -> McpProjectPhase2aSchemas.populate(tool, params, required);
+            // === END PHASE 2A ===
         }
         if (tool == McpProjectTool.PROMPT_SET || tool == McpProjectTool.MEDIA_BIND) {
             required(params, required, "expectedVersion", VERSION);

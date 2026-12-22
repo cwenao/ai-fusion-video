@@ -11,7 +11,9 @@ import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.supervision.DecisionInboxMapper;
 import com.stonewu.fusion.mapper.supervision.TargetReviewEventMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
-import lombok.RequiredArgsConstructor;
+import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,7 +28,6 @@ import java.util.Objects;
  * 能力四：多候选/修订版 Diff 对照与镜头级批量局部签收服务
  */
 @Service
-@RequiredArgsConstructor
 public class PartialSignOffService {
     private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
     };
@@ -40,6 +41,29 @@ public class PartialSignOffService {
     private final StoryboardItemMapper storyboardItemMapper;
     private final AssetItemMapper assetItemMapper;
     private final CanvasJson json;
+    private final ShotRecipeFlywheelService recipeFlywheelService;
+
+    @Autowired
+    public PartialSignOffService(
+            TargetGovernanceService governanceService,
+            TargetReviewEventMapper reviewEventMapper,
+            MediaPrecheckService precheckService,
+            AestheticMemoryService aestheticMemoryService,
+            DecisionInboxMapper decisionMapper,
+            StoryboardItemMapper storyboardItemMapper,
+            AssetItemMapper assetItemMapper,
+            CanvasJson json,
+            ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider) {
+        this.governanceService = governanceService;
+        this.reviewEventMapper = reviewEventMapper;
+        this.precheckService = precheckService;
+        this.aestheticMemoryService = aestheticMemoryService;
+        this.decisionMapper = decisionMapper;
+        this.storyboardItemMapper = storyboardItemMapper;
+        this.assetItemMapper = assetItemMapper;
+        this.json = json;
+        this.recipeFlywheelService = recipeFlywheelProvider == null ? null : recipeFlywheelProvider.getIfAvailable();
+    }
 
     public record TargetItemRef(String targetKind, Long targetId, String note) {
     }
@@ -141,6 +165,19 @@ public class PartialSignOffService {
                             "锁稿标杆：" + title,
                             prompt != null && !prompt.isBlank() ? "基准提示词与风格参考：" + truncate(prompt, 400) : note,
                             mediaUrl, actorId);
+                }
+
+                // 跨阶段闭环 D：镜头一次过审或锁稿标杆时，自动从 Phase 2A 8 维 PromptShotSpec 蒸馏 ShotRecipe
+                boolean oneShotOrBenchmark = request.lockApproved()
+                        || (snap.revisionCount() <= 1 && snap.consecutiveReworks() == 0);
+                if (recipeFlywheelService != null && TargetKinds.SHOT.equals(kind) && oneShotOrBenchmark) {
+                    recipeFlywheelService.autoDistillFromShotSpecIfEligible(
+                            projectId,
+                            item.targetId(),
+                            (request.lockApproved() ? "锁稿标杆配方：" : "一次过审配方：") + title,
+                            request.lockApproved() ? "SIGN_OFF_LOCKED" : "ONE_SHOT_APPROVED",
+                            note,
+                            actorId);
                 }
             }
         }

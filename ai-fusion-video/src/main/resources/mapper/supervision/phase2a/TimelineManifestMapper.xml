@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase2a.TimelineManifestMapper">
+    <select id="selectForUpdateByScope" resultType="com.stonewu.fusion.entity.supervision.phase2a.TimelineManifestEntity">
+        SELECT *
+        FROM afv_timeline_manifest
+        WHERE project_id = #{projectId}
+          AND scope_key = #{scopeKey}
+        FOR UPDATE
+    </select>
+
+    <select id="selectForUpdateById" resultType="com.stonewu.fusion.entity.supervision.phase2a.TimelineManifestEntity">
+        SELECT *
+        FROM afv_timeline_manifest
+        WHERE project_id = #{projectId}
+          AND id = #{id}
+        FOR UPDATE
+    </select>
+</mapper>

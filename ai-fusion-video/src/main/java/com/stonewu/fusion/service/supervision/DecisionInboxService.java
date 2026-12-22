@@ -4,9 +4,14 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
 import com.stonewu.fusion.entity.supervision.OverrideAuthorizationEntity;
+import com.stonewu.fusion.entity.supervision.phase2b.BudgetPoolAllocationEntity;
 import com.stonewu.fusion.mapper.supervision.DecisionInboxMapper;
+import com.stonewu.fusion.mapper.supervision.phase2b.BudgetPoolAllocationMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
-import lombok.RequiredArgsConstructor;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
+import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,11 +25,13 @@ import java.util.Set;
  * 能力三：面向人类的“里程碑与例外决策台”（Decision Inbox Cockpit）
  */
 @Service
-@RequiredArgsConstructor
 public class DecisionInboxService {
     public static final Set<String> DECISION_TYPES = Set.of("MILESTONE_LOCK", "EXCEPTION_ESCALATION");
     public static final Set<String> CATEGORIES = Set.of(
             "SYNOPSIS", "EPISODE_SCRIPT", "ASSET_LOOKDEV", "EPISODE_CUT",
+            // === BEGIN PHASE 2A ===
+            "ANIMATIC_PRE_VIZ",
+            // === END PHASE 2A ===
             "REWORK_LIMIT", "LOCKED_OVERRIDE", "BUDGET_EXCEEDED");
     public static final Set<String> ACTIONS = Set.of(
             "APPROVE_AND_LOCK", "REJECT_WITH_INSTRUCTIONS", "GRANT_OVERRIDE", "UNLOCK", "APPROVE_BUDGET_TOPUP");
@@ -40,6 +47,30 @@ public class DecisionInboxService {
     private final AestheticMemoryService aestheticMemoryService;
     private final BudgetObservabilityService budgetService;
     private final CanvasJson json;
+    private final ReactiveEventOutboxService eventOutboxService;
+    private final BudgetPoolAllocationMapper budgetPoolMapper;
+
+    @Autowired
+    public DecisionInboxService(
+            DecisionInboxMapper decisionMapper,
+            TargetGovernanceService governanceService,
+            DeterministicGateService gateService,
+            MediaPrecheckService precheckService,
+            AestheticMemoryService aestheticMemoryService,
+            BudgetObservabilityService budgetService,
+            CanvasJson json,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider,
+            ObjectProvider<BudgetPoolAllocationMapper> budgetPoolMapperProvider) {
+        this.decisionMapper = decisionMapper;
+        this.governanceService = governanceService;
+        this.gateService = gateService;
+        this.precheckService = precheckService;
+        this.aestheticMemoryService = aestheticMemoryService;
+        this.budgetService = budgetService;
+        this.json = json;
+        this.eventOutboxService = eventOutboxProvider == null ? null : eventOutboxProvider.getIfAvailable();
+        this.budgetPoolMapper = budgetPoolMapperProvider == null ? null : budgetPoolMapperProvider.getIfAvailable();
+    }
 
     public record SubmitDecisionRequest(
             String decisionType,
@@ -249,8 +280,10 @@ public class DecisionInboxService {
                 int units = req.approvedBudgetUnits() != null && req.approvedBudgetUnits() > 0
                         ? req.approvedBudgetUnits()
                         : (entity.getRequestedBudgetUnits() == null ? 500 : entity.getRequestedBudgetUnits());
+                BudgetObservabilityService.BudgetStatus preTopUpBudget = budgetService.getBudgetStatus(projectId);
                 budgetService.approveTopUp(projectId, units, actorId,
                         note.isBlank() ? "决策台批准追加算力额度" : note);
+                syncBudgetPoolQuotaTopUp(projectId, entity, units, preTopUpBudget.maxComputeUnits());
             }
             default -> throw SupervisionException.invalid("不支持的裁决动作: " + action);
         }
@@ -270,7 +303,78 @@ public class DecisionInboxService {
         if (updated == 0) {
             throw SupervisionException.versionConflict("decision", decisionId, currentVersion, currentVersion + 1);
         }
+
+        // 跨阶段闭环 B：人类完成拍板后在同一事务发布 DECISION_RESOLVED，零轮询唤醒下游 Agent
+        if (eventOutboxService != null) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("decisionId", entity.getId());
+            payload.put("decisionType", entity.getDecisionType());
+            payload.put("category", entity.getCategory());
+            payload.put("title", entity.getTitle());
+            payload.put("status", nextStatus);
+            payload.put("action", action);
+            payload.put("targetKind", entity.getTargetKind());
+            payload.put("targetId", entity.getTargetId());
+            payload.put("targetIds", affectedIds);
+            payload.put("decisionNote", note);
+            payload.put("decidedBy", actorId);
+            payload.put("hasOverrideToken", overrideToken != null && !overrideToken.isBlank());
+            eventOutboxService.publishEvent(
+                    projectId, null, Phase2bEventTypes.DECISION_RESOLVED, "decision", entity.getId(), payload);
+        }
+
         return toView(entity);
+    }
+
+    /**
+     * 决策台批准提额后同步回写双预算池配额（行锁原子更新），打通超限升级 -> 批准提额 -> 立即恢复可用闭环。
+     */
+    private void syncBudgetPoolQuotaTopUp(Long projectId, DecisionInboxEntity entity,
+                                          int topUpUnits, int preTopUpMaxComputeUnits) {
+        if (budgetPoolMapper == null || topUpUnits <= 0) {
+            return;
+        }
+        Map<String, Object> evidence = (entity.getEvidenceJson() == null || entity.getEvidenceJson().isBlank())
+                ? Map.of()
+                : json.read(entity.getEvidenceJson(), MAP_TYPE);
+        String rawPoolHint = null;
+        if (evidence != null) {
+            if (evidence.get("poolType") != null) {
+                rawPoolHint = String.valueOf(evidence.get("poolType"));
+            } else if (evidence.get("operationType") != null) {
+                rawPoolHint = String.valueOf(evidence.get("operationType"));
+            }
+        }
+        String normalizedHint = rawPoolHint == null ? "" : rawPoolHint.trim().toUpperCase();
+        boolean isExploration = "EXPLORATION_POOL".equals(normalizedHint) || "EXPLORATION".equals(normalizedHint);
+        boolean isProduction = "PRODUCTION_POOL".equals(normalizedHint) || "PRODUCTION".equals(normalizedHint);
+
+        BudgetPoolAllocationEntity locked = budgetPoolMapper.selectByProjectIdForUpdate(projectId);
+        if (locked == null && (isExploration || isProduction)) {
+            int baseTotal = Math.max(100, preTopUpMaxComputeUnits);
+            int baseExp = Math.max(100, (int) Math.round(baseTotal * 0.3));
+            int baseProd = Math.max(100, baseTotal - baseExp);
+            budgetPoolMapper.insertIgnoreIfAbsent(projectId, baseExp, baseProd);
+            locked = budgetPoolMapper.selectByProjectIdForUpdate(projectId);
+        }
+        if (locked == null) {
+            return;
+        }
+        int curExp = locked.getExplorationQuota() == null ? 0 : locked.getExplorationQuota();
+        int curProd = locked.getProductionQuota() == null ? 0 : locked.getProductionQuota();
+        if (isExploration) {
+            locked.setExplorationQuota(curExp + topUpUnits);
+        } else if (isProduction) {
+            locked.setProductionQuota(curProd + topUpUnits);
+        } else {
+            int expAdd = (int) Math.round(topUpUnits * 0.3);
+            int prodAdd = topUpUnits - expAdd;
+            locked.setExplorationQuota(curExp + expAdd);
+            locked.setProductionQuota(curProd + prodAdd);
+        }
+        locked.setVersion((locked.getVersion() == null ? 0 : locked.getVersion()) + 1);
+        locked.setUpdateTime(LocalDateTime.now());
+        budgetPoolMapper.updateById(locked);
     }
 
     private DecisionInboxEntity requireEntity(Long projectId, Long decisionId) {

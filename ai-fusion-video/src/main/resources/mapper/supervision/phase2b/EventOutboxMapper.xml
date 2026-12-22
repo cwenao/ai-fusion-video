@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase2b.EventOutboxMapper">
+    <select id="selectPendingBatchForUpdateSkipLocked"
+            resultType="com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity">
+        SELECT *
+        FROM afv_event_outbox
+        WHERE (
+            (status = 'PENDING' AND next_attempt_at &lt;= NOW())
+            OR (status = 'PROCESSING' AND locked_at IS NOT NULL AND locked_at &lt;= #{staleBefore})
+        )
+        <if test="projectId != null">
+          AND project_id = #{projectId}
+        </if>
+        ORDER BY id ASC
+        LIMIT #{limit}
+        FOR UPDATE SKIP LOCKED
+    </select>
+
+    <select id="selectByIdForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity">
+        SELECT *
+        FROM afv_event_outbox
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+</mapper>

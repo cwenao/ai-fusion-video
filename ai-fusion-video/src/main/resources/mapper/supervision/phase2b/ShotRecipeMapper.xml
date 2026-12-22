@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase2b.ShotRecipeMapper">
+    <select id="selectByIdForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase2b.ShotRecipeEntity">
+        SELECT *
+        FROM afv_shot_recipe
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+</mapper>
