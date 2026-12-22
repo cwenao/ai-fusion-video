@@ -31,6 +31,7 @@ import com.stonewu.fusion.service.supervision.AestheticMemoryService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
@@ -39,6 +40,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -76,6 +78,7 @@ public class SeriesBibleService {
     private final StoryboardEpisodeMapper storyboardEpisodeMapper;
     private final StoryboardSceneMapper storyboardSceneMapper;
     private final StoryboardItemMapper storyboardItemMapper;
+    private final ShotRecipeFlywheelService recipeFlywheelService;
     private final CanvasJson json;
 
     @Autowired
@@ -95,6 +98,7 @@ public class SeriesBibleService {
             ObjectProvider<StoryboardEpisodeMapper> storyboardEpisodeMapperProvider,
             ObjectProvider<StoryboardSceneMapper> storyboardSceneMapperProvider,
             ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+            ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider,
             CanvasJson json) {
         this.variantMapper = variantMapper;
         this.sceneRigMapper = sceneRigMapper;
@@ -111,7 +115,32 @@ public class SeriesBibleService {
         this.storyboardEpisodeMapper = storyboardEpisodeMapperProvider == null ? null : storyboardEpisodeMapperProvider.getIfAvailable();
         this.storyboardSceneMapper = storyboardSceneMapperProvider == null ? null : storyboardSceneMapperProvider.getIfAvailable();
         this.storyboardItemMapper = storyboardItemMapperProvider == null ? null : storyboardItemMapperProvider.getIfAvailable();
+        this.recipeFlywheelService = recipeFlywheelProvider == null ? null : recipeFlywheelProvider.getIfAvailable();
         this.json = json;
+    }
+
+    public SeriesBibleService(
+            BibleCharacterVariantMapper variantMapper,
+            BibleSceneRigMapper sceneRigMapper,
+            ShotPlanContinuityLinkMapper continuityLinkMapper,
+            PromptShotSpecMapper promptSpecMapper,
+            VlmCriticReportMapper criticReportMapper,
+            Phase2aManagedMediaHelper mediaHelper,
+            AestheticMemoryService aestheticMemoryService,
+            TargetGovernanceService governanceService,
+            TargetReviewEventMapper reviewEventMapper,
+            ObjectProvider<AssetMapper> assetMapperProvider,
+            ObjectProvider<ScriptEpisodeMapper> scriptEpisodeMapperProvider,
+            ObjectProvider<ScriptSceneItemMapper> scriptSceneMapperProvider,
+            ObjectProvider<StoryboardEpisodeMapper> storyboardEpisodeMapperProvider,
+            ObjectProvider<StoryboardSceneMapper> storyboardSceneMapperProvider,
+            ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+            CanvasJson json) {
+        this(variantMapper, sceneRigMapper, continuityLinkMapper, promptSpecMapper, criticReportMapper,
+                mediaHelper, aestheticMemoryService, governanceService, reviewEventMapper,
+                assetMapperProvider, scriptEpisodeMapperProvider, scriptSceneMapperProvider,
+                storyboardEpisodeMapperProvider, storyboardSceneMapperProvider, storyboardItemMapperProvider,
+                null, json);
     }
 
     public record CharacterVariantUpsertRequest(
@@ -206,6 +235,20 @@ public class SeriesBibleService {
             LocalDateTime createTime) {
     }
 
+    public record RecommendedRecipeSummary(
+            Long recipeId,
+            String title,
+            String framingScale,
+            String cameraMotion,
+            BigDecimal optimalDurationMinSec,
+            BigDecimal optimalDurationMaxSec,
+            String continuityLinkMode,
+            BigDecimal winRateScore,
+            double matchScore,
+            List<String> negativeGuardTerms,
+            Map<String, String> promptSkeletonSummary) {
+    }
+
     public record ContextPackView(
             Long projectId,
             Long episodeId,
@@ -220,6 +263,7 @@ public class SeriesBibleService {
             List<String> negativeAvoidanceRules,
             List<String> directorDirectives,
             List<DefectSummaryItem> unresolvedDefects,
+            List<RecommendedRecipeSummary> recommendedRecipes,
             Integer tokenBudgetChars,
             int estimatedChars,
             boolean trimmed,
@@ -492,11 +536,13 @@ public class SeriesBibleService {
         }
 
         List<DefectSummaryItem> unresolvedDefects = collectUnresolvedDefects(projectId, resolvedSceneId, shotId);
+        List<RecommendedRecipeSummary> recommendedRecipes = collectRecommendedRecipes(
+                projectId, sbScene, sceneRig, shot);
 
         List<String> trimmedSections = new ArrayList<>();
         boolean trimmed = false;
         int estimatedChars = estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                positiveExemplars, negativeAvoidance, directives, unresolvedDefects);
+                positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes);
 
         if (tokenBudgetChars != null && tokenBudgetChars > 0 && estimatedChars > tokenBudgetChars) {
             trimmed = true;
@@ -507,25 +553,46 @@ public class SeriesBibleService {
                 trimmedSections.add("scriptSnippet");
             }
             if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects) > budget
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes) > budget
+                    && recommendedRecipes.size() > 1) {
+                recommendedRecipes = new ArrayList<>(recommendedRecipes.subList(0, 1));
+                trimmedSections.add("recommendedRecipes");
+            }
+            if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes) > budget
+                    && !recommendedRecipes.isEmpty()) {
+                RecommendedRecipeSummary top = recommendedRecipes.getFirst();
+                recommendedRecipes = List.of(new RecommendedRecipeSummary(
+                        top.recipeId(), top.title(), top.framingScale(), top.cameraMotion(),
+                        top.optimalDurationMinSec(), top.optimalDurationMaxSec(), top.continuityLinkMode(),
+                        top.winRateScore(), top.matchScore(),
+                        top.negativeGuardTerms().size() > 3
+                                ? top.negativeGuardTerms().subList(0, 3) : top.negativeGuardTerms(),
+                        Map.of()));
+                if (!trimmedSections.contains("recommendedRecipes")) {
+                    trimmedSections.add("recommendedRecipes");
+                }
+            }
+            if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes) > budget
                     && positiveExemplars.size() > 2) {
                 positiveExemplars = new ArrayList<>(positiveExemplars.subList(0, 2));
                 trimmedSections.add("positiveExemplars");
             }
             if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects) > budget
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes) > budget
                     && negativeAvoidance.size() > 3) {
                 negativeAvoidance = new ArrayList<>(negativeAvoidance.subList(0, 3));
                 trimmedSections.add("negativeAvoidanceRules");
             }
             if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects) > budget
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes) > budget
                     && unresolvedDefects.size() > 3) {
                 unresolvedDefects = new ArrayList<>(unresolvedDefects.subList(0, 3));
                 trimmedSections.add("unresolvedDefects");
             }
             if (estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects) > budget
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes) > budget
                     && scriptSnippet.length() > 80) {
                 scriptSnippet = scriptSnippet.substring(0, 80) + "...[裁剪]";
                 if (!trimmedSections.contains("scriptSnippet")) {
@@ -533,7 +600,7 @@ public class SeriesBibleService {
                 }
             }
             estimatedChars = estimateChars(scriptSnippet, activeVariants, sceneRig, handoff,
-                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects);
+                    positiveExemplars, negativeAvoidance, directives, unresolvedDefects, recommendedRecipes);
         }
 
         return new ContextPackView(
@@ -550,6 +617,7 @@ public class SeriesBibleService {
                 negativeAvoidance,
                 directives,
                 unresolvedDefects,
+                recommendedRecipes,
                 tokenBudgetChars,
                 estimatedChars,
                 trimmed,
@@ -842,6 +910,61 @@ public class SeriesBibleService {
         return (v.toEpisode() - v.fromEpisode()) * 10000 + (v.toScene() - v.fromScene());
     }
 
+    private List<RecommendedRecipeSummary> collectRecommendedRecipes(Long projectId,
+                                                                     StoryboardScene sbScene,
+                                                                     SceneRigView sceneRig,
+                                                                     StoryboardItem shot) {
+        if (recipeFlywheelService == null) {
+            return List.of();
+        }
+        String sceneCategory = null;
+        if (sbScene != null && sbScene.getSceneHeading() != null && !sbScene.getSceneHeading().isBlank()) {
+            sceneCategory = sbScene.getSceneHeading().trim();
+        } else if (sceneRig != null && sceneRig.sceneCode() != null && !sceneRig.sceneCode().isBlank()) {
+            sceneCategory = sceneRig.sceneCode().trim();
+        }
+        String framing = shot == null ? null : trimToNull(shot.getShotType());
+        String camera = shot == null ? null : trimToNull(shot.getCameraMovement());
+        BigDecimal targetDuration = shot == null ? null : shot.getDuration();
+
+        List<ShotRecipeFlywheelService.ShotRecipeView> hits = recipeFlywheelService.recommendRecipes(
+                projectId,
+                new ShotRecipeFlywheelService.RecommendRecipeRequest(
+                        null, sceneCategory, framing, camera, targetDuration, true, 3));
+        if (hits == null || hits.isEmpty()) {
+            return List.of();
+        }
+        List<RecommendedRecipeSummary> summaries = new ArrayList<>(hits.size());
+        for (var recipe : hits) {
+            Map<String, String> compactSkeleton = new LinkedHashMap<>();
+            if (recipe.promptSlotSkeleton() != null) {
+                for (Map.Entry<String, Object> entry : recipe.promptSlotSkeleton().entrySet()) {
+                    if (entry.getValue() == null) {
+                        continue;
+                    }
+                    String text = String.valueOf(entry.getValue()).trim();
+                    if (!text.isBlank()) {
+                        compactSkeleton.put(entry.getKey(),
+                                text.length() > 64 ? text.substring(0, 64) + "..." : text);
+                    }
+                }
+            }
+            summaries.add(new RecommendedRecipeSummary(
+                    recipe.id(),
+                    recipe.title(),
+                    recipe.framingScale(),
+                    recipe.cameraMotion(),
+                    recipe.optimalDurationMinSec(),
+                    recipe.optimalDurationMaxSec(),
+                    recipe.continuityLinkMode(),
+                    recipe.winRateScore(),
+                    recipe.matchScore(),
+                    recipe.negativeGuardTerms() == null ? List.of() : recipe.negativeGuardTerms(),
+                    compactSkeleton));
+        }
+        return summaries;
+    }
+
     private int estimateChars(String scriptSnippet,
                               List<CharacterVariantView> variants,
                               SceneRigView sceneRig,
@@ -849,7 +972,8 @@ public class SeriesBibleService {
                               List<String> exemplars,
                               List<String> avoidance,
                               List<String> directives,
-                              List<DefectSummaryItem> defects) {
+                              List<DefectSummaryItem> defects,
+                              List<RecommendedRecipeSummary> recommendedRecipes) {
         int total = scriptSnippet == null ? 0 : scriptSnippet.length();
         for (CharacterVariantView v : variants) {
             total += safeLen(v.variantCode()) + safeLen(v.appearanceTraits()) + safeLen(v.costumeDamageTraits());
@@ -872,6 +996,18 @@ public class SeriesBibleService {
         }
         for (DefectSummaryItem d : defects) {
             total += safeLen(d.note()) + 24;
+        }
+        if (recommendedRecipes != null) {
+            for (RecommendedRecipeSummary r : recommendedRecipes) {
+                total += safeLen(r.title()) + safeLen(r.framingScale()) + safeLen(r.cameraMotion())
+                        + safeLen(r.continuityLinkMode()) + 32;
+                for (String guard : r.negativeGuardTerms()) {
+                    total += safeLen(guard);
+                }
+                for (String val : r.promptSkeletonSummary().values()) {
+                    total += safeLen(val);
+                }
+            }
         }
         return total;
     }

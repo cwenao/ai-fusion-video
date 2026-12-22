@@ -14,7 +14,9 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.AestheticMemoryService;
 import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
-import lombok.RequiredArgsConstructor;
+import com.stonewu.fusion.service.supervision.TargetKinds;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -38,7 +40,6 @@ import java.util.stream.Collectors;
  * 模块 2B-1（前半）：发散期多变体赛马（Variant Tournament）与探索/量产双预算池原子核算服务
  */
 @Service
-@RequiredArgsConstructor
 public class VariantTournamentService {
     public static final String POOL_EXPLORATION = "EXPLORATION";
     public static final String POOL_PRODUCTION = "PRODUCTION";
@@ -63,6 +64,48 @@ public class VariantTournamentService {
     private final ReactiveEventOutboxService eventOutboxService;
     private final PlatformTransactionManager transactionManager;
     private final CanvasJson json;
+    private final ShotRecipeFlywheelService recipeFlywheelService;
+
+    @Autowired
+    public VariantTournamentService(
+            BudgetPoolAllocationMapper poolMapper,
+            TournamentSessionMapper sessionMapper,
+            TournamentCandidateMapper candidateMapper,
+            AestheticMemoryMapper aestheticMemoryMapper,
+            AestheticMemoryService aestheticMemoryService,
+            BudgetObservabilityService budgetService,
+            Phase2bOwnershipValidator ownershipValidator,
+            ReactiveEventOutboxService eventOutboxService,
+            PlatformTransactionManager transactionManager,
+            CanvasJson json,
+            ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider) {
+        this.poolMapper = poolMapper;
+        this.sessionMapper = sessionMapper;
+        this.candidateMapper = candidateMapper;
+        this.aestheticMemoryMapper = aestheticMemoryMapper;
+        this.aestheticMemoryService = aestheticMemoryService;
+        this.budgetService = budgetService;
+        this.ownershipValidator = ownershipValidator;
+        this.eventOutboxService = eventOutboxService;
+        this.transactionManager = transactionManager;
+        this.json = json;
+        this.recipeFlywheelService = recipeFlywheelProvider == null ? null : recipeFlywheelProvider.getIfAvailable();
+    }
+
+    public VariantTournamentService(
+            BudgetPoolAllocationMapper poolMapper,
+            TournamentSessionMapper sessionMapper,
+            TournamentCandidateMapper candidateMapper,
+            AestheticMemoryMapper aestheticMemoryMapper,
+            AestheticMemoryService aestheticMemoryService,
+            BudgetObservabilityService budgetService,
+            Phase2bOwnershipValidator ownershipValidator,
+            ReactiveEventOutboxService eventOutboxService,
+            PlatformTransactionManager transactionManager,
+            CanvasJson json) {
+        this(poolMapper, sessionMapper, candidateMapper, aestheticMemoryMapper, aestheticMemoryService,
+                budgetService, ownershipValidator, eventOutboxService, transactionManager, json, null);
+    }
 
     public record AbsorbedTrait(
             Long sourceCandidateId,
@@ -453,6 +496,18 @@ public class VariantTournamentService {
         session.setUpdateTime(now);
         sessionMapper.updateById(session);
 
+        // 跨阶段闭环 D：赛马胜出镜头若具备 Phase 2A 8 维 PromptSpec，自动蒸馏写入 ShotRecipe 飞轮
+        ShotRecipeFlywheelService.ShotRecipeView distilledRecipe = null;
+        if (recipeFlywheelService != null && TargetKinds.SHOT.equals(session.getTargetKind())) {
+            distilledRecipe = recipeFlywheelService.autoDistillFromShotSpecIfEligible(
+                    projectId,
+                    session.getTargetId(),
+                    "赛马胜出配方：" + session.getTitle() + "（分支 " + winner.getBranchLabel() + "）",
+                    "TOURNAMENT_WINNER",
+                    mergedSummary,
+                    actorId);
+        }
+
         Map<String, Object> eventPayload = new LinkedHashMap<>();
         eventPayload.put("sessionId", session.getId());
         eventPayload.put("targetKind", session.getTargetKind());
@@ -462,6 +517,9 @@ public class VariantTournamentService {
         eventPayload.put("winnerBranch", winner.getBranchLabel());
         eventPayload.put("absorbedTraits", absorbed);
         eventPayload.put("mergedConstraintSummary", mergedSummary);
+        if (distilledRecipe != null) {
+            eventPayload.put("distilledRecipeId", distilledRecipe.id());
+        }
         eventOutboxService.publishEvent(projectId, null, Phase2bEventTypes.TOURNAMENT_RESOLVED,
                 "tournamentSession", session.getId(), eventPayload);
 

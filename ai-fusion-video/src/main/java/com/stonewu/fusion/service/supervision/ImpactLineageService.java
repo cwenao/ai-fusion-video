@@ -23,7 +23,10 @@ import com.stonewu.fusion.mapper.supervision.TargetGovernanceMapper;
 import com.stonewu.fusion.mapper.supervision.TargetLineageMapper;
 import com.stonewu.fusion.mapper.supervision.TargetReviewEventMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
-import lombok.RequiredArgsConstructor;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
+import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,7 +47,6 @@ import java.util.Set;
  * 级联标脏传播（仅影响受波及下游，未波及的已锁镜头保持锁定）与最小重跑清单输出。
  */
 @Service
-@RequiredArgsConstructor
 public class ImpactLineageService {
     private static final TypeReference<List<Long>> LONG_LIST = new TypeReference<>() {
     };
@@ -62,6 +64,39 @@ public class ImpactLineageService {
     private final StoryboardSceneMapper storyboardSceneMapper;
     private final StoryboardItemMapper storyboardItemMapper;
     private final CanvasJson json;
+    private final ReactiveEventOutboxService eventOutboxService;
+
+    @Autowired
+    public ImpactLineageService(
+            TargetLineageMapper lineageMapper,
+            TargetGovernanceMapper governanceMapper,
+            TargetGovernanceService governanceService,
+            TargetReviewEventMapper reviewEventMapper,
+            MediaPrecheckService precheckService,
+            ScriptMapper scriptMapper,
+            ScriptSceneItemMapper scriptSceneMapper,
+            AssetMapper assetMapper,
+            AssetItemMapper assetItemMapper,
+            StoryboardMapper storyboardMapper,
+            StoryboardSceneMapper storyboardSceneMapper,
+            StoryboardItemMapper storyboardItemMapper,
+            CanvasJson json,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider) {
+        this.lineageMapper = lineageMapper;
+        this.governanceMapper = governanceMapper;
+        this.governanceService = governanceService;
+        this.reviewEventMapper = reviewEventMapper;
+        this.precheckService = precheckService;
+        this.scriptMapper = scriptMapper;
+        this.scriptSceneMapper = scriptSceneMapper;
+        this.assetMapper = assetMapper;
+        this.assetItemMapper = assetItemMapper;
+        this.storyboardMapper = storyboardMapper;
+        this.storyboardSceneMapper = storyboardSceneMapper;
+        this.storyboardItemMapper = storyboardItemMapper;
+        this.json = json;
+        this.eventOutboxService = eventOutboxProvider == null ? null : eventOutboxProvider.getIfAvailable();
+    }
 
     public record NodeKey(String kind, Long id) {
     }
@@ -279,6 +314,29 @@ public class ImpactLineageService {
                             .build());
                 }
             }
+        }
+
+        // 跨阶段闭环 B：触发下游级联标脏时在同一事务发布 LINEAGE_DIRTY_PROPAGATED 事件
+        if (eventOutboxService != null && !marked.isEmpty()) {
+            List<Map<String, Object>> affectedTargets = new ArrayList<>(marked.size());
+            for (TargetGovernanceService.GovernanceSnapshot snap : marked) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("targetKind", snap.targetKind());
+                item.put("targetId", snap.targetId());
+                item.put("state", snap.state());
+                item.put("version", snap.version());
+                affectedTargets.add(item);
+            }
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("sourceKind", normalizedSource);
+            payload.put("sourceId", sourceId);
+            payload.put("reason", safeReason);
+            payload.put("actorId", actorId);
+            payload.put("affectedCount", marked.size());
+            payload.put("affectedTargets", affectedTargets);
+            eventOutboxService.publishEvent(
+                    projectId, null, Phase2bEventTypes.LINEAGE_DIRTY_PROPAGATED,
+                    normalizedSource, sourceId, payload);
         }
 
         return new ImpactReport(projectId, normalizedSource, sourceId, safeReason, marked);

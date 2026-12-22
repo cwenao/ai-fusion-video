@@ -13,6 +13,9 @@ import com.stonewu.fusion.service.supervision.DecisionInboxService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
+import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -69,6 +72,7 @@ public class VlmContinuityCriticService {
     private final OpenAiCompatibleVisionProvider remoteVisionProvider;
     private final LocalDeterministicVisionAnalyzer localVisionAnalyzer;
     private final PlatformTransactionManager transactionManager;
+    private final ReactiveEventOutboxService eventOutboxService;
     private final CanvasJson json;
 
     @Autowired
@@ -83,6 +87,7 @@ public class VlmContinuityCriticService {
             OpenAiCompatibleVisionProvider remoteVisionProvider,
             LocalDeterministicVisionAnalyzer localVisionAnalyzer,
             PlatformTransactionManager transactionManager,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider,
             CanvasJson json) {
         this.reportMapper = reportMapper;
         this.mediaHelper = mediaHelper;
@@ -94,7 +99,25 @@ public class VlmContinuityCriticService {
         this.remoteVisionProvider = remoteVisionProvider;
         this.localVisionAnalyzer = localVisionAnalyzer;
         this.transactionManager = transactionManager;
+        this.eventOutboxService = eventOutboxProvider == null ? null : eventOutboxProvider.getIfAvailable();
         this.json = json;
+    }
+
+    public VlmContinuityCriticService(
+            VlmCriticReportMapper reportMapper,
+            Phase2aManagedMediaHelper mediaHelper,
+            VideoPromptCompilerService promptCompiler,
+            StoryboardPacingPlannerService pacingPlanner,
+            AestheticMemoryService aestheticMemoryService,
+            TargetGovernanceService governanceService,
+            DecisionInboxService decisionInboxService,
+            OpenAiCompatibleVisionProvider remoteVisionProvider,
+            LocalDeterministicVisionAnalyzer localVisionAnalyzer,
+            PlatformTransactionManager transactionManager,
+            CanvasJson json) {
+        this(reportMapper, mediaHelper, promptCompiler, pacingPlanner, aestheticMemoryService,
+                governanceService, decisionInboxService, remoteVisionProvider, localVisionAnalyzer,
+                transactionManager, null, json);
     }
 
     public record CriticEvaluateRequest(
@@ -408,6 +431,33 @@ public class VlmContinuityCriticService {
                 .createTime(LocalDateTime.now())
                 .build();
         reportMapper.insert(entity);
+
+        // 跨阶段闭环 B：在同一数据库事务内向 Event Outbox 发布视觉预审就绪或自愈事件
+        if (eventOutboxService != null) {
+            String eventType = passed
+                    ? Phase2bEventTypes.GENERATION_COMPLETED
+                    : Phase2bEventTypes.CRITIC_SELF_HEAL_REQUIRED;
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("stage", passed ? "VLM_CRITIC_PASSED" : "VLM_CRITIC_REVIEW");
+            payload.put("reportId", entity.getId());
+            payload.put("targetKind", targetKind);
+            payload.put("targetId", targetId);
+            payload.put("mediaResourceId", mediaResourceId);
+            payload.put("contactSheetMediaId", contactSheetMediaId);
+            payload.put("tailFrameMediaId", tailFrameMediaId);
+            payload.put("verdict", verdict);
+            payload.put("attemptNo", nextAttempt);
+            payload.put("consecutiveFailures", consecutiveFailures);
+            payload.put("maxSelfHealAttempts", maxSelfHeal);
+            payload.put("overallScore", eval.overallScore());
+            payload.put("violatedDimensions", violated);
+            payload.put("slotRepairSuggestions", eval.slotRepairSuggestions());
+            if (decisionId != null) {
+                payload.put("decisionId", decisionId);
+            }
+            eventOutboxService.publishEvent(projectId, null, eventType, targetKind, targetId, payload);
+        }
+
         return toView(entity);
     }
 

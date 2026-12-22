@@ -400,6 +400,8 @@ export const supervisionPhase2bApi = {
       lastFrameAnchorMediaId?: string;
       upstreamSourceKind?: string;
       upstreamSourceId?: number;
+      autoApplyL1ToTimeline?: boolean;
+      timelineManifestId?: number;
     },
   ) {
     return http.post<never, RepairPrescriptionView>(
@@ -425,6 +427,17 @@ export const supervisionPhase2bApi = {
     return http.post<never, RepairPrescriptionView>(
       `${base(projectId)}/repair/prescriptions/${prescriptionId}/ack`,
       body ?? { status: "ACKNOWLEDGED" },
+    );
+  },
+
+  applyL1PrescriptionToTimeline(
+    projectId: number,
+    prescriptionId: number,
+    body?: { manifestId?: number },
+  ) {
+    return http.post<never, RepairPrescriptionView>(
+      `${base(projectId)}/repair/prescriptions/${prescriptionId}/apply-timeline`,
+      body ?? {},
     );
   },
 

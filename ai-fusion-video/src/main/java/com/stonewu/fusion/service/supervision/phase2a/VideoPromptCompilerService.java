@@ -17,6 +17,7 @@ import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
+import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -68,6 +69,7 @@ public class VideoPromptCompilerService {
     private final Phase2aManagedMediaHelper mediaHelper;
     private final TargetGovernanceService governanceService;
     private final TargetLeaseService leaseService;
+    private final ShotRecipeFlywheelService recipeFlywheelService;
     private final CanvasJson json;
 
     @Autowired
@@ -82,6 +84,7 @@ public class VideoPromptCompilerService {
             Phase2aManagedMediaHelper mediaHelper,
             TargetGovernanceService governanceService,
             TargetLeaseService leaseService,
+            ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider,
             CanvasJson json) {
         this.specMapper = specMapper;
         this.linkMapper = linkMapper;
@@ -94,7 +97,25 @@ public class VideoPromptCompilerService {
         this.mediaHelper = mediaHelper;
         this.governanceService = governanceService;
         this.leaseService = leaseService;
+        this.recipeFlywheelService = recipeFlywheelProvider == null ? null : recipeFlywheelProvider.getIfAvailable();
         this.json = json;
+    }
+
+    public VideoPromptCompilerService(
+            PromptShotSpecMapper specMapper,
+            ShotPlanContinuityLinkMapper linkMapper,
+            VoiceDialogueAudioMapper dialogueAudioMapper,
+            ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+            SeriesBibleService bibleService,
+            StoryboardPacingPlannerService pacingPlanner,
+            AestheticMemoryService aestheticMemoryService,
+            Phase2aManagedMediaHelper mediaHelper,
+            TargetGovernanceService governanceService,
+            TargetLeaseService leaseService,
+            CanvasJson json) {
+        this(specMapper, linkMapper, dialogueAudioMapper, storyboardItemMapperProvider,
+                bibleService, pacingPlanner, aestheticMemoryService, mediaHelper,
+                governanceService, leaseService, null, json);
     }
 
     public record VideoPromptSlots(
@@ -120,7 +141,35 @@ public class VideoPromptCompilerService {
             Boolean syncToStoryboard,
             Integer expectedVersion,
             String holderId,
-            String overrideToken) {
+            String overrideToken,
+            Long recipeId) {
+        public VideoPromptCompileRequest(
+                Long episodeId,
+                Long sceneId,
+                Long shotId,
+                String modelProfile,
+                Double targetDurationSec,
+                VideoPromptSlots slots,
+                List<String> extraReferenceMediaIds,
+                Boolean autoInheritBibleAndContinuity,
+                Boolean syncToStoryboard,
+                Integer expectedVersion,
+                String holderId,
+                String overrideToken) {
+            this(episodeId, sceneId, shotId, modelProfile, targetDurationSec, slots, extraReferenceMediaIds,
+                    autoInheritBibleAndContinuity, syncToStoryboard, expectedVersion, holderId, overrideToken, null);
+        }
+    }
+
+    public record RecipeGuidance(
+            Long recipeId,
+            String recipeTitle,
+            String recommendedContinuityMode,
+            BigDecimal optimalDurationMinSec,
+            BigDecimal optimalDurationMaxSec,
+            boolean withinOptimalDurationWindow,
+            List<String> injectedNegativeGuards,
+            String durationAdvisory) {
     }
 
     public record CompletenessGateRequest(
@@ -171,7 +220,8 @@ public class VideoPromptCompilerService {
             boolean gatePassed,
             List<GateIssue> gateIssues,
             int version,
-            LocalDateTime updateTime) {
+            LocalDateTime updateTime,
+            RecipeGuidance recipeGuidance) {
     }
 
     /**
@@ -325,6 +375,61 @@ public class VideoPromptCompilerService {
             s8StyleNeg = negBuilder.toString();
         }
 
+        // 跨阶段闭环 A：引用显式 recipeId 或自动召回高胜率 ShotRecipe，补强负向防崩护栏词、推荐接力模式与黄金时长区间校验
+        ShotRecipeFlywheelService.ShotRecipeView appliedRecipe = resolveAppliedRecipe(
+                projectId, req.recipeId(), autoInherit, shot, s3Framing, s4Camera, durationSec);
+        RecipeGuidance recipeGuidance = null;
+        GateIssue recipeDurationWarning = null;
+        if (appliedRecipe != null) {
+            List<String> injectedGuards = new ArrayList<>();
+            if (appliedRecipe.negativeGuardTerms() != null) {
+                for (String term : appliedRecipe.negativeGuardTerms()) {
+                    if (term != null && !term.isBlank()
+                            && !s8StyleNeg.toLowerCase().contains(term.trim().toLowerCase())) {
+                        injectedGuards.add(term.trim());
+                    }
+                }
+            }
+            if (!injectedGuards.isEmpty()) {
+                String guardPrefix = "配方[" + appliedRecipe.title() + "]护栏：" + String.join("、", injectedGuards);
+                s8StyleNeg = s8StyleNeg.isBlank() ? guardPrefix : s8StyleNeg + "；" + guardPrefix;
+            }
+            String recMode = appliedRecipe.continuityLinkMode();
+            if (recMode != null && !recMode.isBlank() && !s7End.isBlank()
+                    && !s7End.contains(recMode)) {
+                s7End = s7End + "（推荐接力模式：" + recMode + "）";
+            }
+            BigDecimal optMin = appliedRecipe.optimalDurationMinSec();
+            BigDecimal optMax = appliedRecipe.optimalDurationMaxSec();
+            boolean withinWindow = true;
+            String durationAdvisory = "当前时长 " + round2(durationSec) + "s 位于高胜率配方黄金区间内";
+            if (optMin != null && optMax != null) {
+                double minVal = optMin.doubleValue();
+                double maxVal = optMax.doubleValue();
+                if (durationSec < minVal || durationSec > maxVal) {
+                    withinWindow = false;
+                    durationAdvisory = "当前目标时长 " + round2(durationSec) + "s 超出高胜率配方["
+                            + appliedRecipe.title() + "]黄金遵循区间 [" + minVal + "s, " + maxVal
+                            + "s]，建议调整至该区间或拆分单节拍动作";
+                    recipeDurationWarning = new GateIssue(
+                            "RECIPE_DURATION_OUT_OF_WINDOW",
+                            "atomicActionArc",
+                            "WARNING",
+                            durationAdvisory,
+                            "按配方 #" + appliedRecipe.id() + " 将镜头时长收敛至 " + minVal + "s–" + maxVal + "s");
+                }
+            }
+            recipeGuidance = new RecipeGuidance(
+                    appliedRecipe.id(),
+                    appliedRecipe.title(),
+                    recMode,
+                    optMin,
+                    optMax,
+                    withinWindow,
+                    injectedGuards,
+                    durationAdvisory);
+        }
+
         VideoPromptSlots resolvedSlots = new VideoPromptSlots(
                 s1Subject, s2SceneLight, s3Framing, s4Camera, s5Initial, s6Action, s7End, s8StyleNeg);
         List<String> orderedRefs = new ArrayList<>(refMediaIds);
@@ -332,6 +437,23 @@ public class VideoPromptCompilerService {
         CompletenessGateReport gateReport = evaluateStructuredSlots(
                 projectId, req.shotId(), resolvedSceneId, profileCode, durationSec,
                 resolvedSlots, orderedRefs, DEFAULT_PASS_THRESHOLD);
+        if (recipeDurationWarning != null) {
+            List<GateIssue> mergedIssues = new ArrayList<>(gateReport.issues());
+            mergedIssues.add(recipeDurationWarning);
+            List<String> mergedPrescriptions = new ArrayList<>(gateReport.repairPrescriptions());
+            mergedPrescriptions.add(recipeDurationWarning.repairPrescription());
+            gateReport = new CompletenessGateReport(
+                    gateReport.projectId(),
+                    gateReport.shotId(),
+                    gateReport.completenessScore(),
+                    gateReport.passThreshold(),
+                    gateReport.passed(),
+                    gateReport.slotScores(),
+                    gateReport.missingSlots(),
+                    gateReport.shortSlots(),
+                    mergedIssues,
+                    mergedPrescriptions);
+        }
 
         String compiledPrompt = renderDeterministicPrompt(profileCode, durationSec, resolvedSlots, orderedRefs);
         String snapshotHash = sha256(json.write(Map.of(
@@ -402,7 +524,7 @@ public class VideoPromptCompilerService {
             storyboardItemMapper.updateById(shot);
         }
 
-        return toView(saved);
+        return toView(saved, recipeGuidance);
     }
 
     public PromptShotSpecView getPromptSpec(Long projectId, Long shotId) {
@@ -701,7 +823,45 @@ public class VideoPromptCompilerService {
                 entity.getStyleAndNegativeGuards());
     }
 
+    private ShotRecipeFlywheelService.ShotRecipeView resolveAppliedRecipe(Long projectId,
+                                                                          Long explicitRecipeId,
+                                                                          boolean autoInherit,
+                                                                          StoryboardItem shot,
+                                                                          String framingSlot,
+                                                                          String cameraSlot,
+                                                                          double durationSec) {
+        if (recipeFlywheelService == null) {
+            return null;
+        }
+        if (explicitRecipeId != null) {
+            return recipeFlywheelService.getRecipe(projectId, explicitRecipeId);
+        }
+        if (!autoInherit) {
+            return null;
+        }
+        String framing = (shot != null && shot.getShotType() != null && !shot.getShotType().isBlank())
+                ? shot.getShotType() : (framingSlot == null || framingSlot.isBlank() ? null : framingSlot);
+        String camera = (cameraSlot != null && !cameraSlot.isBlank())
+                ? cameraSlot : (shot == null ? null : shot.getCameraMovement());
+        List<ShotRecipeFlywheelService.ShotRecipeView> hits = recipeFlywheelService.recommendRecipes(
+                projectId,
+                new ShotRecipeFlywheelService.RecommendRecipeRequest(
+                        null, null, framing, camera, BigDecimal.valueOf(durationSec), true, 1));
+        if (hits == null || hits.isEmpty()) {
+            return null;
+        }
+        ShotRecipeFlywheelService.ShotRecipeView top = hits.getFirst();
+        if (top.winRateScore() != null && top.winRateScore().doubleValue() < 0.55) {
+            return null;
+        }
+        return top;
+    }
+
     private PromptShotSpecView toView(PromptShotSpecEntity e) {
+        return toView(e, null);
+    }
+
+    private PromptShotSpecView toView(PromptShotSpecEntity e, RecipeGuidance recipeGuidance) {
         List<String> refs = (e.getReferenceMediaIdsJson() == null || e.getReferenceMediaIdsJson().isBlank())
                 ? List.of() : json.read(e.getReferenceMediaIdsJson(), STRING_LIST);
         List<GateIssue> issues = (e.getGateIssuesJson() == null || e.getGateIssuesJson().isBlank())
@@ -723,7 +883,8 @@ public class VideoPromptCompilerService {
                 e.getGatePassed() != null && e.getGatePassed() == 1,
                 new ArrayList<>(issues),
                 e.getVersion() == null ? 0 : e.getVersion(),
-                e.getUpdateTime());
+                e.getUpdateTime(),
+                recipeGuidance);
     }
 
     private boolean containsAny(String text, String... tokens) {

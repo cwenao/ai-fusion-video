@@ -6,7 +6,10 @@ import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
 import com.stonewu.fusion.entity.supervision.OverrideAuthorizationEntity;
 import com.stonewu.fusion.mapper.supervision.DecisionInboxMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
-import lombok.RequiredArgsConstructor;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
+import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,7 +23,6 @@ import java.util.Set;
  * 能力三：面向人类的“里程碑与例外决策台”（Decision Inbox Cockpit）
  */
 @Service
-@RequiredArgsConstructor
 public class DecisionInboxService {
     public static final Set<String> DECISION_TYPES = Set.of("MILESTONE_LOCK", "EXCEPTION_ESCALATION");
     public static final Set<String> CATEGORIES = Set.of(
@@ -43,6 +45,27 @@ public class DecisionInboxService {
     private final AestheticMemoryService aestheticMemoryService;
     private final BudgetObservabilityService budgetService;
     private final CanvasJson json;
+    private final ReactiveEventOutboxService eventOutboxService;
+
+    @Autowired
+    public DecisionInboxService(
+            DecisionInboxMapper decisionMapper,
+            TargetGovernanceService governanceService,
+            DeterministicGateService gateService,
+            MediaPrecheckService precheckService,
+            AestheticMemoryService aestheticMemoryService,
+            BudgetObservabilityService budgetService,
+            CanvasJson json,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider) {
+        this.decisionMapper = decisionMapper;
+        this.governanceService = governanceService;
+        this.gateService = gateService;
+        this.precheckService = precheckService;
+        this.aestheticMemoryService = aestheticMemoryService;
+        this.budgetService = budgetService;
+        this.json = json;
+        this.eventOutboxService = eventOutboxProvider == null ? null : eventOutboxProvider.getIfAvailable();
+    }
 
     public record SubmitDecisionRequest(
             String decisionType,
@@ -273,6 +296,26 @@ public class DecisionInboxService {
         if (updated == 0) {
             throw SupervisionException.versionConflict("decision", decisionId, currentVersion, currentVersion + 1);
         }
+
+        // 跨阶段闭环 B：人类完成拍板后在同一事务发布 DECISION_RESOLVED，零轮询唤醒下游 Agent
+        if (eventOutboxService != null) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("decisionId", entity.getId());
+            payload.put("decisionType", entity.getDecisionType());
+            payload.put("category", entity.getCategory());
+            payload.put("title", entity.getTitle());
+            payload.put("status", nextStatus);
+            payload.put("action", action);
+            payload.put("targetKind", entity.getTargetKind());
+            payload.put("targetId", entity.getTargetId());
+            payload.put("targetIds", affectedIds);
+            payload.put("decisionNote", note);
+            payload.put("decidedBy", actorId);
+            payload.put("hasOverrideToken", overrideToken != null && !overrideToken.isBlank());
+            eventOutboxService.publishEvent(
+                    projectId, null, Phase2bEventTypes.DECISION_RESOLVED, "decision", entity.getId(), payload);
+        }
+
         return toView(entity);
     }
 

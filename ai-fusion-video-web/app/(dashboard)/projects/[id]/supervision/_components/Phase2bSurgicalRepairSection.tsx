@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, Crosshair, Scissors } from "lucide-react";
+import { CheckCircle2, Crosshair, Film, Scissors } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -118,6 +118,16 @@ export function Phase2bSurgicalRepairSection({ projectId, prescriptions, onRefre
       await onRefresh();
     } catch (error) {
       toastApiError(error, "更新处方回执失败");
+    }
+  };
+
+  const handleApplyL1ToTimeline = async (prescriptionId: number) => {
+    try {
+      await supervisionPhase2bApi.applyL1PrescriptionToTimeline(projectId, prescriptionId);
+      toast.success("已将 L1 裁剪与 J/L-Cut 补丁同步至声明式时间线并标脏待重渲染");
+      await onRefresh();
+    } catch (error) {
+      toastApiError(error, "应用 L1 处方至多轨时间线失败");
     }
   };
 
@@ -270,6 +280,18 @@ export function Phase2bSurgicalRepairSection({ projectId, prescriptions, onRefre
                     </div>
                     <div className="flex items-center gap-2">
                       <Badge variant="outline">{item.status}</Badge>
+                      {item.status === "ISSUED" &&
+                        item.repairLevel === "L1_TIMELINE_AUDIO_TRIM" &&
+                        item.targetKind === "shot" && (
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            onClick={() => handleApplyL1ToTimeline(item.id)}
+                          >
+                            <Film className="size-3.5" />
+                            应用至时间线
+                          </Button>
+                        )}
                       {item.status === "ISSUED" && (
                         <Button size="xs" variant="outline" onClick={() => handleAckPrescription(item.id)}>
                           <CheckCircle2 className="size-3.5" />

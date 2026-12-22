@@ -94,6 +94,7 @@ final class McpProjectPhase2aSchemas {
                 params.put("autoInheritBibleAndContinuity", BOOLEAN);
                 params.put("syncToStoryboard", BOOLEAN);
                 params.put("expectedVersion", VERSION);
+                params.put("recipeId", ID);
                 return true;
             }
             case VIDEO_PROMPT_COMPLETENESS_GATE -> {

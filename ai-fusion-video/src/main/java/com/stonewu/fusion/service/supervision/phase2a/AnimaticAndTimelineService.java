@@ -307,6 +307,33 @@ public class AnimaticAndTimelineService {
             TimelineManifestView manifest) {
     }
 
+    public record L1TimelinePatchRequest(
+            Long manifestId,
+            Long episodeId,
+            Long shotId,
+            Long prescriptionId,
+            Integer trimInDeltaMs,
+            Integer trimOutDeltaMs,
+            Double playbackSpeedRatio,
+            Integer jlCutAudioBridgeMs,
+            String subtitlePatch) {
+    }
+
+    public record L1TimelinePatchResult(
+            Long manifestId,
+            Long episodeId,
+            Long shotId,
+            Long prescriptionId,
+            double appliedTrimInSec,
+            double appliedTrimOutSec,
+            double appliedPlaybackRate,
+            int appliedJlCutLeadLagMs,
+            boolean subtitleUpdated,
+            boolean roughCutStale,
+            int manifestVersion,
+            TimelineManifestView manifest) {
+    }
+
     public record RoughCutRenderRequest(
             Long manifestId,
             Long episodeId,
@@ -813,6 +840,190 @@ public class AnimaticAndTimelineService {
                 shotId,
                 previousMediaId,
                 verifiedMediaId,
+                true,
+                view.version(),
+                view);
+    }
+
+    /**
+     * 跨阶段闭环 C：直接将 Phase 2B L1 微创返修处方（裁剪入出点、倍速、J/L-Cut 音频桥接、字幕修订）
+     * 应用至声明式多轨粗剪时间线清单并标记 roughCutStale=true，零视频算力消除切点割裂与拖沓。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public L1TimelinePatchResult applyL1SurgicalPatch(Long projectId, L1TimelinePatchRequest req, Long actorId) {
+        if (req == null || req.shotId() == null || req.shotId() <= 0) {
+            throw SupervisionException.invalid("应用 L1 时间线微调必须提供正整数 shotId");
+        }
+        TimelineManifestEntity target = findAndLockManifestForShot(
+                projectId, req.manifestId(), req.episodeId(), req.shotId());
+        if (target == null) {
+            throw SupervisionException.notFound("未找到包含镜头 #" + req.shotId() + " 的声明式时间线清单");
+        }
+        return applyL1PatchOnLockedManifest(target, req, actorId);
+    }
+
+    /**
+     * 查找包含指定镜头的最新时间线清单并在存在时应用 L1 微创补丁；若项目尚未建立包含该镜头的时间线则返回 null。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public L1TimelinePatchResult applyL1SurgicalPatchIfManifestPresent(Long projectId,
+                                                                       L1TimelinePatchRequest req,
+                                                                       Long actorId) {
+        if (req == null || req.shotId() == null || req.shotId() <= 0) {
+            return null;
+        }
+        TimelineManifestEntity target = findAndLockManifestForShot(
+                projectId, req.manifestId(), req.episodeId(), req.shotId());
+        if (target == null) {
+            return null;
+        }
+        return applyL1PatchOnLockedManifest(target, req, actorId);
+    }
+
+    private TimelineManifestEntity findAndLockManifestForShot(Long projectId, Long manifestId,
+                                                              Long episodeId, Long shotId) {
+        if (manifestId != null) {
+            TimelineManifestEntity locked = manifestMapper.selectForUpdateById(projectId, manifestId);
+            if (locked == null) {
+                throw SupervisionException.notFound("时间线清单 #" + manifestId + " 不存在");
+            }
+            List<VideoClip> clips = readVideoClips(locked);
+            if (clips.stream().noneMatch(c -> Objects.equals(c.shotId(), shotId))) {
+                throw SupervisionException.invalid("时间线清单 #" + manifestId + " 不包含镜头 #" + shotId);
+            }
+            return locked;
+        }
+        List<TimelineManifestEntity> candidates = manifestMapper.selectList(
+                Wrappers.<TimelineManifestEntity>lambdaQuery()
+                        .eq(TimelineManifestEntity::getProjectId, projectId)
+                        .eq(episodeId != null, TimelineManifestEntity::getEpisodeId, episodeId)
+                        .orderByDesc(TimelineManifestEntity::getUpdateTime)
+                        .orderByDesc(TimelineManifestEntity::getId));
+        for (TimelineManifestEntity candidate : candidates) {
+            List<VideoClip> clips = readVideoClips(candidate);
+            if (clips.stream().anyMatch(c -> Objects.equals(c.shotId(), shotId))) {
+                return manifestMapper.selectForUpdateById(projectId, candidate.getId());
+            }
+        }
+        return null;
+    }
+
+    private L1TimelinePatchResult applyL1PatchOnLockedManifest(TimelineManifestEntity target,
+                                                               L1TimelinePatchRequest req,
+                                                               Long actorId) {
+        int currentVersion = target.getVersion() == null ? 0 : target.getVersion();
+        int trimInDeltaMs = req.trimInDeltaMs() == null ? 0 : req.trimInDeltaMs();
+        int trimOutDeltaMs = req.trimOutDeltaMs() == null ? 0 : req.trimOutDeltaMs();
+        double speedRatio = (req.playbackSpeedRatio() == null || req.playbackSpeedRatio() <= 0)
+                ? 1.0 : Math.max(0.25, Math.min(4.0, req.playbackSpeedRatio()));
+        int jlCutBridgeMs = req.jlCutAudioBridgeMs() == null ? 0 : req.jlCutAudioBridgeMs();
+        String subtitlePatch = trimToNull(req.subtitlePatch());
+
+        List<VideoClip> clips = readVideoClips(target);
+        List<VideoClip> updatedClips = new ArrayList<>(clips.size());
+        double appliedTrimIn = 0.0;
+        double appliedTrimOut = 0.0;
+        double appliedRate = 1.0;
+
+        for (VideoClip c : clips) {
+            if (Objects.equals(c.shotId(), req.shotId())) {
+                double baseIn = Math.max(0.0, c.trimInSec());
+                double baseOut = c.trimOutSec() > baseIn ? c.trimOutSec() : baseIn + computeClipDuration(c);
+                double nextIn = round3(Math.max(0.0, baseIn + trimInDeltaMs / 1000.0));
+                double nextOut = round3(Math.max(nextIn + 0.5, baseOut + trimOutDeltaMs / 1000.0));
+                double nextRate = round3(speedRatio);
+                String nextTransition = jlCutBridgeMs != 0
+                        ? StoryboardPacingPlannerService.MODE_AUDIO_JL
+                        : c.transitionMode();
+                String nextSubtitle = subtitlePatch != null ? subtitlePatch : c.subtitleText();
+                appliedTrimIn = nextIn;
+                appliedTrimOut = nextOut;
+                appliedRate = nextRate;
+                updatedClips.add(new VideoClip(
+                        c.shotId(), c.shotNumber(), c.sceneId(),
+                        c.mediaResourceId(), c.mediaKind(),
+                        nextIn, nextOut, nextRate,
+                        c.cameraPreset(), nextTransition, nextSubtitle));
+            } else {
+                updatedClips.add(c);
+            }
+        }
+
+        List<TimecodeEntry> updatedMap = buildTimecodeMap(updatedClips);
+        double totalDur = updatedMap.isEmpty() ? 0.0 : updatedMap.getLast().endSec();
+
+        // 同步更新对白轨 J/L-Cut 桥接偏移（负值为 J-Cut 声先画后预入）
+        List<DialogueClip> dialogues = (target.getDialogueClipsJson() == null || target.getDialogueClipsJson().isBlank())
+                ? List.of() : json.read(target.getDialogueClipsJson(), DIALOGUE_CLIP_LIST);
+        int appliedLeadLagMs = 0;
+        List<DialogueClip> updatedDialogues = new ArrayList<>(dialogues.size());
+        if (jlCutBridgeMs != 0) {
+            appliedLeadLagMs = -Math.abs(jlCutBridgeMs);
+        }
+        for (DialogueClip d : dialogues) {
+            if (jlCutBridgeMs != 0 && Objects.equals(d.shotId(), req.shotId())) {
+                updatedDialogues.add(new DialogueClip(
+                        d.shotId(), d.mediaResourceId(), d.timelineStartSec(),
+                        appliedLeadLagMs, d.durationSec(), d.volume()));
+            } else {
+                updatedDialogues.add(d);
+            }
+        }
+
+        // 同步更新字幕轨
+        List<SubtitleCue> cues = (target.getSubtitleCuesJson() == null || target.getSubtitleCuesJson().isBlank())
+                ? List.of() : json.read(target.getSubtitleCuesJson(), SUBTITLE_CUE_LIST);
+        boolean subtitleUpdated = false;
+        List<SubtitleCue> updatedCues = new ArrayList<>(cues.size());
+        if (subtitlePatch != null) {
+            boolean matchedCue = false;
+            for (SubtitleCue cue : cues) {
+                if (Objects.equals(cue.shotId(), req.shotId())) {
+                    updatedCues.add(new SubtitleCue(
+                            cue.shotId(), cue.startSec(), cue.endSec(), subtitlePatch, cue.speaker()));
+                    matchedCue = true;
+                    subtitleUpdated = true;
+                } else {
+                    updatedCues.add(cue);
+                }
+            }
+            if (!matchedCue) {
+                TimecodeEntry shotWindow = updatedMap.stream()
+                        .filter(entry -> Objects.equals(entry.shotId(), req.shotId()))
+                        .findFirst()
+                        .orElse(null);
+                if (shotWindow != null) {
+                    updatedCues.add(new SubtitleCue(
+                            req.shotId(), shotWindow.startSec(), shotWindow.endSec(), subtitlePatch, null));
+                    subtitleUpdated = true;
+                }
+            }
+        } else {
+            updatedCues.addAll(cues);
+        }
+
+        target.setVideoClipsJson(json.write(updatedClips));
+        target.setDialogueClipsJson(json.write(updatedDialogues));
+        target.setSubtitleCuesJson(json.write(updatedCues));
+        target.setTimecodeMapJson(json.write(updatedMap));
+        target.setTotalDurationSec(BigDecimal.valueOf(totalDur).setScale(3, RoundingMode.HALF_UP));
+        target.setRoughCutStale(1);
+        target.setVersion(currentVersion + 1);
+        target.setUpdatedBy(actorId);
+        target.setUpdateTime(LocalDateTime.now());
+        manifestMapper.updateById(target);
+
+        TimelineManifestView view = toManifestView(target);
+        return new L1TimelinePatchResult(
+                target.getId(),
+                target.getEpisodeId(),
+                req.shotId(),
+                req.prescriptionId(),
+                appliedTrimIn,
+                appliedTrimOut,
+                appliedRate,
+                appliedLeadLagMs,
+                subtitleUpdated,
                 true,
                 view.version(),
                 view);

@@ -115,7 +115,9 @@ class McpProjectPhase2bSupervision {
                         args.path("firstFrameAnchorMediaId").asText(null),
                         args.path("lastFrameAnchorMediaId").asText(null),
                         args.has("upstreamSourceKind") ? args.path("upstreamSourceKind").asText() : null,
-                        args.has("upstreamSourceId") ? id(args, "upstreamSourceId") : null);
+                        args.has("upstreamSourceId") ? id(args, "upstreamSourceId") : null,
+                        args.has("autoApplyL1ToTimeline") ? args.path("autoApplyL1ToTimeline").asBoolean() : Boolean.FALSE,
+                        args.has("timelineManifestId") ? id(args, "timelineManifestId") : null);
                 var prescription = repairRouterService.annotateAndCompile(projectId, req, actorId);
                 return json.object(Map.of("prescription", prescription));
             });

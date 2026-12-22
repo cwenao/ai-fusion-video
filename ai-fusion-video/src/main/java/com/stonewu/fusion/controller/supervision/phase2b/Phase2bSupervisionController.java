@@ -168,6 +168,22 @@ public class Phase2bSupervisionController {
                 projectId, prescriptionId, req, actor.userId()));
     }
 
+    public record ApplyL1TimelineReq(Long manifestId) {
+    }
+
+    @Operation(summary = "一键将 L1 微创返修处方直通应用至 Phase 2A 声明式多轨粗剪时间线")
+    @PostMapping("/repair/prescriptions/{prescriptionId}/apply-timeline")
+    public CommonResult<SurgicalRepairRouterService.PrescriptionView> applyL1PrescriptionToTimeline(
+            @PathVariable Long projectId,
+            @PathVariable Long prescriptionId,
+            @RequestBody(required = false) ApplyL1TimelineReq req) {
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        Long manifestId = req == null ? null : req.manifestId();
+        return CommonResult.success(repairRouterService.applyL1PrescriptionToTimeline(
+                projectId, prescriptionId, manifestId, actor.userId()));
+    }
+
     // ==================== 2B-2: Production Run 状态机与 Event Outbox 总线 ====================
 
     public record CursorAckReq(String consumerId, long lastEventId) {

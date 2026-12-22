@@ -123,7 +123,8 @@ class McpProjectPhase2aSupervision {
                         optBool(args, "syncToStoryboard"),
                         optInt(args, "expectedVersion"),
                         args.path("holderId").asText(null),
-                        args.path("overrideToken").asText(null));
+                        args.path("overrideToken").asText(null),
+                        optId(args, "recipeId"));
                 return json.object(Map.of("spec", promptCompiler.compilePrompt(projectId, req, actorId, false)));
             });
             case VIDEO_PROMPT_COMPLETENESS_GATE -> {

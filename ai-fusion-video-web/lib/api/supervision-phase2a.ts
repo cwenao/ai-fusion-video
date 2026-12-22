@@ -92,6 +92,20 @@ export interface DefectSummaryItem {
   createTime: string | null;
 }
 
+export interface RecommendedRecipeSummary {
+  recipeId: number;
+  title: string;
+  framingScale: string;
+  cameraMotion: string;
+  optimalDurationMinSec: number | null;
+  optimalDurationMaxSec: number | null;
+  continuityLinkMode: string | null;
+  winRateScore: number;
+  matchScore: number;
+  negativeGuardTerms: string[];
+  promptSkeletonSummary: Record<string, string>;
+}
+
 export interface ContextPackView {
   projectId: number;
   episodeId: number | null;
@@ -106,6 +120,7 @@ export interface ContextPackView {
   negativeAvoidanceRules: string[];
   directorDirectives: string[];
   unresolvedDefects: DefectSummaryItem[];
+  recommendedRecipes: RecommendedRecipeSummary[];
   tokenBudgetChars: number | null;
   estimatedChars: number;
   trimmed: boolean;
@@ -244,6 +259,17 @@ export interface CompletenessGateReport {
   repairPrescriptions: string[];
 }
 
+export interface RecipeGuidance {
+  recipeId: number;
+  recipeTitle: string;
+  recommendedContinuityMode: string | null;
+  optimalDurationMinSec: number | null;
+  optimalDurationMaxSec: number | null;
+  withinOptimalDurationWindow: boolean;
+  injectedNegativeGuards: string[];
+  durationAdvisory: string;
+}
+
 export interface PromptShotSpecView {
   id: number;
   projectId: number;
@@ -262,6 +288,7 @@ export interface PromptShotSpecView {
   gateIssues: PromptGateIssue[];
   version: number;
   updateTime: string | null;
+  recipeGuidance?: RecipeGuidance | null;
 }
 
 export interface CriticDefectFrame {
@@ -526,6 +553,7 @@ export const supervisionPhase2aApi = {
       autoInheritBibleAndContinuity?: boolean;
       syncToStoryboard?: boolean;
       expectedVersion?: number;
+      recipeId?: number;
     },
   ) {
     return http.post<never, PromptShotSpecView>(`${base(projectId)}/prompts/compile`, payload);

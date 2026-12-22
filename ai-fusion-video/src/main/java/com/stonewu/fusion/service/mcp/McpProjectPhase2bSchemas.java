@@ -95,6 +95,8 @@ final class McpProjectPhase2bSchemas {
                 params.put("lastFrameAnchorMediaId", MEDIA_ID);
                 params.put("upstreamSourceKind", GOVERNANCE_TARGET_KIND);
                 params.put("upstreamSourceId", ID);
+                params.put("autoApplyL1ToTimeline", BOOLEAN);
+                params.put("timelineManifestId", ID);
             }
             case REPAIR_PRESCRIPTION_LIST -> {
                 params.put("targetKind", GOVERNANCE_TARGET_KIND);

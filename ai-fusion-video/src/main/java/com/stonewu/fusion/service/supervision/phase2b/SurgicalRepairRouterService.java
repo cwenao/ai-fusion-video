@@ -13,7 +13,9 @@ import com.stonewu.fusion.service.supervision.DefectTag;
 import com.stonewu.fusion.service.supervision.ImpactLineageService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetKinds;
-import lombok.RequiredArgsConstructor;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,7 +38,6 @@ import java.util.Set;
  * - L3_UPSTREAM_LINEAGE_DIRTY：上游血缘打回拆镜或改设定，自动触发 ImpactLineageService.propagateDirty 级联标脏。
  */
 @Service
-@RequiredArgsConstructor
 public class SurgicalRepairRouterService {
     public static final String LEVEL_L1 = "L1_TIMELINE_AUDIO_TRIM";
     public static final String LEVEL_L2 = "L2_ANCHORED_CONTROLLED_REGEN";
@@ -57,7 +58,37 @@ public class SurgicalRepairRouterService {
     private final ImpactLineageService lineageService;
     private final Phase2bOwnershipValidator ownershipValidator;
     private final ReactiveEventOutboxService eventOutboxService;
+    private final AnimaticAndTimelineService timelineService;
     private final CanvasJson json;
+
+    @Autowired
+    public SurgicalRepairRouterService(
+            RepairPinpointAnnotationMapper annotationMapper,
+            RepairPrescriptionMapper prescriptionMapper,
+            ImpactLineageService lineageService,
+            Phase2bOwnershipValidator ownershipValidator,
+            ReactiveEventOutboxService eventOutboxService,
+            ObjectProvider<AnimaticAndTimelineService> timelineServiceProvider,
+            CanvasJson json) {
+        this.annotationMapper = annotationMapper;
+        this.prescriptionMapper = prescriptionMapper;
+        this.lineageService = lineageService;
+        this.ownershipValidator = ownershipValidator;
+        this.eventOutboxService = eventOutboxService;
+        this.timelineService = timelineServiceProvider == null ? null : timelineServiceProvider.getIfAvailable();
+        this.json = json;
+    }
+
+    public SurgicalRepairRouterService(
+            RepairPinpointAnnotationMapper annotationMapper,
+            RepairPrescriptionMapper prescriptionMapper,
+            ImpactLineageService lineageService,
+            Phase2bOwnershipValidator ownershipValidator,
+            ReactiveEventOutboxService eventOutboxService,
+            CanvasJson json) {
+        this(annotationMapper, prescriptionMapper, lineageService, ownershipValidator,
+                eventOutboxService, null, json);
+    }
 
     public record RegionBox(
             BigDecimal x,
@@ -79,7 +110,27 @@ public class SurgicalRepairRouterService {
             String firstFrameAnchorMediaId,
             String lastFrameAnchorMediaId,
             String upstreamSourceKind,
-            Long upstreamSourceId) {
+            Long upstreamSourceId,
+            Boolean autoApplyL1ToTimeline,
+            Long timelineManifestId) {
+        public AnnotateAndCompileRequest(
+                String targetKind,
+                Long targetId,
+                Long frameTimestampMs,
+                RegionBox regionBox,
+                String directorComment,
+                List<String> defectTags,
+                String mediaResourceId,
+                String preferredLevel,
+                String lockedSeed,
+                String firstFrameAnchorMediaId,
+                String lastFrameAnchorMediaId,
+                String upstreamSourceKind,
+                Long upstreamSourceId) {
+            this(targetKind, targetId, frameTimestampMs, regionBox, directorComment, defectTags,
+                    mediaResourceId, preferredLevel, lockedSeed, firstFrameAnchorMediaId, lastFrameAnchorMediaId,
+                    upstreamSourceKind, upstreamSourceId, false, null);
+        }
     }
 
     public record AckPrescriptionRequest(
@@ -201,12 +252,23 @@ public class SurgicalRepairRouterService {
                 .build();
         prescriptionMapper.insert(prescription);
 
+        // 跨阶段闭环 C：若 L1 处方请求立即直通多轨粗剪时间线，则在同一事务更新 Manifest 并标记待重渲染
+        if (LEVEL_L1.equals(repairLevel)
+                && TargetKinds.SHOT.equals(normalizedKind)
+                && Boolean.TRUE.equals(req.autoApplyL1ToTimeline())
+                && timelineService != null) {
+            applyPatchToTimelineAndMarkApplied(
+                    projectId, prescription, timelinePatch, req.timelineManifestId(),
+                    "L1 处方编译后自动直通声明式时间线并标记粗剪待重渲染", actorId, true);
+        }
+
         Map<String, Object> eventPayload = new LinkedHashMap<>();
         eventPayload.put("prescriptionId", prescription.getId());
         eventPayload.put("annotationId", annotation.getId());
         eventPayload.put("targetKind", normalizedKind);
         eventPayload.put("targetId", req.targetId());
         eventPayload.put("repairLevel", repairLevel);
+        eventPayload.put("status", prescription.getStatus());
         eventPayload.put("estimatedComputeUnits", estimatedUnits);
         eventPayload.put("intentSummary", intentSummary);
         eventOutboxService.publishEvent(projectId, null, Phase2bEventTypes.REPAIR_PRESCRIPTION_ISSUED,
@@ -251,6 +313,21 @@ public class SurgicalRepairRouterService {
         if (!ACK_STATUSES.contains(nextStatus)) {
             throw SupervisionException.invalid("不支持的处方回执状态: " + nextStatus);
         }
+        // 跨阶段闭环 C：确认应用 L1 镜头处方时，若存在匹配的时间线清单则自动联动更新裁剪/J-L-Cut/字幕并标记待重渲染
+        if ("APPLIED".equals(nextStatus)
+                && LEVEL_L1.equals(row.getRepairLevel())
+                && TargetKinds.SHOT.equals(row.getTargetKind())
+                && timelineService != null) {
+            Map<String, Object> patch = row.getTimelinePatchJson() == null || row.getTimelinePatchJson().isBlank()
+                    ? new LinkedHashMap<>()
+                    : new LinkedHashMap<>(json.read(row.getTimelinePatchJson(), MAP_TYPE));
+            if (!Boolean.TRUE.equals(patch.get("timelineApplied"))) {
+                applyPatchToTimelineAndMarkApplied(projectId, row, patch, null,
+                        req == null ? null : req.ackNote(), actorId, false);
+                RepairPinpointAnnotationEntity ann = annotationMapper.selectById(row.getAnnotationId());
+                return toView(row, ann);
+            }
+        }
         LocalDateTime now = LocalDateTime.now();
         row.setStatus(nextStatus);
         row.setAcknowledgedBy(actorId);
@@ -260,6 +337,95 @@ public class SurgicalRepairRouterService {
         prescriptionMapper.updateById(row);
         RepairPinpointAnnotationEntity ann = annotationMapper.selectById(row.getAnnotationId());
         return toView(row, ann);
+    }
+
+    /**
+     * 跨阶段闭环 C 一键应用接口：将 L1 剪辑层微创返修处方直接写入 Phase 2A 声明式多轨粗剪时间线 Manifest。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public PrescriptionView applyL1PrescriptionToTimeline(Long projectId, Long prescriptionId,
+                                                          Long manifestId, Long actorId) {
+        if (timelineService == null) {
+            throw SupervisionException.invalid("声明式多轨时间线服务未装配");
+        }
+        RepairPrescriptionEntity row = prescriptionMapper.selectById(prescriptionId);
+        if (row == null) {
+            throw SupervisionException.notFound("返修处方不存在");
+        }
+        ownershipValidator.requireProjectMatch(projectId, row.getProjectId(), "返修处方", prescriptionId);
+        if (!LEVEL_L1.equals(row.getRepairLevel())) {
+            throw SupervisionException.invalid("仅 L1_TIMELINE_AUDIO_TRIM 处方支持一键直通多轨粗剪时间线");
+        }
+        if (!TargetKinds.SHOT.equals(row.getTargetKind())) {
+            throw SupervisionException.invalid("仅镜头（shot）级别的 L1 处方可应用至多轨粗剪时间线");
+        }
+        Map<String, Object> patch = row.getTimelinePatchJson() == null || row.getTimelinePatchJson().isBlank()
+                ? new LinkedHashMap<>()
+                : new LinkedHashMap<>(json.read(row.getTimelinePatchJson(), MAP_TYPE));
+        applyPatchToTimelineAndMarkApplied(
+                projectId, row, patch, manifestId, "已一键应用 L1 微创裁剪与音频桥接至多轨粗剪时间线", actorId, true);
+        RepairPinpointAnnotationEntity ann = annotationMapper.selectById(row.getAnnotationId());
+        return toView(row, ann);
+    }
+
+    private void applyPatchToTimelineAndMarkApplied(Long projectId,
+                                                    RepairPrescriptionEntity row,
+                                                    Map<String, Object> patch,
+                                                    Long manifestId,
+                                                    String ackNote,
+                                                    Long actorId,
+                                                    boolean requireManifest) {
+        var applyReq = new AnimaticAndTimelineService.L1TimelinePatchRequest(
+                manifestId,
+                null,
+                row.getTargetId(),
+                row.getId(),
+                readInt(patch, "trimInDeltaMs"),
+                readInt(patch, "trimOutDeltaMs"),
+                readDouble(patch, "playbackSpeedRatio"),
+                readInt(patch, "jlCutAudioBridgeMs"),
+                patch.get("subtitlePatch") == null ? null : String.valueOf(patch.get("subtitlePatch")));
+        AnimaticAndTimelineService.L1TimelinePatchResult result = requireManifest
+                ? timelineService.applyL1SurgicalPatch(projectId, applyReq, actorId)
+                : timelineService.applyL1SurgicalPatchIfManifestPresent(projectId, applyReq, actorId);
+
+        LocalDateTime now = LocalDateTime.now();
+        if (result != null) {
+            patch.put("timelineApplied", true);
+            patch.put("appliedManifestId", result.manifestId());
+            patch.put("appliedManifestVersion", result.manifestVersion());
+            patch.put("appliedTrimInSec", result.appliedTrimInSec());
+            patch.put("appliedTrimOutSec", result.appliedTrimOutSec());
+            patch.put("appliedPlaybackRate", result.appliedPlaybackRate());
+            patch.put("appliedJlCutLeadLagMs", result.appliedJlCutLeadLagMs());
+            patch.put("subtitleUpdated", result.subtitleUpdated());
+            patch.put("roughCutStale", result.roughCutStale());
+            row.setTimelinePatchJson(json.write(patch));
+        }
+        row.setStatus("APPLIED");
+        row.setAcknowledgedBy(actorId);
+        row.setAcknowledgedAt(now);
+        row.setAckNote(ackNote == null || ackNote.isBlank()
+                ? (result == null ? "已确认执行 L1 处方" : "已联动更新时间线清单 #" + result.manifestId() + " 并标脏待重渲染")
+                : ackNote.trim());
+        row.setUpdateTime(now);
+        prescriptionMapper.updateById(row);
+    }
+
+    private Integer readInt(Map<String, Object> map, String key) {
+        Object val = map.get(key);
+        if (val instanceof Number number) {
+            return number.intValue();
+        }
+        return null;
+    }
+
+    private Double readDouble(Map<String, Object> map, String key) {
+        Object val = map.get(key);
+        if (val instanceof Number number) {
+            return number.doubleValue();
+        }
+        return null;
     }
 
     String classifyRepairLevel(AnnotateAndCompileRequest req, List<String> tags) {
