@@ -9,6 +9,9 @@ import {
   Loader2,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
+  Trophy,
+  Workflow,
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { MainContentFrame } from "@/components/dashboard/main-content-frame";
@@ -35,6 +38,11 @@ import { DecisionInboxPanel } from "./_components/decision-inbox-panel";
 import { GatesPrecheckPanel } from "./_components/gates-precheck-panel";
 import { ObservabilityPanel } from "./_components/observability-panel";
 import { SignOffLineagePanel } from "./_components/signoff-lineage-panel";
+// === BEGIN PHASE 2B ===
+import { AgentRuntimeEventBusPanel } from "./_components/AgentRuntimeEventBusPanel";
+import { TournamentSurgicalRepairPanel } from "./_components/TournamentSurgicalRepairPanel";
+import { TrajectoryRecipeFlywheelPanel } from "./_components/TrajectoryRecipeFlywheelPanel";
+// === END PHASE 2B ===
 
 export default function ProjectSupervisionPage() {
   const projectId = Number(useParams().id);
@@ -194,6 +202,20 @@ export default function ProjectSupervisionPage() {
                 <Activity className="size-4" />
                 审美回流与算力护栏
               </TabsTrigger>
+              {/* === BEGIN PHASE 2B === */}
+              <TabsTrigger value="phase2b-tournament">
+                <Trophy className="size-4" />
+                赛马与微创返修
+              </TabsTrigger>
+              <TabsTrigger value="phase2b-runtime">
+                <Workflow className="size-4" />
+                运行时与事件总线
+              </TabsTrigger>
+              <TabsTrigger value="phase2b-flywheel">
+                <Sparkles className="size-4" />
+                轨迹与配方飞轮
+              </TabsTrigger>
+              {/* === END PHASE 2B === */}
             </TabsList>
 
             <TabsContent value="decisions">
@@ -236,6 +258,20 @@ export default function ProjectSupervisionPage() {
                 onRefresh={loadAll}
               />
             </TabsContent>
+
+            {/* === BEGIN PHASE 2B === */}
+            <TabsContent value="phase2b-tournament">
+              <TournamentSurgicalRepairPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="phase2b-runtime">
+              <AgentRuntimeEventBusPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="phase2b-flywheel">
+              <TrajectoryRecipeFlywheelPanel projectId={projectId} />
+            </TabsContent>
+            {/* === END PHASE 2B === */}
           </Tabs>
         )}
       </motion.div>

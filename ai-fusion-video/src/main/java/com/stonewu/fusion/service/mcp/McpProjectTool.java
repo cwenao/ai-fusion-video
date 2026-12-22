@@ -92,7 +92,28 @@ enum McpProjectTool {
     LINEAGE_SYNC(true, "同步或登记项目全链路创作血缘图（剧本场次 -> 资产 -> 分镜镜头 -> 视频）"),
     LINEAGE_MANIFEST_GET(false, "获取最小重跑清单（Minimal Re-run Manifest），精准列出 REJECTED/DIRTY/PRECHECK_FAILED 目标及原因"),
     AESTHETIC_CONTEXT_GET(false, "拉取项目级人类审美与连续性约束上下文（正向标杆、高频缺陷规避与导演指令）供生成注入"),
-    OBSERVABILITY_FUNNEL_GET(false, "查询项目工序漏斗、Gate 一次通过率、缺陷热点及算力预算消耗状态");
+    OBSERVABILITY_FUNNEL_GET(false, "查询项目工序漏斗、Gate 一次通过率、缺陷热点及算力预算消耗状态"),
+    // === BEGIN PHASE 2B ===
+    TOURNAMENT_CREATE(true, "针对关键决策锚点创建 2..4 路并行多变体探索赛马会话"),
+    TOURNAMENT_CANDIDATE_SUBMIT(true, "向多变体赛马会话提交一路候选分支并从探索预算池原子记账"),
+    TOURNAMENT_RESOLVE(true, "人类选定赛马胜出分支并跨候选吸收局部特征，沉淀至项目审美标杆库"),
+    BUDGET_POOL_STATUS(false, "查询项目探索赛马预算池与量产执行预算池的双池消耗与剩余额度"),
+    REPAIR_ANNOTATE_AND_COMPILE(true, "提交帧级时间戳与画面局部框选批注，自动编译 L1/L2/L3 三级微创返修处方"),
+    REPAIR_PRESCRIPTION_LIST(false, "查询项目或指定目标的三级微创返修处方列表"),
+    REPAIR_PRESCRIPTION_ACK(true, "签收或标记微创返修处方执行完成回执"),
+    RUN_CREATE_OR_GET(true, "创建或幂等获取平台原生 Production Run 编排台账与 11 道工序状态机"),
+    RUN_STAGE_ADVANCE(true, "推进 Production Run 工序状态或修订轮次（含唯一评审会话锁与 5 轮自动升级）"),
+    RUN_BIND_REVIEWER(true, "为 Production Run 绑定唯一复用评审会话锁，防止重复开评审会话"),
+    EVENT_SUBSCRIPTION_UPSERT(true, "注册或更新项目 Webhook 反应式事件订阅（内置 SSRF 校验与 HMAC-SHA256 签名）"),
+    EVENT_OUTBOX_PULL(false, "按增量游标 afterEventId 与事件类型过滤拉取事务级 Event Outbox 事件"),
+    EVENT_CURSOR_ACK(true, "确认消费者增量事件消费游标位点"),
+    TRAJECTORY_RECORD(true, "记录目标 v0..vN 演化轨迹快照（时长/动作节拍/提示词维度/模型参数/算力消耗/裁定）"),
+    TRAJECTORY_DIFF_GET(false, "读取目标 v0..vN 演化轨迹对比与连续返修卡壳诊断"),
+    SHOT_RECIPE_DISTILL(true, "从一次过审或标杆镜头蒸馏沉淀 8 维提示词骨架与黄金时长窗口 ShotRecipe 配方"),
+    SHOT_RECIPE_RECOMMEND(false, "按题材画风、场次类型、景别运镜与目标时长召回 Top-K 高胜率 ShotRecipe 配方"),
+    SHOT_RECIPE_FEEDBACK(true, "回传 ShotRecipe 复用后的过审/打回结果以动态升降权"),
+    FLYWHEEL_METRICS_GET(false, "查询跨集一次过审率曲线、单已签收镜头平均成本曲线及 L1/L2/L3 返修分布");
+    // === END PHASE 2B ===
 
     final boolean write;
     final String description;

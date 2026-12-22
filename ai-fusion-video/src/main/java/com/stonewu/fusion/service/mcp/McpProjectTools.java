@@ -51,12 +51,16 @@ class McpProjectTools {
     private final CanvasJson json;
     private final McpProjectProduction production;
     private final McpProjectSupervision supervision;
+    // === BEGIN PHASE 2B ===
+    private final McpProjectPhase2bSupervision phase2bSupervision;
+    // === END PHASE 2B ===
 
     @Autowired
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
                     McpProjectMedia media, McpProjectGeneration generation, McpProjectVideos videos,
                     StoryboardRetakes retakes, ResourceCommandService commands, CanvasJson json,
-                    McpProjectProduction production, McpProjectSupervision supervision) {
+                    McpProjectProduction production, McpProjectSupervision supervision,
+                    McpProjectPhase2bSupervision phase2bSupervision) {
         this.credentials = credentials;
         this.schemas = schemas;
         this.resources = resources;
@@ -68,13 +72,23 @@ class McpProjectTools {
         this.json = json;
         this.production = production;
         this.supervision = supervision;
+        this.phase2bSupervision = phase2bSupervision;
+    }
+
+    McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
+                    McpProjectMedia media, McpProjectGeneration generation, McpProjectVideos videos,
+                    StoryboardRetakes retakes, ResourceCommandService commands, CanvasJson json,
+                    McpProjectProduction production, McpProjectSupervision supervision) {
+        this(credentials, schemas, resources, media, generation, videos, retakes, commands, json, production,
+                supervision, null);
     }
 
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
                     McpProjectMedia media, McpProjectGeneration generation, McpProjectVideos videos,
                     StoryboardRetakes retakes, ResourceCommandService commands, CanvasJson json,
                     McpProjectProduction production) {
-        this(credentials, schemas, resources, media, generation, videos, retakes, commands, json, production, null);
+        this(credentials, schemas, resources, media, generation, videos, retakes, commands, json, production,
+                null, null);
     }
 
     private record Outcome(ObjectNode data, ResourceCommandReceipt receipt) {
@@ -205,6 +219,19 @@ class McpProjectTools {
                 }
                 yield Outcome.read(supervision.execute(tool, grant, args, key));
             }
+            // === BEGIN PHASE 2B ===
+            case TOURNAMENT_CREATE, TOURNAMENT_CANDIDATE_SUBMIT, TOURNAMENT_RESOLVE, BUDGET_POOL_STATUS,
+                 REPAIR_ANNOTATE_AND_COMPILE, REPAIR_PRESCRIPTION_LIST, REPAIR_PRESCRIPTION_ACK,
+                 RUN_CREATE_OR_GET, RUN_STAGE_ADVANCE, RUN_BIND_REVIEWER,
+                 EVENT_SUBSCRIPTION_UPSERT, EVENT_OUTBOX_PULL, EVENT_CURSOR_ACK,
+                 TRAJECTORY_RECORD, TRAJECTORY_DIFF_GET,
+                 SHOT_RECIPE_DISTILL, SHOT_RECIPE_RECOMMEND, SHOT_RECIPE_FEEDBACK, FLYWHEEL_METRICS_GET -> {
+                if (phase2bSupervision == null) {
+                    throw new IllegalStateException("Phase 2B 监督服务未装配");
+                }
+                yield Outcome.read(phase2bSupervision.execute(tool, grant, args, key));
+            }
+            // === END PHASE 2B ===
         };
     }
 

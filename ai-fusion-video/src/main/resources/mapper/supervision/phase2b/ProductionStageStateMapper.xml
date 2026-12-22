@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase2b.ProductionStageStateMapper">
+    <select id="selectByRunAndStageForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase2b.ProductionStageStateEntity">
+        SELECT *
+        FROM afv_production_stage_state
+        WHERE run_id = #{runId}
+          AND stage_code = #{stageCode}
+        FOR UPDATE
+    </select>
+</mapper>
