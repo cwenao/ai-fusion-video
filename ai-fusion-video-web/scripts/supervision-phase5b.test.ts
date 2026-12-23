@@ -23,10 +23,8 @@ test("三条主航道覆盖全部面板，后合入的剧本门禁和武指节�
   assert.deepEqual(new Set(mapped), new Set(nav.ALL_SUPERVISION_TABS));
   assert.ok(map["screening-craft"].some(({ tab }) => tab.key === "phase5b-attention-triage"));
   assert.ok(map["season-radar"].some(({ tab }) => tab.key === "phase5b-studio-vault"));
-  for (const key of ["phase5a-script-physics", "phase5a-incremental-review", "phase5a-channel-health"]) {
-    assert.equal(lanes.classifyTabToTriModeLane(key, "phase5a"), "inbox-directives");
-  }
-  assert.equal(lanes.classifyTabToTriModeLane("phase5a-hit-stop", "phase5a"), "screening-craft");
+  assert.equal(lanes.classifyTabToTriModeLane("phase5a-script-ir", "phase5a-script-action"), "inbox-directives");
+  assert.equal(lanes.classifyTabToTriModeLane("phase5a-action-hitstop", "phase5a-script-action"), "screening-craft");
 });
 
 test("续季正史绑定拒绝精度丢失、跨类型和重复覆盖", () => {

@@ -17,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.Map;
 
@@ -91,7 +92,7 @@ public class Phase5aSupervisionController {
         return CommonResult.success(service.overview(projectId));
     }
 
-    @ExceptionHandler(HttpMessageNotReadableException.class)
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
     public ResponseEntity<CommonResult<Map<String, Object>>> invalidRequest() {
         return exceptions.handleSupervisionException(new SupervisionException(
                 400, "BAD_REQUEST", "请检查参数格式和数值范围", Map.of()));

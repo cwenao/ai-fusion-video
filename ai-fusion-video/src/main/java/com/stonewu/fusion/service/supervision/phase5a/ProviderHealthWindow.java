@@ -12,6 +12,7 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.DecisionInboxService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase3b.ModelTierCapabilityRouterService;
@@ -61,8 +62,15 @@ class ProviderHealthWindow {
         check(req.outcomeType() != null && OUTCOMES.contains(req.outcomeType()), "通道结果无效");
         check(req.attemptNo() != null && req.attemptNo() > 0 && req.latencyMs() != null && req.latencyMs() >= 0,
                 "请核对尝试次数与耗时");
+        check(req.targetId() != null && req.targetId() > 0, "目标编号须为正整数");
         String kind = TargetKinds.normalize(req.targetKind());
+        var retryTargets = req.retryModelId() == null ? List.<TargetKey>of()
+                : TargetKinds.SHOT.equals(kind) ? parentsAndShot(guard.shot(project, req.targetId()))
+                : List.of(new TargetKey(kind, req.targetId()));
         String original = prompt(project, kind, req.targetId(), req.modality());
+        if (!retryTargets.isEmpty()) {
+            guard.lock(project, retryTargets);
+        }
         // 用既有项目行串行化同一滑窗的追加与升级去重，不锁定或修改原始提示词。
         projects.lock(project);
         check(req.retryModelId() == null || req.retryModelId() > 0, "重试模型编号无效");
@@ -108,6 +116,11 @@ class ProviderHealthWindow {
         if (failed && (req.attemptNo() >= 3 || open && !switched && !crossModel)) {
             outcome = BLOCKED;
         }
+        if (failed && !BLOCKED.equals(outcome)) {
+            for (var key : retryTargets) {
+                guard.checkWritable(project, key, false, true);
+            }
+        }
         row.setOutcomeType(outcome);
         window.addFirst(row);
         if (window.size() > 50) {
@@ -133,7 +146,8 @@ class ProviderHealthWindow {
         if (TargetKinds.SHOT.equals(kind) && "VIDEO".equals(req.modality())) {
             var plan = plans.selectByProjectAndShotForUpdate(project, req.targetId());
             // 已有镜头路由时，不能把非授权模型同时填写为首选和实际模型来绕过白名单。
-            if (!crossModel && (plan == null || req.primaryModelCode().equals(plan.getSelectedModelCode()))) {
+            if (!crossModel && (plan == null ? "H3".equals(req.primaryModelCode())
+                    : req.primaryModelCode().equals(plan.getSelectedModelCode()))) {
                 return null;
             }
             if (plan != null && ModelTierCapabilityRouterService.VALID_TIERS.contains(plan.getShotTier())

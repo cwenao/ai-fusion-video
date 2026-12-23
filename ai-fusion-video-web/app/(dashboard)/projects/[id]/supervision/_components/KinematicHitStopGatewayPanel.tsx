@@ -10,7 +10,6 @@ import {
 } from "@/lib/api/supervision-phase5a";
 import { phaseLabels, validTiming, validateChain } from "@/lib/supervision-phase5a-helpers";
 import { Choice, Field, formValues, usePhase5a } from "./Phase5aControls";
-import { ReviewAndGatewayForms } from "./ReviewAndGatewayForms";
 
 const bridges = { NONE: "直接切镜", IMPACT_CLASH_REVERSAL: "碰撞反转", WHIP_PAN_BRIDGE: "甩镜" };
 const defaultPhases: Motion["phase"][] = ["WIND_UP", "DASH", "CLASH", "RECOIL", "POSE"];
@@ -184,7 +183,6 @@ export function KinematicHitStopGatewayPanel({ projectId }: { projectId: number 
           </aside>
         </fieldset>
       </form>
-      <ReviewAndGatewayForms projectId={projectId} state={state} />
     </section>
   );
 }

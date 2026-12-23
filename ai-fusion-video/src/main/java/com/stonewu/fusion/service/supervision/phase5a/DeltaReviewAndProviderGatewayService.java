@@ -49,6 +49,8 @@ public class DeltaReviewAndProviderGatewayService {
         text(req.stageCode(), 48, "工序");
         check(ProductionRunRuntimeService.STANDARD_STAGES.stream().anyMatch(s -> s.code().equals(req.stageCode()))
                 || AgentWorkbenchAndWorldContinuityService.STAGE_CURATED_TOOLS.containsKey(req.stageCode()), "工序无效");
+        check(req.runId() != null && req.runId() > 0 && (req.workbenchSessionId() == null
+                || req.workbenchSessionId() > 0), "请核对生产运行和工作台会话编号");
         ownership.requireOwnedProductionRun(project, req.runId());
         if (req.workbenchSessionId() != null) {
             var session = ownership.requireOwnedSession(project, req.workbenchSessionId());

@@ -48,7 +48,12 @@ class ReviewEvidenceCompiler {
         var passed = new HashSet<String>();
         var blockers = new ArrayList<String>();
         for (String raw : keys) {
-            var ref = CanonicalTargetKey.parse(raw);
+            CanonicalTargetKey.DirtyTargetRef ref;
+            try {
+                ref = CanonicalTargetKey.parse(raw);
+            } catch (SupervisionException error) {
+                throw new SupervisionException(400, "BAD_REQUEST", "请填写有效的复审对象类型和正整数编号", Map.of());
+            }
             String key = ref.canonicalKey();
             check(!current.containsKey(key), "请移除重复的复审对象");
             var target = switch (ref.targetKind()) {

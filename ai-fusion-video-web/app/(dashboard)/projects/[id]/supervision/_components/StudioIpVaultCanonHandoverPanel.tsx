@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { projectApi, type Project } from "@/lib/api/project";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import { supervisionPhase5bApi as api, type Category, type Overview, type VaultItem } from "@/lib/api/supervision-phase5b";
-import { categoryLabels, parseBindings, positiveId, targetLabels } from "@/lib/supervision-phase5b-helpers";
+import { actionTargets, categoryLabels, parseBindings, positiveId, targetLabels } from "@/lib/supervision-phase5b-helpers";
 import { useProject } from "../../project-context";
 import { StudioPicker, useStudioOverview } from "./phase5b-controls";
 
@@ -56,7 +56,7 @@ function PromoteForm({ projectId, busy, run }: ActionProps) {
           />
         </div>
         <label className={field}>
-          {categoryLabels[category]}编号
+          {category === "ACTION_MANGA_PRESET" ? "漫剧动效层" : categoryLabels[category]}编号
           <Input required inputMode="numeric" disabled={busy} value={source} onChange={(e) => setSource(e.target.value)}
             aria-invalid={!!source && !sourceId} />
           {source && !sourceId && <span className="text-destructive">请输入正整数编号</span>}
@@ -88,14 +88,16 @@ function ForkForm({ item, projectId, busy, run }: ActionProps & { item: VaultIte
   const [voice, setVoice] = useState("");
   const id = positiveId(target);
   const voiceShotId = positiveId(voice);
+  const [chain, setChain] = useState("");
+  const targetShotIds = chain ? actionTargets(chain, id) : undefined;
   return (
     <form
       className={formStyle}
       onSubmit={(event) => {
         event.preventDefault();
-        if (id && (!voice || voiceShotId)) {
+        if (id && (!voice || voiceShotId) && targetShotIds !== null) {
           void run(() => api.fork(projectId, {
-            vaultItemId: item.id, targetId: id, voiceShotId: voiceShotId ?? undefined,
+            vaultItemId: item.id, targetId: id, voiceShotId: voiceShotId ?? undefined, targetShotIds,
           }), "已创建独立副本并记录来源");
         }
       }}
@@ -107,6 +109,14 @@ function ForkForm({ item, projectId, busy, run }: ActionProps & { item: VaultIte
           aria-invalid={!!target && !id} />
         {target && !id && <span className="text-destructive">请输入正整数编号</span>}
       </label>
+      {item.assetCategory === "ACTION_MANGA_PRESET" && (
+        <label className={field}>
+          连续镜头编号（含动作链时必填）
+          <Input disabled={busy} value={chain} onChange={(event) => setChain(event.target.value)}
+            aria-invalid={targetShotIds === null} placeholder="按顺序填写，以逗号分隔" />
+          {targetShotIds === null && <span className="text-destructive">请填写含目标镜头的 3 至 10 个不同编号</span>}
+        </label>
+      )}
       {item.assetCategory === "CHARACTER_ANCHOR_MATRIX" && (
         <label className={field}>
           表演谱接收镜头编号（含表演谱时必填）
@@ -116,7 +126,7 @@ function ForkForm({ item, projectId, busy, run }: ActionProps & { item: VaultIte
         </label>
       )}
       <div>
-        <Button disabled={busy || !id || (!!voice && !voiceShotId)} type="submit"><GitFork />创建副本</Button>
+        <Button disabled={busy || !id || (!!voice && !voiceShotId) || targetShotIds === null} type="submit"><GitFork />创建副本</Button>
       </div>
     </form>
   );

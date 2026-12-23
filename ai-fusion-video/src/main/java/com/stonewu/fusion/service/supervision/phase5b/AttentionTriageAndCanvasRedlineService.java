@@ -27,7 +27,11 @@ import com.stonewu.fusion.service.supervision.phase4a.Phase4aMediaCompositorHelp
 import com.stonewu.fusion.service.supervision.phase4a.SubShotSurgeryAndMangaFxService;
 import com.stonewu.fusion.service.supervision.phase4b.Phase4bOwnershipHelper;
 import com.stonewu.fusion.service.supervision.phase5b.Phase5bOwnershipHelper.Key;
+import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.Violation;
+import com.stonewu.fusion.entity.supervision.phase5a.ActionSequenceStripEntity;
+import com.stonewu.fusion.service.supervision.phase5a.KinematicActionAndHitStopService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 
@@ -56,6 +60,7 @@ public class AttentionTriageAndCanvasRedlineService {
     private final MangaFxLayerSpecMapper layers;
     private final ReactiveEventOutboxService outbox;
     private final CanvasJson json;
+    private final ObjectProvider<KinematicActionAndHitStopService> actions;
 
     private record Summary(String revision, List<Shot> shots, List<Long> previewIds) {
     }
@@ -75,6 +80,7 @@ public class AttentionTriageAndCanvasRedlineService {
         return ownership.locked(List.of(key), rows -> {
             access.requireProjectEditor(project, actor);
             boards.requireOwnedStoryboardEpisode(project, episode);
+            rows.forEach(ownership::writable);
             if (!inputs.equals(inspect(project, episode))) {
                 throw conflict("镜头或预审结果已更新，请重新生成审片");
             }
@@ -108,7 +114,29 @@ public class AttentionTriageAndCanvasRedlineService {
     }
 
     private List<TriageEvidence.Finding> inspect(long project, long episode) {
-        return boards.listProjectShots(project, List.of(episode)).stream().map(s -> evidence.inspect(project, s)).toList();
+        var risks = motionRisks(project, episode);
+        return boards.listProjectShots(project, List.of(episode)).stream()
+                .map(s -> evidence.inspect(project, s, risks.getOrDefault(s.getId(), List.of()))).toList();
+    }
+
+    private Map<Long, List<String>> motionRisks(long project, long episode) {
+        var result = new HashMap<Long, List<String>>();
+        var service = actions.getObject();
+        for (var strip : service.episodeStrips(project, episode)) {
+            if ("PASSED".equals(strip.getMomentumGateStatus())) {
+                continue;
+            }
+            var details = Arrays.stream(json.read(strip.getViolationDetailsJson(), Violation[].class))
+                    .map(v -> "#" + v.fromShotId() + " → #" + v.toShotId() + " " + v.reason())
+                    .toList();
+            String reason = "动作链 " + strip.getSequenceCode() + " "
+                    + ("BLOCKED".equals(strip.getMomentumGateStatus()) ? "动势未通过" : "动势待重验")
+                    + " " + String.join("、", details);
+            for (long id : service.shotIds(strip)) {
+                result.computeIfAbsent(id, ignored -> new ArrayList<>()).add(reason.strip());
+            }
+        }
+        return result;
     }
 
     private EpisodeAttentionTriageEntity find(long project, long episode) {
@@ -142,6 +170,13 @@ public class AttentionTriageAndCanvasRedlineService {
         return triage;
     }
 
+    private void requireOwnedPreview(long project, long episode, long previewId) {
+        var preview = previews.selectById(previewId);
+        if (preview == null || preview.getProjectId() != project || preview.getEpisodeId() != episode) {
+            throw denied();
+        }
+    }
+
     private RedShotZeroCostPreviewEntity pending(Triage triage, long previewId) {
         var red = triage.previews().stream().filter(r -> r.getId() == previewId).findFirst().orElseThrow(
                 () -> conflict("预览已过期，请刷新审片单"));
@@ -151,11 +186,18 @@ public class AttentionTriageAndCanvasRedlineService {
         return red;
     }
 
-    private Shot checkShot(long project, Triage triage, long shotId) {
+    private Shot checkShot(long project, Triage triage, long shotId, Map<Long, List<String>> risks) {
         var shot = triage.shots().stream().filter(s -> s.shotId() == shotId).findFirst().orElseThrow();
         var item = shots.selectOne(Wrappers.<StoryboardItem>lambdaQuery().eq(StoryboardItem::getId, shotId)
                 .eq(StoryboardItem::getStoryboardEpisodeId, triage.episodeId()).last("FOR UPDATE"));
-        if (item == null || !shot.equals(evidence.inspect(project, item).measured(shot.durationMs()))) {
+        if (item == null) {
+            throw conflict("原镜头已移除，请重新生成审片");
+        }
+        var fresh = evidence.inspect(project, item, risks.getOrDefault(shotId, List.of())).measured(shot.durationMs());
+        // 红灯画框会将动势改为待重验。允许该变化，仍严格比对原片、版本和独立预审证据。
+        if (!shot.equals(fresh) && !("RED".equals(shot.color()) && "RED".equals(fresh.color())
+                && shot.version() == fresh.version() && shot.mediaId().equals(fresh.mediaId())
+                && shot.evidence().equals(fresh.evidence()))) {
             throw conflict("镜头或预检结果已变更，请重新生成审片");
         }
         boards.findOwnedShot(project, shotId);
@@ -171,13 +213,16 @@ public class AttentionTriageAndCanvasRedlineService {
         if (req.decision() == null || req.revision() == null || req.revision().isBlank()) {
             throw bad("请指定审片单和拍板操作");
         }
-        Triage view = current(project, episode, req.revision());
         boolean green = req.decision() == Decision.SIGN_OFF_GREEN;
+        if (!green) {
+            requireOwnedPreview(project, episode, id(req.previewId()));
+        }
+        Triage view = current(project, episode, req.revision());
         if (green && req.previewId() != null) {
             throw bad("批签绿灯镜头无需选择红灯预览");
         }
         List<Long> targets = green ? view.shots().stream().filter(s -> "GREEN".equals(s.color()))
-                .map(Shot::shotId).sorted().toList() : List.of(pending(view, id(req.previewId())).getShotId());
+                .map(Shot::shotId).sorted().toList() : List.of(pending(view, req.previewId()).getShotId());
         List<Key> keys = new ArrayList<>();
         keys.add(new Key(project, TargetKinds.STORYBOARD_EPISODE, episode));
         targets.forEach(shot -> keys.add(new Key(project, TargetKinds.SHOT, shot)));
@@ -186,17 +231,18 @@ public class AttentionTriageAndCanvasRedlineService {
                 throw humanRequired();
             }
             Triage triage = current(project, episode, req.revision());
+            if (green && (triage.greenBatchSignedOff() || targets.isEmpty())) {
+                throw conflict("没有待签收的绿灯镜头");
+            }
+            rows.forEach(ownership::writable);
+            var risks = motionRisks(project, episode);
             var event = new LinkedHashMap<String, Object>();
             event.put("decision", req.decision());
             event.put("actorId", actor.userId());
             event.put("shotIds", targets);
             if (green) {
-                if (triage.greenBatchSignedOff() || targets.isEmpty()) {
-                    throw conflict("没有待签收的绿灯镜头");
-                }
                 for (long target : targets) {
-                    ownership.requireLease(new Key(project, TargetKinds.SHOT, target));
-                    checkShot(project, triage, target);
+                    checkShot(project, triage, target, risks);
                 }
                 var approvals = targets.stream().map(t -> new PartialSignOffService.TargetItemRef(
                         TargetKinds.SHOT, t, "三帧胶片墙签收")).toList();
@@ -208,9 +254,7 @@ public class AttentionTriageAndCanvasRedlineService {
                         .set(EpisodeAttentionTriageEntity::getGreenBatchSignedOff, 1));
             } else {
                 var red = pending(triage, req.previewId());
-                var shot = checkShot(project, triage, red.getShotId());
-                var key = new Key(project, TargetKinds.SHOT, red.getShotId());
-                ownership.writable(key, rows.get(key));
+                var shot = checkShot(project, triage, red.getShotId(), risks);
                 if (req.decision() == Decision.ADOPT_ZERO_COST_PREVIEW) {
                     if (red.getPaidCreditCost().signum() != 0) {
                         throw conflict("预览积分异常，请重新生成");
@@ -246,6 +290,7 @@ public class AttentionTriageAndCanvasRedlineService {
         long episode = id(req.episodeId());
         boards.requireOwnedStoryboardEpisode(project, episode);
         long preview = id(req.previewId());
+        requireOwnedPreview(project, episode, preview);
         RegionBox box = region(req.box());
         if (req.defect() == null || req.frameTimeMs() == null || req.frameTimeMs() < 0) {
             throw bad("请选择画面、时间和问题类型");
@@ -256,12 +301,20 @@ public class AttentionTriageAndCanvasRedlineService {
         }
         long target = pending(view, preview).getShotId();
         var key = new Key(project, TargetKinds.SHOT, target);
-        return ownership.locked(List.of(key, new Key(project, TargetKinds.STORYBOARD_EPISODE, episode)), rows -> {
+        var keys = new ArrayList<>(List.of(key, new Key(project, TargetKinds.STORYBOARD_EPISODE, episode)));
+        var service = actions.getObject();
+        List<ActionSequenceStripEntity> affected = req.defect() == Defect.MOMENTUM_REVERSE
+                ? service.episodeStrips(project, episode).stream().filter(s -> service.shotIds(s).contains(target)).toList()
+                : List.of();
+        for (var strip : affected) {
+            service.shotIds(strip).forEach(id -> keys.add(new Key(project, TargetKinds.SHOT, id)));
+        }
+        return ownership.locked(keys, rows -> {
             access.requireProjectEditor(project, actor);
-            ownership.writable(key, rows.get(key));
+            rows.forEach(ownership::writable);
             var triage = current(project, episode, view.revision());
             var red = pending(triage, preview);
-            Shot shot = checkShot(project, triage, target);
+            Shot shot = checkShot(project, triage, target, motionRisks(project, episode));
             long time = req.frameTimeMs();
             if (time >= shot.durationMs()) {
                 throw bad("请在视频时长内选择问题帧");
@@ -290,7 +343,11 @@ public class AttentionTriageAndCanvasRedlineService {
                         .set(MangaFxLayerSpecEntity::getImpactFlashFramesJson,
                                 json.write(List.of(new ImpactFlashFrame(frame, frame + 2, true)))));
                 red.setCompiledMangaFxId(layer.id());
-            } else {
+            }
+            if (req.defect() == Defect.MOMENTUM_REVERSE) {
+                service.requestRecheck(project, episode, target, affected);
+            }
+            if (time > 0 && req.defect() != Defect.SAFE_ZONE_OCCLUSION) {
                 red.setCompiledL15PlanId(plan(project, shot, time, req.defect().name()));
             }
             previews.updateById(red);

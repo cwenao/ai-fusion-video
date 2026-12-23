@@ -50,10 +50,6 @@ public final class Phase2bEventTypes {
     // END PHASE 5B
 
     public static final Set<String> ALL = Set.of(
-            // BEGIN PHASE 5A
-            SCRIPT_IR_LOCKED_AND_DERIVED,
-            PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED,
-            // END PHASE 5A
             RUN_STAGE_UPDATED,
             REVIEW_REQUESTED,
             GENERATION_COMPLETED,
@@ -85,6 +81,10 @@ public final class Phase2bEventTypes {
             SUBSHOT_SURGERY_SPLICED,
             TABLE_READ_APPROVED,
             // === END PHASE 4 UNIFIED ===
+            // BEGIN PHASE 5A
+            SCRIPT_IR_LOCKED_AND_DERIVED,
+            PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED,
+            // END PHASE 5A
             // BEGIN PHASE 5B
             ATTENTION_TRIAGE_DECIDED, SEASON_CANON_HANDOVER_COMPLETED);
             // END PHASE 5B

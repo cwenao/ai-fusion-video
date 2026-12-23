@@ -344,7 +344,7 @@ class SupervisionPhase4UnifiedSynergyIT {
         JsonNode listedTools = callMcpRpc(mcpToken, "tools/list", Map.of()).path("tools");
         // BEGIN PHASE 5A
         // BEGIN PHASE 5B
-        assertThat(listedTools.size()).isGreaterThanOrEqualTo(184);
+        assertThat(listedTools.size()).isEqualTo(198);
         // END PHASE 5B
         // END PHASE 5A
 

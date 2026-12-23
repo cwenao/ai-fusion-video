@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.AssetDeclaration;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.supervision.TargetGovernanceEntity;
 import com.stonewu.fusion.entity.supervision.phase5b.StudioCanonLineageEntity;
@@ -42,6 +43,42 @@ public class StudioIpVaultAndCanonHandoverService {
     private final StudioMediaCopies copies;
     private final SeasonCanon canon;
     private final AttentionTriageAndCanvasRedlineService attention;
+
+    @Transactional(readOnly = true)
+    public List<String> reuseSuggestions(long project, long user, List<AssetDeclaration> draft) {
+        Long owner = ownership.personalOwner(project);
+        if (owner == null) {
+            return List.of();
+        }
+        var readable = new HashSet<>(access.readableProjects(new CanvasActor(user, null)));
+        readable.remove(project);
+        if (readable.isEmpty()) {
+            return List.of();
+        }
+        var suggestions = new LinkedHashSet<String>();
+        var candidates = vault.selectList(Wrappers.<StudioIpVaultItemEntity>lambdaQuery()
+                .select(StudioIpVaultItemEntity.class, f -> !f.getColumn().equals("canonical_payload_json"))
+                .eq(StudioIpVaultItemEntity::getOwnerUserId, owner)
+                .in(StudioIpVaultItemEntity::getSourceProjectId, readable)
+                .in(StudioIpVaultItemEntity::getAssetCategory, Category.CHARACTER_ANCHOR_MATRIX.name(),
+                        Category.SCENE_ACOUSTIC_RIG.name())
+                .eq(StudioIpVaultItemEntity::getStatus, "ACTIVE")
+                .orderByDesc(StudioIpVaultItemEntity::getId));
+        for (var candidate : candidates) {
+            if (!owner.equals(ownership.personalOwner(candidate.getSourceProjectId()))) {
+                continue;
+            }
+            var item = view(candidate);
+            String type = Category.CHARACTER_ANCHOR_MATRIX.name().equals(item.assetCategory()) ? "character" : "scene";
+            for (var asset : draft) {
+                if (type.equals(asset.type()) && (item.title().contains(asset.name())
+                        || item.vaultCode().equalsIgnoreCase(asset.name()) || item.genreTags().contains(asset.name()))) {
+                    suggestions.add(asset.name() + " 可从 IP 金库复用「" + item.title() + "」（" + item.vaultCode() + "）");
+                }
+            }
+        }
+        return List.copyOf(suggestions);
+    }
 
     @Transactional(readOnly = true)
     public Overview overview(long project, Long episode, CanvasActor actor) {
@@ -145,7 +182,7 @@ public class StudioIpVaultAndCanonHandoverService {
             keys.add(new Key(target, TargetKinds.SHOT, req.voiceShotId()));
         }
         return copies.withCopies(row.getSourceProjectId(), target, actor, batch -> {
-            var prepared = snapshots.prepare(category, snapshot, dest, req.voiceShotId(),
+            var prepared = snapshots.prepare(category, snapshot, dest, req, keys,
                     batch, actor);
             return ownership.locked(keys, rows -> {
                 var current = item(target, row.getId(), actor);

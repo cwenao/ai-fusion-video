@@ -19,7 +19,6 @@ import com.stonewu.fusion.mapper.supervision.phase5a.EpisodeScriptBlockMapper;
 import com.stonewu.fusion.mapper.supervision.phase5a.EpisodeScriptIrMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.SupervisionException;
-import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceState;
@@ -27,7 +26,9 @@ import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 
+import com.stonewu.fusion.service.supervision.phase5b.StudioIpVaultAndCanonHandoverService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
@@ -61,6 +62,7 @@ public class ExecutableScriptIrAndBudgetGateService {
     private final TargetGovernanceService governance;
     private final ReactiveEventOutboxService events;
     private final CanvasJson json;
+    private final ObjectProvider<StudioIpVaultAndCanonHandoverService> studio;
 
     @Transactional(readOnly = true)
     public ScriptResult loadScript(Long project, Long episodeId) {
@@ -87,9 +89,9 @@ public class ExecutableScriptIrAndBudgetGateService {
         if (locked) {
             guard.requireApproval(project, episode.getId(), humanAction);
         } else {
-            governance.requireWritable(project, STORYBOARD_EPISODE, episode.getId(), false, false,
-                    SupervisionRequestContext.current().overrideToken(), humanAction);
+            guard.checkWritable(project, new TargetKey(STORYBOARD_EPISODE, episode.getId()), humanAction, true);
         }
+        check(req.expectedVersion() == null || req.expectedVersion() >= 0, "剧本版本不能为负数");
         int version = ir == null ? 0 : ir.getScriptVersion();
         if (req.expectedVersion() != null && req.expectedVersion() != version) {
             throw SupervisionException.versionConflict(STORYBOARD_EPISODE, episode.getId(), req.expectedVersion(), version);
@@ -103,7 +105,11 @@ public class ExecutableScriptIrAndBudgetGateService {
         var report = ScriptPhysics.assess(req, ir, existingAssets(project));
         validateReferences(project, episode.getEpisodeNumber(), req.blocks());
         ir.setScriptVersion(version + 1);
-        ir.setRetentionRiskWarningsJson(json.write(warnings(project)));
+        var risks = warnings(project);
+        if (!report.draft().isEmpty()) {
+            risks.addAll(studio.getObject().reuseSuggestions(project, actor, report.draft()));
+        }
+        ir.setRetentionRiskWarningsJson(json.write(risks));
         ir.setUpdatedAt(LocalDateTime.now());
         if (version == 0) {
             ir.setCreatedAt(ir.getUpdatedAt());
@@ -149,6 +155,7 @@ public class ExecutableScriptIrAndBudgetGateService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @CacheEvict(value = "phase5a", key = "#project")
     public ScriptResult lockAndDeriveScriptIr(Long project, Lock req, Long actor, boolean humanAction) {
+        check(req.scriptVersion() != null && req.scriptVersion() > 0, "锁稿版本须为正整数");
         var episode = guard.episode(project, req.episodeId());
         guard.lock(project, List.of(new TargetKey(STORYBOARD_EPISODE, episode.getId())));
         guard.requireApproval(project, episode.getId(), humanAction);
@@ -229,6 +236,7 @@ public class ExecutableScriptIrAndBudgetGateService {
                 check("character".equals(guard.asset(project, b.speakerCharacterId()).getType()), "发言者必须为角色资产");
             }
             if (b.referencedSceneRigId() != null) {
+                check(b.referencedSceneRigId() > 0, "场景编号须为正整数");
                 var rig = rigs.selectById(b.referencedSceneRigId());
                 ownership.requireProjectMatch(project, rig == null ? null : rig.getProjectId(), "场景", b.referencedSceneRigId());
             }
@@ -253,7 +261,7 @@ public class ExecutableScriptIrAndBudgetGateService {
                 .eq(RetentionShotAttributionEntity::getProjectId, project)
                 .in(RetentionShotAttributionEntity::getAttributionClass, "DROP_OFF_SPIKE", "DRAG_ZONE")
                 .orderByDesc(RetentionShotAttributionEntity::getId).last("LIMIT 10"))
-                .forEach(r -> result.add("镜头 " + r.getShotId() + " 曾出现流失"
+                .forEach(r -> result.add("镜头 " + r.getShotId() + " 曾出现流失（" + r.getAttributionClass() + "）"
                         + (r.getPlaybookRecommendation() == null ? "" : "，" + r.getPlaybookRecommendation())));
         if (defects.exists(Wrappers.<TargetReviewEventEntity>lambdaQuery().eq(TargetReviewEventEntity::getProjectId, project)
                 .and(q -> q.like(TargetReviewEventEntity::getDefectTagsJson, "DROP_OFF")

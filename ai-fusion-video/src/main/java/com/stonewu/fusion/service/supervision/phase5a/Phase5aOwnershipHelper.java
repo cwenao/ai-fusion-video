@@ -14,6 +14,7 @@ import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
+import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.phase4a.Phase4aOwnershipHelper;
 import com.stonewu.fusion.service.supervision.phase4b.Phase4bOwnershipHelper;
@@ -65,6 +66,7 @@ public class Phase5aOwnershipHelper {
     }
 
     StoryboardEpisode episode(Long project, Long id) {
+        check(id != null && id > 0, "分集编号须为正整数");
         var episode = workbench.requireOwnedStoryboardEpisode(project, id);
         var board = boards.selectById(episode.getStoryboardId());
         ownership.requireProjectMatch(project, board == null ? null : board.getProjectId(), "分镜", id);
@@ -72,6 +74,7 @@ public class Phase5aOwnershipHelper {
     }
 
     StoryboardItem shot(Long project, Long id) {
+        check(id != null && id > 0, "镜头编号须为正整数");
         var shot = craft.requireOwnedShot(project, id);
         var episode = episode(project, shot.getStoryboardEpisodeId());
         var scene = ownership.findOwnedStoryboardScene(project, shot.getStoryboardSceneId());
@@ -82,6 +85,7 @@ public class Phase5aOwnershipHelper {
     }
 
     Asset asset(Long project, Long id) {
+        check(id != null && id > 0, "资产编号须为正整数");
         return craft.requireOwnedAsset(project, id, "资产");
     }
 
@@ -122,36 +126,55 @@ public class Phase5aOwnershipHelper {
 
     void writable(Long project, Collection<TargetKey> targets, boolean human, boolean consume) {
         lock(project, targets);
-        String token = SupervisionRequestContext.current().overrideToken();
         for (var key : targets.stream().distinct().toList()) {
-            if (consume) {
-                governance.requireWritable(project, key.targetKind(), key.targetId(), false, false, token, human);
-            } else {
-                governance.verifyWritableWithoutConsume(project, key.targetKind(), key.targetId(), false, false, token, human);
-            }
+            checkWritable(project, key, human, consume);
         }
     }
 
-    // 初次锁稿时治理行可能仍为 DRAFT，不能依赖仅对受保护状态生效的 requireWritable。
+    void checkWritable(Long project, TargetKey key, boolean human, boolean consume) {
+        var state = governance.getSnapshot(project, key.targetKind(), key.targetId()).state();
+        if (TargetGovernanceState.parse(state).isProtected()) {
+            requireApproval(project, key, human, consume);
+        }
+    }
+
+    // 初次锁稿时治理行可能仍为 DRAFT，仍须一次性人类授权。
     void requireApproval(Long project, Long episode, boolean human) {
+        requireApproval(project, new TargetKey(STORYBOARD_EPISODE, episode), human, true);
+    }
+
+    private void requireApproval(Long project, TargetKey key, boolean human, boolean consume) {
         if (human) {
             return;
         }
         String token = SupervisionRequestContext.current().overrideToken();
-        var now = LocalDateTime.now();
-        if (token == null || !token.matches("ovr-[0-9a-f]{32}") ||
-                grants.update(null, Wrappers.<OverrideAuthorizationEntity>lambdaUpdate()
-                        .eq(OverrideAuthorizationEntity::getProjectId, project)
-                        .eq(OverrideAuthorizationEntity::getTargetKind, STORYBOARD_EPISODE)
-                        .eq(OverrideAuthorizationEntity::getTargetId, episode)
-                        .eq(OverrideAuthorizationEntity::getAuthToken, token)
-                        .eq(OverrideAuthorizationEntity::getGrantMode, "SINGLE_USE")
-                        .isNotNull(OverrideAuthorizationEntity::getGrantedBy)
-                        .gt(OverrideAuthorizationEntity::getExpiresAt, now)
-                        .eq(OverrideAuthorizationEntity::getRemainingUses, 1)
-                        .set(OverrideAuthorizationEntity::getRemainingUses, 0)
-                        .set(OverrideAuthorizationEntity::getConsumedAt, now)) != 1) {
-            throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", "请先由项目管理员批准锁稿或改稿", Map.of());
+        if (token == null || !token.matches("ovr-[0-9a-f]{32}")) {
+            throw approvalRequired();
         }
+        var now = LocalDateTime.now();
+        var auth = grants.selectOne(Wrappers.<OverrideAuthorizationEntity>lambdaQuery()
+                .eq(OverrideAuthorizationEntity::getProjectId, project)
+                .eq(OverrideAuthorizationEntity::getTargetKind, key.targetKind())
+                .eq(OverrideAuthorizationEntity::getTargetId, key.targetId())
+                .eq(OverrideAuthorizationEntity::getAuthToken, token)
+                .eq(OverrideAuthorizationEntity::getGrantMode, "SINGLE_USE")
+                .isNotNull(OverrideAuthorizationEntity::getGrantedBy)
+                .gt(OverrideAuthorizationEntity::getExpiresAt, now)
+                .eq(OverrideAuthorizationEntity::getRemainingUses, 1));
+        if (auth == null) {
+            throw approvalRequired();
+        }
+        // 序列写入不解锁源视频。渲染预检只验票，回填与消耗在同一事务完成。
+        if (consume && grants.update(null, Wrappers.<OverrideAuthorizationEntity>lambdaUpdate()
+                .eq(OverrideAuthorizationEntity::getId, auth.getId())
+                .eq(OverrideAuthorizationEntity::getRemainingUses, 1)
+                .set(OverrideAuthorizationEntity::getRemainingUses, 0)
+                .set(OverrideAuthorizationEntity::getConsumedAt, now)) != 1) {
+            throw approvalRequired();
+        }
+    }
+
+    private SupervisionException approvalRequired() {
+        return new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", "请先由项目管理员批准本次操作", Map.of());
     }
 }

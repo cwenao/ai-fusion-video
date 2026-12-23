@@ -9,6 +9,7 @@ import {
   supervisionPhase5aApi as api, type Block, type ScriptResult,
 } from "@/lib/api/supervision-phase5a";
 import { blockLabels, declarations, scriptLabels } from "@/lib/supervision-phase5a-helpers";
+import { ReviewAndGatewayForms } from "./ReviewAndGatewayForms";
 import { Choice, Field, formValues, usePhase5a } from "./Phase5aControls";
 
 function ScriptBlock({ index, block, remove, changed }: {
@@ -76,7 +77,8 @@ function ScriptBlock({ index, block, remove, changed }: {
 }
 
 export function ScriptIrPhysicalGatePanel({ projectId }: { projectId: number }) {
-  const { data, busy, run, reload } = usePhase5a(projectId);
+  const state = usePhase5a(projectId);
+  const { data, busy, run, reload } = state;
   const [result, setResult] = useState<ScriptResult>();
   const [generation, setGeneration] = useState(0);
   const [changed, setChanged] = useState(true);
@@ -192,6 +194,7 @@ export function ScriptIrPhysicalGatePanel({ projectId }: { projectId: number }) 
           )}
         </aside>
       </form>
+      <ReviewAndGatewayForms projectId={projectId} state={state} />
     </section>
   );
 }

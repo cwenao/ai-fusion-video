@@ -96,6 +96,7 @@ final class ScriptPhysics {
             elapsed += b.estimatedDurationMs();
             letters += chars(line);
             if (b.newAssetDeclarations() != null) {
+                check(b.newAssetDeclarations().size() <= 100, "单个剧本块最多声明 100 项资产");
                 for (var a : b.newAssetDeclarations()) {
                     check(a != null && a.type() != null && Set.of("character", "scene", "prop").contains(a.type()),
                             "资产类型仅支持角色、场景和道具");

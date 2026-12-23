@@ -156,7 +156,7 @@ test("Phase 4A (21) and Phase 4B (23) REST controllers match TS API clients verb
   assert.match(p4bApi, /dryRunDirective[\s\S]*panelLayout\?:\s*string[\s\S]*speedlineStyle\?:\s*string[\s\S]*acousticSpacePreset\?:\s*string/);
 });
 
-test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2bEventTypes events", () => {
+test("SKILL.md is 100% verbatim aligned with all 198/126 MCP tools and 27 Phase2bEventTypes events", () => {
   const toolJava = fs.readFileSync(
     path.join(repoRoot, "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectTool.java"),
     "utf8",
@@ -170,8 +170,8 @@ test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2
   }
   // BEGIN PHASE 5A
   // BEGIN PHASE 5B
-  assert.ok(allTools.length >= 184);
-  assert.ok(new Set(allTools).size >= 184);
+  assert.equal(allTools.length, 198);
+  assert.ok(new Set(allTools).size >= 198);
   assert.equal(new Set(allTools).size, allTools.length);
   // END PHASE 5B
   // END PHASE 5A
@@ -179,7 +179,7 @@ test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2
   const supervisionTools = allTools.slice(72);
   // BEGIN PHASE 5A
   // BEGIN PHASE 5B
-  assert.ok(supervisionTools.length >= 112);
+  assert.equal(supervisionTools.length, 126);
   // END PHASE 5B
   // END PHASE 5A
 
@@ -187,23 +187,11 @@ test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2
     path.join(repoRoot, ".agents/skills/fusion-multi-model-orchestration/SKILL.md"),
     "utf8",
   );
-  assert.ok(skill.includes("112 个监督与 AI-Native 工具"));
-  assert.ok(skill.includes("184 个 MCP 工具"));
+  assert.ok(skill.includes("126 个监督与 AI-Native 工具"));
+  assert.ok(skill.includes("198 个 MCP 工具"));
   // BEGIN PHASE 5A
   // BEGIN PHASE 5B
-  // 合流前对照技能文档逐项验证原有监督工具。
-  const phase5aTools = new Set([
-    "fusion_script_ir_compile_and_gate",
-    "fusion_script_ir_lock_and_derive",
-    "fusion_action_sequence_upsert_and_gate",
-    "fusion_action_hitstop_render",
-    "fusion_run_delta_review_compile",
-    "fusion_provider_gateway_execute_or_record",
-    "fusion_phase5a_overview_get",
-  ]);
-  const documentedTools = supervisionTools.filter((name) => !phase5aTools.has(name));
-  assert.ok(documentedTools.length >= 112);
-  for (const supTool of documentedTools) {
+  for (const supTool of supervisionTools) {
     assert.ok(skill.includes(supTool), `SKILL.md missing supervision tool ${supTool}`);
   }
   // END PHASE 5B
@@ -234,11 +222,8 @@ test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2
   }
   // BEGIN PHASE 5A
   // BEGIN PHASE 5B
-  assert.ok(events.length >= 23);
-  const documentedEvents = events.filter((ev) =>
-    ev !== "SCRIPT_IR_LOCKED_AND_DERIVED" && ev !== "PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED");
-  assert.ok(documentedEvents.length >= 23);
-  for (const ev of documentedEvents) {
+  assert.equal(events.length, 27);
+  for (const ev of events) {
     assert.ok(skill.includes(ev), `SKILL.md missing event ${ev}`);
   }
   // END PHASE 5B

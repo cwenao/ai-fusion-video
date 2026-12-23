@@ -32,7 +32,7 @@ class McpProjectPhase5bSupervision {
         var actor = grant.actor();
         long project = grant.projectId();
         var body = args.deepCopy();
-        body.remove(List.of("projectId", "requestId"));
+        body.remove(List.of("projectId", "requestId", "holderId", "dispatchId"));
         if (tool == McpProjectTool.PHASE5B_OVERVIEW_GET) {
             return json.object(studio.overview(project, decode(body, Build.class).episodeId(), actor));
         }

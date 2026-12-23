@@ -31,29 +31,53 @@ public final class Phase5aContracts {
         }
     }
 
+    public static final class StrictLong extends JsonDeserializer<Long> {
+        @Override
+        public Long deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+            if (parser.hasToken(JsonToken.VALUE_NUMBER_INT)) {
+                return parser.getLongValue();
+            }
+            // MCP 的 ID 在协议上是十进制字符串，禁止浮点截断和指数写法。
+            if (parser.hasToken(JsonToken.VALUE_STRING) && parser.getText().matches("[1-9][0-9]{0,18}")) {
+                try {
+                    return Long.parseLong(parser.getText());
+                } catch (NumberFormatException overflow) {
+                    throw MismatchedInputException.from(parser, Long.class, "编号超过范围");
+                }
+            }
+            throw MismatchedInputException.from(parser, Long.class, "请输入有效整数");
+        }
+    }
+
     public record AssetDeclaration(String type, String name) {
     }
 
-    public record Block(String sceneCode, String blockType, Long speakerCharacterId, Long referencedSceneRigId,
+    public record Block(String sceneCode, String blockType,
+                        @JsonDeserialize(using = StrictLong.class) Long speakerCharacterId,
+                        @JsonDeserialize(using = StrictLong.class) Long referencedSceneRigId,
                         List<AssetDeclaration> newAssetDeclarations, String visualActionText, String dialogueText,
-                        Integer estimatedDurationMs, String cliffhangerRefCode, Integer cliffhangerPayoffEpisodeNo) {
+                        @JsonDeserialize(using = StrictInteger.class) Integer estimatedDurationMs, String cliffhangerRefCode,
+                        @JsonDeserialize(using = StrictInteger.class) Integer cliffhangerPayoffEpisodeNo) {
     }
 
-    public record Compile(Long episodeId, Integer expectedVersion, Double targetDurationSec,
+    public record Compile(@JsonDeserialize(using = StrictLong.class) Long episodeId,
+                          @JsonDeserialize(using = StrictInteger.class) Integer expectedVersion, Double targetDurationSec,
                           @JsonDeserialize(using = StrictInteger.class) Integer newCharacterBudgetMax,
                           @JsonDeserialize(using = StrictInteger.class) Integer newSceneBudgetMax,
                           @JsonDeserialize(using = StrictInteger.class) Integer newPropBudgetMax,
                           List<Block> blocks) {
     }
 
-    public record Lock(Long episodeId, Integer scriptVersion) {
+    public record Lock(@JsonDeserialize(using = StrictLong.class) Long episodeId,
+                       @JsonDeserialize(using = StrictInteger.class) Integer scriptVersion) {
     }
 
     public record ScriptResult(EpisodeScriptIrEntity script, List<Block> blocks, List<String> violations,
                                List<AssetDeclaration> extractionDraft) {
     }
 
-    public record Motion(Long shotId, String phase, Double entryVectorDeg, Double exitVectorDeg,
+    public record Motion(@JsonDeserialize(using = StrictLong.class) Long shotId, String phase,
+                         Double entryVectorDeg, Double exitVectorDeg,
                          Double momentumLevel, String cutBridgeType, String pose) {
     }
 
@@ -61,8 +85,8 @@ public final class Phase5aContracts {
                             @JsonDeserialize(using = StrictInteger.class) Integer hitStopFreezeMs) {
     }
 
-    public record Sequence(Long episodeId, String sequenceCode, String title, List<Motion> shots,
-                           TimeRemap timeRemapSpec) {
+    public record Sequence(@JsonDeserialize(using = StrictLong.class) Long episodeId, String sequenceCode, String title,
+                           List<Motion> shots, TimeRemap timeRemapSpec) {
     }
 
     public record Render(String sequenceCode, TimeRemap timeRemapSpec) {
@@ -71,7 +95,8 @@ public final class Phase5aContracts {
     public record Violation(Long fromShotId, Long toShotId, String reason, String suggestion) {
     }
 
-    public record Review(Long runId, Long workbenchSessionId, String stageCode,
+    public record Review(@JsonDeserialize(using = StrictLong.class) Long runId,
+                         @JsonDeserialize(using = StrictLong.class) Long workbenchSessionId, String stageCode,
                          @JsonDeserialize(using = StrictInteger.class) Integer roundNo,
                          String pinnedReviewerSessionId, Boolean resetReviewer, List<String> targetKeys,
                          String reviewVerdict) {
@@ -83,9 +108,13 @@ public final class Phase5aContracts {
     }
 
     public record Gateway(String modality, String primaryProviderCode, String primaryModelCode,
-                          String targetKind, Long targetId, @JsonDeserialize(using = StrictInteger.class) Integer attemptNo,
-                          String outcomeType, Long latencyMs,
-                          String effectiveProviderCode, String effectiveModelCode, Long retryModelId) {
+                          String targetKind,
+                          @JsonDeserialize(using = StrictLong.class) Long targetId,
+                          @JsonDeserialize(using = StrictInteger.class) Integer attemptNo,
+                          String outcomeType,
+                          @JsonDeserialize(using = StrictLong.class) Long latencyMs,
+                          String effectiveProviderCode, String effectiveModelCode,
+                          @JsonDeserialize(using = StrictLong.class) Long retryModelId) {
     }
 
     public record Health(ProviderGatewayHealthAuditEntity audit, double rateLimitedRatio,

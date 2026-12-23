@@ -215,6 +215,9 @@ export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
                   {red.defectWindowStartMs}–{red.defectWindowEndMs} ms · {original.reasons.join("、")}
                 </span>
               </div>
+              {red.defectWindowStartMs === 0 && red.defectWindowEndMs === original.durationMs && (
+                <p className="text-sm text-muted-foreground">尚未定位局部瑕疵，当前展示整镜。请暂停原片，在首帧之后画框指定返修切点。</p>
+              )}
               <RedlinePlayer
                 key={red.id}
                 shot={original}
@@ -228,7 +231,7 @@ export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
               {red.humanDecision === "PENDING" && data.canManage && (
                 <div className="flex flex-wrap gap-2">
                   <Button disabled={busy} onClick={() => decide("ADOPT_ZERO_COST_PREVIEW", red.id)}>采纳预修并替换原片</Button>
-                  <Button variant="outline" disabled={busy} onClick={() => setAuthorize(true)}>授权付费 L1.5</Button>
+                  <Button variant="outline" disabled={busy || (!red.compiledL15PlanId && red.defectWindowStartMs === 0)} onClick={() => setAuthorize(true)}>授权付费 L1.5</Button>
                   <Button variant="ghost" disabled={busy} onClick={() => decide("DISMISS", red.id)}>忽略</Button>
                 </div>
               )}

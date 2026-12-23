@@ -15,7 +15,12 @@ class Phase5bSupervisionServicesTests {
         var hero = new Shot(2, "video", 0, 89000, "AMBER", List.of(), true, "b");
         var plan = TriageMedia.reelPlan(List.of(regular, regular, hero));
         assertThat(plan).containsExactly(new TriageMedia.Clip(0, 0, 1000), new TriageMedia.Clip(2, 0, 89000));
-        assertThatThrownBy(() -> TriageMedia.reelPlan(List.of(hero, hero))).isInstanceOf(SupervisionException.class);
+        var extra = new Shot(3, "video", 0, 1001, "AMBER", List.of(), true, "c");
+        assertThatThrownBy(() -> TriageMedia.reelPlan(List.of(hero, extra)))
+                .isInstanceOfSatisfying(SupervisionException.class, failure -> {
+                    assertThat(failure.getCode()).isEqualTo(409);
+                    assertThat(failure.getMessage()).contains("主戏总长超过 90 秒");
+                });
     }
 
     @Test

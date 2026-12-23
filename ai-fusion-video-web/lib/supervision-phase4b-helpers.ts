@@ -44,13 +44,13 @@ export interface MappedLaneEntry {
 
 /** 武指动作面板优先于 Phase 5A 的剧本门禁与通道健康分组。 */
 export function classifyTabToTriModeLane(tabKey: string, groupKey: string): TriModeLaneKey {
-  if (tabKey === "phase5b-attention-triage" || /hit[-_]?stop|choreograph|martial|fight|combat|action-rhythm/.test(tabKey)) {
+  if (tabKey === "phase5b-attention-triage" || tabKey === "phase5a-action-hitstop") {
     return "screening-craft";
   }
   if (tabKey === "phase5b-studio-vault") {
     return "season-radar";
   }
-  if (tabKey.startsWith("phase5a-") || groupKey.startsWith("phase5a-") || /script-gate|incremental-review|channel-health/.test(tabKey)) {
+  if (tabKey === "phase5a-script-ir") {
     return "inbox-directives";
   }
   if (tabKey === "phase4b-executive-directives" || tabKey === "decisions") {
@@ -104,8 +104,8 @@ export function classifyTabToTriModeLane(tabKey: string, groupKey: string): TriM
 }
 
 export const primaryTabs: Record<TriModeLaneKey, string[]> = {
-  "inbox-directives": ["phase4b-executive-directives", "decisions"],
-  "screening-craft": ["phase5b-attention-triage", "screening-autonomy"],
+  "inbox-directives": ["phase4b-executive-directives", "decisions", "phase5a-script-ir"],
+  "screening-craft": ["phase5b-attention-triage", "screening-autonomy", "phase5a-action-hitstop"],
   "season-radar": ["phase5b-studio-vault", "phase4b-workbench-drift", "season-dag"],
 };
 

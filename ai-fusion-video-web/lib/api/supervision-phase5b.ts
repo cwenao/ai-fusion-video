@@ -8,6 +8,8 @@ export type Category = "CHARACTER_ANCHOR_MATRIX" | "SCENE_ACOUSTIC_RIG" | "ACTIO
 export interface ReviewShot {
   shotId: number;
   mediaId: string;
+  version: number;
+  evidence: string;
   durationMs: number;
   color: "GREEN" | "AMBER" | "RED";
   reasons: string[];
@@ -17,6 +19,9 @@ export interface ReviewShot {
 export interface RedPreview {
   id: number;
   shotId: number;
+  projectId: number;
+  episodeId: number;
+  defectCategory: string;
   defectWindowStartMs: number;
   defectWindowEndMs: number;
   zeroCostStrategy: "L1_TAIL_TRIM" | "MANGA_IMPACT_FLASH_MASK" | "MANGA_PANEL_SPLIT_MASK";
@@ -26,6 +31,10 @@ export interface RedPreview {
   linkedAnnotationId: number | null;
   compiledL15PlanId: number | null;
   compiledMangaFxId: number | null;
+  decidedBy: number | null;
+  decidedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Triage {
@@ -58,6 +67,11 @@ interface Lineage {
   targetEntryEpisodeId: number | null;
   lineageKind: "VAULT_ASSET_FORK" | "SEASON_CANON_HANDOVER";
   inheritedManifestJson: string;
+  ownerUserId: number;
+  targetProjectId: number;
+  executedBy: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Overview {
@@ -91,7 +105,7 @@ export const supervisionPhase5bApi = {
   }) {
     return http.post<never, VaultItem>(`${base(projectId)}/studio-ip-vault/promote`, body);
   },
-  fork(projectId: number, body: { vaultItemId: number; targetId: number; voiceShotId?: number }) {
+  fork(projectId: number, body: { vaultItemId: number; targetId: number; voiceShotId?: number; targetShotIds?: number[] }) {
     return http.post<never, Lineage>(`${base(projectId)}/studio-ip-vault/fork`, body, mediaJob);
   },
   handover(projectId: number, body: {

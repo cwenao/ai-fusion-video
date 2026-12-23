@@ -41,9 +41,7 @@ export function ShowrunnerTriModeShell({
   const lanes = useMemo(() => buildTriModeLaneMap(SUPERVISION_GROUPS), []);
   const lane = classifyTabToTriModeLane(activeTab, activeGroup);
   const counts = { "inbox-directives": pendingDecisions, "screening-craft": rerunCount, "season-radar": 0 };
-  const featured = lanes[lane].filter(({ tab, groupKey }) =>
-    primaryTabs[lane].includes(tab.key) || tab.key.startsWith("phase5a-") || groupKey.startsWith("phase5a-"),
-  );
+  const featured = lanes[lane].filter(({ tab }) => primaryTabs[lane].includes(tab.key));
   const current = lanes[lane].find(({ tab }) => tab.key === activeTab);
   const selectLane = (next: TriModeLaneKey) => {
     const target = lanes[next].find(({ tab }) => tab.key === primaryTabs[next][0]);

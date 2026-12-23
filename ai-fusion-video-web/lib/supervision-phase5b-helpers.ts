@@ -11,7 +11,7 @@ export const defectLabels: Record<Defect, string> = {
 export const categoryLabels: Record<Category, string> = {
   CHARACTER_ANCHOR_MATRIX: "角色定妆矩阵",
   SCENE_ACOUSTIC_RIG: "场景声学配置",
-  ACTION_MANGA_PRESET: "漫剧动效预设",
+  ACTION_MANGA_PRESET: "漫剧动效与动作预设",
   PROVEN_SHOT_RECIPE: "验证镜头配方",
 };
 
@@ -52,6 +52,14 @@ export function normalizedBox(start: Point, end: Point): Box | null {
 
 export function positiveId(value: string) {
   return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
+}
+
+export function actionTargets(raw: string, target: number | null): number[] | null {
+  const ids = raw.trim().split(/[,，\s]+/).map(positiveId);
+  if (ids.length < 3 || ids.length > 10 || ids.includes(null) || !ids.includes(target) || new Set(ids).size !== ids.length) {
+    return null;
+  }
+  return ids as number[];
 }
 
 export function parseBindings(raw: string): Record<string, string> | null {

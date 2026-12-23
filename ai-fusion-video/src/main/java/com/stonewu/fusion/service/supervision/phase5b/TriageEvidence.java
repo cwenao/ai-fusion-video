@@ -54,7 +54,7 @@ class TriageEvidence {
         return media.normalizeAndVerifyProjectMedia(project, ref);
     }
 
-    Finding inspect(long project, StoryboardItem shot) {
+    Finding inspect(long project, StoryboardItem shot, List<String> motionRisks) {
         long id = shot.getId();
         String video = source(project, shot);
         var check = prechecks.selectOne(Wrappers.<MediaPrecheckEntity>lambdaQuery()
@@ -74,8 +74,8 @@ class TriageEvidence {
         var route = craft.findShotRoutingReadOnly(project, id);
         boolean hero = route != null && ModelTierCapabilityRouterService.TIER_S.equals(route.getShotTier());
         List<Object> evidence = new ArrayList<>(Arrays.asList(check, report, pack, performance, lines, hero));
-        List<String> reasons = new ArrayList<>();
-        boolean failed = false;
+        List<String> reasons = new ArrayList<>(motionRisks);
+        boolean failed = !motionRisks.isEmpty();
         if (check == null) {
             reasons.add("待技术预检");
         } else if (check.getPassed() != 1) {
@@ -113,7 +113,7 @@ class TriageEvidence {
         }
         Long start = null;
         Long end = null;
-        String category = "TECHNICAL";
+        String category = motionRisks.isEmpty() ? "TECHNICAL" : "MOMENTUM_REVERSE";
         if (failed) {
             JsonNode frame = first(report == null ? null : report.getDefectFramesJson());
             JsonNode black = first(check == null ? null : check.getBlackSegmentsJson());

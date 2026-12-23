@@ -22,6 +22,10 @@ final class McpProjectPhase5bSchemas {
     }
 
     static Map<String, Object> buildSchema(McpProjectTool tool, Map<String, Object> params, List<String> required) {
+        if (tool.write) {
+            params.put("holderId", Map.of("type", "string", "minLength", 1, "maxLength", 128));
+            params.put("dispatchId", Map.of("type", "string", "minLength", 1, "maxLength", 128));
+        }
         switch (tool) {
             case PHASE5B_OVERVIEW_GET -> params.put("episodeId", ID);
             case ATTENTION_TRIAGE_BUILD -> {
@@ -57,6 +61,8 @@ final class McpProjectPhase5bSchemas {
                 params.put("vaultItemId", ID);
                 params.put("targetId", ID);
                 params.put("voiceShotId", ID);
+                params.put("targetShotIds", Map.of("type", "array", "items", ID, "minItems", 3,
+                        "maxItems", 10, "uniqueItems", true));
                 required.addAll(List.of("vaultItemId", "targetId"));
             }
             case SEASON_CANON_HANDOVER -> {

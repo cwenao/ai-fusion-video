@@ -1,6 +1,9 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.Motion;
+import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.Sequence;
+import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.TimeRemap;
 import com.stonewu.fusion.entity.supervision.phase2a.*;
 import com.stonewu.fusion.entity.supervision.phase2b.ShotRecipeEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.*;
@@ -14,11 +17,15 @@ import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase4a.Phase4aOwnershipHelper;
 import com.stonewu.fusion.service.supervision.phase5b.Phase5bOwnershipHelper.Key;
+import com.stonewu.fusion.service.supervision.phase5a.KinematicActionAndHitStopService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -37,6 +44,11 @@ class VaultSnapshots {
     private final RetentionShotAttributionMapper retention;
     private final Phase4aOwnershipHelper craft;
     private final CanvasJson json;
+    private final ObjectProvider<KinematicActionAndHitStopService> actions;
+
+    record ActionLook(MangaFxLayerSpecEntity layer, Long sourceStripId, String title,
+                      List<Motion> motions, TimeRemap timing) {
+    }
 
     record Snapshot(Key source, BigDecimal retention, String data) {
     }
@@ -82,8 +94,35 @@ class VaultSnapshots {
                 if (layer == null || layer.getProjectId() != project) {
                     throw denied();
                 }
-                craft.requireOwnedShot(project, layer.getShotId());
-                yield new Snapshot(new Key(project, TargetKinds.SHOT, layer.getShotId()), null, json.write(layer));
+                var shot = craft.requireOwnedShot(project, layer.getShotId());
+                var service = actions.getObject();
+                var matching = service.episodeStrips(project, shot.getStoryboardEpisodeId()).stream()
+                        .filter(s -> service.shotIds(s).contains(shot.getId())).toList();
+                if (matching.size() > 1) {
+                    throw conflict("镜头属于多条动作链，请选择仅关联一条动作链的动效层");
+                }
+                ActionLook preset;
+                if (matching.isEmpty()) {
+                    preset = new ActionLook(layer, null, null, List.of(), null);
+                } else {
+                    var strip = matching.getFirst();
+                    if (!"PASSED".equals(strip.getMomentumGateStatus())) {
+                        throw conflict("请先通过动作链动势校验");
+                    }
+                    var motions = Arrays.asList(json.read(strip.getBeatPhasesJson(), Motion[].class));
+                    if (!motions.stream().map(Motion::shotId).toList().equals(service.shotIds(strip))) {
+                        throw conflict("动作链与镜头顺序不符，请重新校验");
+                    }
+                    for (Motion motion : motions) {
+                        if (!shot.getStoryboardEpisodeId().equals(craft.requireOwnedShot(project, motion.shotId())
+                                .getStoryboardEpisodeId())) {
+                            throw denied();
+                        }
+                    }
+                    preset = new ActionLook(layer, strip.getId(), strip.getTitle(), motions,
+                            json.read(strip.getTimeRemapSpecJson(), TimeRemap.class));
+                }
+                yield new Snapshot(new Key(project, TargetKinds.SHOT, layer.getShotId()), null, json.write(preset));
             }
             case PROVEN_SHOT_RECIPE -> {
                 var recipe = recipes.selectById(assetId);
@@ -129,8 +168,11 @@ class VaultSnapshots {
         Map<String, Long> insert();
     }
 
-    Prepared prepare(Category category, Snapshot snapshot, Key target, Long voiceShot,
+    Prepared prepare(Category category, Snapshot snapshot, Key target, Fork fork, List<Key> keys,
                      StudioMediaCopies.Batch copies, CanvasActor actor) {
+        if (category != Category.ACTION_MANGA_PRESET && fork.targetShotIds() != null) {
+            throw bad("只有动作预设需要连续镜头");
+        }
         long project = target.project();
         long id = target.target();
         var now = LocalDateTime.now();
@@ -148,7 +190,9 @@ class VaultSnapshots {
                 };
             }
             case ACTION_MANGA_PRESET -> {
-                var row = json.read(snapshot.data(), MangaFxLayerSpecEntity.class);
+                var preset = json.read(snapshot.data(), ActionLook.class);
+                var sequence = bindSequence(preset, target, fork, keys);
+                var row = preset.layer();
                 row.setId(null);
                 row.setProjectId(project);
                 row.setShotId(id);
@@ -159,7 +203,12 @@ class VaultSnapshots {
                 row.setUpdatedAt(now);
                 yield () -> {
                     effects.insert(row);
-                    return Map.of("mangaFxId", row.getId());
+                    if (sequence == null) {
+                        return Map.of("mangaFxId", row.getId());
+                    }
+                    long sequenceId = actions.getObject().importPreset(project, sequence);
+                    return Map.of("mangaFxId", row.getId(), "actionSequenceStripId", sequenceId,
+                            "sourceActionSequenceStripId", preset.sourceStripId());
                 };
             }
             case PROVEN_SHOT_RECIPE -> {
@@ -179,8 +228,35 @@ class VaultSnapshots {
                     return Map.of("recipeId", row.getId());
                 };
             }
-            case CHARACTER_ANCHOR_MATRIX -> prepareCharacter(snapshot, target, voiceShot, copies, actor);
+            case CHARACTER_ANCHOR_MATRIX -> prepareCharacter(snapshot, target, fork.voiceShotId(), copies, actor);
         };
+    }
+
+    private Sequence bindSequence(ActionLook preset, Key target, Fork fork, List<Key> keys) {
+        var ids = fork.targetShotIds();
+        if (preset.sourceStripId() == null) {
+            if (ids != null) {
+                throw bad("独立漫剧动效无需指定动作链");
+            }
+            return null;
+        }
+        if (ids == null || ids.size() != preset.motions().size() || ids.stream().distinct().count() != ids.size()) {
+            throw bad("请按顺序指定 " + preset.motions().size() + " 个不同的连续镜头");
+        }
+        var destination = craft.requireOwnedShot(target.project(), target.target());
+        var motions = new ArrayList<Motion>();
+        for (int i = 0; i < ids.size(); i++) {
+            var source = preset.motions().get(i);
+            long shot = id(ids.get(i));
+            if (source.shotId().equals(preset.layer().getShotId()) && shot != target.target()) {
+                throw bad("动效目标须为第 " + (i + 1) + " 个镜头");
+            }
+            keys.add(new Key(target.project(), TargetKinds.SHOT, shot));
+            motions.add(new Motion(shot, source.phase(), source.entryVectorDeg(), source.exitVectorDeg(),
+                    source.momentumLevel(), source.cutBridgeType(), source.pose()));
+        }
+        return new Sequence(destination.getStoryboardEpisodeId(), "vault-" + fork.vaultItemId() + "-" + target.target(),
+                preset.title(), motions, preset.timing());
     }
 
     private Prepared prepareCharacter(Snapshot snapshot, Key target, Long voiceShot, StudioMediaCopies.Batch copies,

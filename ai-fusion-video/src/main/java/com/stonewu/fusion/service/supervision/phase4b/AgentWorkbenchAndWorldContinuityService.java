@@ -74,6 +74,8 @@ import java.util.stream.Stream;
 public class AgentWorkbenchAndWorldContinuityService {
     public static final Map<String, List<String>> STAGE_CURATED_TOOLS = Map.of(
             "SCRIPT", List.of(
+                    "fusion_script_ir_compile_and_gate",
+                    "fusion_script_ir_lock_and_derive",
                     "fusion_script_list",
                     "fusion_script_get",
                     "fusion_script_update",
@@ -83,6 +85,8 @@ public class AgentWorkbenchAndWorldContinuityService {
                     "fusion_epistemic_state_upsert",
                     "fusion_narrative_gate_evaluate"),
             "ASSET_ANCHOR", List.of(
+                    "fusion_studio_ip_vault_fork",
+                    "fusion_season_canon_handover",
                     "fusion_asset_list",
                     "fusion_asset_get",
                     "fusion_asset_image_generate",
@@ -92,6 +96,8 @@ public class AgentWorkbenchAndWorldContinuityService {
                     "fusion_tournament_create",
                     "fusion_tournament_resolve"),
             "SHOT_PLAN", List.of(
+                    "fusion_action_sequence_upsert_and_gate",
+                    "fusion_action_hitstop_render",
                     "fusion_storyboard_list",
                     "fusion_storyboard_get",
                     "fusion_storyboard_update",
@@ -101,6 +107,8 @@ public class AgentWorkbenchAndWorldContinuityService {
                     "fusion_stage_keyframe_pair_compose",
                     "fusion_world_state_continuity_gate"),
             "VIDEO_PROMPT", List.of(
+                    "fusion_phase5a_overview_get",
+                    "fusion_run_delta_review_compile",
                     "fusion_context_pack_get",
                     "fusion_shot_recipe_recommend",
                     "fusion_video_prompt_compile",
@@ -110,6 +118,9 @@ public class AgentWorkbenchAndWorldContinuityService {
                     "fusion_aesthetic_context_get",
                     "fusion_taste_calibration_pack_get"),
             "VIDEO_SUBMIT", List.of(
+                    "fusion_provider_gateway_execute_or_record",
+                    "fusion_phase5b_overview_get",
+                    "fusion_run_delta_review_compile",
                     "fusion_storyboard_video_generate",
                     "fusion_storyboard_video_get",
                     "fusion_shot_route_report_outcome",
@@ -118,6 +129,9 @@ public class AgentWorkbenchAndWorldContinuityService {
                     "fusion_media_precheck_run",
                     "fusion_autonomy_gate_evaluate"),
             "SURGICAL_REPAIR", List.of(
+                    "fusion_attention_triage_build",
+                    "fusion_attention_triage_decide",
+                    "fusion_canvas_redline_to_prescription",
                     "fusion_repair_annotate_and_compile",
                     "fusion_repair_prescription_list",
                     "fusion_repair_prescription_ack",
@@ -126,6 +140,7 @@ public class AgentWorkbenchAndWorldContinuityService {
                     "fusion_timeline_hot_swap_shot",
                     "fusion_dead_end_memory_record_or_list"),
             "MASTER_RELEASE", List.of(
+                    "fusion_studio_ip_vault_promote",
                     "fusion_performance_lipsync_verify",
                     "fusion_soundscape_mix_plan_upsert",
                     "fusion_episode_master_render",

@@ -147,8 +147,8 @@ export const SUPERVISION_GROUPS: readonly SupervisionGroup[] = [
     label: "剧本与动作",
     description: "单集锁稿、跨镜动作合成、增量复审与生成通道",
     tabs: [
-      { key: "phase5a-script-ir", label: "剧本校验与锁稿" },
-      { key: "phase5a-action-hitstop", label: "动作合成与复审" },
+      { key: "phase5a-script-ir", label: "剧本门禁与复审" },
+      { key: "phase5a-action-hitstop", label: "动作与打击顿帧" },
     ],
   },
   // END PHASE 5A

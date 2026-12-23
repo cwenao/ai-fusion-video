@@ -31,6 +31,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -109,8 +110,14 @@ public class KinematicActionAndHitStopService {
         text(req.title(), 128, "动作名称");
         validate(req.timeRemapSpec());
         var violations = evaluate(req.shots());
-        var shots = lockChain(project, req.episodeId(), req.shots(), human, true);
+        var previousStrip = find(project, req.sequenceCode(), false);
+        var oldIds = previousStrip == null ? List.<Long>of() : shotIds(previousStrip);
+        var shots = lockChain(project, req.episodeId(), req.shots(), oldIds, human, true);
         var row = find(project, req.sequenceCode(), true);
+        if (row != null && !shotIds(row).equals(oldIds)
+                && !shotIds(row).equals(req.shots().stream().map(Motion::shotId).toList())) {
+            throw stale();
+        }
         if (row == null) {
             row = new ActionSequenceStripEntity();
             row.setProjectId(project);
@@ -174,10 +181,15 @@ public class KinematicActionAndHitStopService {
         return row;
     }
 
-    private List<StoryboardItem> lockChain(Long project, Long episode, List<Motion> motions, boolean human, boolean consume) {
+    private List<StoryboardItem> lockChain(Long project, Long episode, List<Motion> motions, List<Long> oldIds,
+                                           boolean human, boolean consume) {
         guard.episode(project, episode);
         var selected = motions.stream().map(m -> guard.shot(project, m.shotId())).toList();
-        var keys = selected.stream().flatMap(s -> parentsAndShot(s).stream()).distinct().toList();
+        // 换镜时旧成员也会失去动作链约束，必须一并保护，不能通过移除锁定镜头绕过授权。
+        var members = new ArrayList<>(selected);
+        var selectedIds = selected.stream().map(StoryboardItem::getId).toList();
+        oldIds.stream().filter(id -> !selectedIds.contains(id)).map(id -> guard.shot(project, id)).forEach(members::add);
+        var keys = members.stream().flatMap(s -> parentsAndShot(s).stream()).distinct().toList();
         guard.writable(project, keys, human, consume);
         var sceneOrder = scenes.selectList(Wrappers.<StoryboardScene>lambdaQuery().eq(StoryboardScene::getEpisodeId, episode)
                 .orderByAsc(StoryboardScene::getSortOrder, StoryboardScene::getId)).stream().map(StoryboardScene::getId).toList();
@@ -188,6 +200,45 @@ public class KinematicActionAndHitStopService {
         check(start >= 0 && start + selected.size() <= chain.size()
                 && chain.subList(start, start + selected.size()).equals(selected), "请选择同一分集内顺序连续的镜头");
         return selected;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ActionSequenceStripEntity> episodeStrips(long project, long episode) {
+        return strips.selectList(Wrappers.<ActionSequenceStripEntity>lambdaQuery()
+                .eq(ActionSequenceStripEntity::getProjectId, project)
+                .eq(ActionSequenceStripEntity::getEpisodeId, episode)
+                .orderByAsc(ActionSequenceStripEntity::getId));
+    }
+
+    public List<Long> shotIds(ActionSequenceStripEntity row) {
+        return json.read(row.getOrderedShotIdsJson(), new TypeReference<List<Long>>() {});
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    @CacheEvict(value = "phase5a", key = "#project")
+    public void requestRecheck(long project, long episode, long shot, List<ActionSequenceStripEntity> expected) {
+        var current = episodeStrips(project, episode).stream().filter(s -> shotIds(s).contains(shot)).toList();
+        if (!current.equals(expected)) {
+            throw stale();
+        }
+        for (var row : current) {
+            strips.update(null, Wrappers.<ActionSequenceStripEntity>lambdaUpdate()
+                    .eq(ActionSequenceStripEntity::getProjectId, project)
+                    .eq(ActionSequenceStripEntity::getEpisodeId, episode)
+                    .eq(ActionSequenceStripEntity::getId, row.getId())
+                    .set(ActionSequenceStripEntity::getMomentumGateStatus, "PENDING")
+                    .set(ActionSequenceStripEntity::getRenderedSequenceMediaId, null)
+                    .set(ActionSequenceStripEntity::getUpdatedAt, now()));
+        }
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    @CacheEvict(value = "phase5a", key = "#project")
+    public long importPreset(long project, Sequence request) {
+        if (find(project, request.sequenceCode(), true) != null) {
+            throw conflict("SEQUENCE_EXISTS", "目标已有该动作序列，请选择空白目标");
+        }
+        return upsertAndGate(project, request, false).getId();
     }
 
     private void invalidate(ActionSequenceStripEntity row) {
@@ -242,7 +293,7 @@ public class KinematicActionAndHitStopService {
 
     private Job verify(Long project, ActionSequenceStripEntity snapshot, boolean human, boolean consume) {
         var motions = json.read(snapshot.getBeatPhasesJson(), new TypeReference<List<Motion>>() {});
-        var shots = lockChain(project, snapshot.getEpisodeId(), motions, human, consume);
+        var shots = lockChain(project, snapshot.getEpisodeId(), motions, List.of(), human, consume);
         if (!snapshot.equals(find(project, snapshot.getSequenceCode(), true))) {
             throw stale();
         }

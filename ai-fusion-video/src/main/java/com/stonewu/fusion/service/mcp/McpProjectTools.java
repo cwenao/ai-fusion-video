@@ -69,15 +69,15 @@ class McpProjectTools {
     // === BEGIN PHASE 4B ===
     private final McpProjectPhase4bSupervision phase4bSupervision;
     // === END PHASE 4B ===
-    // BEGIN PHASE 5B
-    @Autowired
-    private McpProjectPhase5bSupervision phase5bSupervision;
-    // END PHASE 5B
-
     // BEGIN PHASE 5A
     @Autowired
     private McpProjectPhase5aSupervision phase5aSupervision;
     // END PHASE 5A
+
+    // BEGIN PHASE 5B
+    @Autowired
+    private McpProjectPhase5bSupervision phase5bSupervision;
+    // END PHASE 5B
 
     @Autowired
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,

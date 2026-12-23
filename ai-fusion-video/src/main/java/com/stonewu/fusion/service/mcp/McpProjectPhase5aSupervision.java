@@ -18,6 +18,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Map;
 
 @Component
 @RequiredArgsConstructor
@@ -63,7 +64,7 @@ class McpProjectPhase5aSupervision {
         try {
             return mapper.convertValue(input, type);
         } catch (IllegalArgumentException invalid) {
-            throw SupervisionException.invalid("请核对编号和请求参数");
+            throw new SupervisionException(400, "BAD_REQUEST", "请核对编号和请求参数", Map.of());
         }
     }
 }

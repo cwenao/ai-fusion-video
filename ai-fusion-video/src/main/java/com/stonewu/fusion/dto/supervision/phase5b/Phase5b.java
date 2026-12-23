@@ -37,7 +37,7 @@ public final class Phase5b {
                           List<String> genreTags) {
     }
 
-    public record Fork(Long vaultItemId, Long targetId, Long voiceShotId) {
+    public record Fork(Long vaultItemId, Long targetId, Long voiceShotId, List<Long> targetShotIds) {
     }
 
     public record Handover(Long sourceProjectId, Long sourceFinalEpisodeId, Long targetEntryEpisodeId,

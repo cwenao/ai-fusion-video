@@ -11,7 +11,10 @@ import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceState;
+import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -19,6 +22,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -35,6 +39,8 @@ public class Phase5bOwnershipHelper {
     private final CanvasAccessRepository references;
     private final TargetGovernanceMapper governance;
     private final TargetLeaseService leases;
+    private final TargetGovernanceService states;
+    private final Phase2bOwnershipValidator boards;
     private final PlatformTransactionManager transactions;
 
     record Key(long project, String kind, long target) {
@@ -61,13 +67,38 @@ public class Phase5bOwnershipHelper {
 
     void writable(Key key, TargetGovernanceEntity row) {
         if (TargetGovernanceState.parse(row.getState()).isProtected()) {
-            throw conflict("目标已签收，请选择未锁定的目标");
+            throw humanRequired();
         }
-        requireLease(key);
+        states.requireWritable(key.project(), key.kind(), key.target(), false, false, null, false);
     }
 
     void requireLease(Key key) {
         leases.requireWriteAllowed(key.project(), key.kind(), key.target(), SupervisionRequestContext.current().holderId());
+    }
+
+    private Collection<Key> withParents(Collection<Key> keys) {
+        var expanded = new ArrayList<>(keys);
+        for (Key key : keys) {
+            if (TargetKinds.SHOT.equals(key.kind())) {
+                var shot = boards.findOwnedShot(key.project(), key.target());
+                if (shot == null || shot.getStoryboardSceneId() == null || shot.getStoryboardEpisodeId() == null) {
+                    throw denied();
+                }
+                var scene = boards.findOwnedStoryboardScene(key.project(), shot.getStoryboardSceneId());
+                if (scene == null || !shot.getStoryboardEpisodeId().equals(scene.getEpisodeId())) {
+                    throw denied();
+                }
+                expanded.add(new Key(key.project(), TargetKinds.STORYBOARD_SCENE, scene.getId()));
+                expanded.add(new Key(key.project(), TargetKinds.STORYBOARD_EPISODE, scene.getEpisodeId()));
+            } else if (TargetKinds.STORYBOARD_SCENE.equals(key.kind())) {
+                var scene = boards.findOwnedStoryboardScene(key.project(), key.target());
+                if (scene == null) {
+                    throw denied();
+                }
+                expanded.add(new Key(key.project(), TargetKinds.STORYBOARD_EPISODE, scene.getEpisodeId()));
+            }
+        }
+        return expanded;
     }
 
     private void verifyTarget(Key key) {
@@ -79,7 +110,7 @@ public class Phase5bOwnershipHelper {
 
     <T> T locked(Collection<Key> keys, Function<Map<Key, TargetGovernanceEntity>, T> action) {
         MediaIoBoundary.requireOutsideTransaction();
-        var ordered = keys.stream().distinct().sorted(Comparator.comparingLong(Key::project)
+        var ordered = withParents(keys).stream().distinct().sorted(Comparator.comparingLong(Key::project)
                 .thenComparing(Key::kind).thenComparingLong(Key::target)).toList();
         // 必须在冷启动前拒绝不存在的绑定，防止为外部传入的空目标留下治理行。
         ordered.forEach(this::verifyTarget);
@@ -95,14 +126,20 @@ public class Phase5bOwnershipHelper {
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return tx.execute(status -> {
             var rows = new LinkedHashMap<Key, TargetGovernanceEntity>();
+            for (Key key : ordered) {
+                rows.put(key, governance.selectForUpdate(key.project(), key.kind(), key.target()));
+            }
             for (long project : ordered.stream().map(Key::project).distinct().toList()) {
                 if (projects.lockActive(project) == null) {
                     throw denied();
                 }
             }
+            if (!rows.keySet().containsAll(withParents(keys))) {
+                throw conflict("镜头所属场次已变更，请刷新后重试");
+            }
             for (Key key : ordered) {
                 verifyTarget(key);
-                rows.put(key, governance.selectForUpdate(key.project(), key.kind(), key.target()));
+                requireLease(key);
             }
             return action.apply(rows);
         });
