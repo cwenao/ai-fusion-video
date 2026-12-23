@@ -40,7 +40,16 @@ public final class Phase2bEventTypes {
     public static final String TABLE_READ_APPROVED = "TABLE_READ_APPROVED";
     // === END PHASE 4 UNIFIED ===
 
+    // BEGIN PHASE 5A
+    public static final String SCRIPT_IR_LOCKED_AND_DERIVED = "SCRIPT_IR_LOCKED_AND_DERIVED";
+    public static final String PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED = "PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED";
+    // END PHASE 5A
+
     public static final Set<String> ALL = Set.of(
+            // BEGIN PHASE 5A
+            SCRIPT_IR_LOCKED_AND_DERIVED,
+            PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED,
+            // END PHASE 5A
             RUN_STAGE_UPDATED,
             REVIEW_REQUESTED,
             GENERATION_COMPLETED,
