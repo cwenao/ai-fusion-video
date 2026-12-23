@@ -21,10 +21,12 @@ async function loadHelpers(): Promise<typeof HelpersModule> {
 test("unified Phase 4 supervision workspace registers all 22 panels across 7 groups with no duplicates", async () => {
   const { SUPERVISION_GROUPS, ALL_SUPERVISION_TABS, findGroupForTab } = await loadNavigation();
   // BEGIN PHASE 5A
+  // BEGIN PHASE 5B
   assert.ok(SUPERVISION_GROUPS.length >= 7);
   assert.ok(ALL_SUPERVISION_TABS.length >= 22);
   assert.ok(new Set(ALL_SUPERVISION_TABS).size >= 22);
   assert.equal(new Set(ALL_SUPERVISION_TABS).size, ALL_SUPERVISION_TABS.length);
+  // END PHASE 5B
   // END PHASE 5A
 
   assert.equal(findGroupForTab("phase4a-anchors"), "phase4a-craft-studio");
@@ -81,8 +83,10 @@ test("ShowrunnerTriModeShell maps all 22 panels accurately across the 3 main lan
 
   assert.equal(allMapped.length, ALL_SUPERVISION_TABS.length);
   // BEGIN PHASE 5A
+  // BEGIN PHASE 5B
   assert.ok(new Set(allMapped).size >= 22);
   assert.equal(new Set(allMapped).size, allMapped.length);
+  // END PHASE 5B
   // END PHASE 5A
 
   // Phase 4A 全部 3 个面板精准归入「沉浸看片与漫剧微创台」
@@ -165,14 +169,18 @@ test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2
     allTools.push(`fusion_${m[1].toLowerCase()}`);
   }
   // BEGIN PHASE 5A
+  // BEGIN PHASE 5B
   assert.ok(allTools.length >= 184);
   assert.ok(new Set(allTools).size >= 184);
   assert.equal(new Set(allTools).size, allTools.length);
+  // END PHASE 5B
   // END PHASE 5A
   const allToolSet = new Set(allTools);
   const supervisionTools = allTools.slice(72);
   // BEGIN PHASE 5A
+  // BEGIN PHASE 5B
   assert.ok(supervisionTools.length >= 112);
+  // END PHASE 5B
   // END PHASE 5A
 
   const skill = fs.readFileSync(
@@ -182,6 +190,7 @@ test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2
   assert.ok(skill.includes("112 个监督与 AI-Native 工具"));
   assert.ok(skill.includes("184 个 MCP 工具"));
   // BEGIN PHASE 5A
+  // BEGIN PHASE 5B
   // 合流前对照技能文档逐项验证原有监督工具。
   const phase5aTools = new Set([
     "fusion_script_ir_compile_and_gate",
@@ -197,6 +206,7 @@ test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2
   for (const supTool of documentedTools) {
     assert.ok(skill.includes(supTool), `SKILL.md missing supervision tool ${supTool}`);
   }
+  // END PHASE 5B
   // END PHASE 5A
   const mentioned = skill.match(/fusion_[a-z0-9_]+/g) ?? [];
   for (const tok of mentioned) {
@@ -223,6 +233,7 @@ test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2
     events.push(m[1]);
   }
   // BEGIN PHASE 5A
+  // BEGIN PHASE 5B
   assert.ok(events.length >= 23);
   const documentedEvents = events.filter((ev) =>
     ev !== "SCRIPT_IR_LOCKED_AND_DERIVED" && ev !== "PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED");
@@ -230,5 +241,6 @@ test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2
   for (const ev of documentedEvents) {
     assert.ok(skill.includes(ev), `SKILL.md missing event ${ev}`);
   }
+  // END PHASE 5B
   // END PHASE 5A
 });

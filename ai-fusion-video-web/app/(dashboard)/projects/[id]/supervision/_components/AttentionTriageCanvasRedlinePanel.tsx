@@ -1,0 +1,281 @@
+"use client";
+
+import { useRef, useState, type PointerEvent } from "react";
+import { Check, CircleAlert, Clapperboard, Pencil, ShieldCheck } from "lucide-react";
+import { SafeImage } from "@/components/media/managed-image";
+import { ManagedVideo } from "@/components/media/managed-video";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { supervisionPhase5bApi as api, type Box, type Decision, type Defect, type RedPreview, type ReviewShot } from "@/lib/api/supervision-phase5b";
+import { decisionLabels, defectLabels, normalizedBox, strategyLabels, type Point } from "@/lib/supervision-phase5b-helpers";
+import { StudioPicker, useStudioOverview } from "./phase5b-controls";
+
+function point(event: PointerEvent<HTMLCanvasElement>): Point {
+  const rect = event.currentTarget.getBoundingClientRect();
+  return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
+}
+
+function RedlinePlayer({ shot, preview, disabled, compile }: {
+  shot: ReviewShot;
+  preview: RedPreview;
+  disabled: boolean;
+  compile: (frameTimeMs: number, box: Box, defect: Defect) => void;
+}) {
+  const video = useRef<HTMLVideoElement>(null);
+  const origin = useRef<Point | null>(null);
+  const [time, setTime] = useState<number>();
+  const [box, setBox] = useState<Box | null>(null);
+  const [defect, setDefect] = useState<Defect>("IDENTITY_BLEED");
+  const [frame, setFrame] = useState<{ width: number; height: number }>();
+  const [ready, setReady] = useState(false);
+  const active = time !== undefined;
+
+  function draw(event: PointerEvent<HTMLCanvasElement>) {
+    if (!origin.current) {
+      return;
+    }
+    const canvas = event.currentTarget;
+    const bounds = normalizedBox(origin.current, point(event));
+    const context = canvas.getContext("2d");
+    context?.clearRect(0, 0, canvas.width, canvas.height);
+    if (bounds && context) {
+      context.strokeStyle = "#ff3434";
+      context.lineWidth = 3;
+      context.strokeRect(bounds[0] * canvas.width, bounds[1] * canvas.height,
+        bounds[2] * canvas.width, bounds[3] * canvas.height);
+    }
+    setBox(bounds);
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="grid min-w-0 gap-3 md:grid-cols-2">
+        <figure className="flex min-w-0 flex-col gap-2">
+          <figcaption className="text-sm">原片 · 镜头 #{shot.shotId}</figcaption>
+          <div className="relative">
+            <ManagedVideo
+              ref={video}
+              controls={!active}
+              playsInline
+              className="block w-full rounded-lg"
+              src={`media://${shot.mediaId}`}
+              onLoadedMetadata={(event) => {
+                setFrame({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight });
+                event.currentTarget.currentTime = preview.defectWindowStartMs / 1000;
+              }}
+              onSeeking={() => setReady(false)}
+              onSeeked={() => setReady(true)}
+              onLoadedData={() => setReady(true)}
+            />
+            {active && frame && (
+              <canvas
+                aria-label="在原片上拖动框选问题区域"
+                width={frame.width}
+                height={frame.height}
+                className="absolute inset-0 size-full touch-none cursor-crosshair"
+                onPointerDown={(event) => {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  origin.current = point(event);
+                  draw(event);
+                }}
+                onPointerMove={draw}
+                onPointerUp={(event) => {
+                  draw(event);
+                  origin.current = null;
+                }}
+                onPointerCancel={() => {
+                  origin.current = null;
+                  setBox(null);
+                }}
+              />
+            )}
+          </div>
+        </figure>
+        <figure className="flex min-w-0 flex-col gap-2">
+          <figcaption className="text-sm">{strategyLabels[preview.zeroCostStrategy]} · {preview.paidCreditCost} 积分</figcaption>
+          <ManagedVideo controls playsInline src={`media://${preview.previewMediaId}`} className="w-full rounded-lg" />
+        </figure>
+      </div>
+      {preview.linkedAnnotationId ? (
+        <p role="status" className="text-sm">
+          批注 #{preview.linkedAnnotationId} · {preview.compiledL15PlanId
+            ? `L1.5 计划 #${preview.compiledL15PlanId}` : `动效层 #${preview.compiledMangaFxId}`}
+        </p>
+      ) : preview.humanDecision === "PENDING" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            disabled={disabled || !ready}
+            onClick={() => {
+              const player = video.current;
+              if (!player) {
+                return;
+              }
+              player.pause();
+              setBox(null);
+              setTime(active ? undefined : Math.min(shot.durationMs - 1, Math.floor(player.currentTime * 1000)));
+            }}
+          >
+            <Pencil />{active ? "退出画框" : "暂停画框"}
+          </Button>
+          {active && (
+            <>
+              <span className="text-sm tabular-nums">{time} ms</span>
+              <div className="min-w-0">
+                <StudioPicker
+                  value={defect}
+                  items={(Object.keys(defectLabels) as Defect[]).map((value) => ({ value, label: defectLabels[value] }))}
+                  onChange={setDefect}
+                  label="问题类型"
+                />
+              </div>
+              <Button variant="outline" disabled={disabled || !box} onClick={() => box && compile(time, box, defect)}>生成处方</Button>
+              {!box && <span className="text-sm text-muted-foreground">在原片上拖动框选问题区域</span>}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
+  projectId: number; onDecision: () => Promise<void>;
+}) {
+  const { data, episode, busy, run, reload, status } = useStudioOverview(projectId, true);
+  const [selected, setSelected] = useState<number>();
+  const [authorize, setAuthorize] = useState(false);
+  const triage = data?.triage;
+  const red = triage?.previews.find((p) => p.id === selected) ?? triage?.previews[0];
+  const original = triage?.shots.find((s) => s.shotId === red?.shotId);
+  const greens = triage?.shots.filter((shot) => shot.color === "GREEN").length;
+  const amber = triage?.shots.filter((shot) => shot.color === "AMBER") ?? [];
+
+  function decide(decision: Decision, previewId?: number) {
+    if (!triage) {
+      return;
+    }
+    setAuthorize(false);
+    void run(async () => {
+      await api.decide(projectId, { episodeId: triage.episodeId, revision: triage.revision, decision, previewId });
+      await onDecision();
+    }, "审片决定已保存");
+  }
+
+  if (!data) {
+    return status;
+  }
+  if (!episode) {
+    return <p className="text-sm text-muted-foreground">还没有分集，请先创建分镜。</p>;
+  }
+  return (
+    <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-border/30 bg-card/50 p-4 backdrop-blur-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="mr-auto font-semibold">三色审片</h2>
+        <div className="min-w-0 max-w-full">
+          <StudioPicker
+            label="选择分集"
+            disabled={busy}
+            value={episode}
+            items={data.episodes.map((e) => ({ value: e.id, label: `第 ${e.number} 集 · ${e.title}` }))}
+            onChange={reload}
+          />
+        </div>
+        <Button
+          variant={triage ? "outline" : "default"}
+          disabled={busy || !data.canEdit}
+          onClick={() => run(() => api.build(projectId, episode), "审片已生成")}
+        >
+          {busy ? "处理中…" : triage ? "重新生成" : "生成审片"}
+        </Button>
+      </div>
+      {triage && (
+        <>
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span>共 {triage.shots.length} 镜</span>
+            <Badge variant="secondary"><Check className="text-emerald-600 dark:text-emerald-400" />绿灯 {greens}</Badge>
+            <Badge variant="outline"><Clapperboard className="text-amber-600 dark:text-amber-400" />黄灯 {amber.length}</Badge>
+            <Badge variant="destructive"><CircleAlert />红灯 {triage.previews.length}</Badge>
+          </div>
+          {red && original && (
+            <section className="flex min-w-0 flex-col gap-3 rounded-lg border border-border/20 bg-background/70 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-medium text-destructive">红灯 · 预修对比</h3>
+                <div className="min-w-0">
+                  <StudioPicker
+                    label="问题镜头"
+                    disabled={busy}
+                    value={red.id}
+                    onChange={setSelected}
+                    items={triage.previews.map((p) => ({ value: p.id, label: `#${p.shotId} · ${decisionLabels[p.humanDecision]}` }))}
+                  />
+                </div>
+                <span className="text-sm text-muted-foreground">
+                  {red.defectWindowStartMs}–{red.defectWindowEndMs} ms · {original.reasons.join("、")}
+                </span>
+              </div>
+              <RedlinePlayer
+                key={red.id}
+                shot={original}
+                preview={red}
+                disabled={busy || !data.canEdit}
+                compile={(frameTimeMs, box, defect) => run(
+                  () => api.compile(projectId, { episodeId: episode, previewId: red.id, frameTimeMs, box, defect }),
+                  "画框处方已生成",
+                )}
+              />
+              {red.humanDecision === "PENDING" && data.canManage && (
+                <div className="flex flex-wrap gap-2">
+                  <Button disabled={busy} onClick={() => decide("ADOPT_ZERO_COST_PREVIEW", red.id)}>采纳预修并替换原片</Button>
+                  <Button variant="outline" disabled={busy} onClick={() => setAuthorize(true)}>授权付费 L1.5</Button>
+                  <Button variant="ghost" disabled={busy} onClick={() => decide("DISMISS", red.id)}>忽略</Button>
+                </div>
+              )}
+              <Dialog open={authorize} onOpenChange={setAuthorize}>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>授权镜头 #{red.shotId} 付费返修</DialogTitle>
+                    <DialogDescription>本次确认仅授权 L1.5 计划。执行生成时将按所选模型消耗积分。</DialogDescription>
+                  </DialogHeader>
+                  <DialogFooter>
+                    <Button variant="outline" onClick={() => setAuthorize(false)}>取消</Button>
+                    <Button disabled={busy || !data.canManage} onClick={() => decide("AUTHORIZE_PAID_L15", red.id)}>确认授权</Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+            </section>
+          )}
+          {triage.amberHighlightReelMediaId && (
+            <section className="flex flex-col gap-2">
+              <h3 className="font-medium text-amber-700 dark:text-amber-400">
+                黄灯 · 接缝与主戏精华带 · {Number(triage.amberReelDurationMs) / 1000} 秒
+              </h3>
+              <ManagedVideo controls playsInline preload="metadata" src={`media://${triage.amberHighlightReelMediaId}`} className="mx-auto w-full max-w-3xl rounded-lg" />
+              <details className="text-sm text-muted-foreground">
+                <summary className="cursor-pointer">查看复核原因</summary>
+                {amber.map((shot) => <p key={shot.shotId}>#{shot.shotId} · {shot.reasons.join("、")}</p>)}
+              </details>
+            </section>
+          )}
+          {triage.greenContactStripMediaId && (
+            <section className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-medium text-emerald-700 dark:text-emerald-400">绿灯 · 首中尾三帧胶片墙</h3>
+                <Button
+                  variant="outline"
+                  disabled={busy || !data.canManage || triage.greenBatchSignedOff}
+                  onClick={() => decide("SIGN_OFF_GREEN")}
+                >
+                  <ShieldCheck />{triage.greenBatchSignedOff ? "已签收锁定" : `签收并锁定 ${greens} 镜`}
+                </Button>
+              </div>
+              <SafeImage alt="绿灯镜头首帧、中帧与尾帧" src={`media://${triage.greenContactStripMediaId}`} className="mx-auto w-full max-w-5xl rounded-lg" />
+            </section>
+          )}
+          {!data.canManage && <p className="text-sm text-muted-foreground">请由项目管理员确认审片决定。</p>}
+        </>
+      )}
+    </section>
+  );
+}

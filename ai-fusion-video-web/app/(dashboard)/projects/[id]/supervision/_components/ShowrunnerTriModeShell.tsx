@@ -1,17 +1,19 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
-import { Clapperboard, Compass, Layers, Radar, SlidersHorizontal } from "lucide-react";
+import { Clapperboard, Compass, Radar, SlidersHorizontal } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import {
   SUPERVISION_GROUPS,
-  findGroupForTab,
   type SupervisionGroupKey,
   type SupervisionTabKey,
 } from "@/lib/supervision-navigation";
 import {
   buildTriModeLaneMap,
+  classifyTabToTriModeLane,
+  primaryTabs,
   TRI_MODE_LANES,
   type TriModeLaneKey,
 } from "@/lib/supervision-phase4b-helpers";
@@ -26,209 +28,104 @@ interface ShowrunnerTriModeShellProps {
   children: ReactNode;
 }
 
-function laneIcon(key: TriModeLaneKey) {
-  switch (key) {
-    case "cockpit":
-      return <Compass className="size-4" />;
-    case "screening-craft":
-      return <Clapperboard className="size-4" />;
-    case "season-flywheel":
-      return <Radar className="size-4" />;
-  }
-}
+const icons = {
+  "inbox-directives": Compass,
+  "screening-craft": Clapperboard,
+  "season-radar": Radar,
+};
 
-/**
- * 总导演三态极简主航道壳层 + Agent 运行态深潜检查器：
- * 动态读取 SUPERVISION_GROUPS 全部 groups 与 panels，后续 Phase 4A 面板合并后无需改写壳层代码即可自动归位。
- */
 export function ShowrunnerTriModeShell({
-  activeTab,
-  activeGroup,
-  pendingDecisions,
-  rerunCount,
-  onSelectTab,
-  onSelectGroup,
-  children,
+  activeTab, activeGroup, pendingDecisions, rerunCount, onSelectTab, onSelectGroup, children,
 }: ShowrunnerTriModeShellProps) {
-  const [inspectorOpen, setInspectorOpen] = useState(false);
-
-  const laneMap = useMemo(() => buildTriModeLaneMap(SUPERVISION_GROUPS), []);
-  const activeLane: TriModeLaneKey = useMemo(() => {
-    for (const lane of TRI_MODE_LANES) {
-      if (laneMap[lane.key].some((entry) => entry.tab.key === activeTab)) {
-        return lane.key;
-      }
+  const [open, setOpen] = useState(false);
+  const lanes = useMemo(() => buildTriModeLaneMap(SUPERVISION_GROUPS), []);
+  const lane = classifyTabToTriModeLane(activeTab, activeGroup);
+  const counts = { "inbox-directives": pendingDecisions, "screening-craft": rerunCount, "season-radar": 0 };
+  const featured = lanes[lane].filter(({ tab, groupKey }) =>
+    primaryTabs[lane].includes(tab.key) || tab.key.startsWith("phase5a-") || groupKey.startsWith("phase5a-"),
+  );
+  const current = lanes[lane].find(({ tab }) => tab.key === activeTab);
+  const selectLane = (next: TriModeLaneKey) => {
+    const target = lanes[next].find(({ tab }) => tab.key === primaryTabs[next][0]);
+    if (target) {
+      onSelectTab(target.tab.key);
     }
-    return "cockpit";
-  }, [activeTab, laneMap]);
-
-  const activeLaneMeta = TRI_MODE_LANES.find((item) => item.key === activeLane) ?? TRI_MODE_LANES[0];
-  const activeLaneEntries = laneMap[activeLane];
-
-  const handleLaneClick = (laneKey: TriModeLaneKey) => {
-    const entries = laneMap[laneKey];
-    if (entries.length === 0) {
-      return;
-    }
-    if (laneKey === "cockpit") {
-      const preferred =
-        entries.find((e) => e.tab.key === "phase4b-executive-directives")
-        ?? entries.find((e) => e.tab.key === "decisions")
-        ?? entries[0];
-      onSelectTab(preferred.tab.key);
-      return;
-    }
-    if (laneKey === "screening-craft") {
-      const preferred =
-        entries.find((e) => e.tab.key === "screening-autonomy")
-        ?? entries[0];
-      onSelectTab(preferred.tab.key);
-      return;
-    }
-    const preferred =
-      entries.find((e) => e.tab.key === "season-dag")
-      ?? entries.find((e) => e.tab.key === "phase4b-workbench-drift")
-      ?? entries[0];
-    onSelectTab(preferred.tab.key);
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/30 bg-card/50 p-2 backdrop-blur-sm">
-        <div role="tablist" aria-label="总导演三态主航道" className="flex flex-wrap items-center gap-2">
-          {TRI_MODE_LANES.map((lane) => {
-            const selected = lane.key === activeLane;
-            const count = laneMap[lane.key].length;
-            const badgeCount =
-              lane.key === "cockpit"
-                ? pendingDecisions
-                : lane.key === "screening-craft"
-                  ? rerunCount
-                  : 0;
+    <div className="flex min-w-0 flex-col gap-4">
+      <nav className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-border/30 bg-card/50 p-3 backdrop-blur-sm">
+        <div aria-label="总导演三态主航道" className="flex min-w-0 gap-2 overflow-x-auto p-1">
+          {TRI_MODE_LANES.map((item) => {
+            const Icon = icons[item.key];
             return (
-              <button
-                key={lane.key}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => handleLaneClick(lane.key)}
-                className={
-                  selected
-                    ? "inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                    : "inline-flex h-9 items-center gap-2 rounded-lg px-3.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                }
+              <Button
+                key={item.key}
+                variant={lane === item.key ? "secondary" : "ghost"}
+                aria-pressed={lane === item.key}
+                title={item.description}
+                onClick={(event) => {
+                  event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" });
+                  selectLane(item.key);
+                }}
               >
-                {laneIcon(lane.key)}
-                <span>{lane.label}</span>
-                <span className={selected ? "text-xs text-primary-foreground/80" : "text-xs text-muted-foreground/70"}>
-                  {count}
-                </span>
-                {badgeCount > 0 && (
-                  <Badge variant={selected ? "secondary" : "destructive"}>{badgeCount}</Badge>
-                )}
-              </button>
+                <Icon />
+                {item.label}
+                {counts[item.key] > 0 && <Badge variant="outline">{counts[item.key]}</Badge>}
+              </Button>
             );
           })}
         </div>
-
-        <div className="ml-auto flex items-center gap-2">
+        <Button variant="outline" className="ml-auto" onClick={() => setOpen(true)} aria-expanded={open}>
+          <SlidersHorizontal />工程检查器
+        </Button>
+      </nav>
+      <div aria-label="当前工作区" className="flex min-w-0 items-center gap-2 overflow-x-auto p-1">
+        {featured.map(({ tab }) => (
           <Button
-            variant={inspectorOpen ? "secondary" : "outline"}
-            onClick={() => setInspectorOpen((prev) => !prev)}
-            aria-expanded={inspectorOpen}
+            key={tab.key}
+            aria-pressed={tab.key === activeTab}
+            variant={tab.key === activeTab ? "secondary" : "ghost"}
+            onClick={(event) => {
+              event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" });
+              onSelectTab(tab.key);
+            }}
           >
-            <SlidersHorizontal className="size-4" />
-            Agent 运行态深潜检查器
+            {tab.label}
           </Button>
-        </div>
+        ))}
+        {current && !featured.includes(current) && <Badge variant="outline">{current.tab.label}</Badge>}
       </div>
-
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/20 bg-background/70 px-3 py-2">
-        <span className="mr-1 text-xs text-muted-foreground">{activeLaneMeta.shortLabel}视图：</span>
-        {activeLaneEntries.map((entry) => {
-          const isCurrent = entry.tab.key === activeTab;
-          return (
-            <button
-              key={entry.tab.key}
-              type="button"
-              aria-pressed={isCurrent}
-              onClick={() => onSelectTab(entry.tab.key)}
-              className={
-                isCurrent
-                  ? "inline-flex h-8 items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-3 text-xs font-medium text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
-                  : "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
-              }
-            >
-              <span>{entry.tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {inspectorOpen && (
-        <aside
-          aria-label="Agent 运行态深潜检查器"
-          className="rounded-xl border border-border/40 bg-popover/80 p-4 shadow-xl backdrop-blur-xl"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              <Layers className="size-4 text-primary" />
-              <span>完整分组矩阵切换器</span>
-              <Badge variant="outline">
-                {SUPERVISION_GROUPS.length} 组 · {SUPERVISION_GROUPS.reduce((sum, g) => sum + g.tabs.length, 0)} 面板
-              </Badge>
-            </div>
-            <span className="text-xs text-muted-foreground">
-              当前分组：{SUPERVISION_GROUPS.find((g) => g.key === activeGroup)?.label ?? activeGroup}
-            </span>
-          </div>
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-            {SUPERVISION_GROUPS.map((group) => {
-              const isGroupActive = group.key === findGroupForTab(activeTab);
-              return (
-                <div
-                  key={group.key}
-                  className={
-                    isGroupActive
-                      ? "rounded-lg border border-primary/40 bg-background/70 p-3"
-                      : "rounded-lg border border-border/20 bg-background/70 p-3"
-                  }
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectGroup(group.key)}
-                    className="flex w-full items-center justify-between text-left text-xs font-semibold hover:text-primary"
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetContent className="overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>Agent 运行态深潜检查器</SheetTitle>
+            <SheetDescription>按工序查看配置、诊断和执行记录</SheetDescription>
+          </SheetHeader>
+          <div className="flex min-w-0 flex-col gap-4 p-4">
+            {SUPERVISION_GROUPS.map((group) => (
+              <section key={group.key} className="flex min-w-0 flex-col gap-2">
+                <h3 className="text-sm font-semibold">{group.label}</h3>
+                {group.tabs.map((tab) => (
+                  <Button
+                    key={tab.key}
+                    className="w-full justify-start"
+                    variant={tab.key === activeTab ? "secondary" : "ghost"}
+                    aria-pressed={tab.key === activeTab}
+                    onClick={() => {
+                      onSelectGroup(group.key);
+                      onSelectTab(tab.key);
+                      setOpen(false);
+                    }}
                   >
-                    <span>{group.label}</span>
-                    <Badge variant="secondary">{group.tabs.length}</Badge>
-                  </button>
-                  <p className="mt-1 text-xs text-muted-foreground">{group.description}</p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {group.tabs.map((tab) => {
-                      const isTabActive = tab.key === activeTab;
-                      return (
-                        <button
-                          key={tab.key}
-                          type="button"
-                          onClick={() => onSelectTab(tab.key)}
-                          className={
-                            isTabActive
-                              ? "rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground"
-                              : "rounded-md border border-border/30 px-2 py-1 text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                          }
-                        >
-                          {tab.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
+                    {tab.label}
+                  </Button>
+                ))}
+              </section>
+            ))}
           </div>
-        </aside>
-      )}
-
+        </SheetContent>
+      </Sheet>
       {children}
     </div>
   );

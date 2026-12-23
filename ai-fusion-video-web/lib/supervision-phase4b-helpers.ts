@@ -6,7 +6,7 @@ import type {
 } from "./api/supervision-phase4b";
 import type { SupervisionGroup, SupervisionTabItem } from "./supervision-navigation";
 
-export type TriModeLaneKey = "cockpit" | "screening-craft" | "season-flywheel";
+export type TriModeLaneKey = "inbox-directives" | "screening-craft" | "season-radar";
 
 export interface TriModeLaneMeta {
   key: TriModeLaneKey;
@@ -17,22 +17,22 @@ export interface TriModeLaneMeta {
 
 export const TRI_MODE_LANES: readonly TriModeLaneMeta[] = [
   {
-    key: "cockpit",
-    label: "拍板与手令舱",
+    key: "inbox-directives",
+    label: "拍板与手令",
     shortLabel: "拍板与手令",
-    description: "十秒拍板简报舱、三选一量化方案卡、全局导演手令与 Decision Inbox 升级队列",
+    description: "剧本门禁、增量复审、通道健康与导演手令",
   },
   {
     key: "screening-craft",
-    label: "沉浸看片与漫剧微创台",
+    label: "审片与微创",
     shortLabel: "看片与微创",
-    description: "沉浸看片室、投放安全区预览、分镜走位与漫剧动效/听审微创面板",
+    description: "90 秒三色审片、画框返修与武指节奏",
   },
   {
-    key: "season-flywheel",
-    label: "全季自动驾驶、防漂移与留存飞轮舱",
+    key: "season-radar",
+    label: "全季雷达",
     shortLabel: "全季与飞轮",
-    description: "全季 DAG 调度、跨集世界状态与画风防漂移雷达、留存热力归因与精简工作台协议",
+    description: "工作室 IP 金库、续季正史与跨集防漂移",
   },
 ] as const;
 
@@ -42,13 +42,19 @@ export interface MappedLaneEntry {
   groupLabel: string;
 }
 
-/**
- * 动态读取 SUPERVISION_GROUPS 全部 groups 与 panels 归位至三条总导演主航道：
- * 后续合并 Phase 4A 面板时无需修改壳层代码，将自动归位到对应航道与深潜检查器。
- */
+/** 武指动作面板优先于 Phase 5A 的剧本门禁与通道健康分组。 */
 export function classifyTabToTriModeLane(tabKey: string, groupKey: string): TriModeLaneKey {
+  if (tabKey === "phase5b-attention-triage" || /hit[-_]?stop|choreograph|martial|fight|combat|action-rhythm/.test(tabKey)) {
+    return "screening-craft";
+  }
+  if (tabKey === "phase5b-studio-vault") {
+    return "season-radar";
+  }
+  if (tabKey.startsWith("phase5a-") || groupKey.startsWith("phase5a-") || /script-gate|incremental-review|channel-health/.test(tabKey)) {
+    return "inbox-directives";
+  }
   if (tabKey === "phase4b-executive-directives" || tabKey === "decisions") {
-    return "cockpit";
+    return "inbox-directives";
   }
   if (
     tabKey === "screening-autonomy"
@@ -82,10 +88,10 @@ export function classifyTabToTriModeLane(tabKey: string, groupKey: string): TriM
     || tabKey === "bible-prompt"
     || tabKey === "phase3a-narrative"
   ) {
-    return "season-flywheel";
+    return "season-radar";
   }
   if (groupKey === "governance") {
-    return "cockpit";
+    return "inbox-directives";
   }
   if (
     groupKey === "creation-preview"
@@ -94,14 +100,20 @@ export function classifyTabToTriModeLane(tabKey: string, groupKey: string): TriM
   ) {
     return "screening-craft";
   }
-  return "season-flywheel";
+  return "season-radar";
 }
 
-export function buildTriModeLaneMap(groups: readonly SupervisionGroup[]): Record<TriModeLaneKey, MappedLaneEntry[]> {
+export const primaryTabs: Record<TriModeLaneKey, string[]> = {
+  "inbox-directives": ["phase4b-executive-directives", "decisions"],
+  "screening-craft": ["phase5b-attention-triage", "screening-autonomy"],
+  "season-radar": ["phase5b-studio-vault", "phase4b-workbench-drift", "season-dag"],
+};
+
+export function buildTriModeLaneMap(groups: readonly SupervisionGroup[]) {
   const result: Record<TriModeLaneKey, MappedLaneEntry[]> = {
-    cockpit: [],
+    "inbox-directives": [],
     "screening-craft": [],
-    "season-flywheel": [],
+    "season-radar": [],
   };
   for (const group of groups) {
     for (const tab of group.tabs) {
@@ -113,7 +125,11 @@ export function buildTriModeLaneMap(groups: readonly SupervisionGroup[]): Record
       });
     }
   }
-  return result;
+  // Phase 4 调用方仍按旧属性读取同一数组，枚举时仅暴露三条主航道。
+  return Object.defineProperties(result, {
+    cockpit: { value: result["inbox-directives"] },
+    "season-flywheel": { value: result["season-radar"] },
+  }) as typeof result & { cockpit: MappedLaneEntry[]; "season-flywheel": MappedLaneEntry[] };
 }
 
 export const WORKBENCH_STAGE_LABELS: Record<WorkbenchStageCode, string> = {

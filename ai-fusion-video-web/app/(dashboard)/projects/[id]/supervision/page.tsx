@@ -82,8 +82,19 @@ import { ScriptIrPhysicalGatePanel } from "./_components/ScriptIrPhysicalGatePan
 import { KinematicHitStopGatewayPanel } from "./_components/KinematicHitStopGatewayPanel";
 // END PHASE 5A
 
+// BEGIN PHASE 5B
+import { AttentionTriageCanvasRedlinePanel } from "./_components/AttentionTriageCanvasRedlinePanel";
+import { StudioIpVaultCanonHandoverPanel } from "./_components/StudioIpVaultCanonHandoverPanel";
+// END PHASE 5B
+
 function renderTabIcon(tab: SupervisionTabKey) {
   switch (tab) {
+    // BEGIN PHASE 5B
+    case "phase5b-attention-triage":
+      return <Clapperboard className="size-4" />;
+    case "phase5b-studio-vault":
+      return <BookOpen className="size-4" />;
+    // END PHASE 5B
     case "decisions":
       return <Inbox className="size-4" />;
     case "signoff":
@@ -437,6 +448,14 @@ export default function ProjectSupervisionPage() {
               <KinematicHitStopGatewayPanel key={projectId} projectId={projectId} />
             </TabsContent>
             {/* // END PHASE 5A */}
+            {/* BEGIN PHASE 5B */}
+            <TabsContent value="phase5b-attention-triage">
+              <AttentionTriageCanvasRedlinePanel key={projectId} projectId={projectId} onDecision={loadAll} />
+            </TabsContent>
+            <TabsContent value="phase5b-studio-vault">
+              <StudioIpVaultCanonHandoverPanel key={projectId} projectId={projectId} />
+            </TabsContent>
+            {/* END PHASE 5B */}
           </Tabs>
           </ShowrunnerTriModeShell>
         )}

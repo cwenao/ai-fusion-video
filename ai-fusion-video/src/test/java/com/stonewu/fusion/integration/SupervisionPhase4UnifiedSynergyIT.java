@@ -343,7 +343,9 @@ class SupervisionPhase4UnifiedSynergyIT {
                 projectId.toString(), actor, "p4u-rw", McpProjectCredentials.READ_WRITE, 3600).token();
         JsonNode listedTools = callMcpRpc(mcpToken, "tools/list", Map.of()).path("tools");
         // BEGIN PHASE 5A
+        // BEGIN PHASE 5B
         assertThat(listedTools.size()).isGreaterThanOrEqualTo(184);
+        // END PHASE 5B
         // END PHASE 5A
 
         // ==================== 闭环 L 先行产出留存策略建议供闭环 I 检验回流 ====================

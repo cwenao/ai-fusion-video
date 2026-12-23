@@ -1,0 +1,292 @@
+package com.stonewu.fusion.service.supervision.phase5b;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.stonewu.fusion.entity.asset.Asset;
+import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
+import com.stonewu.fusion.entity.storyboard.StoryboardScene;
+import com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity;
+import com.stonewu.fusion.entity.supervision.phase2a.BibleSceneRigEntity;
+import com.stonewu.fusion.entity.supervision.phase4b.*;
+import com.stonewu.fusion.mapper.asset.AssetMapper;
+import com.stonewu.fusion.mapper.storyboard.StoryboardSceneMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.BibleSceneRigMapper;
+import com.stonewu.fusion.mapper.supervision.phase4b.*;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.supervision.CanonicalTargetKey;
+import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.phase4b.Phase4bOwnershipHelper;
+import com.stonewu.fusion.service.supervision.phase4b.Phase4bSafeZoneAndRetentionHelper;
+import com.stonewu.fusion.service.supervision.phase5b.Phase5bOwnershipHelper.Key;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDateTime;
+import java.util.*;
+
+import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
+
+@Component
+@RequiredArgsConstructor
+class SeasonCanon {
+    private final Phase4bOwnershipHelper boards;
+    private final BibleCharacterVariantMapper variants;
+    private final BibleSceneRigMapper rigs;
+    private final WorldStateSnapshotMapper states;
+    private final GoldenDriftAuditMapper audits;
+    private final DeadEndMemoryMapper deadEnds;
+    private final AssetMapper assets;
+    private final StoryboardSceneMapper scenes;
+    private final CanvasJson json;
+
+    record Source(List<BibleCharacterVariantEntity> characters, List<BibleSceneRigEntity> locations,
+                  List<WorldStateSnapshotEntity> exits, List<DeadEndMemoryEntity> blacklist,
+                  GoldenDriftAuditEntity golden) {
+    }
+
+    record Prepared(Source data, String digest, Map<String, String> bindings, Set<Key> keys, ObjectNode golden) {
+    }
+
+    private boolean validBinding(String value) {
+        if (value == null || !value.matches("[A-Z_]+:[1-9][0-9]{0,18}")) {
+            return false;
+        }
+        try {
+            return boards.isCoreGovernanceKind(CanonicalTargetKey.parse(value).targetKind());
+        } catch (SupervisionException invalid) {
+            return false;
+        }
+    }
+
+    private Source load(long source, int episodeNo) {
+        var exits = states.selectList(Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
+                .eq(WorldStateSnapshotEntity::getProjectId, source).eq(WorldStateSnapshotEntity::getEpisodeNo, episodeNo)
+                .eq(WorldStateSnapshotEntity::getBoundaryType, "EXIT").orderByAsc(WorldStateSnapshotEntity::getId));
+        if (exits.isEmpty() || exits.stream().anyMatch(exit -> exit.getLocked() != 1)) {
+            throw conflict("请先锁定上季终集的全部离场状态");
+        }
+        var characters = variants.selectList(Wrappers.<BibleCharacterVariantEntity>lambdaQuery()
+                .eq(BibleCharacterVariantEntity::getProjectId, source).eq(BibleCharacterVariantEntity::getActive, 1)
+                .orderByAsc(BibleCharacterVariantEntity::getId));
+        var locations = rigs.selectList(Wrappers.<BibleSceneRigEntity>lambdaQuery()
+                .eq(BibleSceneRigEntity::getProjectId, source).orderByAsc(BibleSceneRigEntity::getId));
+        var blacklist = deadEnds.selectList(Wrappers.<DeadEndMemoryEntity>lambdaQuery()
+                .eq(DeadEndMemoryEntity::getProjectId, source).eq(DeadEndMemoryEntity::getActive, 1)
+                .orderByAsc(DeadEndMemoryEntity::getId));
+        var golden = audits.selectOne(Wrappers.<GoldenDriftAuditEntity>lambdaQuery()
+                .eq(GoldenDriftAuditEntity::getProjectId, source).eq(GoldenDriftAuditEntity::getBaselineEpisodeNo, 1)
+                .orderByAsc(GoldenDriftAuditEntity::getEpisodeNo).last("LIMIT 1"));
+        return new Source(characters, locations, exits, blacklist, golden);
+    }
+
+    Prepared prepare(long target, Handover req, StoryboardEpisode last, StoryboardEpisode entry,
+                     StudioMediaCopies.Batch copies) {
+        long source = req.sourceProjectId();
+        var data = load(source, last.getEpisodeNumber());
+        String digest = json.hash(data);
+        Map<String, String> bindings = new LinkedHashMap<>();
+        Set<Key> keys = new HashSet<>();
+        keys.add(new Key(source, TargetKinds.STORYBOARD_EPISODE, last.getId()));
+        keys.add(new Key(target, TargetKinds.STORYBOARD_EPISODE, entry.getId()));
+        bindings.put(CanonicalTargetKey.format(TargetKinds.STORYBOARD_EPISODE, last.getId()),
+                CanonicalTargetKey.format(TargetKinds.STORYBOARD_EPISODE, entry.getId()));
+        if (req.targetBindings() != null) {
+            for (var pair : req.targetBindings().entrySet()) {
+                if (!validBinding(pair.getKey()) || !validBinding(pair.getValue())) {
+                    throw bad("请检查正史对应对象的类型和编号");
+                }
+                var from = boards.validateCanonicalTargetOwnership(source, pair.getKey());
+                var to = boards.validateCanonicalTargetOwnership(target, pair.getValue());
+                if (!from.targetKind().equals(to.targetKind())
+                        || bindings.containsValue(to.canonicalKey())
+                        || bindings.putIfAbsent(from.canonicalKey(), to.canonicalKey()) != null) {
+                    throw bad("请使用同类型且不重复的正史目标映射");
+                }
+                keys.add(new Key(source, from.targetKind(), from.targetId()));
+                keys.add(new Key(target, to.targetKind(), to.targetId()));
+            }
+        }
+        for (var exit : data.exits()) {
+            var ref = boards.validateCanonicalTargetOwnership(source, exit.getEntityKey());
+            if (boards.isCoreGovernanceKind(ref.targetKind())) {
+                keys.add(new Key(source, ref.targetKind(), ref.targetId()));
+            }
+        }
+        for (var variant : data.characters()) {
+            keys.add(new Key(source, TargetKinds.ASSET, variant.getCharacterAssetId()));
+            variant.setReferenceMediaIdsJson(copies.copyList(variant.getReferenceMediaIdsJson()));
+        }
+        for (var rig : data.locations()) {
+            rig.setEstablishingMasterMediaId(copies.copy(rig.getEstablishingMasterMediaId()));
+        }
+        ObjectNode golden = null;
+        if (data.golden() != null) {
+            var diagnosis = json.read(data.golden().getDiagnosisJson(), ObjectNode.class);
+            String baseline = diagnosis.path("baselineMediaId").asText(null);
+            if (baseline == null) {
+                throw conflict("请先为初代画风审计绑定基准媒体");
+            }
+            golden = json.object(Map.of("baselineMediaId", copies.copy(baseline),
+                    "baselineHistogram", copies.histogram(baseline), "sourceAuditId", data.golden().getId()));
+        }
+        return new Prepared(data, digest, bindings, keys, golden);
+    }
+
+    Map<String, Object> apply(long target, long owner, Handover req, StoryboardEpisode last, StoryboardEpisode entry,
+                              Prepared prepared, CanvasActor actor) {
+        long source = req.sourceProjectId();
+        if (!prepared.digest().equals(json.hash(load(source, last.getEpisodeNumber())))) {
+            throw conflict("上季正史已变更，请重新核对");
+        }
+        if (states.exists(Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
+                .eq(WorldStateSnapshotEntity::getProjectId, target)
+                .eq(WorldStateSnapshotEntity::getEpisodeNo, entry.getEpisodeNumber()))) {
+            throw conflict("目标分集已有世界状态，请选择空白首集");
+        }
+        var bindings = prepared.bindings();
+        var data = prepared.data();
+        var now = LocalDateTime.now();
+        // 先建目标资产，再回填变体、空间规则和离场状态引用，避免跨季沿用旧主键。
+        for (var variant : data.characters()) {
+            long oldId = variant.getId();
+            variant.setId(null);
+            variant.setProjectId(target);
+            variant.setCharacterAssetId(asset(source, target, owner, variant.getCharacterAssetId(), bindings));
+            variant.setPropAssetIdsJson(props(source, target, owner, variant.getPropAssetIdsJson(), bindings));
+            variant.setFromEpisode(1);
+            variant.setFromScene(1);
+            variant.setVersion(0);
+            variant.setCreatedBy(actor.userId());
+            variant.setCreateTime(now);
+            variant.setUpdateTime(now);
+            variants.insert(variant);
+            bindings.put("CHARACTER_VARIANT:" + oldId, "CHARACTER_VARIANT:" + variant.getId());
+        }
+        for (var rig : data.locations()) {
+            long oldId = rig.getId();
+            String sceneKey = "STORYBOARD_SCENE:" + rig.getSceneId();
+            if (!bindings.containsKey(sceneKey)) {
+                var scene = StoryboardScene.builder().storyboardId(entry.getStoryboardId()).episodeId(entry.getId())
+                        .sceneNumber(rig.getSceneCode()).sceneHeading(rig.getSceneCode()).version(0).build();
+                scenes.insert(scene);
+                bindings.put(sceneKey, "STORYBOARD_SCENE:" + scene.getId());
+            }
+            rig.setId(null);
+            rig.setProjectId(target);
+            rig.setSceneId(CanonicalTargetKey.parse(bindings.get(sceneKey)).targetId());
+            rig.setEpisodeNumber(entry.getEpisodeNumber());
+            rig.setPresentPropAssetIdsJson(props(source, target, owner, rig.getPresentPropAssetIdsJson(), bindings));
+            if (rig.getCharacterVariantMapJson() != null) {
+                Map<String, String> previous = json.read(rig.getCharacterVariantMapJson(), new TypeReference<>() {
+                });
+                Map<String, String> actors = new TreeMap<>();
+                previous.forEach((id, code) -> actors.put(String.valueOf(
+                        asset(source, target, owner, Long.parseLong(id), bindings)), code));
+                rig.setCharacterVariantMapJson(json.write(actors));
+            }
+            rig.setVersion(0);
+            rig.setCreatedBy(actor.userId());
+            rig.setCreateTime(now);
+            rig.setUpdateTime(now);
+            rigs.insert(rig);
+            bindings.put("SCENE_RIG:" + oldId, "SCENE_RIG:" + rig.getId());
+        }
+        for (var exit : data.exits()) {
+            resolve(source, target, owner, exit.getEntityKey(), bindings);
+        }
+        for (var memory : data.blacklist()) {
+            resolve(source, target, owner, memory.getScopeTargetKey(), bindings);
+        }
+        for (var exit : data.exits()) {
+            exit.setId(null);
+            exit.setProjectId(target);
+            exit.setEpisodeNo(entry.getEpisodeNumber());
+            exit.setBoundaryType("ENTRY");
+            exit.setEntityKey(bindings.get(exit.getEntityKey()));
+            if (exit.getActiveVariantId() != null) {
+                String variantKey = bindings.get("CHARACTER_VARIANT:" + exit.getActiveVariantId());
+                if (variantKey == null) {
+                    throw conflict("离场变体未启用，请先核对上季角色圣经");
+                }
+                exit.setActiveVariantId(CanonicalTargetKey.parse(variantKey).targetId());
+            }
+            List<String> inventory = exit.getPropInventoryJson() == null ? List.of()
+                    : Arrays.stream(json.read(exit.getPropInventoryJson(), String[].class))
+                    .map(item -> bindings.getOrDefault(item, item)).sorted().toList();
+            Map<String, Integer> tension = new TreeMap<>();
+            if (exit.getRelationshipTensionJson() != null) {
+                Map<String, Integer> before = json.read(exit.getRelationshipTensionJson(), new TypeReference<>() {
+                });
+                before.forEach((k, v) -> tension.put(bindings.getOrDefault(k, k), v));
+            }
+            exit.setPropInventoryJson(json.write(inventory));
+            exit.setRelationshipTensionJson(json.write(tension));
+            var canonical = new TreeMap<String, Object>();
+            canonical.put("entityKey", exit.getEntityKey());
+            canonical.put("locationSceneCode", exit.getLocationSceneCode());
+            canonical.put("activeVariantId", exit.getActiveVariantId());
+            canonical.put("injuryStateTag", exit.getInjuryStateTag());
+            canonical.put("propInventory", inventory);
+            canonical.put("relationshipTension", tension);
+            canonical.put("timelineMarker", exit.getTimelineMarker());
+            exit.setStateHash(Phase4bSafeZoneAndRetentionHelper.sha256Hex(json.write(canonical)));
+            exit.setCreatedAt(now);
+            exit.setUpdatedAt(now);
+            states.insert(exit);
+        }
+        if (prepared.golden() != null) {
+            audits.insert(GoldenDriftAuditEntity.builder().projectId(target).episodeNo(entry.getEpisodeNumber())
+                    .baselineEpisodeNo(entry.getEpisodeNumber()).diagnosisJson(json.write(prepared.golden())).build());
+        }
+        for (var memory : data.blacklist()) {
+            memory.setId(null);
+            memory.setProjectId(target);
+            memory.setScopeTargetKey(bindings.get(memory.getScopeTargetKey()));
+            memory.setCreatedAt(now);
+            memory.setUpdatedAt(now);
+            deadEnds.insert(memory);
+        }
+        return Map.of("bindings", bindings, "variants", data.characters().size(), "sceneRigs", data.locations().size(),
+                "entryStates", data.exits().size(), "deadEnds", data.blacklist().size(),
+                "goldenMaster", prepared.golden() != null, "sourceDigest", prepared.digest());
+    }
+
+    private void resolve(long source, long target, long owner, String key, Map<String, String> bindings) {
+        if (bindings.containsKey(key)) {
+            return;
+        }
+        var ref = boards.validateCanonicalTargetOwnership(source, key);
+        if (!TargetKinds.ASSET.equals(ref.targetKind())) {
+            throw conflict("请为 " + key + " 指定续季对应对象");
+        }
+        asset(source, target, owner, ref.targetId(), bindings);
+    }
+
+    private String props(long source, long target, long owner, String raw, Map<String, String> bindings) {
+        if (raw == null) {
+            return null;
+        }
+        return json.write(Arrays.stream(json.read(raw, Long[].class))
+                .map(old -> asset(source, target, owner, old, bindings)).toList());
+    }
+
+    private long asset(long source, long target, long owner, long oldId, Map<String, String> bindings) {
+        String key = "ASSET:" + oldId;
+        if (!bindings.containsKey(key)) {
+            var original = assets.selectById(oldId);
+            if (original == null || original.getProjectId() != source) {
+                throw denied();
+            }
+            var copy = Asset.builder().projectId(target).userId(owner).ownerType(1).ownerId(owner)
+                    .type(original.getType()).name(original.getName()).description(original.getDescription())
+                    .aiPrompt(original.getAiPrompt()).tags(original.getTags()).build();
+            assets.insert(copy);
+            bindings.put(key, "ASSET:" + copy.getId());
+        }
+        return CanonicalTargetKey.parse(bindings.get(key)).targetId();
+    }
+}

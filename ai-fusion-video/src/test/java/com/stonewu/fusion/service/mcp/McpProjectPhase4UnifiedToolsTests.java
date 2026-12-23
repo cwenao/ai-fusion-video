@@ -154,12 +154,16 @@ class McpProjectPhase4UnifiedToolsTests {
         assertThat(PHASE4A_TOOLS).hasSize(15);
         assertThat(PHASE4B_TOOLS).hasSize(16);
         // BEGIN PHASE 5A
+        // BEGIN PHASE 5B
         assertThat(supervisionTools).hasSizeGreaterThanOrEqualTo(112);
+        // END PHASE 5B
         // END PHASE 5A
 
         McpProjectTool[] enumValues = McpProjectTool.values();
         // BEGIN PHASE 5A
+        // BEGIN PHASE 5B
         assertThat(enumValues).hasSizeGreaterThanOrEqualTo(184);
+        // END PHASE 5B
         // END PHASE 5A
         Set<String> enumNames = new LinkedHashSet<>();
         for (McpProjectTool tool : enumValues) {
@@ -202,13 +206,17 @@ class McpProjectPhase4UnifiedToolsTests {
         Set<String> rpcUnique = new LinkedHashSet<>(rpcList);
         assertThat(rpcUnique).hasSameSizeAs(rpcList);
         // BEGIN PHASE 5A
+        // BEGIN PHASE 5B
         assertThat(rpcUnique).hasSizeGreaterThanOrEqualTo(184);
+        // END PHASE 5B
         // END PHASE 5A
         assertThat(rpcUnique).containsAll(supervisionTools);
 
         // 23 类 Outbox 事件在 Phase2bEventTypes.ALL 与订阅/拉取 Schema 100% 精确对齐
         // BEGIN PHASE 5A
+        // BEGIN PHASE 5B
         assertThat(Phase2bEventTypes.ALL).hasSizeGreaterThanOrEqualTo(23);
+        // END PHASE 5B
         // END PHASE 5A
         assertThat(Phase2bEventTypes.ALL).contains(
                 Phase2bEventTypes.WORKBENCH_STAGE_COMMITTED,
@@ -233,6 +241,7 @@ class McpProjectPhase4UnifiedToolsTests {
             assertThat(skill).as("SKILL.md 缺少监督工具 %s", supTool).contains(supTool);
         }
         // BEGIN PHASE 5A
+        // BEGIN PHASE 5B
         // 技能文档在合流时更新，保留原有 23 项逐项验证。订阅和拉取仍校验全部事件。
         var documentedEvents = new LinkedHashSet<>(Phase2bEventTypes.ALL);
         documentedEvents.remove(Phase2bEventTypes.SCRIPT_IR_LOCKED_AND_DERIVED);
@@ -241,6 +250,7 @@ class McpProjectPhase4UnifiedToolsTests {
         for (String ev : documentedEvents) {
             assertThat(skill).as("SKILL.md 缺少事件常量 %s", ev).contains(ev);
         }
+        // END PHASE 5B
         // END PHASE 5A
         Matcher m = Pattern.compile("fusion_[a-z0-9_]+").matcher(skill);
         while (m.find()) {
