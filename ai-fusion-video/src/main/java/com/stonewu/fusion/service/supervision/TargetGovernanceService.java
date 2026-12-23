@@ -401,6 +401,18 @@ public class TargetGovernanceService {
         consumeOverrideOrThrow(projectId, normalized, targetId, state.name(), overrideToken);
     }
 
+    /**
+     * 当领域子表自身处于锁稿基线（如世界状态 EXIT.locked=1）而核心治理行尚未切换为 LOCKED 时，
+     * 显式校验并原子消费目标级覆写令牌，严禁绕过令牌覆写锁定基线。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void consumeOverrideAuthorization(Long projectId, String targetKind, Long targetId,
+                                             String stateLabel, String overrideToken) {
+        String normalized = TargetKinds.normalize(targetKind);
+        String label = (stateLabel == null || stateLabel.isBlank()) ? TargetGovernanceState.LOCKED.name() : stateLabel;
+        consumeOverrideOrThrow(projectId, normalized, targetId, label, overrideToken);
+    }
+
     private OverrideAuthorizationEntity requireValidOverrideRow(Long projectId, String targetKind, Long targetId,
                                                                 String state, String overrideToken) {
         if (overrideToken == null || overrideToken.isBlank()) {

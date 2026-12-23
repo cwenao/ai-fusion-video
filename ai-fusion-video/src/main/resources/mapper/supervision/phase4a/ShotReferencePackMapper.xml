@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase4a.ShotReferencePackMapper">
+    <insert id="insertIgnoreIfAbsent">
+        INSERT IGNORE INTO afv_shot_reference_pack (
+            project_id, shot_id, camera_azimuth_deg, shot_scale_code, max_slot_budget,
+            selected_slot_bindings_json, readiness_passed, created_at, updated_at
+        ) VALUES (
+            #{projectId}, #{shotId}, 0.00, 'MS', 4, '[]', 0, NOW(), NOW()
+        )
+    </insert>
+
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase4a.ShotReferencePackEntity">
+        SELECT *
+        FROM afv_shot_reference_pack
+        WHERE project_id = #{projectId}
+          AND shot_id = #{shotId}
+        FOR UPDATE
+    </select>
+</mapper>

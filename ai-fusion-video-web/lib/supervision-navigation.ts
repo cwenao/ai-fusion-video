@@ -3,7 +3,13 @@ export type SupervisionGroupKey =
   | "showrunner-orchestration"
   | "creation-preview"
   | "narrative-stage-sound"
-  | "exploration-flywheel";
+  | "exploration-flywheel"
+  // === BEGIN PHASE 4A ===
+  | "phase4a-craft-studio"
+  // === END PHASE 4A ===
+  // === BEGIN PHASE 4B ===
+  | "phase4b-showrunner";
+  // === END PHASE 4B ===
 
 export type SupervisionTabKey =
   | "decisions"
@@ -21,7 +27,17 @@ export type SupervisionTabKey =
   | "phase3a-soundscape"
   | "phase2b-tournament"
   | "phase2b-runtime"
-  | "phase2b-flywheel";
+  | "phase2b-flywheel"
+  // === BEGIN PHASE 4A ===
+  | "phase4a-anchors"
+  | "phase4a-surgery-mangafx"
+  | "phase4a-vocal-acoustics"
+  // === END PHASE 4A ===
+  // === BEGIN PHASE 4B ===
+  | "phase4b-workbench-drift"
+  | "phase4b-executive-directives"
+  | "phase4b-release-retention";
+  // === END PHASE 4B ===
 
 export interface SupervisionTabItem {
   key: SupervisionTabKey;
@@ -87,6 +103,30 @@ export const SUPERVISION_GROUPS: readonly SupervisionGroup[] = [
       { key: "phase2b-flywheel", label: "轨迹与配方飞轮" },
     ],
   },
+  // === BEGIN PHASE 4A ===
+  {
+    key: "phase4a-craft-studio",
+    label: "定妆微创与声学表演",
+    description: "多视角定妆锚点与比例板、L1.5 亚镜头微创与漫剧原生分格动效、对白表演谱与声学空间",
+    tabs: [
+      { key: "phase4a-anchors", label: "定妆锚点与参考装配" },
+      { key: "phase4a-surgery-mangafx", label: "亚镜头微创与漫剧动效" },
+      { key: "phase4a-vocal-acoustics", label: "对白表演与声学空间" },
+    ],
+  },
+  // === END PHASE 4A ===
+  // === BEGIN PHASE 4B ===
+  {
+    key: "phase4b-showrunner",
+    label: "工作台与投放飞轮",
+    description: "精简 MCP 工作台与世界状态防漂移、十秒拍板简报与导演手令、安全区封装与留存归因",
+    tabs: [
+      { key: "phase4b-executive-directives", label: "拍板简报与导演手令" },
+      { key: "phase4b-workbench-drift", label: "精简工作台与防漂移" },
+      { key: "phase4b-release-retention", label: "安全区投放与留存归因" },
+    ],
+  },
+  // === END PHASE 4B ===
 ] as const;
 
 export const ALL_SUPERVISION_TABS: readonly SupervisionTabKey[] = SUPERVISION_GROUPS.flatMap((group) =>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase4a.VisualAnchorMatrixMapper">
+    <insert id="insertIgnoreIfAbsent">
+        INSERT IGNORE INTO afv_visual_anchor_matrix (
+            project_id, target_kind, target_id, completeness_score, gate_passed, locked_version, created_at, updated_at
+        ) VALUES (
+            #{projectId}, #{targetKind}, #{targetId}, 0, 0, 0, NOW(), NOW()
+        )
+    </insert>
+
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase4a.VisualAnchorMatrixEntity">
+        SELECT *
+        FROM afv_visual_anchor_matrix
+        WHERE project_id = #{projectId}
+          AND target_kind = #{targetKind}
+          AND target_id = #{targetId}
+        FOR UPDATE
+    </select>
+</mapper>

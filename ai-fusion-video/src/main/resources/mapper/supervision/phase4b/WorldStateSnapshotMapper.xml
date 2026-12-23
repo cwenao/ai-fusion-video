@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase4b.WorldStateSnapshotMapper">
+    <insert id="insertIgnoreIfAbsent">
+        INSERT IGNORE INTO afv_world_state_snapshot (
+            project_id, episode_no, boundary_type, entity_key, prop_inventory_json,
+            relationship_tension_json, state_hash, locked
+        ) VALUES (
+            #{projectId}, #{episodeNo}, #{boundaryType}, #{entityKey}, '[]',
+            '{}', #{stateHash}, 0
+        )
+    </insert>
+
+    <select id="selectForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase4b.WorldStateSnapshotEntity">
+        SELECT *
+        FROM afv_world_state_snapshot
+        WHERE project_id = #{projectId}
+          AND episode_no = #{episodeNo}
+          AND boundary_type = #{boundaryType}
+          AND entity_key = #{entityKey}
+        FOR UPDATE
+    </select>
+</mapper>

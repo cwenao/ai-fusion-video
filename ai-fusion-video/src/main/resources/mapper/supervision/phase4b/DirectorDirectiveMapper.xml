@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase4b.DirectorDirectiveMapper">
+    <select id="selectByIdForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase4b.DirectorDirectiveEntity">
+        SELECT *
+        FROM afv_director_directive
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByCodeForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase4b.DirectorDirectiveEntity">
+        SELECT *
+        FROM afv_director_directive
+        WHERE project_id = #{projectId}
+          AND directive_code = #{directiveCode}
+        FOR UPDATE
+    </select>
+</mapper>

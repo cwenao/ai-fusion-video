@@ -29,8 +29,15 @@ final class McpProjectPhase2bSchemas {
             // === END PHASE 3A ===
             // === BEGIN PHASE 3B ===
             "MODEL_ROUTE_DEGRADED", "AUTONOMY_AUTO_APPROVED", "TASTE_CALIBRATION_UPDATED",
-            "CROSS_EPISODE_CIRCUIT_TRIPPED", "CROSS_EPISODE_CIRCUIT_RECOVERED");
+            "CROSS_EPISODE_CIRCUIT_TRIPPED", "CROSS_EPISODE_CIRCUIT_RECOVERED",
             // === END PHASE 3B ===
+            // === BEGIN PHASE 4B ===
+            "WORKBENCH_STAGE_COMMITTED", "GOLDEN_DRIFT_CIRCUIT_TRIPPED",
+            "EXECUTIVE_BRIEF_RESOLVED", "DIRECTOR_DIRECTIVE_EXECUTED", "RELEASE_BUNDLE_PACKAGED",
+            // === END PHASE 4B ===
+            // === BEGIN PHASE 4 UNIFIED ===
+            "SUBSHOT_SURGERY_SPLICED", "TABLE_READ_APPROVED");
+            // === END PHASE 4 UNIFIED ===
 
     private McpProjectPhase2bSchemas() {
     }

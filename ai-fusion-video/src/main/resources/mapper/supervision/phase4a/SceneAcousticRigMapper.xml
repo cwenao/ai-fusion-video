@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase4a.SceneAcousticRigMapper">
+    <insert id="insertIgnoreIfAbsent">
+        INSERT IGNORE INTO afv_scene_acoustic_rig (
+            project_id, scene_id, space_preset, reverb_wet_ratio, highpass_hz, lowpass_hz,
+            distance_attenuation_db, created_at, updated_at
+        ) VALUES (
+            #{projectId}, #{sceneId}, 'DRY_STUDIO', 0.000, 80, 16000, 0.00, NOW(), NOW()
+        )
+    </insert>
+
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase4a.SceneAcousticRigEntity">
+        SELECT *
+        FROM afv_scene_acoustic_rig
+        WHERE project_id = #{projectId}
+          AND scene_id = #{sceneId}
+        FOR UPDATE
+    </select>
+</mapper>

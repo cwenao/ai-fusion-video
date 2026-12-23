@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase4a.VocalActingScoreMapper">
+    <insert id="insertIgnoreIfAbsent">
+        INSERT IGNORE INTO afv_vocal_acting_score (
+            project_id, episode_id, shot_id, line_index, dialogue_text, emotion_tag,
+            arousal_level, pace_multiplier, non_verbal_cue, turn_taking_mode,
+            transition_offset_ms, prosody_gate_passed, created_at, updated_at
+        ) VALUES (
+            #{projectId}, #{episodeId}, #{shotId}, #{lineIndex}, #{dialogueText}, #{emotionTag},
+            0.500, 1.000, 'NONE', 'SEQUENTIAL', 0, 0, NOW(), NOW()
+        )
+    </insert>
+
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase4a.VocalActingScoreEntity">
+        SELECT *
+        FROM afv_vocal_acting_score
+        WHERE project_id = #{projectId}
+          AND shot_id = #{shotId}
+          AND line_index = #{lineIndex}
+        FOR UPDATE
+    </select>
+</mapper>

@@ -28,6 +28,17 @@ public final class Phase2bEventTypes {
     public static final String CROSS_EPISODE_CIRCUIT_TRIPPED = "CROSS_EPISODE_CIRCUIT_TRIPPED";
     public static final String CROSS_EPISODE_CIRCUIT_RECOVERED = "CROSS_EPISODE_CIRCUIT_RECOVERED";
     // === END PHASE 3B ===
+    // === BEGIN PHASE 4B ===
+    public static final String WORKBENCH_STAGE_COMMITTED = "WORKBENCH_STAGE_COMMITTED";
+    public static final String GOLDEN_DRIFT_CIRCUIT_TRIPPED = "GOLDEN_DRIFT_CIRCUIT_TRIPPED";
+    public static final String EXECUTIVE_BRIEF_RESOLVED = "EXECUTIVE_BRIEF_RESOLVED";
+    public static final String DIRECTOR_DIRECTIVE_EXECUTED = "DIRECTOR_DIRECTIVE_EXECUTED";
+    public static final String RELEASE_BUNDLE_PACKAGED = "RELEASE_BUNDLE_PACKAGED";
+    // === END PHASE 4B ===
+    // === BEGIN PHASE 4 UNIFIED ===
+    public static final String SUBSHOT_SURGERY_SPLICED = "SUBSHOT_SURGERY_SPLICED";
+    public static final String TABLE_READ_APPROVED = "TABLE_READ_APPROVED";
+    // === END PHASE 4 UNIFIED ===
 
     public static final Set<String> ALL = Set.of(
             RUN_STAGE_UPDATED,
@@ -48,8 +59,19 @@ public final class Phase2bEventTypes {
             AUTONOMY_AUTO_APPROVED,
             TASTE_CALIBRATION_UPDATED,
             CROSS_EPISODE_CIRCUIT_TRIPPED,
-            CROSS_EPISODE_CIRCUIT_RECOVERED);
+            CROSS_EPISODE_CIRCUIT_RECOVERED,
             // === END PHASE 3B ===
+            // === BEGIN PHASE 4B ===
+            WORKBENCH_STAGE_COMMITTED,
+            GOLDEN_DRIFT_CIRCUIT_TRIPPED,
+            EXECUTIVE_BRIEF_RESOLVED,
+            DIRECTOR_DIRECTIVE_EXECUTED,
+            RELEASE_BUNDLE_PACKAGED,
+            // === END PHASE 4B ===
+            // === BEGIN PHASE 4 UNIFIED ===
+            SUBSHOT_SURGERY_SPLICED,
+            TABLE_READ_APPROVED);
+            // === END PHASE 4 UNIFIED ===
 
     private Phase2bEventTypes() {
     }

@@ -228,7 +228,8 @@ class McpProjectPhase3UnifiedToolsTests {
         expectedSupervision.addAll(PHASE3B_TOOLS);
         assertThat(expectedSupervision).hasSize(81);
 
-        assertThat(McpProjectTool.values()).hasSize(153);
+        // 保持 Phase 3 的 81 个工具契约不变，兼容 Phase 4A/4B 新增工具
+        assertThat(McpProjectTool.values()).hasSizeGreaterThanOrEqualTo(153);
         Set<String> enumNames = new LinkedHashSet<>();
         for (McpProjectTool tool : McpProjectTool.values()) {
             assertThat(enumNames.add(tool.toolName())).as("工具名必须唯一: %s", tool.toolName()).isTrue();
@@ -239,7 +240,7 @@ class McpProjectPhase3UnifiedToolsTests {
         }
         assertThat(enumNames).containsAll(expectedSupervision);
 
-        // 通过 MCP tools/list RPC 核验线上暴露列表完整包含 153 个工具
+        // 通过 MCP tools/list RPC 核验线上暴露列表完整包含 153 个基线工具及全部新增工具
         MockHttpServletRequest request = new MockHttpServletRequest("POST", McpProjectSecurity.ENDPOINT);
         request.setContentType("application/json; charset=UTF-8");
         request.addHeader("Accept", "application/json, text/event-stream");
@@ -255,7 +256,8 @@ class McpProjectPhase3UnifiedToolsTests {
         assertThat(response.getStatus()).isEqualTo(200);
         JsonNode toolArray = mapper.readTree(response.getContentAsByteArray()).at("/result/tools");
         assertThat(toolArray.isArray()).isTrue();
-        assertThat(toolArray.size()).isEqualTo(153);
+        // 保持 Phase 3 工具集完整存在于 tools/list，兼容 Phase 4A/4B 新增工具
+        assertThat(toolArray.size()).isGreaterThanOrEqualTo(153);
 
         Set<String> rpcNames = new LinkedHashSet<>();
         for (JsonNode node : toolArray) {
@@ -263,8 +265,25 @@ class McpProjectPhase3UnifiedToolsTests {
         }
         assertThat(rpcNames).containsAll(expectedSupervision);
 
-        // 核验 Event Outbox 全部 16 种事件类型均注册在 PULL / SUBSCRIPTION Schema 中
-        assertThat(Phase2bEventTypes.ALL).hasSize(16);
+        // 核验 Event Outbox 全部事件类型（含 16 种基线事件类型）均注册在 PULL / SUBSCRIPTION Schema 中
+        assertThat(Phase2bEventTypes.ALL).hasSizeGreaterThanOrEqualTo(16);
+        assertThat(Phase2bEventTypes.ALL).contains(
+                Phase2bEventTypes.RUN_STAGE_UPDATED,
+                Phase2bEventTypes.REVIEW_REQUESTED,
+                Phase2bEventTypes.GENERATION_COMPLETED,
+                Phase2bEventTypes.CRITIC_SELF_HEAL_REQUIRED,
+                Phase2bEventTypes.DECISION_RESOLVED,
+                Phase2bEventTypes.TOURNAMENT_RESOLVED,
+                Phase2bEventTypes.REPAIR_PRESCRIPTION_ISSUED,
+                Phase2bEventTypes.LINEAGE_DIRTY_PROPAGATED,
+                Phase2bEventTypes.EPISODE_MASTER_RENDERED,
+                Phase2bEventTypes.NARRATIVE_EPISTEMIC_BLOCKED,
+                Phase2bEventTypes.STAGE_AXIS_CROSS_BLOCKED,
+                Phase2bEventTypes.MODEL_ROUTE_DEGRADED,
+                Phase2bEventTypes.AUTONOMY_AUTO_APPROVED,
+                Phase2bEventTypes.TASTE_CALIBRATION_UPDATED,
+                Phase2bEventTypes.CROSS_EPISODE_CIRCUIT_TRIPPED,
+                Phase2bEventTypes.CROSS_EPISODE_CIRCUIT_RECOVERED);
         String pullSchemaWire = schemas.contract(McpProjectTool.EVENT_OUTBOX_PULL).wire();
         String subSchemaWire = schemas.contract(McpProjectTool.EVENT_SUBSCRIPTION_UPSERT).wire();
         for (String eventType : Phase2bEventTypes.ALL) {

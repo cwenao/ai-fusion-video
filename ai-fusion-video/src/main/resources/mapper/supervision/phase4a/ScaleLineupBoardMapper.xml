@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase4a.ScaleLineupBoardMapper">
+    <insert id="insertIgnoreIfAbsent">
+        INSERT IGNORE INTO afv_scale_lineup_board (
+            project_id, board_code, title, member_specs_json, locked, created_at, updated_at
+        ) VALUES (
+            #{projectId}, #{boardCode}, #{title}, '[]', 0, NOW(), NOW()
+        )
+    </insert>
+
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase4a.ScaleLineupBoardEntity">
+        SELECT *
+        FROM afv_scale_lineup_board
+        WHERE project_id = #{projectId}
+          AND board_code = #{boardCode}
+        FOR UPDATE
+    </select>
+</mapper>
