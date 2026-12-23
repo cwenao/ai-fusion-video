@@ -36,8 +36,14 @@ final class McpProjectPhase2bSchemas {
             "EXECUTIVE_BRIEF_RESOLVED", "DIRECTOR_DIRECTIVE_EXECUTED", "RELEASE_BUNDLE_PACKAGED",
             // === END PHASE 4B ===
             // === BEGIN PHASE 4 UNIFIED ===
-            "SUBSHOT_SURGERY_SPLICED", "TABLE_READ_APPROVED");
+            "SUBSHOT_SURGERY_SPLICED", "TABLE_READ_APPROVED",
             // === END PHASE 4 UNIFIED ===
+            // BEGIN PHASE 5A
+            "SCRIPT_IR_LOCKED_AND_DERIVED", "PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED",
+            // END PHASE 5A
+            // BEGIN PHASE 5B
+            "ATTENTION_TRIAGE_DECIDED", "SEASON_CANON_HANDOVER_COMPLETED");
+            // END PHASE 5B
 
     private McpProjectPhase2bSchemas() {
     }

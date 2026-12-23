@@ -77,9 +77,24 @@ import { ExecutiveDirectiveCockpitPanel } from "./_components/ExecutiveDirective
 import { ReleaseSafeZoneRetentionPanel } from "./_components/ReleaseSafeZoneRetentionPanel";
 import { ShowrunnerTriModeShell } from "./_components/ShowrunnerTriModeShell";
 // === END PHASE 4B ===
+// BEGIN PHASE 5A
+import { ScriptIrPhysicalGatePanel } from "./_components/ScriptIrPhysicalGatePanel";
+import { KinematicHitStopGatewayPanel } from "./_components/KinematicHitStopGatewayPanel";
+// END PHASE 5A
+
+// BEGIN PHASE 5B
+import { AttentionTriageCanvasRedlinePanel } from "./_components/AttentionTriageCanvasRedlinePanel";
+import { StudioIpVaultCanonHandoverPanel } from "./_components/StudioIpVaultCanonHandoverPanel";
+// END PHASE 5B
 
 function renderTabIcon(tab: SupervisionTabKey) {
   switch (tab) {
+    // BEGIN PHASE 5B
+    case "phase5b-attention-triage":
+      return <Clapperboard className="size-4" />;
+    case "phase5b-studio-vault":
+      return <BookOpen className="size-4" />;
+    // END PHASE 5B
     case "decisions":
       return <Inbox className="size-4" />;
     case "signoff":
@@ -128,6 +143,12 @@ function renderTabIcon(tab: SupervisionTabKey) {
     case "phase4b-release-retention":
       return <Film className="size-4" />;
     // === END PHASE 4B ===
+    // BEGIN PHASE 5A
+    case "phase5a-script-ir":
+      return <ScrollText className="size-4" />;
+    case "phase5a-action-hitstop":
+      return <Clapperboard className="size-4" />;
+    // END PHASE 5A
   }
 }
 
@@ -419,6 +440,22 @@ export default function ProjectSupervisionPage() {
               <ReleaseSafeZoneRetentionPanel projectId={projectId} />
             </TabsContent>
             {/* === END PHASE 4B === */}
+            {/* // BEGIN PHASE 5A */}
+            <TabsContent value="phase5a-script-ir">
+              <ScriptIrPhysicalGatePanel key={projectId} projectId={projectId} />
+            </TabsContent>
+            <TabsContent value="phase5a-action-hitstop">
+              <KinematicHitStopGatewayPanel key={projectId} projectId={projectId} />
+            </TabsContent>
+            {/* // END PHASE 5A */}
+            {/* BEGIN PHASE 5B */}
+            <TabsContent value="phase5b-attention-triage">
+              <AttentionTriageCanvasRedlinePanel key={projectId} projectId={projectId} onDecision={loadAll} />
+            </TabsContent>
+            <TabsContent value="phase5b-studio-vault">
+              <StudioIpVaultCanonHandoverPanel key={projectId} projectId={projectId} />
+            </TabsContent>
+            {/* END PHASE 5B */}
           </Tabs>
           </ShowrunnerTriModeShell>
         )}

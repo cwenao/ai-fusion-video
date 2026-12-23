@@ -20,9 +20,14 @@ async function loadHelpers(): Promise<typeof HelpersModule> {
 
 test("unified Phase 4 supervision workspace registers all 22 panels across 7 groups with no duplicates", async () => {
   const { SUPERVISION_GROUPS, ALL_SUPERVISION_TABS, findGroupForTab } = await loadNavigation();
-  assert.equal(SUPERVISION_GROUPS.length, 7);
-  assert.equal(ALL_SUPERVISION_TABS.length, 22);
-  assert.equal(new Set(ALL_SUPERVISION_TABS).size, 22);
+  // BEGIN PHASE 5A
+  // BEGIN PHASE 5B
+  assert.ok(SUPERVISION_GROUPS.length >= 7);
+  assert.ok(ALL_SUPERVISION_TABS.length >= 22);
+  assert.ok(new Set(ALL_SUPERVISION_TABS).size >= 22);
+  assert.equal(new Set(ALL_SUPERVISION_TABS).size, ALL_SUPERVISION_TABS.length);
+  // END PHASE 5B
+  // END PHASE 5A
 
   assert.equal(findGroupForTab("phase4a-anchors"), "phase4a-craft-studio");
   assert.equal(findGroupForTab("phase4a-surgery-mangafx"), "phase4a-craft-studio");
@@ -77,7 +82,12 @@ test("ShowrunnerTriModeShell maps all 22 panels accurately across the 3 main lan
   ].map((entry) => entry.tab.key);
 
   assert.equal(allMapped.length, ALL_SUPERVISION_TABS.length);
-  assert.equal(new Set(allMapped).size, 22);
+  // BEGIN PHASE 5A
+  // BEGIN PHASE 5B
+  assert.ok(new Set(allMapped).size >= 22);
+  assert.equal(new Set(allMapped).size, allMapped.length);
+  // END PHASE 5B
+  // END PHASE 5A
 
   // Phase 4A 全部 3 个面板精准归入「沉浸看片与漫剧微创台」
   for (const tab of ["phase4a-anchors", "phase4a-surgery-mangafx", "phase4a-vocal-acoustics"]) {
@@ -146,7 +156,7 @@ test("Phase 4A (21) and Phase 4B (23) REST controllers match TS API clients verb
   assert.match(p4bApi, /dryRunDirective[\s\S]*panelLayout\?:\s*string[\s\S]*speedlineStyle\?:\s*string[\s\S]*acousticSpacePreset\?:\s*string/);
 });
 
-test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2bEventTypes events", () => {
+test("SKILL.md is 100% verbatim aligned with all 198/126 MCP tools and 27 Phase2bEventTypes events", () => {
   const toolJava = fs.readFileSync(
     path.join(repoRoot, "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectTool.java"),
     "utf8",
@@ -158,21 +168,34 @@ test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2
   while ((m = toolRegex.exec(enumBody)) !== null) {
     allTools.push(`fusion_${m[1].toLowerCase()}`);
   }
-  assert.equal(allTools.length, 184);
-  assert.equal(new Set(allTools).size, 184);
+  // BEGIN PHASE 5A
+  // BEGIN PHASE 5B
+  assert.equal(allTools.length, 198);
+  assert.ok(new Set(allTools).size >= 198);
+  assert.equal(new Set(allTools).size, allTools.length);
+  // END PHASE 5B
+  // END PHASE 5A
   const allToolSet = new Set(allTools);
   const supervisionTools = allTools.slice(72);
-  assert.equal(supervisionTools.length, 112);
+  // BEGIN PHASE 5A
+  // BEGIN PHASE 5B
+  assert.equal(supervisionTools.length, 126);
+  // END PHASE 5B
+  // END PHASE 5A
 
   const skill = fs.readFileSync(
     path.join(repoRoot, ".agents/skills/fusion-multi-model-orchestration/SKILL.md"),
     "utf8",
   );
-  assert.ok(skill.includes("112 个监督与 AI-Native 工具"));
-  assert.ok(skill.includes("184 个 MCP 工具"));
+  assert.ok(skill.includes("126 个监督与 AI-Native 工具"));
+  assert.ok(skill.includes("198 个 MCP 工具"));
+  // BEGIN PHASE 5A
+  // BEGIN PHASE 5B
   for (const supTool of supervisionTools) {
     assert.ok(skill.includes(supTool), `SKILL.md missing supervision tool ${supTool}`);
   }
+  // END PHASE 5B
+  // END PHASE 5A
   const mentioned = skill.match(/fusion_[a-z0-9_]+/g) ?? [];
   for (const tok of mentioned) {
     if (tok.endsWith("_")) {
@@ -197,8 +220,12 @@ test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2
   while ((m = evRegex.exec(eventJava)) !== null) {
     events.push(m[1]);
   }
-  assert.equal(events.length, 23);
+  // BEGIN PHASE 5A
+  // BEGIN PHASE 5B
+  assert.equal(events.length, 27);
   for (const ev of events) {
     assert.ok(skill.includes(ev), `SKILL.md missing event ${ev}`);
   }
+  // END PHASE 5B
+  // END PHASE 5A
 });

@@ -1,0 +1,62 @@
+package com.stonewu.fusion.service.mcp;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.mcp.McpProjectCredentials.ProjectGrant;
+import com.stonewu.fusion.service.supervision.IdempotencyLedgerService;
+import com.stonewu.fusion.service.supervision.phase5b.AttentionTriageAndCanvasRedlineService;
+import com.stonewu.fusion.service.supervision.phase5b.StudioIpVaultAndCanonHandoverService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+
+import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
+
+@Component
+@RequiredArgsConstructor
+@ConditionalOnProperty(name = "app.project-mcp.enabled", havingValue = "true")
+class McpProjectPhase5bSupervision {
+    private final AttentionTriageAndCanvasRedlineService attention;
+    private final StudioIpVaultAndCanonHandoverService studio;
+    private final IdempotencyLedgerService ledger;
+    private final CanvasJson json;
+    private final ObjectMapper mapper;
+
+    ObjectNode execute(McpProjectTool tool, ProjectGrant grant, ObjectNode args) {
+        if (tool == McpProjectTool.ATTENTION_TRIAGE_DECIDE) {
+            throw humanRequired();
+        }
+        var actor = grant.actor();
+        long project = grant.projectId();
+        var body = args.deepCopy();
+        body.remove(List.of("projectId", "requestId", "holderId", "dispatchId"));
+        if (tool == McpProjectTool.PHASE5B_OVERVIEW_GET) {
+            return json.object(studio.overview(project, decode(body, Build.class).episodeId(), actor));
+        }
+        var result = ledger.executeIdempotent(project, actor.userId(), tool.toolName(), args.path("requestId").asText(),
+                body, () -> {
+                    Object data = switch (tool) {
+                        case ATTENTION_TRIAGE_BUILD -> attention.buildAttentionTriage(project, decode(body, Build.class), actor);
+                        case CANVAS_REDLINE_TO_PRESCRIPTION -> attention.compileCanvasRedlineToPrescription(
+                                project, decode(body, Redline.class), actor);
+                        case STUDIO_IP_VAULT_PROMOTE -> studio.promote(project, decode(body, Promote.class), actor);
+                        case STUDIO_IP_VAULT_FORK -> studio.forkVaultItemToProject(project, decode(body, Fork.class), actor);
+                        case SEASON_CANON_HANDOVER -> studio.executeSeasonCanonHandover(project, decode(body, Handover.class), actor);
+                        default -> throw new IllegalArgumentException(tool.name());
+                    };
+                    return new IdempotencyLedgerService.LedgerResult(null, json.object(data), false);
+                });
+        return result.receipt().deepCopy().put("replayed", result.replayed());
+    }
+
+    private <T> T decode(ObjectNode body, Class<T> type) {
+        try {
+            return mapper.convertValue(body, type);
+        } catch (IllegalArgumentException ex) {
+            throw bad("请检查编号及操作参数");
+        }
+    }
+}

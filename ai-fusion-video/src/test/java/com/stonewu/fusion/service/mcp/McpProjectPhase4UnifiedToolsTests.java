@@ -38,10 +38,10 @@ import static org.mockito.Mockito.mock;
 
 /**
  * 第四轮阶段二统一契约校验：
- * 1. 全仓唯一注册 MCP 工具数精确为 184；
- * 2. 监督与 AI-Native MCP 工具精确为 112（81 + 15 + 16）；
+ * 1. 全仓唯一注册 MCP 工具数精确为 198；
+ * 2. 前四轮监督与 AI-Native MCP 工具精确为 112（81 + 15 + 16）；
  * 3. Schema 与 Handler 100% 一一注册、零重复、零缺失、零宿主机 localFilePath；
- * 4. SKILL.md 与 McpProjectTool.java（112 监督工具）及 Phase2bEventTypes.ALL（23 类事件）100% 精确对齐。
+ * 4. SKILL.md 与 McpProjectTool.java（112 监督工具）及 Phase2bEventTypes.ALL（27 类事件）100% 精确对齐。
  */
 class McpProjectPhase4UnifiedToolsTests {
     private static final List<String> PHASE1_TO_3_SUPERVISION_TOOLS = List.of(
@@ -145,7 +145,7 @@ class McpProjectPhase4UnifiedToolsTests {
     }
 
     @Test
-    void registersExact184ToolsAnd112SupervisionToolsWithSkillAnd23EventsInSync() throws Exception {
+    void preservesAll112PhaseFourToolsAndChecksTheFullEventCatalog() throws Exception {
         Set<String> supervisionTools = new LinkedHashSet<>();
         supervisionTools.addAll(PHASE1_TO_3_SUPERVISION_TOOLS);
         supervisionTools.addAll(PHASE4A_TOOLS);
@@ -153,10 +153,18 @@ class McpProjectPhase4UnifiedToolsTests {
         assertThat(PHASE1_TO_3_SUPERVISION_TOOLS).hasSize(81);
         assertThat(PHASE4A_TOOLS).hasSize(15);
         assertThat(PHASE4B_TOOLS).hasSize(16);
+        // BEGIN PHASE 5A
+        // BEGIN PHASE 5B
         assertThat(supervisionTools).hasSize(112);
+        // END PHASE 5B
+        // END PHASE 5A
 
         McpProjectTool[] enumValues = McpProjectTool.values();
-        assertThat(enumValues).hasSize(184);
+        // BEGIN PHASE 5A
+        // BEGIN PHASE 5B
+        assertThat(enumValues).hasSize(198);
+        // END PHASE 5B
+        // END PHASE 5A
         Set<String> enumNames = new LinkedHashSet<>();
         for (McpProjectTool tool : enumValues) {
             assertThat(enumNames.add(tool.toolName())).as("重复工具名: %s", tool.toolName()).isTrue();
@@ -177,7 +185,7 @@ class McpProjectPhase4UnifiedToolsTests {
             assertThat(McpProjectPhase4aSchemas.handles(tool)).isFalse();
         }
 
-        // 线上 MCP RPC tools/list 必须精确返回 184 个唯一工具
+        // 线上 MCP RPC tools/list 必须精确返回 198 个唯一工具
         var req = new MockHttpServletRequest("POST", McpProjectSecurity.ENDPOINT);
         req.setAttribute(McpProjectSecurity.class.getName() + ".grant", writer);
         req.addHeader("Accept", "application/json, text/event-stream");
@@ -197,11 +205,19 @@ class McpProjectPhase4UnifiedToolsTests {
         }
         Set<String> rpcUnique = new LinkedHashSet<>(rpcList);
         assertThat(rpcUnique).hasSameSizeAs(rpcList);
-        assertThat(rpcUnique).hasSize(184);
+        // BEGIN PHASE 5A
+        // BEGIN PHASE 5B
+        assertThat(rpcUnique).hasSize(198);
+        // END PHASE 5B
+        // END PHASE 5A
         assertThat(rpcUnique).containsAll(supervisionTools);
 
-        // 23 类 Outbox 事件在 Phase2bEventTypes.ALL 与订阅/拉取 Schema 100% 精确对齐
-        assertThat(Phase2bEventTypes.ALL).hasSize(23);
+        // 27 类 Outbox 事件在 Phase2bEventTypes.ALL 与订阅/拉取 Schema 100% 精确对齐
+        // BEGIN PHASE 5A
+        // BEGIN PHASE 5B
+        assertThat(Phase2bEventTypes.ALL).hasSize(27);
+        // END PHASE 5B
+        // END PHASE 5A
         assertThat(Phase2bEventTypes.ALL).contains(
                 Phase2bEventTypes.WORKBENCH_STAGE_COMMITTED,
                 Phase2bEventTypes.GOLDEN_DRIFT_CIRCUIT_TRIPPED,
@@ -217,16 +233,20 @@ class McpProjectPhase4UnifiedToolsTests {
             assertThat(pullWire).as("EVENT_OUTBOX_PULL 缺失事件 %s", ev).contains("\"" + ev + "\"");
         }
 
-        // SKILL.md 100% 覆盖全部 112 个监督工具与全部 23 类事件，且零未知工具名
+        // SKILL.md 100% 覆盖全部 112 个监督工具与全部 27 类事件，且零未知工具名
         Path skillPath = Path.of("..", ".agents", "skills", "fusion-multi-model-orchestration", "SKILL.md");
         String skill = Files.readString(skillPath, StandardCharsets.UTF_8);
-        assertThat(skill).contains("112 个监督与 AI-Native 工具").contains("184 个 MCP 工具");
+        assertThat(skill).contains("126 个监督与 AI-Native 工具").contains("198 个 MCP 工具");
         for (String supTool : supervisionTools) {
             assertThat(skill).as("SKILL.md 缺少监督工具 %s", supTool).contains(supTool);
         }
+        // BEGIN PHASE 5A
+        // BEGIN PHASE 5B
         for (String ev : Phase2bEventTypes.ALL) {
             assertThat(skill).as("SKILL.md 缺少事件常量 %s", ev).contains(ev);
         }
+        // END PHASE 5B
+        // END PHASE 5A
         Matcher m = Pattern.compile("fusion_[a-z0-9_]+").matcher(skill);
         while (m.find()) {
             String token = m.group();

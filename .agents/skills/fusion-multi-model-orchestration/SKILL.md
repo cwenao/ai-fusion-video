@@ -1,6 +1,6 @@
 ---
 name: fusion-multi-model-orchestration
-description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、多视角定妆锚点与机位感知参考包、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、前置 Table Read 听审与 2D Animatic 预演、审美校准 VLM 预审、L1.5 亚镜头微创与漫剧原生分格动效、多轨声景 -14 LUFS 母带、跨集世界状态防漂移雷达、10 秒拍板简报与全局导演手令、多端安全区发行包到观众留存时间码归因飞轮的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（112 个监督与 AI-Native 工具，全仓 184 个 MCP 工具）协同的项目。
+description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、多视角定妆锚点与机位感知参考包、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、前置 Table Read 听审与 2D Animatic 预演、审美校准 VLM 预审、L1.5 亚镜头微创与漫剧原生分格动效、多轨声景 -14 LUFS 母带、跨集世界状态防漂移雷达、10 秒拍板简报与全局导演手令、多端安全区发行包到观众留存时间码归因飞轮的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（126 个监督与 AI-Native 工具，全仓 198 个 MCP 工具）协同的项目。
 ---
 
 ## 角色分工表
@@ -29,7 +29,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 ## 平台原生 AI-Native 流水线与事件驱动派工
 
 ### 1. 工序精简工作台协议、叙事知情权锁死与整季沙盒排产
-- **精简工序工作台协议（`WORKBENCH_CHECKOUT` / `COMMIT_STAGE`）**：执行 worker 进入任一工序前，优先调用 `fusion_workbench_checkout`（指定 `stageCode`、`scopeTargetKey`、`holderId`、`tokenBudget`），一次获取该工序精简 MCP 工具白名单（6–9 个工具）、必过门禁核对单、目标并发写入租约令牌，以及按预算聚合注入的**闭环 I 上下文包**（`deadEndAvoidances` 避坑指令、`worldStateEntry` 入境快照、`viewAwareRefPack` 机位感知参考包与首尾防串脸锚定板、`tableReadReadiness` 听审就绪摘要与 `retentionPlaybook` 防流失编导策略）。完工后必须携带已完成的 `completedGateCodes` 调用 `fusion_workbench_commit_stage` 提交核对单并安全释放租约（发布 `WORKBENCH_STAGE_COMMITTED` 事件）。
+- **精简工序工作台协议（`WORKBENCH_CHECKOUT` / `COMMIT_STAGE`）**：执行 worker 进入任一工序前，优先调用 `fusion_workbench_checkout`（指定 `stageCode`、`scopeTargetKey`、`holderId`、`tokenBudget`），一次获取该工序精简 MCP 工具白名单（6–10 个工具）、必过门禁核对单、目标并发写入租约令牌，以及按预算聚合注入的**闭环 I 上下文包**（`deadEndAvoidances` 避坑指令、`worldStateEntry` 入境快照、`viewAwareRefPack` 机位感知参考包与首尾防串脸锚定板、`tableReadReadiness` 听审就绪摘要与 `retentionPlaybook` 防流失编导策略）。完工后必须携带已完成的 `completedGateCodes` 调用 `fusion_workbench_commit_stage` 提交核对单并安全释放租约（发布 `WORKBENCH_STAGE_COMMITTED` 事件）。
 - 开工前由导演或初始化 worker 调用 `fusion_run_create_or_get` 创建/幂等获取平台原生 `Production Run`（含 11 道工序状态机），随后在首次启动唯一 Gemini 评审会话时通过 `fusion_run_bind_reviewer` 锁定唯一 `reviewerSessionId`，防止任何环节误开第二条评审会话。
 - **剧本前期叙事与知情权硬门禁**：逐集通过 `fusion_narrative_contract_upsert` 锁定开场 3s 钩子/爽点间隔/纯对白上限/集末断章，用 `fusion_narrative_beat_upsert` 登记 `OPENING_3S_HOOK` / `REVERSAL_PAYOFF` / `CLIFFHANGER_CUT` 等结构化节拍，用 `fusion_foreshadow_ledger_upsert` 管理跨集伏笔投放与回收账本，用 `fusion_epistemic_state_upsert` 维护角色 `UNKNOWN` / `SUSPECTS` / `KNOWS_TRUTH` / `MISLED` 知情权矩阵与防泄露关键词；开工前强制运行 `fusion_narrative_gate_evaluate`（支持 `includeSeasonMap` 与 `includeContextSlice`），拦截未达标钩子、站桩对白与知情权穿帮（触发 `NARRATIVE_EPISTEMIC_BLOCKED` 事件）。
 - **整季多集并行排产与跨集熔断**：开工前先调用 `fusion_season_batch_dry_run` 执行零算力沙盒试算（输出算力区间、预算缺口与人类停靠点清单）；经总导演确认后通过 `fusion_season_batch_create_and_start` 启动整季 DAG 批次（配置 `maxParallelEpisodes` 与 `episodeSharedAssetIds`），多 worker 并发调用 `fusion_season_dag_claim_next` / `fusion_season_dag_node_complete` 领活与回填。当某个共享资产因 L3 返修标脏时，系统同事务自动触发跨集血缘实时熔断冻结其他并行集数依赖节点（亦可显式调用 `fusion_season_circuit_trip`），待上游恢复清洁后再通过 `fusion_season_circuit_recover` 精准解冻。
@@ -62,12 +62,27 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - **安全区预检与商业发行包**：面向抖音/红果/快手/ReelShort（9:16）及 B 站（16:9）交付前，先调用写工具 `fusion_release_safe_zone_precheck`（受 `requestId`、分集租约与锁稿治理保护，支持可选 `holderId` / `dispatchId` / `overrideToken`）在事务外完成 FFprobe 画幅核验、字幕死区与主体 ROI 遮挡风险测算、生成 Java2D 热区预览图并落库发行包预检状态；确认达标后调用 `fusion_release_bundle_package` 产出含热区预览图、3 张标题花字封面候选、3 秒 FFmpeg 实裁钩子导流片 MP4 与合规敏感词/模型溯源清单的发行包（发布 `RELEASE_BUNDLE_PACKAGED` 事件）。
 - **观众留存时间码归因飞轮（严格净差值幂等）**：平台上线后调用 `fusion_retention_telemetry_ingest` 回填单集真实留存时间码曲线、3 秒钩子留存率、完播率与付费转化率；随后调用 `fusion_retention_attribution_analyze`（`writeBackRecipeWeights: true`）按时间码精确归因回具体镜头、`VIRAL_HOOK_PEAK` / `HIGH_HOLD` / `DRAG_ZONE` / `DROP_OFF_SPIKE` 与关联 `ShotRecipe`。同一 `(telemetryId, shotId)` 重复执行归因严格按净差值更新（先回滚上次已应用的权重增量再写入新增量），绝不重复叠加双倍权重；产出的防流失编导策略可通过 `fusion_retention_playbook_recommendations` 查询并在闭环 I 中自动回流至后续创作 worker 的 `fusion_workbench_checkout` 上下文包。
 
-### 6. 零轮询反应式事件唤醒与 Orca 派工纪律
-- 平台在全链路关键状态变迁时同事务写入 `Event Outbox`，覆盖以下全部 **23 类标准事件**：
+### 6. 第五轮路线 A 的工序与审批
+
+先按 Stage-Scoped Workbench 领取租约。七个工序沿用各自的门禁清单，每次只用本工序的 6–10 个核心工具。切换前提交清单并释放租约。下表列出新增工具的使用时机。
+
+| 工序 | 操作和放行条件 |
+| --- | --- |
+| SCRIPT | **闭环 M**。用 `fusion_script_ir_compile_and_gate` 核对开场冲突、可见动作、口播、连续静态对白与新增角色、场景、道具上限。参考本项目留存划走反模式和同所有者 IP 金库的定妆矩阵、声学舞台复用建议。超预算先修稿，建议不抵扣预算。门禁通过后按版本调用 `fusion_script_ir_lock_and_derive`，仅人类管理员或分集一次性授权可同事务锁稿、派生 NarrativeBeatGraph 和待提取资产草案。 |
+| SHOT_PLAN | **闭环 N**。用 `fusion_action_sequence_upsert_and_gate` 检查 3–10 个连续镜头的跨镜动势守恒。超过 120° 的反向须明确碰撞反转或甩镜过渡。矢量只进入 8 维提示词动作槽位，直喂 H3 的首尾帧保持干净像素。门禁通过并有原片后，`fusion_action_hitstop_render` 使用 FFmpeg 零视频算力变速抽帧，Hit-Stop 顿帧对齐漫剧闪帧、震屏时刻或音效峰值。 |
+| VIDEO_PROMPT / VIDEO_SUBMIT | **闭环 O**。通过 `fusion_phase5a_overview_get` 只读核对动作与复审记录。在原 ProductionRun 内调用 `fusion_run_delta_review_compile`，首轮存指纹，后续只交变化、阻塞项与下游回执。未变已通过项保留摘要，低变更轮实测降噪目标 ≥75%。唯一评审会话指纹不匹配返回 409，禁止另开会话。 |
+| VIDEO_SUBMIT | H3 默认锁定。用 `fusion_provider_gateway_execute_or_record` 记录通道健康，同模型换端点，跨模型只允许该镜头已授权的分级白名单，越权返回 403。安全词只转写重试副本，用 `originalPromptSha256` 核对原稿零篡改。重试耗尽转人类拍板。通过 `fusion_phase5b_overview_get` 只读核对分集、审片单、金库和交接记录。 |
+| SURGICAL_REPAIR | `fusion_attention_triage_build` 生成 90 秒三色审片。绿灯看三帧胶片墙，动势阻断或待重验的链内镜头不得免审。黄灯保留 S 级主戏全长，主戏合计超过 90000ms 返回 409，先调整分级或时长。红灯只做零算力预修，`paidCreditCost` 必须为 0。未定位局部瑕疵时整镜展示，由导演暂停原片、在首帧后画框指定切点。调用 `fusion_canvas_redline_to_prescription` 编译 L1.5 或漫剧遮蔽处方，`MOMENTUM_REVERSE` 同时清除所有关联动作链旧成片并置回 PENDING，重新校验后才可合成。拍板契约 `fusion_attention_triage_decide` 仅由人类管理员在 REST 控制台确认，MCP 不可冒充。授权与付费执行分开。 |
+| MASTER_RELEASE | **闭环 P**。通过 `fusion_studio_ip_vault_promote` 晋升已签收的角色矩阵、声学舞台、动作漫剧预设或已签收或留存验真的 ShotRecipe。动作预设使用已签收镜头的动效层编号，关联动作链须唯一且动势通过，快照包含时间重映射与顿帧参数。 |
+| ASSET_ANCHOR | 同所有者 Studio IP Vault 要求两项目均为 `ownerType=1` 且 `ownerId` 相同，并具备源读和目标编辑权限。用 `fusion_studio_ip_vault_fork` 独立深拷贝并保留来源，含动作链时按顺序填写目标连续镜头 `targetShotIds`，动效目标须对应原位置。用 `fusion_season_canon_handover` 将上季锁定终集 EXIT 原子交接为续季首集 ENTRY。跨租户一律返回 403。 |
+
+### 7. 零轮询反应式事件唤醒与 Orca 派工纪律
+- 平台在全链路关键状态变迁时同事务写入 `Event Outbox`，覆盖以下全部 **27 类标准事件**：
   - 编排与治理：`RUN_STAGE_UPDATED`、`REVIEW_REQUESTED`、`GENERATION_COMPLETED`、`CRITIC_SELF_HEAL_REQUIRED`、`DECISION_RESOLVED`、`TOURNAMENT_RESOLVED`、`REPAIR_PRESCRIPTION_ISSUED`、`LINEAGE_DIRTY_PROPAGATED`
   - 叙事、舞台与母带：`EPISODE_MASTER_RENDERED`、`NARRATIVE_EPISTEMIC_BLOCKED`、`STAGE_AXIS_CROSS_BLOCKED`
   - 路由、自动驾驶与熔断：`MODEL_ROUTE_DEGRADED`、`AUTONOMY_AUTO_APPROVED`、`TASTE_CALIBRATION_UPDATED`、`CROSS_EPISODE_CIRCUIT_TRIPPED`、`CROSS_EPISODE_CIRCUIT_RECOVERED`
   - 第四轮工作台、防漂移、拍板、手令、投放与微创听审：`WORKBENCH_STAGE_COMMITTED`、`GOLDEN_DRIFT_CIRCUIT_TRIPPED`、`EXECUTIVE_BRIEF_RESOLVED`、`DIRECTOR_DIRECTIVE_EXECUTED`、`RELEASE_BUNDLE_PACKAGED`、`SUBSHOT_SURGERY_SPLICED`、`TABLE_READ_APPROVED`
+  - 第五轮剧本、通道、拍板与续季交接覆盖 `SCRIPT_IR_LOCKED_AND_DERIVED`、`PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED`、`ATTENTION_TRIAGE_DECIDED`、`SEASON_CANON_HANDOVER_COMPLETED`
 - 外部编排器与执行 worker **优先通过 Webhook（`fusion_event_subscription_upsert`，HMAC-SHA256 验签）、SSE 推送流或游标增量拉取（`fusion_event_outbox_pull` + `fusion_event_cursor_ack`）实现零轮询唤醒**，避免频繁全表轮询。
 - 在本地 MBP 或目标节点指定导演、执行和评审落点。本机显式用 `--environment local`。评审选定后固定机器、Gemini 模型和会话。
 - 每道新工序用 `worker-start --spec-file` 新开一个 Codex 执行 worker。任务书独立可读，包含锁定输入、目标机器、允许操作、产出位置、预期值、核验方法和回报格式。Fusion 工序另附项目 ID、Run ID、对象 ID、租约 `holderId`、授权范围和允许写入的字段。
@@ -101,7 +116,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | 局部镜头缺陷 | 优先使用 `L1` 时间线微调或 `L1.5` 亚镜头微创缝合 / `Manga-FX` 遮罩挽救（免整镜重生成）；仅整体光影/动作崩溃时升级 `L2`/`L3`。 |
 | 跨集批量修订撞锁 | `fusion_director_directive_dry_run` 显示撞锁数 > 0 时禁止静默覆盖，必须人类显式传 `confirmBreakLocks: true` 签发统一 `batchOverrideToken`。 |
 | 评审限流、原会话不可复用或回执丢失 | 暂停并报告，保留原 Run 与评审会话锁，禁止自动另开评审会话。 |
-| 预算池超限或工具契约不匹配 | 启动前核实 Fusion MCP **112 个监督与 AI-Native 工具（全仓 184 个 MCP 工具）** 与目标模型可用性；超限走 `BUDGET_EXCEEDED` 决策单等待提额。 |
+| 预算池超限或工具契约不匹配 | 启动前核实 Fusion MCP **126 个监督与 AI-Native 工具（全仓 198 个 MCP 工具）** 与目标模型可用性；超限走 `BUDGET_EXCEEDED` 决策单等待提额。 |
 
 ## 护栏
 
