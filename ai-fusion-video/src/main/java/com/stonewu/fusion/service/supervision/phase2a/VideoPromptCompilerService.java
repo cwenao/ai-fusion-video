@@ -19,6 +19,8 @@ import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
+import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMasteringService;
+import com.stonewu.fusion.service.supervision.phase3a.SpatialStageBlockingService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -72,6 +74,8 @@ public class VideoPromptCompilerService {
     private final TargetLeaseService leaseService;
     private final ShotRecipeFlywheelService recipeFlywheelService;
     private final Phase2bOwnershipValidator ownershipValidator;
+    private final ObjectProvider<SpatialStageBlockingService> stageBlockingServiceProvider;
+    private final ObjectProvider<PerformanceSoundscapeMasteringService> soundscapeServiceProvider;
     private final CanvasJson json;
 
     @Autowired
@@ -88,6 +92,8 @@ public class VideoPromptCompilerService {
             TargetLeaseService leaseService,
             ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider,
             ObjectProvider<Phase2bOwnershipValidator> ownershipValidatorProvider,
+            ObjectProvider<SpatialStageBlockingService> stageBlockingServiceProvider,
+            ObjectProvider<PerformanceSoundscapeMasteringService> soundscapeServiceProvider,
             CanvasJson json) {
         this.specMapper = specMapper;
         this.linkMapper = linkMapper;
@@ -102,7 +108,29 @@ public class VideoPromptCompilerService {
         this.leaseService = leaseService;
         this.recipeFlywheelService = recipeFlywheelProvider == null ? null : recipeFlywheelProvider.getIfAvailable();
         this.ownershipValidator = ownershipValidatorProvider == null ? null : ownershipValidatorProvider.getIfAvailable();
+        this.stageBlockingServiceProvider = stageBlockingServiceProvider;
+        this.soundscapeServiceProvider = soundscapeServiceProvider;
         this.json = json;
+    }
+
+    public VideoPromptCompilerService(
+            PromptShotSpecMapper specMapper,
+            ShotPlanContinuityLinkMapper linkMapper,
+            VoiceDialogueAudioMapper dialogueAudioMapper,
+            ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+            SeriesBibleService bibleService,
+            StoryboardPacingPlannerService pacingPlanner,
+            AestheticMemoryService aestheticMemoryService,
+            Phase2aManagedMediaHelper mediaHelper,
+            TargetGovernanceService governanceService,
+            TargetLeaseService leaseService,
+            ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider,
+            ObjectProvider<Phase2bOwnershipValidator> ownershipValidatorProvider,
+            CanvasJson json) {
+        this(specMapper, linkMapper, dialogueAudioMapper, storyboardItemMapperProvider,
+                bibleService, pacingPlanner, aestheticMemoryService, mediaHelper,
+                governanceService, leaseService, recipeFlywheelProvider, ownershipValidatorProvider,
+                null, null, json);
     }
 
     public VideoPromptCompilerService(
@@ -384,6 +412,77 @@ public class VideoPromptCompilerService {
                 negBuilder.append("负向约束：禁止多肢体多手指、禁止面部漂移与服装跳变、禁止画面闪烁变形");
             }
             s8StyleNeg = negBuilder.toString();
+
+            // 跨阶段闭环 E：融合 Phase 3A 2.5D 舞台走位几何投影、首尾双关键帧媒体锚点与口型防腹语护栏
+            SpatialStageBlockingService blockingService = stageBlockingServiceProvider == null
+                    ? null : stageBlockingServiceProvider.getIfAvailable();
+            if (blockingService != null) {
+                var detail = blockingService.getBlockingDetail(projectId, req.shotId());
+                if (detail != null && detail.plan() != null && detail.plan().projection() != null) {
+                    var proj = detail.plan().projection();
+                    if (proj.compiledFramingAxisClause() != null && !proj.compiledFramingAxisClause().isBlank()
+                            && !s3Framing.contains(proj.compiledFramingAxisClause())) {
+                        s3Framing = s3Framing.isBlank()
+                                ? proj.compiledFramingAxisClause()
+                                : s3Framing + "；" + proj.compiledFramingAxisClause();
+                    }
+                    if (proj.compiledInitialStateClause() != null && !proj.compiledInitialStateClause().isBlank()
+                            && !s5Initial.contains(proj.compiledInitialStateClause())) {
+                        s5Initial = s5Initial.isBlank()
+                                ? proj.compiledInitialStateClause()
+                                : s5Initial + "；" + proj.compiledInitialStateClause();
+                    }
+                    if (proj.compiledEndStateClause() != null && !proj.compiledEndStateClause().isBlank()
+                            && !s7End.contains(proj.compiledEndStateClause())) {
+                        s7End = s7End.isBlank()
+                                ? proj.compiledEndStateClause()
+                                : s7End + "；" + proj.compiledEndStateClause();
+                    }
+                    if (proj.handednessGuardClause() != null && !proj.handednessGuardClause().isBlank()
+                            && !s8StyleNeg.contains(proj.handednessGuardClause())) {
+                        s8StyleNeg = s8StyleNeg.isBlank()
+                                ? proj.handednessGuardClause()
+                                : s8StyleNeg + "；" + proj.handednessGuardClause();
+                    }
+                }
+                if (detail != null && detail.anchorPair() != null) {
+                    var anchor = detail.anchorPair();
+                    List<String> prioritized = new ArrayList<>();
+                    if (anchor.firstKeyframeMediaId() != null && !anchor.firstKeyframeMediaId().isBlank()) {
+                        prioritized.add(anchor.firstKeyframeMediaId());
+                    }
+                    if (anchor.lastKeyframeMediaId() != null && !anchor.lastKeyframeMediaId().isBlank()) {
+                        prioritized.add(anchor.lastKeyframeMediaId());
+                    }
+                    if (anchor.stageGuideMediaId() != null && !anchor.stageGuideMediaId().isBlank()) {
+                        prioritized.add(anchor.stageGuideMediaId());
+                    }
+                    if (!prioritized.isEmpty()) {
+                        prioritized.addAll(refMediaIds);
+                        refMediaIds.clear();
+                        refMediaIds.addAll(prioritized);
+                    }
+                }
+            }
+
+            PerformanceSoundscapeMasteringService soundscapeService = soundscapeServiceProvider == null
+                    ? null : soundscapeServiceProvider.getIfAvailable();
+            if (soundscapeService != null) {
+                var dialogueTrack = soundscapeService.getDialogueTrack(projectId, req.shotId());
+                if (dialogueTrack != null && dialogueTrack.mouthGuardPromptClause() != null
+                        && !dialogueTrack.mouthGuardPromptClause().isBlank()) {
+                    String clause = dialogueTrack.mouthGuardPromptClause();
+                    if (!s8StyleNeg.contains(clause)) {
+                        s8StyleNeg = s8StyleNeg.isBlank() ? clause : s8StyleNeg + "；" + clause;
+                    }
+                    if (("INNER_MONOLOGUE_OS".equals(dialogueTrack.deliveryMode())
+                            || "OFF_SCREEN_VO".equals(dialogueTrack.deliveryMode()))
+                            && !s6Action.contains("闭嘴") && !s6Action.toLowerCase().contains("closed")) {
+                        String closedClause = "表演约束：人物全程闭嘴微表情（" + dialogueTrack.deliveryMode() + "，禁止张嘴口型）";
+                        s6Action = s6Action.isBlank() ? closedClause : s6Action + "；" + closedClause;
+                    }
+                }
+            }
         }
 
         // 跨阶段闭环 A：引用显式 recipeId 或自动召回高胜率 ShotRecipe，补强负向防崩护栏词、推荐接力模式与黄金时长区间校验

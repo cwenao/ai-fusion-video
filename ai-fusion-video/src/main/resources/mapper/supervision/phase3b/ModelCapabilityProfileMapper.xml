@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase3b.ModelCapabilityProfileMapper">
+    <select id="selectByIdForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase3b.ModelCapabilityProfileEntity">
+        SELECT *
+        FROM afv_model_capability_profile
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByKeyForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase3b.ModelCapabilityProfileEntity">
+        SELECT *
+        FROM afv_model_capability_profile
+        WHERE project_id = #{projectId}
+          AND model_code = #{modelCode}
+          AND generation_mode = #{generationMode}
+        FOR UPDATE
+    </select>
+
+    <insert id="insertIgnoreIfAbsent"
+            parameterType="com.stonewu.fusion.entity.supervision.phase3b.ModelCapabilityProfileEntity">
+        INSERT IGNORE INTO afv_model_capability_profile (
+            project_id, model_code, generation_mode, dialect_family, display_name,
+            min_duration_sec, max_duration_sec, cost_units_per_sec,
+            prior_alpha, prior_beta, attempt_count, first_pass_count, smoothed_win_rate,
+            fallback_model_code, enabled, create_time, update_time
+        ) VALUES (
+            #{projectId}, #{modelCode}, #{generationMode}, #{dialectFamily}, #{displayName},
+            #{minDurationSec}, #{maxDurationSec}, #{costUnitsPerSec},
+            #{priorAlpha}, #{priorBeta}, #{attemptCount}, #{firstPassCount}, #{smoothedWinRate},
+            #{fallbackModelCode}, #{enabled}, #{createTime}, #{updateTime}
+        )
+    </insert>
+</mapper>

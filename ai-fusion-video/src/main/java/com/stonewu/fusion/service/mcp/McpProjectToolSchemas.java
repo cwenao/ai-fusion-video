@@ -246,6 +246,11 @@ class McpProjectToolSchemas {
             return McpProjectPhase2bSchemas.buildSchema(tool, params, required);
         }
         // === END PHASE 2B ===
+        // === BEGIN PHASE 3B ===
+        if (McpProjectPhase3bSchemas.handles(tool)) {
+            return McpProjectPhase3bSchemas.buildSchema(tool, params, required);
+        }
+        // === END PHASE 3B ===
         switch (tool) {
             case PRODUCTION_SCENE -> {
                 required(params, required, "sceneId", ID);
@@ -502,6 +507,16 @@ class McpProjectToolSchemas {
                  TIMELINE_MANIFEST_UPSERT, TIMELINE_HOT_SWAP_SHOT, TIMELINE_RENDER_ROUGH_CUT,
                  TIMELINE_RESOLVE_TIMECODE -> McpProjectPhase2aSchemas.populate(tool, params, required);
             // === END PHASE 2A ===
+            // === BEGIN PHASE 3A ===
+            case NARRATIVE_CONTRACT_UPSERT, NARRATIVE_BEAT_UPSERT, FORESHADOW_LEDGER_UPSERT,
+                 EPISTEMIC_STATE_UPSERT, NARRATIVE_GATE_EVALUATE,
+                 STAGE_BLOCKING_UPSERT, STAGE_BLOCKING_VALIDATE_SCENE, STAGE_KEYFRAME_PAIR_COMPOSE,
+                 STAGE_BLOCKING_GET,
+                 PERFORMANCE_DIALOGUE_ROUTE, PERFORMANCE_LIPSYNC_VERIFY,
+                 SOUNDSCAPE_CUE_REGISTER, SOUNDSCAPE_CUE_SEARCH,
+                 SOUNDSCAPE_MIX_PLAN_UPSERT, EPISODE_MASTER_RENDER ->
+                    McpProjectPhase3aSchemas.populate(tool, params, required);
+            // === END PHASE 3A ===
         }
         if (tool == McpProjectTool.PROMPT_SET || tool == McpProjectTool.MEDIA_BIND) {
             required(params, required, "expectedVersion", VERSION);

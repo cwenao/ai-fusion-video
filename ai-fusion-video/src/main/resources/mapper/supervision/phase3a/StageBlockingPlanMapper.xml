@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase3a.StageBlockingPlanMapper">
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase3a.StageBlockingPlanEntity">
+        SELECT *
+        FROM afv_stage_blocking_plan
+        WHERE project_id = #{projectId}
+          AND shot_id = #{shotId}
+        FOR UPDATE
+    </select>
+</mapper>

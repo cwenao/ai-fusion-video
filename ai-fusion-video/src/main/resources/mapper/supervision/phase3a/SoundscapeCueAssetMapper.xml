@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase3a.SoundscapeCueAssetMapper">
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase3a.SoundscapeCueAssetEntity">
+        SELECT *
+        FROM afv_soundscape_cue_asset
+        WHERE project_id = #{projectId}
+          AND cue_code = #{cueCode}
+        FOR UPDATE
+    </select>
+
+    <insert id="insertIgnoreIfAbsent"
+            parameterType="com.stonewu.fusion.entity.supervision.phase3a.SoundscapeCueAssetEntity">
+        INSERT IGNORE INTO afv_soundscape_cue_asset (
+            project_id, cue_code, category, title, mood_tags_json,
+            bpm, hit_point_ms, audio_media_id, duration_ms,
+            version, updated_by, create_time, update_time
+        ) VALUES (
+            #{projectId}, #{cueCode}, #{category}, #{title}, #{moodTagsJson},
+            #{bpm}, #{hitPointMs}, #{audioMediaId}, #{durationMs},
+            #{version}, #{updatedBy}, #{createTime}, #{updateTime}
+        )
+    </insert>
+</mapper>

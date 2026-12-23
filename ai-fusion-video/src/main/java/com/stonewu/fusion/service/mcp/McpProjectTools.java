@@ -57,6 +57,12 @@ class McpProjectTools {
     // === BEGIN PHASE 2B ===
     private final McpProjectPhase2bSupervision phase2bSupervision;
     // === END PHASE 2B ===
+    // === BEGIN PHASE 3A ===
+    private final McpProjectPhase3aSupervision phase3aSupervision;
+    // === END PHASE 3A ===
+    // === BEGIN PHASE 3B ===
+    private final McpProjectPhase3bSupervision phase3bSupervision;
+    // === END PHASE 3B ===
 
     @Autowired
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
@@ -64,7 +70,9 @@ class McpProjectTools {
                     StoryboardRetakes retakes, ResourceCommandService commands, CanvasJson json,
                     McpProjectProduction production, McpProjectSupervision supervision,
                     McpProjectPhase2aSupervision phase2aSupervision,
-                    McpProjectPhase2bSupervision phase2bSupervision) {
+                    McpProjectPhase2bSupervision phase2bSupervision,
+                    McpProjectPhase3aSupervision phase3aSupervision,
+                    McpProjectPhase3bSupervision phase3bSupervision) {
         this.credentials = credentials;
         this.schemas = schemas;
         this.resources = resources;
@@ -78,6 +86,40 @@ class McpProjectTools {
         this.supervision = supervision;
         this.phase2aSupervision = phase2aSupervision;
         this.phase2bSupervision = phase2bSupervision;
+        this.phase3aSupervision = phase3aSupervision;
+        this.phase3bSupervision = phase3bSupervision;
+    }
+
+    McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
+                    McpProjectMedia media, McpProjectGeneration generation, McpProjectVideos videos,
+                    StoryboardRetakes retakes, ResourceCommandService commands, CanvasJson json,
+                    McpProjectProduction production, McpProjectSupervision supervision,
+                    McpProjectPhase2aSupervision phase2aSupervision,
+                    McpProjectPhase2bSupervision phase2bSupervision,
+                    McpProjectPhase3aSupervision phase3aSupervision) {
+        this(credentials, schemas, resources, media, generation, videos, retakes, commands, json, production,
+                supervision, phase2aSupervision, phase2bSupervision, phase3aSupervision, null);
+    }
+
+    McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
+                    McpProjectMedia media, McpProjectGeneration generation, McpProjectVideos videos,
+                    StoryboardRetakes retakes, ResourceCommandService commands, CanvasJson json,
+                    McpProjectProduction production, McpProjectSupervision supervision,
+                    McpProjectPhase2aSupervision phase2aSupervision,
+                    McpProjectPhase2bSupervision phase2bSupervision,
+                    McpProjectPhase3bSupervision phase3bSupervision) {
+        this(credentials, schemas, resources, media, generation, videos, retakes, commands, json, production,
+                supervision, phase2aSupervision, phase2bSupervision, null, phase3bSupervision);
+    }
+
+    McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
+                    McpProjectMedia media, McpProjectGeneration generation, McpProjectVideos videos,
+                    StoryboardRetakes retakes, ResourceCommandService commands, CanvasJson json,
+                    McpProjectProduction production, McpProjectSupervision supervision,
+                    McpProjectPhase2aSupervision phase2aSupervision,
+                    McpProjectPhase2bSupervision phase2bSupervision) {
+        this(credentials, schemas, resources, media, generation, videos, retakes, commands, json, production,
+                supervision, phase2aSupervision, phase2bSupervision, null, null);
     }
 
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
@@ -268,6 +310,33 @@ class McpProjectTools {
                 yield Outcome.read(phase2bSupervision.execute(tool, grant, args, key));
             }
             // === END PHASE 2B ===
+            // === BEGIN PHASE 3A ===
+            case NARRATIVE_CONTRACT_UPSERT, NARRATIVE_BEAT_UPSERT, FORESHADOW_LEDGER_UPSERT,
+                 EPISTEMIC_STATE_UPSERT, NARRATIVE_GATE_EVALUATE,
+                 STAGE_BLOCKING_UPSERT, STAGE_BLOCKING_VALIDATE_SCENE, STAGE_KEYFRAME_PAIR_COMPOSE,
+                 STAGE_BLOCKING_GET,
+                 PERFORMANCE_DIALOGUE_ROUTE, PERFORMANCE_LIPSYNC_VERIFY,
+                 SOUNDSCAPE_CUE_REGISTER, SOUNDSCAPE_CUE_SEARCH,
+                 SOUNDSCAPE_MIX_PLAN_UPSERT, EPISODE_MASTER_RENDER -> {
+                if (phase3aSupervision == null) {
+                    throw new IllegalStateException("Phase 3A 监督服务未装配");
+                }
+                yield Outcome.read(phase3aSupervision.execute(tool, grant, args, key));
+            }
+            // === END PHASE 3A ===
+            // === BEGIN PHASE 3B ===
+            case MODEL_PROFILE_UPSERT, MODEL_PROFILE_LIST, SHOT_TIER_CLASSIFY_AND_ROUTE,
+                 SHOT_ROUTE_REPORT_OUTCOME, SHOT_B_TIER_25D_RENDER,
+                 AUTONOMY_POLICY_UPSERT, AUTONOMY_GATE_EVALUATE, TASTE_CALIBRATION_RECORD,
+                 TASTE_CALIBRATION_PACK_GET, SCREENING_WORKSPACE_GET,
+                 SEASON_BATCH_DRY_RUN, SEASON_BATCH_CREATE_AND_START, SEASON_DAG_CLAIM_NEXT,
+                 SEASON_DAG_NODE_COMPLETE, SEASON_CIRCUIT_TRIP, SEASON_CIRCUIT_RECOVER -> {
+                if (phase3bSupervision == null) {
+                    throw new IllegalStateException("Phase 3B 监督服务未装配");
+                }
+                yield Outcome.read(phase3bSupervision.execute(tool, grant, args, key));
+            }
+            // === END PHASE 3B ===
         };
     }
 

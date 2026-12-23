@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase3a.SoundscapeEpisodeMixPlanMapper">
+    <select id="selectForUpdate" resultType="com.stonewu.fusion.entity.supervision.phase3a.SoundscapeEpisodeMixPlanEntity">
+        SELECT *
+        FROM afv_soundscape_episode_mix_plan
+        WHERE project_id = #{projectId}
+          AND episode_id = #{episodeId}
+        FOR UPDATE
+    </select>
+</mapper>

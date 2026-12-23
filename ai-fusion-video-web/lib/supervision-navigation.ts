@@ -1,13 +1,24 @@
-export type SupervisionGroupKey = "governance" | "creation-preview" | "exploration-flywheel";
+export type SupervisionGroupKey =
+  | "governance"
+  | "showrunner-orchestration"
+  | "creation-preview"
+  | "narrative-stage-sound"
+  | "exploration-flywheel";
 
 export type SupervisionTabKey =
   | "decisions"
   | "signoff"
   | "gates"
   | "observability"
+  | "screening-autonomy"
+  | "model-router"
+  | "season-dag"
   | "bible-prompt"
   | "vlm-critic"
   | "animatic-timeline"
+  | "phase3a-narrative"
+  | "phase3a-stage-blocking"
+  | "phase3a-soundscape"
   | "phase2b-tournament"
   | "phase2b-runtime"
   | "phase2b-flywheel";
@@ -37,6 +48,16 @@ export const SUPERVISION_GROUPS: readonly SupervisionGroup[] = [
     ],
   },
   {
+    key: "showrunner-orchestration",
+    label: "总导演与整季调度",
+    description: "沉浸看片室与分级自动驾驶、S/A/B 多模型方言路由、整季并行 DAG 与跨集熔断",
+    tabs: [
+      { key: "screening-autonomy", label: "沉浸看片与自动驾驶" },
+      { key: "model-router", label: "算力分级与多模型路由" },
+      { key: "season-dag", label: "整季并行 DAG 与熔断" },
+    ],
+  },
+  {
     key: "creation-preview",
     label: "圣经与视觉预剪",
     description: "角色变体与 8 维提示词门禁、VLM 连续性预审、Animatic 与多轨粗剪",
@@ -44,6 +65,16 @@ export const SUPERVISION_GROUPS: readonly SupervisionGroup[] = [
       { key: "bible-prompt", label: "圣经与提示词门禁" },
       { key: "vlm-critic", label: "视觉连续性预审" },
       { key: "animatic-timeline", label: "Animatic 与多轨粗剪" },
+    ],
+  },
+  {
+    key: "narrative-stage-sound",
+    label: "叙事走位与声景母带",
+    description: "钩子爽点与知情权防穿越、2.5D 舞台 180° 轴线双关键帧、口型门禁与 -14 LUFS 母带成片",
+    tabs: [
+      { key: "phase3a-narrative", label: "叙事图谱与知情权" },
+      { key: "phase3a-stage-blocking", label: "2.5D舞台与双关键帧" },
+      { key: "phase3a-soundscape", label: "口型表演与声景母带" },
     ],
   },
   {

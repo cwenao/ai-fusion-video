@@ -1,0 +1,1567 @@
+package com.stonewu.fusion.service.supervision.phase3b;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.stonewu.fusion.entity.storyboard.StoryboardItem;
+import com.stonewu.fusion.entity.supervision.phase2a.PromptShotSpecEntity;
+import com.stonewu.fusion.entity.supervision.phase3b.ModelCapabilityProfileEntity;
+import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
+import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.PromptShotSpecMapper;
+import com.stonewu.fusion.mapper.supervision.phase3b.ModelCapabilityProfileMapper;
+import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.media.MediaIoBoundary;
+import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.media.model.MediaResource;
+import com.stonewu.fusion.service.supervision.DecisionInboxService;
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService;
+import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.TargetLeaseService;
+import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
+import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
+import com.stonewu.fusion.service.supervision.phase3a.NarrativeBeatEpistemicService;
+import com.stonewu.fusion.service.supervision.phase3a.SpatialStageBlockingService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import javax.imageio.ImageIO;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
+
+/**
+ * 模块 3B-1：镜头 S/A/B 算力分级、异构多模型能力路由、提示词方言编译器、胜率平滑反馈与 B 级真实 FFmpeg 2.5D 微动渲染。
+ * 严格遵循数据库与 I/O 边界：FFmpeg 2.5D 静帧微动渲染与托管媒体读写全部在数据库事务外执行。
+ */
+@Service
+public class ModelTierCapabilityRouterService {
+    public static final String TIER_S = "S_HERO";
+    public static final String TIER_A = "A_CORE";
+    public static final String TIER_B = "B_TRANSITION";
+    public static final Set<String> VALID_TIERS = Set.of(TIER_S, TIER_A, TIER_B);
+
+    public static final Set<String> VALID_ARCHETYPES = Set.of(
+            "OPENING_HOOK", "CLIMAX_ACTION", "DIALOGUE_ACTING", "OTS_REVERSE",
+            "AMBIENT_ESTABLISHING", "PROP_CUTAWAY");
+    public static final Set<String> VALID_MODES = Set.of(
+            "FIRST_FRAME_I2V", "FIRST_LAST_FRAME_FLF", "MULTI_SUBJECT_R2V", "STATIC_25D_MOTION");
+    public static final Set<String> VALID_DIALECTS = Set.of(
+            "STRUCTURED_8SLOT_H3", "NATURAL_FLF_MOTION", "INDEXED_SUBJECT_R2V", "KEN_BURNS_25D_SPEC");
+    public static final Set<String> VALID_OUTCOMES = Set.of(
+            "FIRST_PASS_APPROVED", "TIMEOUT", "SAFETY_FALSE_POSITIVE", "MOTION_COLLAPSE");
+    public static final Set<String> MOTION_PRESETS = Set.of(
+            "SLOW_PUSH_IN", "SLOW_PULL_OUT", "PAN_LEFT_TO_RIGHT", "PAN_RIGHT_TO_LEFT");
+
+    private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
+    };
+    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
+    };
+    private static final TypeReference<List<Long>> LONG_LIST = new TypeReference<>() {
+    };
+
+    private final ModelCapabilityProfileMapper profileMapper;
+    private final ShotTierRoutingPlanMapper planMapper;
+    private final PromptShotSpecMapper promptSpecMapper;
+    private final StoryboardItemMapper storyboardItemMapper;
+    private final ShotRecipeFlywheelService recipeFlywheelService;
+    private final DecisionInboxService decisionInboxService;
+    private final TargetLeaseService leaseService;
+    private final TargetGovernanceService governanceService;
+    private final Phase2aManagedMediaHelper mediaHelper;
+    private final Phase3bOwnershipHelper ownershipHelper;
+    private final PlatformTransactionManager transactionManager;
+    private final ObjectProvider<NarrativeBeatEpistemicService> narrativeServiceProvider;
+    private final ObjectProvider<SpatialStageBlockingService> stageBlockingServiceProvider;
+    private final ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider;
+    private final CanvasJson json;
+
+    @Autowired
+    public ModelTierCapabilityRouterService(
+            ModelCapabilityProfileMapper profileMapper,
+            ShotTierRoutingPlanMapper planMapper,
+            ObjectProvider<PromptShotSpecMapper> promptSpecMapperProvider,
+            ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+            ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider,
+            DecisionInboxService decisionInboxService,
+            ObjectProvider<TargetLeaseService> leaseServiceProvider,
+            ObjectProvider<TargetGovernanceService> governanceServiceProvider,
+            Phase2aManagedMediaHelper mediaHelper,
+            Phase3bOwnershipHelper ownershipHelper,
+            PlatformTransactionManager transactionManager,
+            ObjectProvider<NarrativeBeatEpistemicService> narrativeServiceProvider,
+            ObjectProvider<SpatialStageBlockingService> stageBlockingServiceProvider,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxProvider,
+            CanvasJson json) {
+        this.profileMapper = profileMapper;
+        this.planMapper = planMapper;
+        this.promptSpecMapper = promptSpecMapperProvider == null ? null : promptSpecMapperProvider.getIfAvailable();
+        this.storyboardItemMapper = storyboardItemMapperProvider == null
+                ? null : storyboardItemMapperProvider.getIfAvailable();
+        this.recipeFlywheelService = recipeFlywheelProvider == null ? null : recipeFlywheelProvider.getIfAvailable();
+        this.decisionInboxService = decisionInboxService;
+        this.leaseService = leaseServiceProvider == null ? null : leaseServiceProvider.getIfAvailable();
+        this.governanceService = governanceServiceProvider == null ? null : governanceServiceProvider.getIfAvailable();
+        this.mediaHelper = mediaHelper;
+        this.ownershipHelper = ownershipHelper;
+        this.transactionManager = transactionManager;
+        this.narrativeServiceProvider = narrativeServiceProvider;
+        this.stageBlockingServiceProvider = stageBlockingServiceProvider;
+        this.eventOutboxProvider = eventOutboxProvider;
+        this.json = json;
+    }
+
+    public ModelTierCapabilityRouterService(
+            ModelCapabilityProfileMapper profileMapper,
+            ShotTierRoutingPlanMapper planMapper,
+            ObjectProvider<PromptShotSpecMapper> promptSpecMapperProvider,
+            ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+            ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider,
+            DecisionInboxService decisionInboxService,
+            ObjectProvider<TargetLeaseService> leaseServiceProvider,
+            ObjectProvider<TargetGovernanceService> governanceServiceProvider,
+            Phase2aManagedMediaHelper mediaHelper,
+            Phase3bOwnershipHelper ownershipHelper,
+            PlatformTransactionManager transactionManager,
+            CanvasJson json) {
+        this(profileMapper, planMapper, promptSpecMapperProvider, storyboardItemMapperProvider,
+                recipeFlywheelProvider, decisionInboxService, leaseServiceProvider, governanceServiceProvider,
+                mediaHelper, ownershipHelper, transactionManager, null, null, null, json);
+    }
+
+    public record ModelProfileUpsertRequest(
+            String modelCode,
+            String generationMode,
+            String dialectFamily,
+            String displayName,
+            BigDecimal minDurationSec,
+            BigDecimal maxDurationSec,
+            BigDecimal costUnitsPerSec,
+            Integer priorAlpha,
+            Integer priorBeta,
+            String fallbackModelCode,
+            Boolean enabled) {
+    }
+
+    public record ModelProfileView(
+            Long id,
+            Long projectId,
+            boolean isPlatformDefault,
+            String modelCode,
+            String generationMode,
+            String dialectFamily,
+            String displayName,
+            BigDecimal minDurationSec,
+            BigDecimal maxDurationSec,
+            BigDecimal costUnitsPerSec,
+            int priorAlpha,
+            int priorBeta,
+            int attemptCount,
+            int firstPassCount,
+            BigDecimal smoothedWinRate,
+            String fallbackModelCode,
+            boolean enabled,
+            LocalDateTime updateTime) {
+    }
+
+    public record ClassifyAndRouteRequest(
+            Long episodeId,
+            Long shotId,
+            String explicitTier,
+            String explicitArchetype,
+            Integer shotSequenceIndex,
+            Integer motionIntensityScore,
+            Boolean hasDialogue,
+            Integer subjectCount,
+            String firstFrameMediaId,
+            String lastFrameMediaId,
+            List<String> subjectMediaIds,
+            String sceneMediaId,
+            Double targetDurationSec,
+            Boolean preferZeroGpu25d,
+            Map<String, String> slotOverrides) {
+    }
+
+    public record RoutingPlanView(
+            Long id,
+            Long projectId,
+            Long episodeId,
+            Long shotId,
+            String shotTier,
+            String shotArchetype,
+            String selectedModelCode,
+            String selectedGenerationMode,
+            String dialectFamily,
+            int tournamentBranchCount,
+            String budgetPoolTarget,
+            BigDecimal estimatedComputeUnits,
+            String compiledDialectPrompt,
+            Map<String, Object> referenceBindings,
+            List<String> fallbackChain,
+            int attemptIndex,
+            String lastFailureCode,
+            String renderedMediaId,
+            String status,
+            double recipeBonusApplied,
+            LocalDateTime updateTime) {
+    }
+
+    public record ReportOutcomeRequest(
+            Long shotId,
+            String outcomeCode,
+            String failureDetail,
+            Map<String, String> slotOverrides) {
+    }
+
+    public record OutcomeReportResult(
+            RoutingPlanView plan,
+            ModelProfileView updatedProfile,
+            boolean fellBack,
+            boolean exhaustedEscalated,
+            Long decisionInboxId) {
+    }
+
+    public record Render25dRequest(
+            Long shotId,
+            String stillImageMediaId,
+            String motionPreset,
+            Double durationSec,
+            Integer width,
+            Integer height,
+            Integer fps,
+            Boolean writeBackToShot) {
+    }
+
+    public record Render25dResult(
+            RoutingPlanView plan,
+            String renderedMediaId,
+            String mediaReference,
+            String motionPreset,
+            double durationSec,
+            int width,
+            int height,
+            boolean writtenBackToShot) {
+    }
+
+    public record RoutingSummaryView(
+            Long projectId,
+            int totalRoutedShots,
+            int sTierCount,
+            int aTierCount,
+            int bTierCount,
+            BigDecimal totalEstimatedUnits,
+            BigDecimal baselineAllFlagshipUnits,
+            BigDecimal estimatedSavingsUnits,
+            double estimatedSavingsPct,
+            List<ModelProfileView> profiles) {
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public ModelProfileView upsertProfile(Long projectId, ModelProfileUpsertRequest req) {
+        if (projectId == null || projectId <= 0) {
+            throw SupervisionException.invalid("projectId 必须为正整数，禁止覆盖平台默认画像");
+        }
+        if (req == null) {
+            throw SupervisionException.invalid("模型能力画像参数不能为空");
+        }
+        String modelCode = requireCode(req.modelCode(), "modelCode");
+        String mode = normalizeEnum(req.generationMode(), VALID_MODES, "生成模式");
+        String dialect = normalizeEnum(req.dialectFamily(), VALID_DIALECTS, "方言族");
+        BigDecimal minDur = req.minDurationSec() == null ? BigDecimal.valueOf(1.50) : req.minDurationSec();
+        BigDecimal maxDur = req.maxDurationSec() == null ? BigDecimal.valueOf(6.00) : req.maxDurationSec();
+        if (minDur.compareTo(BigDecimal.ZERO) <= 0 || maxDur.compareTo(minDur) < 0) {
+            throw SupervisionException.invalid("建议时长区间不合法（需满足 0 < minDurationSec <= maxDurationSec）");
+        }
+        BigDecimal cost = req.costUnitsPerSec() == null ? BigDecimal.valueOf(6.000) : req.costUnitsPerSec();
+        if (cost.compareTo(BigDecimal.ZERO) < 0) {
+            throw SupervisionException.invalid("每秒估算算力不能为负数");
+        }
+        int priorAlpha = req.priorAlpha() == null ? 3 : Math.max(1, req.priorAlpha());
+        int priorBeta = req.priorBeta() == null ? 1 : Math.max(1, req.priorBeta());
+        int enabled = req.enabled() == null || req.enabled() ? 1 : 0;
+        String fallback = (req.fallbackModelCode() == null || req.fallbackModelCode().isBlank())
+                ? null : req.fallbackModelCode().trim().toUpperCase(Locale.ROOT);
+        if (modelCode.equals(fallback)) {
+            throw SupervisionException.invalid("fallbackModelCode 不能指向自身模型");
+        }
+        LocalDateTime now = LocalDateTime.now();
+
+        ModelCapabilityProfileEntity existing = profileMapper.selectByKeyForUpdate(projectId, modelCode, mode);
+        if (existing == null) {
+            ModelCapabilityProfileEntity created = ModelCapabilityProfileEntity.builder()
+                    .projectId(projectId)
+                    .modelCode(modelCode)
+                    .generationMode(mode)
+                    .dialectFamily(dialect)
+                    .displayName(trimToNull(req.displayName()))
+                    .minDurationSec(scale2(minDur))
+                    .maxDurationSec(scale2(maxDur))
+                    .costUnitsPerSec(scale3(cost))
+                    .priorAlpha(priorAlpha)
+                    .priorBeta(priorBeta)
+                    .attemptCount(0)
+                    .firstPassCount(0)
+                    .smoothedWinRate(calculateSmoothedWinRate(priorAlpha, priorBeta, 0, 0))
+                    .fallbackModelCode(fallback)
+                    .enabled(enabled)
+                    .createTime(now)
+                    .updateTime(now)
+                    .build();
+            if (transactionManager != null) {
+                Integer inserted = executeInNewTransaction(() -> profileMapper.insertIgnoreIfAbsent(created));
+                existing = profileMapper.selectByKeyForUpdate(projectId, modelCode, mode);
+                if (existing != null && inserted != null && inserted > 0) {
+                    return toProfileView(existing);
+                }
+            } else {
+                try {
+                    profileMapper.insert(created);
+                    return toProfileView(created);
+                } catch (DuplicateKeyException raced) {
+                    existing = profileMapper.selectByKeyForUpdate(projectId, modelCode, mode);
+                    if (existing == null) {
+                        throw raced;
+                    }
+                }
+            }
+        }
+        existing.setDialectFamily(dialect);
+        existing.setDisplayName(trimToNull(req.displayName()));
+        existing.setMinDurationSec(scale2(minDur));
+        existing.setMaxDurationSec(scale2(maxDur));
+        existing.setCostUnitsPerSec(scale3(cost));
+        existing.setPriorAlpha(priorAlpha);
+        existing.setPriorBeta(priorBeta);
+        existing.setSmoothedWinRate(calculateSmoothedWinRate(
+                priorAlpha, priorBeta,
+                safeInt(existing.getAttemptCount()),
+                safeInt(existing.getFirstPassCount())));
+        existing.setFallbackModelCode(fallback);
+        existing.setEnabled(enabled);
+        existing.setUpdateTime(now);
+        profileMapper.updateById(existing);
+        return toProfileView(existing);
+    }
+
+    public List<ModelProfileView> listProfiles(Long projectId) {
+        return resolveEffectiveProfiles(projectId).stream()
+                .map(this::toProfileView)
+                .sorted(Comparator.comparing(ModelProfileView::smoothedWinRate).reversed()
+                        .thenComparing(ModelProfileView::costUnitsPerSec))
+                .toList();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public RoutingPlanView classifyAndRouteShot(Long projectId, ClassifyAndRouteRequest req) {
+        if (req == null || req.shotId() == null || req.shotId() <= 0) {
+            throw SupervisionException.invalid("shotId 必须为正整数");
+        }
+        StoryboardItem shot = ownershipHelper.findOwnedShot(projectId, req.shotId());
+        if (req.episodeId() != null) {
+            ownershipHelper.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
+            if (shot != null && shot.getStoryboardEpisodeId() != null
+                    && !req.episodeId().equals(shot.getStoryboardEpisodeId())) {
+                throw SupervisionException.invalid("episodeId 与镜头所属分集不一致");
+            }
+        }
+        String firstFrameId = ownershipHelper.validateOptionalMediaReference(projectId, req.firstFrameMediaId(), null);
+        String lastFrameId = ownershipHelper.validateOptionalMediaReference(projectId, req.lastFrameMediaId(), null);
+        String sceneMediaId = ownershipHelper.validateOptionalMediaReference(projectId, req.sceneMediaId(), null);
+        if (req.subjectMediaIds() != null && !req.subjectMediaIds().isEmpty()) {
+            ownershipHelper.validateMediaList(projectId, req.subjectMediaIds());
+        }
+
+        // 跨阶段闭环 E：联动读取 Phase 3A 首尾双关键帧锚点对，自动优先启用 FIRST_LAST_FRAME_FLF
+        String stageFirstKeyframeId = null;
+        String stageLastKeyframeId = null;
+        SpatialStageBlockingService blockingService = stageBlockingServiceProvider == null
+                ? null : stageBlockingServiceProvider.getIfAvailable();
+        if (blockingService != null) {
+            var blockingDetail = blockingService.getBlockingDetail(projectId, req.shotId());
+            if (blockingDetail != null && blockingDetail.anchorPair() != null) {
+                stageFirstKeyframeId = blockingDetail.anchorPair().firstKeyframeMediaId();
+                stageLastKeyframeId = blockingDetail.anchorPair().lastKeyframeMediaId();
+                if (firstFrameId == null && stageFirstKeyframeId != null && !stageFirstKeyframeId.isBlank()) {
+                    firstFrameId = stageFirstKeyframeId;
+                }
+                if (lastFrameId == null && stageLastKeyframeId != null && !stageLastKeyframeId.isBlank()) {
+                    lastFrameId = stageLastKeyframeId;
+                }
+            }
+        }
+
+        if (firstFrameId == null && shot != null) {
+            firstFrameId = extractManagedId(shot.getFirstFrameImageUrl(), shot.getImageUrl(), shot.getGeneratedImageUrl());
+        }
+        if (lastFrameId == null && shot != null) {
+            lastFrameId = extractManagedId(shot.getLastFrameImageUrl());
+        }
+
+        // 跨阶段闭环 E：关联高张力叙事节拍（黄金3s钩子/反转爽点/集末断章）自动提级 S_HERO
+        List<String> linkedBeatTypes = List.of();
+        NarrativeBeatEpistemicService narrativeService = narrativeServiceProvider == null
+                ? null : narrativeServiceProvider.getIfAvailable();
+        if (narrativeService != null) {
+            linkedBeatTypes = narrativeService.findBeatTypesForShot(projectId, req.shotId());
+        }
+        boolean hasHeroNarrativeBeat = linkedBeatTypes.stream().anyMatch(bt ->
+                "OPENING_3S_HOOK".equals(bt) || "REVERSAL_PAYOFF".equals(bt) || "CLIFFHANGER_CUT".equals(bt));
+
+        Long resolvedEpisodeId = req.episodeId() != null
+                ? req.episodeId()
+                : (shot == null ? null : shot.getStoryboardEpisodeId());
+        int seqIndex = req.shotSequenceIndex() != null
+                ? req.shotSequenceIndex()
+                : (shot != null && shot.getSortOrder() != null ? shot.getSortOrder() + 1 : 1);
+        boolean hasDialogue = req.hasDialogue() != null
+                ? req.hasDialogue()
+                : (shot != null && shot.getDialogue() != null && !shot.getDialogue().isBlank());
+        int subjectCount = req.subjectCount() != null
+                ? req.subjectCount()
+                : estimateSubjectCount(shot, req.subjectMediaIds());
+        boolean hasDualAnchors = firstFrameId != null && lastFrameId != null;
+        int motionScore = req.motionIntensityScore() != null
+                ? Math.max(0, Math.min(100, req.motionIntensityScore()))
+                : estimateMotionIntensity(shot);
+        double durationSec;
+        if (req.targetDurationSec() != null) {
+            if (!Double.isFinite(req.targetDurationSec()) || req.targetDurationSec() <= 0) {
+                throw SupervisionException.invalid("targetDurationSec 必须为有限正数");
+            }
+            durationSec = req.targetDurationSec();
+        } else if (shot != null && shot.getDuration() != null && shot.getDuration().doubleValue() > 0) {
+            durationSec = shot.getDuration().doubleValue();
+        } else {
+            durationSec = 3.5;
+        }
+
+        String effectiveExplicitArchetype = req.explicitArchetype();
+        if ((effectiveExplicitArchetype == null || effectiveExplicitArchetype.isBlank()) && hasHeroNarrativeBeat) {
+            effectiveExplicitArchetype = linkedBeatTypes.contains("OPENING_3S_HOOK")
+                    ? "OPENING_HOOK" : "CLIMAX_ACTION";
+        }
+        String archetype = resolveArchetype(effectiveExplicitArchetype, shot, seqIndex, hasDialogue, motionScore);
+        String tier = resolveTier(req.explicitTier(), archetype, seqIndex, hasDialogue, motionScore);
+        if ((req.explicitTier() == null || req.explicitTier().isBlank()) && hasHeroNarrativeBeat) {
+            tier = TIER_S;
+        }
+        double recipeBonus = lookupRecipeWinRateBonus(projectId, archetype, durationSec);
+
+        List<ModelCapabilityProfileEntity> activeProfiles = resolveEffectiveProfiles(projectId).stream()
+                .filter(p -> p.getEnabled() != null && p.getEnabled() == 1)
+                .toList();
+        if (activeProfiles.isEmpty()) {
+            throw SupervisionException.invalid("当前项目没有可用的已启用模型画像");
+        }
+
+        ModelCapabilityProfileEntity chosen = selectOptimalProfile(
+                activeProfiles, tier, hasDualAnchors, subjectCount,
+                Boolean.TRUE.equals(req.preferZeroGpu25d()), recipeBonus);
+        List<String> fallbackChain = buildFallbackChain(chosen, activeProfiles);
+
+        PromptShotSpecEntity spec = findPromptShotSpec(projectId, req.shotId());
+        Map<String, Object> refBindings = buildReferenceBindings(
+                firstFrameId, lastFrameId, sceneMediaId, req.subjectMediaIds());
+        if (stageFirstKeyframeId != null && !stageFirstKeyframeId.isBlank()) {
+            refBindings.put("firstKeyframeMediaId", stageFirstKeyframeId);
+        }
+        if (stageLastKeyframeId != null && !stageLastKeyframeId.isBlank()) {
+            refBindings.put("lastKeyframeMediaId", stageLastKeyframeId);
+        }
+        if (!linkedBeatTypes.isEmpty()) {
+            refBindings.put("linkedNarrativeBeatTypes", linkedBeatTypes);
+        }
+        String compiledPrompt = compileModelDialect(
+                chosen.getDialectFamily(), spec, shot, req.slotOverrides(), refBindings, durationSec, null);
+
+        int branchCount = TIER_S.equals(tier) ? 3 : 1;
+        String poolTarget = TIER_S.equals(tier) ? "EXPLORATION_POOL" : "PRODUCTION_POOL";
+        BigDecimal estimatedUnits = calculateEstimatedUnits(chosen, durationSec, branchCount);
+        LocalDateTime now = LocalDateTime.now();
+
+        ShotTierRoutingPlanEntity existing = planMapper.selectByProjectAndShotForUpdate(projectId, req.shotId());
+        if (existing == null) {
+            ShotTierRoutingPlanEntity created = ShotTierRoutingPlanEntity.builder()
+                    .projectId(projectId)
+                    .episodeId(resolvedEpisodeId)
+                    .shotId(req.shotId())
+                    .shotTier(tier)
+                    .shotArchetype(archetype)
+                    .selectedModelCode(chosen.getModelCode())
+                    .selectedGenerationMode(chosen.getGenerationMode())
+                    .dialectFamily(chosen.getDialectFamily())
+                    .tournamentBranchCount(branchCount)
+                    .budgetPoolTarget(poolTarget)
+                    .estimatedComputeUnits(estimatedUnits)
+                    .compiledDialectPrompt(compiledPrompt)
+                    .referenceBindingsJson(json.write(refBindings))
+                    .fallbackChainJson(json.write(fallbackChain))
+                    .attemptIndex(0)
+                    .status("ROUTED")
+                    .createTime(now)
+                    .updateTime(now)
+                    .build();
+            if (transactionManager != null) {
+                Integer inserted = executeInNewTransaction(() -> planMapper.insertIgnoreIfAbsent(created));
+                existing = planMapper.selectByProjectAndShotForUpdate(projectId, req.shotId());
+                if (existing != null && inserted != null && inserted > 0) {
+                    return toPlanView(existing, recipeBonus);
+                }
+            } else {
+                try {
+                    planMapper.insert(created);
+                    return toPlanView(created, recipeBonus);
+                } catch (DuplicateKeyException raced) {
+                    existing = planMapper.selectByProjectAndShotForUpdate(projectId, req.shotId());
+                    if (existing == null) {
+                        throw raced;
+                    }
+                }
+            }
+        }
+        existing.setEpisodeId(resolvedEpisodeId);
+        existing.setShotTier(tier);
+        existing.setShotArchetype(archetype);
+        existing.setSelectedModelCode(chosen.getModelCode());
+        existing.setSelectedGenerationMode(chosen.getGenerationMode());
+        existing.setDialectFamily(chosen.getDialectFamily());
+        existing.setTournamentBranchCount(branchCount);
+        existing.setBudgetPoolTarget(poolTarget);
+        existing.setEstimatedComputeUnits(estimatedUnits);
+        existing.setCompiledDialectPrompt(compiledPrompt);
+        existing.setReferenceBindingsJson(json.write(refBindings));
+        existing.setFallbackChainJson(json.write(fallbackChain));
+        existing.setAttemptIndex(0);
+        existing.setLastFailureCode(null);
+        existing.setStatus("ROUTED");
+        existing.setUpdateTime(now);
+        planMapper.updateById(existing);
+        return toPlanView(existing, recipeBonus);
+    }
+
+    /**
+     * 8 维 PromptShotSpec -> 目标模型方言确定性编译器。
+     */
+    public String compileModelDialect(String dialectFamily,
+                                      PromptShotSpecEntity spec,
+                                      StoryboardItem shot,
+                                      Map<String, String> slotOverrides,
+                                      Map<String, Object> refBindings,
+                                      double durationSec,
+                                      String motionPresetOverride) {
+        String dialect = normalizeEnum(dialectFamily, VALID_DIALECTS, "方言族");
+        String subject = resolveSlot("subjectVariantAnchors", slotOverrides,
+                spec == null ? null : spec.getSubjectVariantAnchors(),
+                shot == null ? "主体角色" : shot.getContent());
+        String sceneLight = resolveSlot("sceneLightingAnchor", slotOverrides,
+                spec == null ? null : spec.getSceneLightingAnchor(),
+                "自然电影感布光");
+        String framing = resolveSlot("framingAndAxis", slotOverrides,
+                spec == null ? null : spec.getFramingAndAxis(),
+                shot != null && shot.getShotType() != null ? shot.getShotType() : "MCU 中近景");
+        String camera = resolveSlot("cameraMovement", slotOverrides,
+                spec == null ? null : spec.getCameraMovement(),
+                shot != null && shot.getCameraMovement() != null ? shot.getCameraMovement() : "SLOW_PUSH_IN");
+        String initFrame = resolveSlot("initialFrameState", slotOverrides,
+                spec == null ? null : spec.getInitialFrameState(),
+                "主体位于稳定初始姿态");
+        String actionArc = resolveSlot("atomicActionArc", slotOverrides,
+                spec == null ? null : spec.getAtomicActionArc(),
+                shot != null && shot.getContent() != null ? shot.getContent() : "单一连贯动作演进");
+        String endFrame = resolveSlot("endFrameHandoffState", slotOverrides,
+                spec == null ? null : spec.getEndFrameHandoffState(),
+                "定格于下一镜交接姿态");
+        String styleNeg = resolveSlot("styleAndNegativeGuards", slotOverrides,
+                spec == null ? null : spec.getStyleAndNegativeGuards(),
+                "避免肢体变形、多指、闪烁与脸部漂移");
+
+        return switch (dialect) {
+            case "STRUCTURED_8SLOT_H3" -> "[SUBJECT] " + subject + "\n"
+                    + "[SCENE_LIGHTING] " + sceneLight + "\n"
+                    + "[FRAMING_AXIS] " + framing + "\n"
+                    + "[CAMERA] " + camera + "\n"
+                    + "[START_FRAME] " + initFrame + "\n"
+                    + "[ACTION_ARC] " + actionArc + " (duration=" + round2(durationSec) + "s)\n"
+                    + "[END_HANDOFF] " + endFrame + "\n"
+                    + "[NEGATIVE_GUARDS] " + styleNeg;
+            case "NATURAL_FLF_MOTION" -> {
+                String firstRef = readString(refBindings, "firstFrameMediaId", "FIRST_FRAME_MISSING");
+                String lastRef = readString(refBindings, "lastFrameMediaId", "LAST_FRAME_MISSING");
+                yield "Smooth continuous physical motion transition over " + round2(durationSec)
+                        + "s from firstFrame(" + firstRef + ") to lastFrame(" + lastRef + "). "
+                        + "Delta action: " + actionArc + ". "
+                        + "Camera velocity: " + camera + ". "
+                        + "Start pose: " + initFrame + "; End pose: " + endFrame + ". "
+                        + "Maintain anchored pixels without repainting static background.";
+            }
+            case "INDEXED_SUBJECT_R2V" -> {
+                List<String> subjects = readStringList(refBindings, "subjectMediaIds");
+                StringBuilder sb = new StringBuilder();
+                if (subjects.isEmpty()) {
+                    sb.append("[@Subject1: ").append(subject).append("]");
+                } else {
+                    for (int i = 0; i < subjects.size(); i++) {
+                        if (i > 0) {
+                            sb.append(", ");
+                        }
+                        sb.append("[@Subject").append(i + 1).append(": media://").append(subjects.get(i))
+                                .append(" | ").append(subject).append("]");
+                    }
+                }
+                String sceneRef = readString(refBindings, "sceneMediaId", null);
+                sb.append(", [@Scene: ");
+                if (sceneRef != null) {
+                    sb.append("media://").append(sceneRef).append(" | ");
+                }
+                sb.append(sceneLight).append("]\n");
+                sb.append("Keep each subject identity and costume strictly bound to its [@SubjectN] index. ")
+                        .append("Framing: ").append(framing).append(". ")
+                        .append("Motion: ").append(camera).append(". ")
+                        .append("Action: ").append(actionArc).append(". ")
+                        .append("Avoid attribute bleed or identity swap.");
+                yield sb.toString();
+            }
+            case "KEN_BURNS_25D_SPEC" -> {
+                String preset = normalizeMotionPreset(motionPresetOverride != null ? motionPresetOverride : camera);
+                String zoomRange = switch (preset) {
+                    case "SLOW_PUSH_IN" -> "1.00->1.14";
+                    case "SLOW_PULL_OUT" -> "1.14->1.00";
+                    default -> "1.08->1.08";
+                };
+                String panCurve = switch (preset) {
+                    case "PAN_LEFT_TO_RIGHT" -> "linear_pan_x(0%->100%)";
+                    case "PAN_RIGHT_TO_LEFT" -> "linear_pan_x(100%->0%)";
+                    default -> "centered_ease_in_out";
+                };
+                yield json.write(Map.of(
+                        "renderer", "PARALLAX_25D_FFMPEG",
+                        "motionPreset", preset,
+                        "durationSec", round2(durationSec),
+                        "zoomRange", zoomRange,
+                        "panCurve", panCurve,
+                        "depthVignette", true,
+                        "vignetteAngle", "PI/5",
+                        "sourceHint", framing + " | " + sceneLight));
+            }
+            default -> throw SupervisionException.invalid("不支持的方言族: " + dialectFamily);
+        };
+    }
+
+    /**
+     * 回填路由执行结果并加行锁更新拉普拉斯平滑胜率；失败时沿 fallback_chain_json 自动降级并重编译新模型方言。
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public OutcomeReportResult reportRouteOutcomeAndFallback(Long projectId, ReportOutcomeRequest req, Long actorId) {
+        if (req == null || req.shotId() == null) {
+            throw SupervisionException.invalid("shotId 不能为空");
+        }
+        String outcome = normalizeEnum(req.outcomeCode(), VALID_OUTCOMES, "执行结果编码");
+        // 确定性锁序：先锁 routing plan，再锁 model capability profile
+        ShotTierRoutingPlanEntity plan = planMapper.selectByProjectAndShotForUpdate(projectId, req.shotId());
+        if (plan == null) {
+            throw SupervisionException.notFound("镜头 #" + req.shotId() + " 尚未生成分级路由计划");
+        }
+        ModelCapabilityProfileEntity updatedProfile = recordProfileOutcomeForProject(
+                projectId, plan.getSelectedModelCode(), plan.getSelectedGenerationMode(),
+                "FIRST_PASS_APPROVED".equals(outcome));
+
+        LocalDateTime now = LocalDateTime.now();
+        if ("FIRST_PASS_APPROVED".equals(outcome)) {
+            plan.setStatus("FIRST_PASS_APPROVED");
+            plan.setLastFailureCode(null);
+            plan.setUpdateTime(now);
+            planMapper.updateById(plan);
+            return new OutcomeReportResult(toPlanView(plan, 0.0), toProfileView(updatedProfile), false, false, null);
+        }
+
+        List<String> chain = parseStringList(plan.getFallbackChainJson());
+        int nextIndex = safeInt(plan.getAttemptIndex()) + 1;
+        plan.setLastFailureCode(outcome);
+        plan.setAttemptIndex(nextIndex);
+
+        if (nextIndex < chain.size()) {
+            String nextModelCode = chain.get(nextIndex);
+            ModelCapabilityProfileEntity fallbackProfile = findBestProfileByCode(projectId, nextModelCode);
+            if (fallbackProfile != null) {
+                StoryboardItem shot = ownershipHelper.findOwnedShot(projectId, req.shotId());
+                PromptShotSpecEntity spec = findPromptShotSpec(projectId, req.shotId());
+                Map<String, Object> refBindings = parseMap(plan.getReferenceBindingsJson());
+                double dur = shot != null && shot.getDuration() != null && shot.getDuration().doubleValue() > 0
+                        ? shot.getDuration().doubleValue() : 3.5;
+                String recompiled = compileModelDialect(
+                        fallbackProfile.getDialectFamily(), spec, shot, req.slotOverrides(), refBindings, dur, null);
+
+                String previousModelCode = plan.getSelectedModelCode();
+                plan.setSelectedModelCode(fallbackProfile.getModelCode());
+                plan.setSelectedGenerationMode(fallbackProfile.getGenerationMode());
+                plan.setDialectFamily(fallbackProfile.getDialectFamily());
+                plan.setEstimatedComputeUnits(calculateEstimatedUnits(
+                        fallbackProfile, dur, Math.max(1, safeInt(plan.getTournamentBranchCount()))));
+                plan.setCompiledDialectPrompt(recompiled);
+                plan.setStatus("ROUTED_FALLBACK");
+                plan.setUpdateTime(now);
+                planMapper.updateById(plan);
+                ReactiveEventOutboxService eventOutbox = eventOutboxProvider == null
+                        ? null : eventOutboxProvider.getIfAvailable();
+                if (eventOutbox != null) {
+                    Map<String, Object> payload = new LinkedHashMap<>();
+                    payload.put("shotId", req.shotId());
+                    payload.put("fromModelCode", previousModelCode);
+                    payload.put("toModelCode", fallbackProfile.getModelCode());
+                    payload.put("toGenerationMode", fallbackProfile.getGenerationMode());
+                    payload.put("failureCode", outcome);
+                    payload.put("attemptIndex", nextIndex);
+                    eventOutbox.publishEvent(
+                            projectId,
+                            null,
+                            Phase2bEventTypes.MODEL_ROUTE_DEGRADED,
+                            TargetKinds.SHOT,
+                            req.shotId(),
+                            payload);
+                }
+                return new OutcomeReportResult(
+                        toPlanView(plan, 0.0), toProfileView(updatedProfile), true, false, null);
+            }
+        }
+
+        // 整条降级链耗尽 -> 升级至第一轮 DecisionInboxService
+        plan.setStatus("EXHAUSTED_ESCALATED");
+        plan.setUpdateTime(now);
+        planMapper.updateById(plan);
+        String summary = "镜头 #" + req.shotId() + " 在模型降级链 " + chain
+                + " 全部失败（末次错误：" + outcome
+                + (req.failureDetail() == null || req.failureDetail().isBlank() ? "" : " - " + req.failureDetail())
+                + "），请人类导演介入调整提示词或素材锚点。";
+        DecisionInboxService.DecisionView decision = decisionInboxService.submit(
+                projectId,
+                new DecisionInboxService.SubmitDecisionRequest(
+                        "EXCEPTION_ESCALATION",
+                        "REWORK_LIMIT",
+                        "模型降级链耗尽：镜头 #" + req.shotId(),
+                        summary,
+                        TargetKinds.SHOT,
+                        req.shotId(),
+                        List.of(req.shotId()),
+                        Map.of("lastFailureCode", outcome, "fallbackChain", chain, "attemptIndex", nextIndex),
+                        "MODEL_ROUTER",
+                        null,
+                        false),
+                actorId);
+        return new OutcomeReportResult(
+                toPlanView(plan, 0.0), toProfileView(updatedProfile), false, true, decision.id());
+    }
+
+    /**
+     * B 级镜头真实 FFmpeg 2.5D 静帧微动渲染（严格置于数据库事务外，禁止任何宿主机路径输入）。
+     */
+    public Render25dResult renderBTier25dMotion(Long projectId, Render25dRequest req, CanvasActor actor,
+                                                boolean humanAction) {
+        MediaIoBoundary.requireOutsideTransaction();
+        if (req == null || req.shotId() == null) {
+            throw SupervisionException.invalid("shotId 不能为空");
+        }
+        String preset = normalizeMotionPresetStrict(req.motionPreset());
+        StoryboardItem shot = ownershipHelper.findOwnedShot(projectId, req.shotId());
+        String rawMediaId = (req.stillImageMediaId() != null && !req.stillImageMediaId().isBlank())
+                ? req.stillImageMediaId()
+                : (shot == null ? null : extractManagedId(
+                        shot.getFirstFrameImageUrl(), shot.getImageUrl(), shot.getGeneratedImageUrl()));
+        if (rawMediaId == null || rawMediaId.isBlank()) {
+            throw SupervisionException.invalid("请提供同项目静态图托管媒体编号 stillImageMediaId");
+        }
+        String verifiedMediaId = mediaHelper.normalizeAndVerifyProjectMedia(projectId, rawMediaId);
+
+        int width = req.width() == null ? 640 : Math.min(Math.max(req.width(), 320), 1920);
+        int height = req.height() == null ? 360 : Math.min(Math.max(req.height(), 180), 1080);
+        if (width % 2 != 0) {
+            width--;
+        }
+        if (height % 2 != 0) {
+            height--;
+        }
+        int fps = req.fps() == null ? 24 : Math.min(Math.max(req.fps(), 12), 60);
+        double durationSec = req.durationSec() == null ? 3.0 : Math.min(Math.max(req.durationSec(), 1.0), 8.0);
+        boolean writeBack = Boolean.TRUE.equals(req.writeBackToShot());
+
+        SupervisionRequestContext.Scope ctx = SupervisionRequestContext.current();
+        if (writeBack && !ctx.trustedSystemWriteback()) {
+            if (leaseService != null) {
+                leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(), ctx.holderId());
+            }
+            if (governanceService != null) {
+                governanceService.verifyWritableWithoutConsume(
+                        projectId, TargetKinds.SHOT, req.shotId(), false, false,
+                        ctx.overrideToken(), humanAction || ctx.humanOverride());
+            }
+        }
+
+        List<Path> cleanup = new ArrayList<>();
+        try {
+            Path inputSrc = mediaHelper.copyManagedMediaToTemp(
+                    projectId, verifiedMediaId, actor, "afv-p3b-25d-in-", ".img");
+            cleanup.add(inputSrc);
+            BufferedImage img = ImageIO.read(inputSrc.toFile());
+            if (img == null) {
+                throw SupervisionException.invalid("指定托管媒体不是有效静态图像，无法执行 2.5D 微动渲染");
+            }
+            Path normalizedPng = Files.createTempFile("afv-p3b-25d-base-", ".png");
+            cleanup.add(normalizedPng);
+            ImageIO.write(scaleToCanvas(img, width, height), "png", normalizedPng.toFile());
+
+            Path outMp4 = Files.createTempFile("afv-p3b-25d-out-", ".mp4");
+            cleanup.add(outMp4);
+            String vf = buildParallaxFilter(preset, durationSec, width, height, fps);
+            List<String> ffmpegArgs = List.of(
+                    "-loop", "1",
+                    "-i", normalizedPng.toAbsolutePath().toString(),
+                    "-t", String.format(Locale.ROOT, "%.3f", durationSec),
+                    "-vf", vf,
+                    "-c:v", "libx264",
+                    "-preset", "ultrafast",
+                    "-pix_fmt", "yuv420p",
+                    "-movflags", "+faststart",
+                    outMp4.toAbsolutePath().toString());
+            mediaHelper.runFfmpeg(ffmpegArgs, 60);
+
+            Phase2aManagedMediaHelper.ProbeSummary probe = mediaHelper.probeFile(outMp4);
+            if (!probe.hasVideo() || probe.durationSec() <= 0.1) {
+                throw SupervisionException.invalid("2.5D 微动视频合成校验失败，未检出有效视频轨");
+            }
+
+            MediaResource ingested = mediaHelper.ingestArtifact(
+                    projectId, outMp4,
+                    "shot-" + req.shotId() + "-25d-" + preset.toLowerCase(Locale.ROOT) + ".mp4",
+                    "video/mp4",
+                    "p3b-25d-" + req.shotId(),
+                    actor);
+            String mediaRef = MediaReference.of(ingested.id());
+
+            final int finalWidth = width;
+            final int finalHeight = height;
+            final double finalDur = probe.durationSec();
+            RoutingPlanView savedPlan = runInTransaction(() -> {
+                if (writeBack && !ctx.trustedSystemWriteback()) {
+                    if (leaseService != null) {
+                        leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(), ctx.holderId());
+                    }
+                    if (governanceService != null) {
+                        governanceService.requireWritable(
+                                projectId, TargetKinds.SHOT, req.shotId(), false, false,
+                                ctx.overrideToken(), humanAction || ctx.humanOverride());
+                    }
+                }
+                if (writeBack && storyboardItemMapper != null && shot != null) {
+                    storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
+                            .eq(StoryboardItem::getId, req.shotId())
+                            .set(StoryboardItem::getGeneratedVideoUrl, mediaRef));
+                }
+                String compiledSpec = compileModelDialect(
+                        "KEN_BURNS_25D_SPEC",
+                        findPromptShotSpec(projectId, req.shotId()),
+                        shot,
+                        null,
+                        Map.of("stillImageMediaId", verifiedMediaId),
+                        finalDur,
+                        preset);
+                LocalDateTime now = LocalDateTime.now();
+                ShotTierRoutingPlanEntity plan = planMapper.selectByProjectAndShotForUpdate(projectId, req.shotId());
+                if (plan == null) {
+                    plan = ShotTierRoutingPlanEntity.builder()
+                            .projectId(projectId)
+                            .episodeId(shot == null ? null : shot.getStoryboardEpisodeId())
+                            .shotId(req.shotId())
+                            .shotTier(TIER_B)
+                            .shotArchetype("AMBIENT_ESTABLISHING")
+                            .selectedModelCode("PARALLAX_25D_FFMPEG")
+                            .selectedGenerationMode("STATIC_25D_MOTION")
+                            .dialectFamily("KEN_BURNS_25D_SPEC")
+                            .tournamentBranchCount(1)
+                            .budgetPoolTarget("PRODUCTION_POOL")
+                            .estimatedComputeUnits(BigDecimal.valueOf(Math.max(1.0, round2(finalDur * 0.4))))
+                            .compiledDialectPrompt(compiledSpec)
+                            .referenceBindingsJson(json.write(Map.of("stillImageMediaId", verifiedMediaId)))
+                            .fallbackChainJson(json.write(List.of("PARALLAX_25D_FFMPEG")))
+                            .attemptIndex(0)
+                            .renderedMediaId(ingested.id())
+                            .status("RENDERED_25D")
+                            .createTime(now)
+                            .updateTime(now)
+                            .build();
+                    planMapper.insert(plan);
+                } else {
+                    plan.setSelectedModelCode("PARALLAX_25D_FFMPEG");
+                    plan.setSelectedGenerationMode("STATIC_25D_MOTION");
+                    plan.setDialectFamily("KEN_BURNS_25D_SPEC");
+                    plan.setCompiledDialectPrompt(compiledSpec);
+                    plan.setRenderedMediaId(ingested.id());
+                    plan.setStatus("RENDERED_25D");
+                    plan.setUpdateTime(now);
+                    planMapper.updateById(plan);
+                }
+                return toPlanView(plan, 0.0);
+            });
+
+            return new Render25dResult(
+                    savedPlan, ingested.id(), mediaRef, preset, finalDur, finalWidth, finalHeight, writeBack);
+        } catch (IOException ex) {
+            throw SupervisionException.invalid("B 级 2.5D 静帧微动渲染失败: " + ex.getMessage());
+        } finally {
+            for (Path temp : cleanup) {
+                mediaHelper.deleteQuietly(temp);
+            }
+        }
+    }
+
+    public List<RoutingPlanView> listRoutingPlans(Long projectId, Long episodeId, String shotTier) {
+        if (episodeId != null) {
+            ownershipHelper.verifyOptionalEpisodeOwnership(projectId, episodeId);
+        }
+        var query = Wrappers.<ShotTierRoutingPlanEntity>lambdaQuery()
+                .eq(ShotTierRoutingPlanEntity::getProjectId, projectId);
+        if (episodeId != null) {
+            query.eq(ShotTierRoutingPlanEntity::getEpisodeId, episodeId);
+        }
+        if (shotTier != null && !shotTier.isBlank() && !"ALL".equalsIgnoreCase(shotTier)) {
+            query.eq(ShotTierRoutingPlanEntity::getShotTier, normalizeEnum(shotTier, VALID_TIERS, "算力等级"));
+        }
+        query.orderByDesc(ShotTierRoutingPlanEntity::getUpdateTime).orderByDesc(ShotTierRoutingPlanEntity::getId);
+        return planMapper.selectList(query).stream().map(p -> toPlanView(p, 0.0)).toList();
+    }
+
+    public RoutingSummaryView getRoutingSummary(Long projectId) {
+        List<RoutingPlanView> plans = listRoutingPlans(projectId, null, null);
+        int sCount = 0;
+        int aCount = 0;
+        int bCount = 0;
+        BigDecimal totalEst = BigDecimal.ZERO;
+        for (RoutingPlanView p : plans) {
+            if (TIER_S.equals(p.shotTier())) {
+                sCount++;
+            } else if (TIER_A.equals(p.shotTier())) {
+                aCount++;
+            } else {
+                bCount++;
+            }
+            if (p.estimatedComputeUnits() != null) {
+                totalEst = totalEst.add(p.estimatedComputeUnits());
+            }
+        }
+        // 基线：全部按旗舰 H3 单镜估算 38.5 units（3.5s * 11 units/s）
+        BigDecimal baseline = BigDecimal.valueOf(plans.size()).multiply(BigDecimal.valueOf(38.5));
+        BigDecimal savings = baseline.subtract(totalEst).max(BigDecimal.ZERO);
+        double savingsPct = baseline.compareTo(BigDecimal.ZERO) == 0
+                ? 0.0
+                : round2(savings.doubleValue() * 100.0 / baseline.doubleValue());
+        return new RoutingSummaryView(
+                projectId, plans.size(), sCount, aCount, bCount,
+                scale2(totalEst), scale2(baseline), scale2(savings), savingsPct,
+                listProfiles(projectId));
+    }
+
+    static BigDecimal calculateSmoothedWinRate(int priorAlpha, int priorBeta, int attempts, int firstPass) {
+        double num = Math.max(1, priorAlpha) + Math.max(0, firstPass);
+        double den = Math.max(1, priorAlpha) + Math.max(1, priorBeta) + Math.max(0, attempts);
+        return BigDecimal.valueOf(num / den).setScale(4, RoundingMode.HALF_UP);
+    }
+
+    private ModelCapabilityProfileEntity recordProfileOutcomeForProject(Long projectId, String modelCode,
+                                                                        String generationMode, boolean firstPass) {
+        ModelCapabilityProfileEntity projectRow = profileMapper.selectByKeyForUpdate(
+                projectId, modelCode, generationMode);
+        LocalDateTime now = LocalDateTime.now();
+        if (projectRow == null) {
+            // 不直接修改 project_id=0 的平台全局行，避免跨项目胜率串扰；按需拷贝为项目定制画像行
+            ModelCapabilityProfileEntity base = profileMapper.selectOne(
+                    Wrappers.<ModelCapabilityProfileEntity>lambdaQuery()
+                            .eq(ModelCapabilityProfileEntity::getProjectId, 0L)
+                            .eq(ModelCapabilityProfileEntity::getModelCode, modelCode)
+                            .eq(ModelCapabilityProfileEntity::getGenerationMode, generationMode)
+                            .last("LIMIT 1"));
+            int priorA = base == null ? 3 : safeInt(base.getPriorAlpha());
+            int priorB = base == null ? 1 : safeInt(base.getPriorBeta());
+            int attempts = 1;
+            int passes = firstPass ? 1 : 0;
+            ModelCapabilityProfileEntity cloned = ModelCapabilityProfileEntity.builder()
+                    .projectId(projectId)
+                    .modelCode(modelCode)
+                    .generationMode(generationMode)
+                    .dialectFamily(base == null ? "STRUCTURED_8SLOT_H3" : base.getDialectFamily())
+                    .displayName(base == null ? modelCode : base.getDisplayName())
+                    .minDurationSec(base == null ? BigDecimal.valueOf(1.50) : base.getMinDurationSec())
+                    .maxDurationSec(base == null ? BigDecimal.valueOf(6.00) : base.getMaxDurationSec())
+                    .costUnitsPerSec(base == null ? BigDecimal.valueOf(6.000) : base.getCostUnitsPerSec())
+                    .priorAlpha(priorA)
+                    .priorBeta(priorB)
+                    .attemptCount(attempts)
+                    .firstPassCount(passes)
+                    .smoothedWinRate(calculateSmoothedWinRate(priorA, priorB, attempts, passes))
+                    .fallbackModelCode(base == null ? null : base.getFallbackModelCode())
+                    .enabled(base == null ? 1 : base.getEnabled())
+                    .createTime(now)
+                    .updateTime(now)
+                    .build();
+            if (transactionManager != null) {
+                ModelCapabilityProfileEntity seed = ModelCapabilityProfileEntity.builder()
+                        .projectId(projectId)
+                        .modelCode(modelCode)
+                        .generationMode(generationMode)
+                        .dialectFamily(base == null ? "STRUCTURED_8SLOT_H3" : base.getDialectFamily())
+                        .displayName(base == null ? modelCode : base.getDisplayName())
+                        .minDurationSec(base == null ? BigDecimal.valueOf(1.50) : base.getMinDurationSec())
+                        .maxDurationSec(base == null ? BigDecimal.valueOf(6.00) : base.getMaxDurationSec())
+                        .costUnitsPerSec(base == null ? BigDecimal.valueOf(6.000) : base.getCostUnitsPerSec())
+                        .priorAlpha(priorA)
+                        .priorBeta(priorB)
+                        .attemptCount(0)
+                        .firstPassCount(0)
+                        .smoothedWinRate(calculateSmoothedWinRate(priorA, priorB, 0, 0))
+                        .fallbackModelCode(base == null ? null : base.getFallbackModelCode())
+                        .enabled(base == null ? 1 : base.getEnabled())
+                        .createTime(now)
+                        .updateTime(now)
+                        .build();
+                executeInNewTransaction(() -> profileMapper.insertIgnoreIfAbsent(seed));
+                projectRow = profileMapper.selectByKeyForUpdate(projectId, modelCode, generationMode);
+                if (projectRow == null) {
+                    throw SupervisionException.notFound("初始化项目模型画像失败: " + modelCode);
+                }
+            } else {
+                try {
+                    profileMapper.insert(cloned);
+                    return cloned;
+                } catch (DuplicateKeyException raced) {
+                    projectRow = profileMapper.selectByKeyForUpdate(projectId, modelCode, generationMode);
+                    if (projectRow == null) {
+                        throw raced;
+                    }
+                }
+            }
+        }
+        int attempts = safeInt(projectRow.getAttemptCount()) + 1;
+        int passes = safeInt(projectRow.getFirstPassCount()) + (firstPass ? 1 : 0);
+        projectRow.setAttemptCount(attempts);
+        projectRow.setFirstPassCount(passes);
+        projectRow.setSmoothedWinRate(calculateSmoothedWinRate(
+                safeInt(projectRow.getPriorAlpha()), safeInt(projectRow.getPriorBeta()), attempts, passes));
+        projectRow.setUpdateTime(now);
+        profileMapper.updateById(projectRow);
+        return projectRow;
+    }
+
+    private Integer executeInNewTransaction(Supplier<Integer> action) {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        template.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        return template.execute(status -> action.get());
+    }
+
+    private List<ModelCapabilityProfileEntity> resolveEffectiveProfiles(Long projectId) {
+        List<ModelCapabilityProfileEntity> defaults = profileMapper.selectList(
+                Wrappers.<ModelCapabilityProfileEntity>lambdaQuery()
+                        .eq(ModelCapabilityProfileEntity::getProjectId, 0L));
+        List<ModelCapabilityProfileEntity> overrides = profileMapper.selectList(
+                Wrappers.<ModelCapabilityProfileEntity>lambdaQuery()
+                        .eq(ModelCapabilityProfileEntity::getProjectId, projectId));
+        Map<String, ModelCapabilityProfileEntity> merged = new LinkedHashMap<>();
+        if (defaults != null) {
+            for (ModelCapabilityProfileEntity d : defaults) {
+                merged.put(d.getModelCode() + "::" + d.getGenerationMode(), d);
+            }
+        }
+        if (overrides != null) {
+            for (ModelCapabilityProfileEntity o : overrides) {
+                merged.put(o.getModelCode() + "::" + o.getGenerationMode(), o);
+            }
+        }
+        return new ArrayList<>(merged.values());
+    }
+
+    private ModelCapabilityProfileEntity findBestProfileByCode(Long projectId, String modelCode) {
+        return resolveEffectiveProfiles(projectId).stream()
+                .filter(p -> p.getEnabled() != null && p.getEnabled() == 1)
+                .filter(p -> modelCode.equalsIgnoreCase(p.getModelCode()))
+                .max(Comparator.comparing(p -> p.getSmoothedWinRate() == null ? BigDecimal.ZERO : p.getSmoothedWinRate()))
+                .orElse(null);
+    }
+
+    private ModelCapabilityProfileEntity selectOptimalProfile(List<ModelCapabilityProfileEntity> active,
+                                                              String tier,
+                                                              boolean hasDualAnchors,
+                                                              int subjectCount,
+                                                              boolean preferZeroGpu25d,
+                                                              double recipeBonus) {
+        return active.stream()
+                .max(Comparator.comparingDouble(p -> scoreProfileForShot(
+                        p, tier, hasDualAnchors, subjectCount, preferZeroGpu25d, recipeBonus)))
+                .orElse(active.getFirst());
+    }
+
+    private double scoreProfileForShot(ModelCapabilityProfileEntity p, String tier,
+                                       boolean hasDualAnchors, int subjectCount,
+                                       boolean preferZeroGpu25d, double recipeBonus) {
+        double winRate = p.getSmoothedWinRate() == null ? 0.5 : p.getSmoothedWinRate().doubleValue();
+        double cost = p.getCostUnitsPerSec() == null ? 6.0 : p.getCostUnitsPerSec().doubleValue();
+        String mode = p.getGenerationMode();
+        String code = p.getModelCode();
+
+        if (TIER_S.equals(tier)) {
+            double bonus = 0.0;
+            if (hasDualAnchors && "FIRST_LAST_FRAME_FLF".equals(mode)) {
+                bonus += 0.35;
+            }
+            if ("H3_FLAGSHIP".equals(code) || "FLF_BRIDGE_PRO".equals(code)) {
+                bonus += 0.25;
+            }
+            if ("STATIC_25D_MOTION".equals(mode) || "H3_LITE".equals(code)) {
+                bonus -= 0.40;
+            }
+            return winRate * 0.60 + bonus + recipeBonus * 0.15;
+        }
+        if (TIER_B.equals(tier)) {
+            double bonus = 0.0;
+            if (preferZeroGpu25d && "STATIC_25D_MOTION".equals(mode)) {
+                bonus += 0.60;
+            } else if ("STATIC_25D_MOTION".equals(mode)) {
+                bonus += 0.40;
+            } else if ("H3_LITE".equals(code)) {
+                bonus += 0.30;
+            } else {
+                bonus -= 0.35;
+            }
+            return winRate * 0.25 + bonus - (cost * 0.03);
+        }
+        // A_CORE: 优先双锚点 FLF，其次多人同框 R2V，其余走高胜率性价比标准模型
+        double bonus = 0.0;
+        if (hasDualAnchors && "FIRST_LAST_FRAME_FLF".equals(mode)) {
+            bonus += 0.38;
+        } else if (subjectCount >= 2 && "MULTI_SUBJECT_R2V".equals(mode)) {
+            bonus += 0.38;
+        } else if ("H3_STANDARD".equals(code)) {
+            bonus += 0.28;
+        }
+        if ("STATIC_25D_MOTION".equals(mode)) {
+            bonus -= 0.45;
+        }
+        return winRate * 0.45 + bonus - (cost * 0.01) + recipeBonus * 0.10;
+    }
+
+    private List<String> buildFallbackChain(ModelCapabilityProfileEntity chosen,
+                                            List<ModelCapabilityProfileEntity> active) {
+        Map<String, ModelCapabilityProfileEntity> byCode = new LinkedHashMap<>();
+        for (ModelCapabilityProfileEntity p : active) {
+            byCode.putIfAbsent(p.getModelCode(), p);
+        }
+        Set<String> chain = new LinkedHashSet<>();
+        chain.add(chosen.getModelCode());
+        String next = chosen.getFallbackModelCode();
+        int guard = 0;
+        while (next != null && !next.isBlank() && guard < 8) {
+            String upper = next.trim().toUpperCase(Locale.ROOT);
+            if (!chain.add(upper)) {
+                break;
+            }
+            ModelCapabilityProfileEntity nextProfile = byCode.get(upper);
+            next = nextProfile == null ? null : nextProfile.getFallbackModelCode();
+            guard++;
+        }
+        return new ArrayList<>(chain);
+    }
+
+    private String resolveArchetype(String explicit, StoryboardItem shot, int seqIndex,
+                                    boolean hasDialogue, int motionScore) {
+        if (explicit != null && !explicit.isBlank()) {
+            return normalizeEnum(explicit, VALID_ARCHETYPES, "镜头原型");
+        }
+        if (seqIndex <= 2) {
+            return "OPENING_HOOK";
+        }
+        String text = ((shot == null ? "" : nullSafe(shot.getContent())) + " "
+                + (shot == null ? "" : nullSafe(shot.getShotType()))).toLowerCase(Locale.ROOT);
+        if (containsAny(text, "空镜", "风景", "外景", "远景", "全景建立", "establishing", "ambient")) {
+            return "AMBIENT_ESTABLISHING";
+        }
+        if (containsAny(text, "物件", "道具", "特写", "桌面", "信封", "手机", "钥匙", "prop", "cutaway")) {
+            return hasDialogue ? "DIALOGUE_ACTING" : "PROP_CUTAWAY";
+        }
+        if (motionScore >= 75 || containsAny(text, "打斗", "爆炸", "追逐", "奔跑", "跃起", "冲突", "高潮", "action")) {
+            return "CLIMAX_ACTION";
+        }
+        if (hasDialogue && containsAny(text, "过肩", "反打", "ots", "reverse")) {
+            return "OTS_REVERSE";
+        }
+        if (hasDialogue) {
+            return "DIALOGUE_ACTING";
+        }
+        return motionScore <= 30 ? "AMBIENT_ESTABLISHING" : "DIALOGUE_ACTING";
+    }
+
+    private String resolveTier(String explicit, String archetype, int seqIndex,
+                               boolean hasDialogue, int motionScore) {
+        if (explicit != null && !explicit.isBlank()) {
+            return normalizeEnum(explicit, VALID_TIERS, "算力等级");
+        }
+        if ("OPENING_HOOK".equals(archetype) || "CLIMAX_ACTION".equals(archetype)
+                || seqIndex <= 2 || motionScore >= 78) {
+            return TIER_S;
+        }
+        if (("AMBIENT_ESTABLISHING".equals(archetype) || "PROP_CUTAWAY".equals(archetype)) && !hasDialogue) {
+            return TIER_B;
+        }
+        return TIER_A;
+    }
+
+    private double lookupRecipeWinRateBonus(Long projectId, String archetype, double durationSec) {
+        if (recipeFlywheelService == null) {
+            return 0.0;
+        }
+        try {
+            var recs = recipeFlywheelService.recommendRecipes(
+                    projectId,
+                    new ShotRecipeFlywheelService.RecommendRecipeRequest(
+                            null, archetype, null, null, BigDecimal.valueOf(durationSec), true, 3));
+            if (recs == null || recs.isEmpty()) {
+                return 0.0;
+            }
+            return recs.getFirst().winRateScore().doubleValue();
+        } catch (RuntimeException ignored) {
+            return 0.0;
+        }
+    }
+
+    private int estimateSubjectCount(StoryboardItem shot, List<String> subjectMediaIds) {
+        if (subjectMediaIds != null && !subjectMediaIds.isEmpty()) {
+            return subjectMediaIds.size();
+        }
+        if (shot == null || shot.getCharacterIds() == null || shot.getCharacterIds().isBlank()) {
+            return 1;
+        }
+        try {
+            List<Long> ids = json.read(shot.getCharacterIds(), LONG_LIST);
+            return ids == null || ids.isEmpty() ? 1 : ids.size();
+        } catch (RuntimeException ignored) {
+            return 1;
+        }
+    }
+
+    private int estimateMotionIntensity(StoryboardItem shot) {
+        if (shot == null) {
+            return 50;
+        }
+        String text = (nullSafe(shot.getContent()) + " " + nullSafe(shot.getCameraMovement())).toLowerCase(Locale.ROOT);
+        if (containsAny(text, "爆炸", "追逐", "打斗", "挥剑", "飞跃", "疾跑", "爆发", "碰撞")) {
+            return 88;
+        }
+        if (containsAny(text, "空镜", "静止", "固定", "特写静物", "桌面", "远景全景")) {
+            return 20;
+        }
+        return 52;
+    }
+
+    private BigDecimal calculateEstimatedUnits(ModelCapabilityProfileEntity profile,
+                                               double durationSec, int branchCount) {
+        double perSec = profile.getCostUnitsPerSec() == null ? 6.0 : profile.getCostUnitsPerSec().doubleValue();
+        if ("STATIC_25D_MOTION".equals(profile.getGenerationMode())) {
+            return BigDecimal.valueOf(Math.max(1.0, round2(perSec * durationSec))).setScale(2, RoundingMode.HALF_UP);
+        }
+        double total = Math.max(1.0, perSec * durationSec * Math.max(1, branchCount));
+        return BigDecimal.valueOf(round2(total)).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private String buildParallaxFilter(String preset, double durationSec, int width, int height, int fps) {
+        int frames = Math.max(12, (int) Math.round(durationSec * fps));
+        String zoompan = switch (preset) {
+            case "SLOW_PUSH_IN" -> String.format(Locale.ROOT,
+                    "zoompan=z='min(zoom+0.0018,1.14)':d=%d:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d",
+                    frames, width, height, fps);
+            case "SLOW_PULL_OUT" -> String.format(Locale.ROOT,
+                    "zoompan=z='max(1.14-0.0018*on,1.0)':d=%d:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d",
+                    frames, width, height, fps);
+            case "PAN_LEFT_TO_RIGHT" -> String.format(Locale.ROOT,
+                    "zoompan=z='1.12':d=%d:x='(iw-iw/zoom)*on/%d':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d",
+                    frames, Math.max(1, frames - 1), width, height, fps);
+            case "PAN_RIGHT_TO_LEFT" -> String.format(Locale.ROOT,
+                    "zoompan=z='1.12':d=%d:x='(iw-iw/zoom)*(1-on/%d)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d",
+                    frames, Math.max(1, frames - 1), width, height, fps);
+            default -> throw SupervisionException.invalid("不支持的 2.5D 运镜预设: " + preset);
+        };
+        return zoompan + ",vignette=angle=PI/5,format=yuv420p";
+    }
+
+    private String normalizeMotionPresetStrict(String raw) {
+        String candidate = (raw == null || raw.isBlank()) ? "SLOW_PUSH_IN" : raw.trim().toUpperCase(Locale.ROOT);
+        if (!MOTION_PRESETS.contains(candidate)) {
+            throw SupervisionException.invalid("不支持的 2.5D 运镜预设: " + raw
+                    + "（仅支持白名单 SLOW_PUSH_IN / SLOW_PULL_OUT / PAN_LEFT_TO_RIGHT / PAN_RIGHT_TO_LEFT）");
+        }
+        return candidate;
+    }
+
+    private String normalizeMotionPreset(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "SLOW_PUSH_IN";
+        }
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        if (MOTION_PRESETS.contains(upper)) {
+            return upper;
+        }
+        if (upper.contains("PULL") || upper.contains("OUT") || raw.contains("拉")) {
+            return "SLOW_PULL_OUT";
+        }
+        if (upper.contains("RIGHT_TO_LEFT") || raw.contains("左摇")) {
+            return "PAN_RIGHT_TO_LEFT";
+        }
+        if (upper.contains("LEFT_TO_RIGHT") || raw.contains("右摇") || upper.contains("PAN")) {
+            return "PAN_LEFT_TO_RIGHT";
+        }
+        return "SLOW_PUSH_IN";
+    }
+
+    private BufferedImage scaleToCanvas(BufferedImage src, int width, int height) {
+        BufferedImage canvas = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = canvas.createGraphics();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.setColor(new Color(14, 16, 22));
+            g.fillRect(0, 0, width, height);
+            double scale = Math.max((double) width / src.getWidth(), (double) height / src.getHeight());
+            int drawW = Math.max(1, (int) Math.round(src.getWidth() * scale));
+            int drawH = Math.max(1, (int) Math.round(src.getHeight() * scale));
+            int dx = (width - drawW) / 2;
+            int dy = (height - drawH) / 2;
+            g.drawImage(src, dx, dy, drawW, drawH, null);
+        } finally {
+            g.dispose();
+        }
+        return canvas;
+    }
+
+    private Map<String, Object> buildReferenceBindings(String firstFrameId, String lastFrameId,
+                                                       String sceneMediaId, List<String> subjectMediaIds) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        if (firstFrameId != null) {
+            map.put("firstFrameMediaId", firstFrameId);
+        }
+        if (lastFrameId != null) {
+            map.put("lastFrameMediaId", lastFrameId);
+        }
+        if (sceneMediaId != null) {
+            map.put("sceneMediaId", sceneMediaId);
+        }
+        if (subjectMediaIds != null && !subjectMediaIds.isEmpty()) {
+            List<String> cleaned = new ArrayList<>();
+            for (String id : subjectMediaIds) {
+                if (id != null && !id.isBlank()) {
+                    cleaned.add(MediaReference.managed(id.trim()) ? MediaReference.id(id.trim()) : id.trim());
+                }
+            }
+            map.put("subjectMediaIds", cleaned);
+        }
+        return map;
+    }
+
+    private PromptShotSpecEntity findPromptShotSpec(Long projectId, Long shotId) {
+        if (promptSpecMapper == null || shotId == null) {
+            return null;
+        }
+        return promptSpecMapper.selectOne(Wrappers.<PromptShotSpecEntity>lambdaQuery()
+                .eq(PromptShotSpecEntity::getProjectId, projectId)
+                .eq(PromptShotSpecEntity::getShotId, shotId)
+                .last("LIMIT 1"));
+    }
+
+    private String resolveSlot(String key, Map<String, String> overrides, String fromSpec, String fallback) {
+        if (overrides != null) {
+            String ov = overrides.get(key);
+            if (ov != null && !ov.isBlank()) {
+                return ov.trim();
+            }
+        }
+        if (fromSpec != null && !fromSpec.isBlank()) {
+            return fromSpec.trim();
+        }
+        return fallback == null || fallback.isBlank() ? "" : fallback.trim();
+    }
+
+    private String extractManagedId(String... urls) {
+        for (String u : urls) {
+            if (u != null && MediaReference.managed(u.trim())) {
+                return MediaReference.id(u.trim());
+            }
+        }
+        return null;
+    }
+
+    private String normalizeEnum(String raw, Set<String> allowed, String label) {
+        if (raw == null || raw.isBlank()) {
+            throw SupervisionException.invalid(label + " 不能为空");
+        }
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        if (!allowed.contains(upper)) {
+            throw SupervisionException.invalid("不支持的" + label + ": " + raw);
+        }
+        return upper;
+    }
+
+    private String requireCode(String raw, String label) {
+        if (raw == null || raw.isBlank()) {
+            throw SupervisionException.invalid(label + " 不能为空");
+        }
+        return raw.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private boolean containsAny(String text, String... keywords) {
+        for (String kw : keywords) {
+            if (text.contains(kw)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String readString(Map<String, Object> map, String key, String defaultValue) {
+        if (map == null || map.get(key) == null) {
+            return defaultValue;
+        }
+        String s = String.valueOf(map.get(key)).trim();
+        return s.isEmpty() ? defaultValue : s;
+    }
+
+    private List<String> readStringList(Map<String, Object> map, String key) {
+        if (map == null || !(map.get(key) instanceof List<?> rawList)) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        for (Object o : rawList) {
+            if (o != null && !String.valueOf(o).isBlank()) {
+                result.add(String.valueOf(o).trim());
+            }
+        }
+        return result;
+    }
+
+    private List<String> parseStringList(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        List<String> parsed = json.read(raw, STRING_LIST);
+        return parsed == null ? List.of() : parsed;
+    }
+
+    private Map<String, Object> parseMap(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Map.of();
+        }
+        Map<String, Object> parsed = json.read(raw, MAP_TYPE);
+        return parsed == null ? Map.of() : parsed;
+    }
+
+    private <T> T runInTransaction(Supplier<T> action) {
+        if (transactionManager == null) {
+            return action.get();
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        return template.execute(status -> action.get());
+    }
+
+    private ModelProfileView toProfileView(ModelCapabilityProfileEntity e) {
+        return new ModelProfileView(
+                e.getId(),
+                e.getProjectId(),
+                Long.valueOf(0L).equals(e.getProjectId()),
+                e.getModelCode(),
+                e.getGenerationMode(),
+                e.getDialectFamily(),
+                e.getDisplayName(),
+                e.getMinDurationSec(),
+                e.getMaxDurationSec(),
+                e.getCostUnitsPerSec(),
+                safeInt(e.getPriorAlpha()),
+                safeInt(e.getPriorBeta()),
+                safeInt(e.getAttemptCount()),
+                safeInt(e.getFirstPassCount()),
+                e.getSmoothedWinRate() == null ? BigDecimal.ZERO : e.getSmoothedWinRate(),
+                e.getFallbackModelCode(),
+                e.getEnabled() != null && e.getEnabled() == 1,
+                e.getUpdateTime());
+    }
+
+    private RoutingPlanView toPlanView(ShotTierRoutingPlanEntity e, double recipeBonus) {
+        return new RoutingPlanView(
+                e.getId(),
+                e.getProjectId(),
+                e.getEpisodeId(),
+                e.getShotId(),
+                e.getShotTier(),
+                e.getShotArchetype(),
+                e.getSelectedModelCode(),
+                e.getSelectedGenerationMode(),
+                e.getDialectFamily(),
+                safeInt(e.getTournamentBranchCount()),
+                e.getBudgetPoolTarget(),
+                e.getEstimatedComputeUnits(),
+                e.getCompiledDialectPrompt(),
+                parseMap(e.getReferenceBindingsJson()),
+                parseStringList(e.getFallbackChainJson()),
+                safeInt(e.getAttemptIndex()),
+                e.getLastFailureCode(),
+                e.getRenderedMediaId(),
+                e.getStatus(),
+                round2(recipeBonus),
+                e.getUpdateTime());
+    }
+
+    private int safeInt(Integer v) {
+        return v == null ? 0 : v;
+    }
+
+    private String nullSafe(String s) {
+        return s == null ? "" : s;
+    }
+
+    private String trimToNull(String s) {
+        if (s == null || s.isBlank()) {
+            return null;
+        }
+        return s.trim();
+    }
+
+    private BigDecimal scale2(BigDecimal v) {
+        return v.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private BigDecimal scale3(BigDecimal v) {
+        return v.setScale(3, RoundingMode.HALF_UP);
+    }
+
+    private double round2(double val) {
+        return Math.round(val * 100.0) / 100.0;
+    }
+}

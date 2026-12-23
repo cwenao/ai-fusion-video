@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase3b.CrossEpisodeCircuitEventMapper">
+    <select id="selectByIdForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase3b.CrossEpisodeCircuitEventEntity">
+        SELECT *
+        FROM afv_cross_episode_circuit_event
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+</mapper>

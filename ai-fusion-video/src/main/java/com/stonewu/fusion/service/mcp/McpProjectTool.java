@@ -129,8 +129,43 @@ enum McpProjectTool {
     SHOT_RECIPE_DISTILL(true, "从一次过审或标杆镜头蒸馏沉淀 8 维提示词骨架与黄金时长窗口 ShotRecipe 配方"),
     SHOT_RECIPE_RECOMMEND(false, "按题材画风、场次类型、景别运镜与目标时长召回 Top-K 高胜率 ShotRecipe 配方"),
     SHOT_RECIPE_FEEDBACK(true, "回传 ShotRecipe 复用后的过审/打回结果以动态升降权"),
-    FLYWHEEL_METRICS_GET(false, "查询跨集一次过审率曲线、单已签收镜头平均成本曲线及 L1/L2/L3 返修分布");
+    FLYWHEEL_METRICS_GET(false, "查询跨集一次过审率曲线、单已签收镜头平均成本曲线及 L1/L2/L3 返修分布"),
     // === END PHASE 2B ===
+    // === BEGIN PHASE 3A ===
+    NARRATIVE_CONTRACT_UPSERT(true, "新增或更新单集漫剧留存契约（开场3秒钩子、爽点间隔、纯对白上限与集末断章）"),
+    NARRATIVE_BEAT_UPSERT(true, "新增或更新结构化叙事节拍（类型、时长、动作密度、张力评分与知情权引用）"),
+    FORESHADOW_LEDGER_UPSERT(true, "新增或更新跨集伏笔投放与回收账本记录"),
+    EPISTEMIC_STATE_UPSERT(true, "新增或更新角色跨集知情权状态矩阵与防穿帮泄露关键词"),
+    NARRATIVE_GATE_EVALUATE(false, "评估单集叙事钩子/反站桩/断章/知情权/伏笔门禁，并可选返回全季心电图与知情权上下文切片"),
+    STAGE_BLOCKING_UPSERT(true, "新增或更新镜头2.5D舞台走位坐标、朝向、持物手与摄像机视锥并确定性推导银幕投影"),
+    STAGE_BLOCKING_VALIDATE_SCENE(false, "校验同场次跨镜正反打180°轴线跳轴与无声明角色瞬移，给出镜像修正机位"),
+    STAGE_KEYFRAME_PAIR_COMPOSE(true, "事务外绘制双联2.5D空间引导图并绑定首尾双关键帧，可选同步回写8维提示词规范"),
+    STAGE_BLOCKING_GET(false, "读取镜头2.5D舞台走位方案、投影推导结果与首尾双关键帧锚点对"),
+    PERFORMANCE_DIALOGUE_ROUTE(true, "配置镜头对白表演路由（LIPSYNC/OS/VO/BREATH）与自动闭嘴/口型约束子句"),
+    PERFORMANCE_LIPSYNC_VERIFY(true, "事务外执行真实PCM声压包络与下半脸口部运动对齐分析，拦截腹语静止或OS张嘴穿帮"),
+    SOUNDSCAPE_CUE_REGISTER(true, "注册同项目托管BGM/SFX声景素材，或通过FFmpeg合成标准原型声景音频"),
+    SOUNDSCAPE_CUE_SEARCH(false, "按类别与情绪关键词检索项目声景库"),
+    SOUNDSCAPE_MIX_PLAN_UPSERT(true, "新增或更新单集多轨声景混音编排（BGM段落、卡点SFX、人声闪避与-14 LUFS母带配置）"),
+    EPISODE_MASTER_RENDER(true, "事务外调用FFmpeg执行BGM闪避混音、卡点SFX、-14 LUFS标准化、ebur128实测与Java2D字幕成片渲染"),
+    // === END PHASE 3A ===
+    // === BEGIN PHASE 3B ===
+    MODEL_PROFILE_UPSERT(true, "新增或覆盖项目级异构视频模型与生成模式能力画像"),
+    MODEL_PROFILE_LIST(false, "查询项目生效的异构视频模型能力画像与拉普拉斯平滑胜率"),
+    SHOT_TIER_CLASSIFY_AND_ROUTE(true, "对分镜执行 S/A/B 算力分级、异构多模型路由并确定性编译目标模型提示词方言"),
+    SHOT_ROUTE_REPORT_OUTCOME(true, "回填路由执行结果并平滑更新胜率，失败时沿降级链自动切换模型并重编译方言"),
+    SHOT_B_TIER_25D_RENDER(true, "在数据库事务外调用真实 FFmpeg 将同项目静态图渲染为 B 级 2.5D 微动过渡视频"),
+    AUTONOMY_POLICY_UPSERT(true, "配置项目级分级自动驾驶治理策略与强制人工审批里程碑"),
+    AUTONOMY_GATE_EVALUATE(true, "执行目标级自动驾驶放行或挂起裁决（含审美校准红牌与必审里程碑保护）"),
+    TASTE_CALIBRATION_RECORD(true, "记录人类推翻 VLM 的正负视觉审美校准样本并同步沉淀至项目审美记忆库"),
+    TASTE_CALIBRATION_PACK_GET(false, "获取项目当前生效的正负审美校准标尺、维度偏移与 Few-Shot 判例提示词"),
+    SCREENING_WORKSPACE_GET(false, "单次聚合获取总导演沉浸看片室（最新粗剪/预演、候选对照、五轨对齐镜头时间轴与省审统计）"),
+    SEASON_BATCH_DRY_RUN(true, "执行整季多集开工前零算力试算沙盒，输出算力区间、预算缺口与人类停靠点清单"),
+    SEASON_BATCH_CREATE_AND_START(true, "创建并启动整季多集并行制片 DAG 批次（含跨集衔接依赖与共享资产清单）"),
+    SEASON_DAG_CLAIM_NEXT(true, "并发安全领活下一个 READY 的整季 DAG 节点（严格受 max_parallel_episodes 约束）"),
+    SEASON_DAG_NODE_COMPLETE(true, "回填整季 DAG 节点完成状态并按拓扑自动解锁下游节点"),
+    SEASON_CIRCUIT_TRIP(true, "触发跨集血缘实时熔断器，原子冻结其他集数依赖脏资产的节点并记录避免浪费算力"),
+    SEASON_CIRCUIT_RECOVER(true, "校验上游脏资产已脱离 DIRTY 后精准解冻恢复跨集熔断节点");
+    // === END PHASE 3B ===
 
     final boolean write;
     final String description;

@@ -1,6 +1,6 @@
 ---
 name: fusion-multi-model-orchestration
-description: 编排融光项目从想法、梗概和全季剧本到剧集圣经、资产生图、防割裂分镜、8 维 H3 视频提示词、2D Animatic 预演锁稿、多模态视觉预审、多轨粗剪与赛马/微创返修的多模型 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（50 个治理与创作工具）协同的项目。
+description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、2D Animatic 预演、审美校准 VLM 预审、多轨声景 -14 LUFS 母带到分级自动驾驶总导演沉浸看片室的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（81 个监督与 AI-Native 工具，全仓 153 个 MCP 工具）协同的项目。
 ---
 
 ## 角色分工表
@@ -9,16 +9,17 @@ description: 编排融光项目从想法、梗概和全季剧本到剧集圣经�
 | --- | --- | --- | --- |
 | 想法 | 创意 worker | Codex / GPT | 用户需求 → 创意简报与范围（绑定 `Production Run`） |
 | 故事梗概 | 编剧 worker | Codex / GPT | 创意简报 → 全季梗概（`SYNOPSIS` 里程碑锁稿） |
-| 单集剧本 | 编剧 worker | Codex / GPT | 锁定梗概、集数 → 全部集的剧本（`EPISODE_SCRIPT` 里程碑锁稿） |
+| 单集剧本与叙事知情权 | 编剧 worker | Codex / GPT + Fusion MCP | 锁定梗概、集数 → 全集剧本 + 留存契约/节拍/伏笔/知情权矩阵（`fusion_narrative_contract_upsert`、`fusion_narrative_beat_upsert`、`fusion_foreshadow_ledger_upsert`、`fusion_epistemic_state_upsert`）并通过 `fusion_narrative_gate_evaluate` 与 `EPISODE_SCRIPT` 锁稿 |
+| 整季并行排产与沙盒 | 排产 worker | Codex / GPT + Fusion MCP | 已锁圣经与集数 → `fusion_season_batch_dry_run` 零算力试算报告 + `fusion_season_batch_create_and_start` 启动 DAG 批次，多 worker 通过 `fusion_season_dag_claim_next` / `fusion_season_dag_node_complete` 并行扇出，共享资产标脏自动或显式触发 `fusion_season_circuit_trip` / `fusion_season_circuit_recover` |
 | 视觉资产、场景提取与剧集圣经 | 提取 worker | Codex / GPT + Fusion MCP | 全部剧本 → 资产/场景清单 + 跨集跨场角色变体（`fusion_bible_variant_upsert`）+ 场次 `SceneRig`（`fusion_bible_scene_rig_upsert`） |
-| 视觉资产、场景提示词 | 提示词 worker | Codex / GPT + Fusion MCP | 清单、圣经上下文包（`fusion_context_pack_get`）、审美记忆（`fusion_aesthetic_context_get`）→ 逐项生图提示词 |
+| 视觉资产、场景提示词 | 提示词 worker | Codex / GPT + Fusion MCP | 清单、圣经上下文包（`fusion_context_pack_get`，自动聚合 `narrativeEpistemicSlice` 与 `stageBlockingSummary`）、审美记忆（`fusion_aesthetic_context_get`）→ 逐项生图提示词 |
 | Fusion 资产同步 | 同步 worker | Codex / GPT + Fusion MCP | 资产、提示词、目标租约 → 项目资产与子资产 ID、血缘图同步（`fusion_lineage_sync`） |
 | Fusion 单张或批量生图 | 生图 worker | Codex / GPT + Fusion MCP（项目图像模型） | 已同步资产（关键锚点可走 `fusion_tournament_*` 2–4 路探索赛马）→ 定妆照/场景主视觉媒体 ID 与 `ASSET_LOOKDEV` 锁稿 |
-| 分镜草案、拆场与音色导轨 | 分镜 worker | Codex / GPT + Fusion MCP | 全集剧本、圣经 `ContextPack`、高胜率配方（`fusion_shot_recipe_recommend`）→ 经 `fusion_shot_plan_validate` 校验的逐场逐镜接力链 + 音色锚点与配音时长（`fusion_voice_cast_upsert` / `fusion_dialogue_audio_bind`） |
+| 分镜草案、拆场、舞台走位与音色导轨 | 分镜 worker | Codex / GPT + Fusion MCP | 全集剧本、圣经 `ContextPack`、高胜率配方（`fusion_shot_recipe_recommend`）→ 经 `fusion_shot_plan_validate` 校验的接力链 + 2.5D 舞台走位/180° 轴线/首尾双关键帧（`fusion_stage_blocking_upsert`、`fusion_stage_blocking_validate_scene`、`fusion_stage_keyframe_pair_compose`、`fusion_stage_blocking_get`）+ 表演对白路由（`fusion_performance_dialogue_route`）与音色配音（`fusion_voice_cast_upsert` / `fusion_dialogue_audio_bind`） |
 | 2D Animatic 动态预演锁稿 | 预剪 worker | Codex / GPT + Fusion MCP | 已测时长配音 + 关键帧/分镜清单 → `fusion_animatic_render` 合成 2D 预演成片并提交 `ANIMATIC_PRE_VIZ` 里程碑锁稿 |
-| 8 维 H3 视频提示词 | 提示词 worker | Codex / GPT + Fusion MCP | 锁定分镜、圣经与上镜尾帧、高胜率 `ShotRecipe` → `fusion_video_prompt_compile` 编译 8 维提示词并通过 `fusion_video_prompt_completeness_gate` 门禁 |
+| 8 维视频提示词与 S/A/B 多模型方言路由 | 提示词 worker | Codex / GPT + Fusion MCP | 锁定分镜、圣经、舞台走位与口型护栏、高胜率 `ShotRecipe` → `fusion_video_prompt_compile` + `fusion_video_prompt_completeness_gate` 门禁 → `fusion_model_profile_list` / `fusion_model_profile_upsert` + `fusion_shot_tier_classify_and_route`（自动提级高张力节拍为 `S_HERO` 并绑定 `FIRST_LAST_FRAME_FLF`；B 级静帧过渡可走 `fusion_shot_b_tier_25d_render`） |
 | Fusion 分镜同步 | 同步 worker | Codex / GPT + Fusion MCP | 分镜、8 维提示词与接力契约 → 镜头 ID、版本、血缘边与读回结果 |
-| Fusion 分镜视频生成、视觉预审与多轨粗剪 | 提交与预审 worker | Codex / GPT + Fusion MCP（H3） | 已锁 Animatic 的镜头 → `runId` 回填、FFmpeg 技术预检（`fusion_media_precheck_run`）、VLM 连续性预审（`fusion_vlm_critic_evaluate`）与热替换多轨粗剪（`fusion_timeline_hot_swap_shot` / `fusion_timeline_render_rough_cut`） |
+| 视频生成、口型预审、声景母带与总导演看片 | 提交与预审 worker | Codex / GPT + Fusion MCP（多模型路由/H3） | 已锁 Animatic 的镜头 → `runId` 回填、故障降级回报（`fusion_shot_route_report_outcome`）、FFmpeg 预检（`fusion_media_precheck_run`）、口型对齐校验（`fusion_performance_lipsync_verify`）、审美校准 VLM 预审（`fusion_vlm_critic_evaluate`）、分级自动驾驶签收（`fusion_autonomy_policy_upsert`、`fusion_autonomy_gate_evaluate`）、声景混音与 `-14 LUFS` 母带成片（`fusion_soundscape_cue_register`、`fusion_soundscape_cue_search`、`fusion_soundscape_mix_plan_upsert`、`fusion_episode_master_render`）直通总导演沉浸看片室（`fusion_screening_workspace_get`） |
 
 - 导演使用 GPT 系列模型，只做设计决策、里程碑锁稿、派工、赛马裁定和 Gate 裁定。查资料、产出正文、写代码、同步、生成、预检和渲染都由独立 worker 执行。
 - 一次制作流程使用一个平台原生 `Production Run`（`fusion_run_create_or_get`）和一个 Orca Run，以及唯一一名 agy Gemini 评审 worker（通过 `fusion_run_bind_reviewer` 绑定唯一评审会话锁）。评审会话独立于执行会话，跨工序和修订轮次原样复用，每次只评一轮。导演依据报告裁定。
@@ -26,32 +27,38 @@ description: 编排融光项目从想法、梗概和全季剧本到剧集圣经�
 
 ## 平台原生 AI-Native 流水线与事件驱动派工
 
-### 1. 开工初始化与原生台账绑定
+### 1. 开工初始化、叙事知情权锁死与整季沙盒排产
 - 开工前由导演或初始化 worker 调用 `fusion_run_create_or_get` 创建/幂等获取平台原生 `Production Run`（含 11 道工序状态机），随后在首次启动唯一 Gemini 评审会话时通过 `fusion_run_bind_reviewer` 锁定唯一 `reviewerSessionId`，防止任何环节误开第二条评审会话。
+- **剧本前期叙事与知情权硬门禁**：逐集通过 `fusion_narrative_contract_upsert` 锁定开场 3s 钩子/爽点间隔/纯对白上限/集末断章，用 `fusion_narrative_beat_upsert` 登记 `OPENING_3S_HOOK` / `REVERSAL_PAYOFF` / `CLIFFHANGER_CUT` 等结构化节拍，用 `fusion_foreshadow_ledger_upsert` 管理跨集伏笔投放与回收账本，用 `fusion_epistemic_state_upsert` 维护角色 `UNKNOWN` / `SUSPECTS` / `KNOWS_TRUTH` / `MISLED` 知情权矩阵与防泄露关键词；开工前强制运行 `fusion_narrative_gate_evaluate`（支持 `includeSeasonMap` 与 `includeContextSlice`），拦截未达标钩子、站桩对白与知情权穿帮（触发 `NARRATIVE_EPISTEMIC_BLOCKED` 事件）。
+- **整季多集并行排产与跨集熔断**：开工前先调用 `fusion_season_batch_dry_run` 执行零算力沙盒试算（输出算力区间、预算缺口与人类停靠点清单）；经总导演确认后通过 `fusion_season_batch_create_and_start` 启动整季 DAG 批次（配置 `maxParallelEpisodes` 与 `episodeSharedAssetIds`），多 worker 并发调用 `fusion_season_dag_claim_next` / `fusion_season_dag_node_complete` 领活与回填。当某个共享资产因 L3 返修标脏时，系统同事务自动触发跨集血缘实时熔断冻结其他并行集数依赖节点（亦可显式调用 `fusion_season_circuit_trip`），待上游恢复清洁后再通过 `fusion_season_circuit_recover` 精准解冻。
 - 每道工序推进与修订计数统一同步到 `fusion_run_stage_advance`（内置 5 轮上限自动升级至人类决策台），确保平台台账与 Orca Run 双侧一致。
 - 跨机或并行写入前必须先通过 `fusion_governance_lease_acquire` 申请目标级带 TTL 写入租约（长任务用 `fusion_governance_lease_renew` 续期，完工用 `fusion_governance_lease_release` 释放），并在写工具携带 `holderId` / `dispatchId`；已锁稿对象（`LOCKED`）未经人类决策台签发 `overrideToken` 严禁覆写。
 
 ### 2. 上下文聚合与高胜率配方复用
-- 提取、分镜、提示词和返修工序禁止手工拼凑零散上下文，统一调用 `fusion_context_pack_get`（可设 `tokenBudgetChars` 自动裁剪），一次拉齐剧本片段、当前集/场生效角色状态变体（`BibleCharacterVariant`）、场次 `SceneRig`（主光源/色温/180° 空间轴线/在场道具）、邻镜尾帧接力契约、项目审美记忆（正向标杆 + 高频缺陷规避 + 导演指令）、未解决缺陷与 Top-K 高胜率 `ShotRecipe`。
+- 提取、分镜、提示词和返修工序禁止手工拼凑零散上下文，统一调用 `fusion_context_pack_get`（可设 `tokenBudgetChars` 自动裁剪），一次拉齐剧本片段、当前集/场生效角色状态变体（`BibleCharacterVariant`）、场次 `SceneRig`（主光源/色温/180° 空间轴线/在场道具）、邻镜尾帧接力契约、项目审美记忆（正向标杆 + 高频缺陷规避 + 导演指令）、未解决缺陷、Top-K 高胜率 `ShotRecipe`，以及 Phase 3A 聚合注入的 `narrativeEpistemicSlice`（本集钩子/峰值张力、活跃伏笔、在场角色已知事实 vs 禁泄秘密）和 `stageBlockingSummary`（几何银幕落位与持物手锁）。
 - 关键创意锚点（`CHARACTER_LOOKDEV`、`SCENE_KEY_VISUAL`、`ACTION_STORYBOARD`、`VIDEO_PROMPT_VARIANT`）在发散探索期使用 `fusion_tournament_create` / `fusion_tournament_candidate_submit` 跑 2–4 路并行赛马（独立计入探索预算池，不挤占量产执行池，可用 `fusion_budget_pool_status` 核对双池余量）；人类通过 `fusion_tournament_resolve` 选出胜出分支并跨候选吸收局部特征后，自动沉淀至审美记忆标杆库与 `ShotRecipe` 飞轮。
 
-### 3. 防割裂分镜、8 维提示词门禁与 2D Animatic 锁稿
+### 3. 防割裂分镜、2.5D 舞台走位、S/A/B 多模型方言路由与 2D Animatic 锁稿
 - 分镜拆场工序必须先调用 `fusion_shot_plan_validate` 校验单节拍遵循时长窗口（推荐 2.0s–5.0s，严禁超长单镜硬塞多动作或连续碎切无接力），并对相邻镜头声明显式连续性接力契约：`TAIL_TO_HEAD_FRAME`（尾帧接首帧）、`AXIS_EYELINE_MATCH_CUT`（轴线/视线匹配切）或 `AUDIO_JL_BRIDGE`（J/L-Cut 音频桥接）。
-- H3 视频提示词工序必须通过 `fusion_video_prompt_compile` 将 8 维结构化槽位（主体变体锚点、场次光影锚点、景别轴线、运镜原语、起帧状态、单一原子动作弧、尾帧交接状态、风格与负向防崩护栏）编译为确定性提示词与参考媒体绑定清单；支持显式传入 `recipeId` 或自动按匹配的高胜率 `ShotRecipe` 补强负向护栏词、推荐接力模式与黄金时长区间提示，并强制通过 `fusion_video_prompt_completeness_gate`（≥ 85 分，0 BLOCKER）方可入库。
-- **生视频前必经 Animatic 里程碑**：先通过 `fusion_voice_cast_upsert` 锁定角色音色、通过 `fusion_dialogue_audio_bind` 绑定真实配音或合成占位导轨并由 FFprobe 实测回写镜头时长；随后调用 `fusion_timeline_manifest_upsert` 建声明式时间线并调用 `fusion_animatic_render`（`submitMilestoneLock: true`）产出 2D Animatic 动态故事板预演，提交 `ANIMATIC_PRE_VIZ` 决策单，待人类在决策台批准锁稿后再放行批量 H3 视频生成。
+- **2.5D 舞台走位与首尾双关键帧锚定**：对白与正反打场次必须调用 `fusion_stage_blocking_upsert` 登记角色平面坐标、朝向、持物手与机位视锥，调用 `fusion_stage_blocking_validate_scene` 拦截 180° 越轴跳轴（`STAGE_AXIS_CROSS_BLOCKED`）与无声明瞬移；通过 `fusion_stage_keyframe_pair_compose` 在事务外合成双联空间引导图并绑定 `firstKeyframeMediaId` / `lastKeyframeMediaId`（可选 `syncToPromptSpec: true`），后续可通过 `fusion_stage_blocking_get` 读回。
+- **对白表演与口型路由**：镜头关联台词时先调用 `fusion_performance_dialogue_route` 指定 `ON_SCREEN_LIPSYNC` / `INNER_MONOLOGUE_OS` / `OFF_SCREEN_VO` / `NON_VERBAL_BREATH`，自动生成并可回写闭嘴或口型约束子句（杜绝 OS 张嘴与腹语穿帮）。
+- **8 维提示词编译与 S/A/B 异构多模型路由**：先通过 `fusion_video_prompt_compile` 将 8 维结构化槽位与圣经、`stageBlockingSummary`、双关键帧锚点、口型护栏及高胜率 `ShotRecipe` 确定性编译，强制通过 `fusion_video_prompt_completeness_gate`（≥ 85 分，0 BLOCKER）；随后调用 `fusion_model_profile_list` / `fusion_model_profile_upsert` 维护异构能力画像，并通过 `fusion_shot_tier_classify_and_route` 执行 `S_HERO` / `A_CORE` / `B_TRANSITION` 分级与方言编译（`STRUCTURED_8SLOT_H3` / `NATURAL_FLF_MOTION` / `INDEXED_SUBJECT_R2V` / `KEN_BURNS_25D_SPEC`）。关联 `OPENING_3S_HOOK` / `REVERSAL_PAYOFF` / `CLIFFHANGER_CUT` 的镜头自动提级 `S_HERO`；已绑定舞台双关键帧的镜头自动优先匹配 `FIRST_LAST_FRAME_FLF`；B 级静帧过渡镜可直接调用 `fusion_shot_b_tier_25d_render` 在事务外由真实 FFmpeg 渲染；每次执行后用 `fusion_shot_route_report_outcome`（`FIRST_PASS_APPROVED` / `TIMEOUT` / `SAFETY_FALSE_POSITIVE` / `MOTION_COLLAPSE`）平滑更新胜率并自动降级重编译（发布 `MODEL_ROUTE_DEGRADED` 事件）。
+- **生视频前必经 Animatic 里程碑**：先通过 `fusion_voice_cast_upsert` 锁定角色音色、通过 `fusion_dialogue_audio_bind` 绑定真实配音或合成占位导轨并由 FFprobe 实测回写镜头时长；随后调用 `fusion_timeline_manifest_upsert` 建声明式时间线并调用 `fusion_animatic_render`（`submitMilestoneLock: true`）产出 2D Animatic 动态故事板预演，提交 `ANIMATIC_PRE_VIZ` 决策单，待人类在决策台批准锁稿后再放行批量视频生成。
 
-### 4. 多模态前置自愈、多轨粗剪热替换与三级微创返修
-- 视频出片回填后，按序执行：确定性四维结构 Gate（`fusion_governance_gate_check`）→ FFmpeg 技术预检（`fusion_media_precheck_run`，校验黑屏/静音/流参数/字幕对齐）→ **VLM 多模态视觉连续性预审**（`fusion_vlm_critic_evaluate`，自动抽帧宫格接触表与尾帧锚点并评分）。
-  - 预审为 `SELF_HEAL_REQUIRED` 且在自愈轮次护栏内时，系统自动写入 `CRITIC_SELF_HEAL_REQUIRED` 事件携带缺陷维度与槽位修补处方，由执行 worker 精准局部自愈；超过自愈上限时自动 `ESCALATED_TO_HUMAN` 提交决策台，禁止无限烧算力。
-  - 预审 `PASS` 后自动回填尾帧锚点至下一接力镜并写入 `GENERATION_COMPLETED` 事件；随后调用 `fusion_timeline_hot_swap_shot` 热替换该镜成片（保留原有 J/L-Cut 音频与时间线拓扑），再通过 `fusion_timeline_render_rough_cut` 渲染最新粗剪，人类可在总进度条任意秒数通过 `fusion_timeline_resolve_timecode` 反查对应 `shotId`。
+### 4. 审美校准、分级自动驾驶、声景 `-14 LUFS` 母带与总导演沉浸看片室
+- 视频出片回填后，按序执行：确定性四维结构 Gate（`fusion_governance_gate_check`）→ FFmpeg 技术预检（`fusion_media_precheck_run`）→ 口型声压对齐预检（`fusion_performance_lipsync_verify`）→ **审美校准实时纠偏的 VLM 视觉连续性预审**（`fusion_vlm_critic_evaluate`，自动联动项目 `TasteCalibrationAnchor` 扣减负面禁忌分并附加校准告警、修正正向风格化误杀低分；结果可通过 `fusion_vlm_critic_get` 读回）。
+  - 项目启用 `fusion_autonomy_policy_upsert`（支持 `CONSERVATIVE` / `BALANCED_SHOWRUNNER` / `OVERNIGHT_AUTOPILOT` / `CUSTOM`）后，达标 A/B 镜头通过 `fusion_autonomy_gate_evaluate` 自动签收并发布 `AUTONOMY_AUTO_APPROVED`；必审里程碑、S 级旗舰选优及审美红牌冲突强制挂起等待人类拍板。人类推翻 VLM 结论时必须调用 `fusion_taste_calibration_record`（`REJECT_FALSE_PASS` / `APPROVE_FALSE_FAIL`）沉淀正负样本，可通过 `fusion_taste_calibration_pack_get` 拉取 Few-Shot 校准标尺（发布 `TASTE_CALIBRATION_UPDATED` 事件）。
+  - 预审为 `SELF_HEAL_REQUIRED` 且在自愈轮次护栏内时，系统自动写入 `CRITIC_SELF_HEAL_REQUIRED` 事件携带缺陷维度与槽位修补处方；超过自愈上限时自动 `ESCALATED_TO_HUMAN` 提交决策台，禁止无限烧算力。
+  - 预审 `PASS` 后自动回填尾帧锚点至下一接力镜并写入 `GENERATION_COMPLETED` 事件；随后调用 `fusion_timeline_hot_swap_shot` 热替换成片，通过 `fusion_timeline_render_rough_cut` 渲染最新粗剪，可在总进度条任意秒数通过 `fusion_timeline_resolve_timecode` 反查对应 `shotId`。
+- **多轨声景母带成片与沉浸看片室**：通过 `fusion_soundscape_cue_register`（支持合成原型声景）与 `fusion_soundscape_cue_search` 管理情绪 BGM/SFX 声景库，调用 `fusion_soundscape_mix_plan_upsert` 编排 BGM 段落、卡点 SFX、人声闪避与 `-14 LUFS` 目标响度及字幕主题，最后调用 `fusion_episode_master_render` 在事务外合成并实测 `ebur128` 响度（发布 `EPISODE_MASTER_RENDERED` 事件）。母带成片直通 `fusion_screening_workspace_get` 总导演沉浸看片室（同时挂载镜头叙事节拍标签、对白表演模式与口型分，无母带时平滑回退粗剪/Animatic）。
 - 人类审片发现问题时，通过帧级时间戳与归一化框选提交 `fusion_repair_annotate_and_compile`，由平台按三级微创策略自动路由：
   - **L1（`L1_TIMELINE_AUDIO_TRIM`）**：节奏拖沓、首尾停顿、切点割裂、J/L-Cut 偏移或字幕错字 → **零视频算力**，直接应用裁剪/倍速/音频桥接/字幕补丁至声明式多轨粗剪时间线（`autoApplyL1ToTimeline: true` 或一键应用）并重渲染粗剪；
   - **L2（`L2_ANCHORED_CONTROLLED_REGEN`）**：局部肢体/表情/道具瑕疵但整体光影构图合格 → 锁 seed、锁首尾帧锚点、冻结保留维度，仅放开受损维度微创重修；
-  - **L3（`L3_UPSTREAM_LINEAGE_DIRTY`）**：动作过载需拆镜或上游设定偏差 → 自动触发 `ImpactLineageService` 沿血缘图级联标脏（未波及的已锁镜头保持锁定），执行 worker 只消费 `fusion_lineage_manifest_get` 最小重跑清单精准补拍。
+  - **L3（`L3_UPSTREAM_LINEAGE_DIRTY`）**：动作过载需拆镜或上游设定偏差 → 自动触发 `ImpactLineageService` 沿血缘图级联标脏，并在同事务自动检查 `RUNNING` 的整季批次触发跨集血缘实时熔断（`CROSS_EPISODE_CIRCUIT_TRIPPED`），执行 worker 只消费 `fusion_lineage_manifest_get` 最小重跑清单精准补拍。
 - 每次产出与返修通过 `fusion_trajectory_record` / `fusion_trajectory_diff_get` 记录 v0..vN 演化轨迹与算力成本；一次过审标杆或赛马胜出镜头自动/显式调用 `fusion_shot_recipe_distill` 沉淀 8 维配方，复用后通过 `fusion_shot_recipe_feedback` 升降权，并通过 `fusion_flywheel_metrics_get` 持续追踪跨集一次过审率与单镜成本改善。
 
 ### 5. 零轮询反应式事件唤醒与 Orca 派工纪律
-- 平台在 VLM 预审结论、人类决策台拍板（`DECISION_RESOLVED`，含 `ANIMATIC_PRE_VIZ` 锁稿放行）、血缘级联标脏（`LINEAGE_DIRTY_PROPAGATED`）、赛马裁定（`TOURNAMENT_RESOLVED`）、微创返修下发（`REPAIR_PRESCRIPTION_ISSUED`）与工序推进时均在同一事务写入 `Event Outbox`。外部编排器与执行 worker **优先通过 Webhook（`fusion_event_subscription_upsert`，HMAC-SHA256 验签）、SSE 推送流或游标增量拉取（`fusion_event_outbox_pull` + `fusion_event_cursor_ack`）实现零轮询唤醒**，避免频繁全表轮询。
+- 平台在工序推进（`RUN_STAGE_UPDATED`）、评审发起（`REVIEW_REQUESTED`）、VLM 预审结论（`GENERATION_COMPLETED` / `CRITIC_SELF_HEAL_REQUIRED`）、人类决策台拍板（`DECISION_RESOLVED`，含 `ANIMATIC_PRE_VIZ` 锁稿放行）、血缘级联标脏（`LINEAGE_DIRTY_PROPAGATED`）、赛马裁定（`TOURNAMENT_RESOLVED`）、微创返修下发（`REPAIR_PRESCRIPTION_ISSUED`）、母带成片产出（`EPISODE_MASTER_RENDERED`）、叙事知情权阻断（`NARRATIVE_EPISTEMIC_BLOCKED`）、舞台跳轴阻断（`STAGE_AXIS_CROSS_BLOCKED`）、模型降级（`MODEL_ROUTE_DEGRADED`）、自动驾驶自动放行（`AUTONOMY_AUTO_APPROVED`）、审美校准更新（`TASTE_CALIBRATION_UPDATED`）、跨集熔断触发/恢复（`CROSS_EPISODE_CIRCUIT_TRIPPED` / `CROSS_EPISODE_CIRCUIT_RECOVERED`）时均在同一事务写入 `Event Outbox`。外部编排器与执行 worker **优先通过 Webhook（`fusion_event_subscription_upsert`，HMAC-SHA256 验签）、SSE 推送流或游标增量拉取（`fusion_event_outbox_pull` + `fusion_event_cursor_ack`）实现零轮询唤醒**，避免频繁全表轮询。
 - 在本地 MBP 或目标节点指定导演、执行和评审落点。本机显式用 `--environment local`。评审选定后固定机器、Gemini 模型和会话。
 - 每道新工序用 `worker-start --spec-file` 新开一个 Codex 执行 worker。任务书独立可读，包含锁定输入、目标机器、允许操作、产出位置、预期值、核验方法和回报格式。Fusion 工序另附项目 ID、Run ID、对象 ID、租约 `holderId`、授权范围和允许写入的字段。跨机器只使用目标机可读的固定版本或任务书内证据。
 - 执行 worker 回传固定版本的交付物及数字检查结果。分集、镜头、执行批次按工序汇总，每轮只送审一次。复审提供本轮变更、上轮阻塞项和受影响 Gate 所需证据，沿用未受影响且可追溯的核验结论。
@@ -93,7 +100,7 @@ description: 编排融光项目从想法、梗概和全季剧本到剧集圣经�
 | 执行 worker 启动失败或失联 | 按 Orca 回执与恢复指南查原任务。原任务存活或租约/副作用未核实前保留占用。状态不明则停报。 |
 | Fusion 写入或生成请求超时 | 已有 `runId` 就查询原生成运行。回执丢失且契约支持幂等时，沿用原工具、原参数和相同 `requestId` 重放以取回回执。无法确认安全重放或重放后结果仍不明时停报。 |
 | 部分生成失败或上游设定变更 | 保留已成功的锁定媒体及任务。上游变更走 L3 血缘标脏后，仅按 `fusion_lineage_manifest_get` 最小重跑清单派修订任务；切点/节奏类问题优先走 L1 零算力时间线微调。 |
-| 预算池超限或权限/契约不匹配 | 探索池与量产池分别受硬护栏保护，超限自动提交 `BUDGET_EXCEEDED` 决策单等待人类提额；启动前核实目标机器可用模型及 Fusion MCP 50 个监督与创作工具清单。 |
+| 预算池超限或权限/契约不匹配 | 探索池与量产池分别受硬护栏保护，超限自动提交 `BUDGET_EXCEEDED` 决策单等待人类提额；启动前核实目标机器可用模型及 Fusion MCP 81 个监督与 AI-Native 工具（全仓 153 个 MCP 工具）清单。 |
 
 ## 护栏
 
