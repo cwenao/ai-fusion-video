@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Clapperboard, Compass, Radar, SlidersHorizontal } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,21 @@ export function ShowrunnerTriModeShell({
   const counts = { "inbox-directives": pendingDecisions, "screening-craft": rerunCount, "season-radar": 0 };
   const featured = lanes[lane].filter(({ tab }) => primaryTabs[lane].includes(tab.key));
   const current = lanes[lane].find(({ tab }) => tab.key === activeTab);
+  const laneBar = useRef<HTMLDivElement>(null);
+  const workspaceBar = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    // 从检查器或另一条航道切换时也要显示当前项，只移动各自的水平滚动区。
+    for (const bar of [laneBar.current, workspaceBar.current]) {
+      const selected = bar?.querySelector('[aria-pressed="true"], [aria-current="page"]');
+      if (bar && selected) {
+        const bounds = bar.getBoundingClientRect();
+        const item = selected.getBoundingClientRect();
+        bar.scrollBy({ left: item.left + item.width / 2 - bounds.left - bounds.width / 2 });
+      }
+    }
+  }, [activeTab, lane]);
+
   const selectLane = (next: TriModeLaneKey) => {
     const target = lanes[next].find(({ tab }) => tab.key === primaryTabs[next][0]);
     if (target) {
@@ -52,20 +67,22 @@ export function ShowrunnerTriModeShell({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <nav className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-border/30 bg-card/50 p-3 backdrop-blur-sm">
-        <div aria-label="总导演三态主航道" className="flex min-w-0 gap-2 overflow-x-auto p-1">
+      <nav className="flex min-w-0 flex-wrap items-center justify-center gap-2 rounded-xl border border-border/30 bg-card/50 p-3 backdrop-blur-sm lg:justify-start">
+        <div
+          ref={laneBar}
+          aria-label="总导演三态主航道"
+          className="flex min-w-0 scroll-px-1 gap-2 overflow-x-auto p-1 max-lg:basis-full"
+        >
           {TRI_MODE_LANES.map((item) => {
             const Icon = icons[item.key];
             return (
               <Button
                 key={item.key}
+                className="shrink-0"
                 variant={lane === item.key ? "secondary" : "ghost"}
                 aria-pressed={lane === item.key}
                 title={item.description}
-                onClick={(event) => {
-                  event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" });
-                  selectLane(item.key);
-                }}
+                onClick={() => selectLane(item.key)}
               >
                 <Icon />
                 {item.label}
@@ -74,25 +91,27 @@ export function ShowrunnerTriModeShell({
             );
           })}
         </div>
-        <Button variant="outline" className="ml-auto" onClick={() => setOpen(true)} aria-expanded={open}>
+        <Button variant="outline" className="lg:ml-auto" onClick={() => setOpen(true)} aria-expanded={open}>
           <SlidersHorizontal />工程检查器
         </Button>
       </nav>
-      <div aria-label="当前工作区" className="flex min-w-0 items-center gap-2 overflow-x-auto p-1">
+      <div
+        ref={workspaceBar}
+        aria-label="当前工作区"
+        className="flex min-w-0 scroll-px-1 items-center gap-2 overflow-x-auto p-1"
+      >
         {featured.map(({ tab }) => (
           <Button
             key={tab.key}
+            className="shrink-0"
             aria-pressed={tab.key === activeTab}
             variant={tab.key === activeTab ? "secondary" : "ghost"}
-            onClick={(event) => {
-              event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" });
-              onSelectTab(tab.key);
-            }}
+            onClick={() => onSelectTab(tab.key)}
           >
             {tab.label}
           </Button>
         ))}
-        {current && !featured.includes(current) && <Badge variant="outline">{current.tab.label}</Badge>}
+        {current && !featured.includes(current) && <Badge variant="outline" aria-current="page">{current.tab.label}</Badge>}
       </div>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent className="overflow-y-auto">

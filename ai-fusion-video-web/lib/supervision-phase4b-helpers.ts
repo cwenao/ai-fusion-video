@@ -169,17 +169,6 @@ export const ATTRIBUTION_CLASS_META: Record<
   DROP_OFF_SPIKE: { label: "掉人断崖", badgeVariant: "destructive" },
 };
 
-export function resolveManagedPreviewUrl(mediaId: string | null | undefined): string | null {
-  if (!mediaId) {
-    return null;
-  }
-  const trimmed = mediaId.trim();
-  if (!trimmed) {
-    return null;
-  }
-  return `/api/media-content/${encodeURIComponent(trimmed)}`;
-}
-
 export function formatPct(rate: number | null | undefined): string {
   if (rate == null || !Number.isFinite(rate)) {
     return "—";

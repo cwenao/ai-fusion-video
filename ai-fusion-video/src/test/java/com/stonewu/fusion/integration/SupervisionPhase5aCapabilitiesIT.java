@@ -3,9 +3,11 @@ package com.stonewu.fusion.integration;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.*;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.project.Project;
+import com.stonewu.fusion.entity.project.ProjectMember;
 import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -17,6 +19,8 @@ import com.stonewu.fusion.entity.supervision.phase4b.AgentWorkbenchSessionEntity
 import com.stonewu.fusion.entity.system.User;
 import com.stonewu.fusion.mapper.asset.AssetMapper;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
+import com.stonewu.fusion.mapper.project.ProjectMemberMapper;
+import com.stonewu.fusion.mapper.supervision.OverrideAuthorizationMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
@@ -128,6 +132,10 @@ class SupervisionPhase5aCapabilitiesIT {
     @Autowired
     ProjectMapper projectMapper;
     @Autowired
+    ProjectMemberMapper members;
+    @Autowired
+    OverrideAuthorizationMapper grants;
+    @Autowired
     AssetMapper assetMapper;
     @Autowired
     StoryboardMapper storyboardMapper;
@@ -232,8 +240,17 @@ class SupervisionPhase5aCapabilitiesIT {
                 episode.getId(), "SINGLE_USE", actor.userId(), "锁稿", 10);
         var authorized = new LinkedHashMap<String, Object>(lock);
         authorized.put("overrideToken", token.getAuthToken());
+        authorized.put("requestId", "derive-script-once");
         var locked = tool("fusion_script_ir_lock_and_derive", authorized);
         assertThat(locked.toString()).contains("LOCKED", "derivedBeatCount");
+        assertThat(locked.at("/structuredContent/data/replayed").asText()).isEqualTo("false");
+        authorized.remove("overrideToken");
+        authorized.put("dispatchId", "redispatch");
+        authorized.put("holderId", "replacement-worker");
+        var replay = tool("fusion_script_ir_lock_and_derive", authorized);
+        assertThat(replay.at("/structuredContent/data/replayed").asText()).isEqualTo("true");
+        authorized.put("scriptVersion", 2);
+        assertThat(tool("fusion_script_ir_lock_and_derive", authorized).toString()).contains("REQUEST_CONFLICT");
         assertThat(beats.selectForUpdate(project, 1, 2).getSummary()).contains("住手");
         assertThat(tool("fusion_script_ir_compile_and_gate", request).toString()).contains("HUMAN_APPROVAL_REQUIRED");
         request.put("overrideToken", token.getAuthToken());
@@ -304,6 +321,14 @@ class SupervisionPhase5aCapabilitiesIT {
         var updated = new Sequence(episode.getId(), "fight", "交锋", motions, new TimeRemap(.5, 2.0, "THREES", 160));
         post(path, updated);
         assertThat(strips.selectById(rendered.path("id").asLong()).getRenderedSequenceMediaId()).isNull();
+        Path tiny = tempDir.resolve("tiny.mp4");
+        media.runFfmpeg(List.of("-f", "lavfi", "-i", "testsrc=s=1x8:r=24:d=1", "-c:v", "libx264",
+                "-pix_fmt", "yuv444p", tiny.toString()), 20);
+        var narrow = mediaIntakeService.result(tiny, "tiny.mp4", "video/mp4", "tiny-" + project, project,
+                ResourceCommandContext.user(actor, null));
+        two.setVideoUrl(MediaReference.of(narrow.id()));
+        shotMapper.updateById(two);
+        expectError(render, new Render("fight", spec), 400, "宽高均须至少为 2 像素");
         two.setVideoUrl(MediaReference.of(video(foreign)));
         shotMapper.updateById(two);
         expectError(render, new Render("fight", spec), 403, "ACCESS_DENIED");
@@ -372,6 +397,15 @@ class SupervisionPhase5aCapabilitiesIT {
         var pending = post(path, new Review(own.id(), null, "SCRIPT", 0, "pinned", false, targets, "PENDING"));
         var receipts = mapper.readTree(pending.path("impactedLineageGateReceiptsJson").asText());
         assertThat(receipts.path("SHOT:" + downstream.getId()).path("id").asLong()).isEqualTo(report.id());
+        assertThat(mapper.readTree(pending.path("unresolvedBlockersJson").asText())).isNotEmpty();
+        expectError(path, new Review(own.id(), null, "SCRIPT", 0, "pinned", false, targets, "PASSED"),
+                400, "BAD_REQUEST");
+        var editor = createUser();
+        members.insert(ProjectMember.builder().projectId(project).userId(editor.getId()).role(3).build());
+        var reset = rawPost(tokenService.createToken(editor.getId(), editor.getUsername(), null).getAccessToken(),
+                base + path, new Review(own.id(), null, "SCRIPT", 0, "other", true, targets, "REJECTED"));
+        assertThat(reset.statusCode()).isEqualTo(403);
+        assertThat(reset.body()).contains("HUMAN_APPROVAL_REQUIRED");
         var settled = post(path, new Review(own.id(), null, "SCRIPT", 0, "pinned", false, targets, "REJECTED"));
         assertThat(settled.path("id")).isEqualTo(pending.path("id"));
         assertThat(settled.path("reviewVerdict").asText()).isEqualTo("REJECTED");
@@ -412,6 +446,33 @@ class SupervisionPhase5aCapabilitiesIT {
             assertThat(blocked.at("/audit/outcomeType").asText()).isEqualTo("ESCALATED_BLOCKED");
         }
         assertThat(decisions.list(project, "PENDING", "EXCEPTION_ESCALATION")).hasSize(1);
+    }
+
+    @Test
+    void invalidRetryRetainsSingleUseAuthorizationForCorrectedInput() throws Exception {
+        var shot = shot(1, null);
+        shot.setDuration(new BigDecimal("1.5"));
+        shotMapper.updateById(shot);
+        governanceService.transition(project, TargetKinds.SHOT, shot.getId(), null, TargetGovernanceState.LOCKED,
+                actor.userId(), "锁稿", null, true);
+        var approval = governanceService.issueOverrideAuthorization(project, null, TargetKinds.SHOT, shot.getId(),
+                "SINGLE_USE", actor.userId(), "本次重试", 10);
+        ObjectNode input = mapper.valueToTree(new Gateway("VIDEO", "main", "H3", "SHOT", shot.getId(), 1,
+                "TIMEOUT", 100L, "main", "H3", Long.MAX_VALUE));
+        input.put("projectId", project.toString()).put("requestId", "invalid-retry")
+                .put("targetId", shot.getId().toString()).put("retryModelId", Long.toString(Long.MAX_VALUE))
+                .put("overrideToken", approval.getAuthToken());
+        var call = Map.<String, Object>of("name", "fusion_provider_gateway_execute_or_record", "arguments", input);
+        var rejected = callMcpRpc(mcp, "tools/call", call);
+        assertThat(rejected.toString()).contains("整秒镜头时长");
+        assertThat(grants.selectById(approval.getId()).getRemainingUses()).isOne();
+        shot = shotMapper.selectById(shot.getId());
+        shot.setDuration(BigDecimal.ONE);
+        shot.setFirstFrameImageUrl(MediaReference.of(video(foreign)));
+        shotMapper.updateById(shot);
+        input.put("requestId", "foreign-frame");
+        assertThat(callMcpRpc(mcp, "tools/call", call).toString()).contains("ACCESS_DENIED");
+        assertThat(grants.selectById(approval.getId()).getRemainingUses()).isOne();
     }
 
     private long eventCount(String type) {
@@ -467,7 +528,7 @@ class SupervisionPhase5aCapabilitiesIT {
         var args = new LinkedHashMap<String, Object>(input);
         args.put("projectId", project.toString());
         if (!name.equals("fusion_phase5a_overview_get")) {
-            args.put("requestId", UUID.randomUUID().toString());
+            args.putIfAbsent("requestId", UUID.randomUUID().toString());
         }
         return callMcpRpc(mcp, "tools/call", Map.of("name", name, "arguments", args));
     }

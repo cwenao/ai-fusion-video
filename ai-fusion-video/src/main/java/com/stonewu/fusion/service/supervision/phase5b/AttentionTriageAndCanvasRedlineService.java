@@ -161,6 +161,26 @@ public class AttentionTriageAndCanvasRedlineService {
                 row.getGreenBatchSignedOff() == 1, row.getAmberHighlightReelMediaId(), row.getAmberReelDurationMs(), reds);
     }
 
+    RedlineProtection protection(long project, long episode, Triage triage) {
+        var ids = new ArrayList<Long>();
+        ids.add(episode);
+        List<StoryboardItem> reds = triage == null || triage.previews().isEmpty() ? List.of()
+                : shots.selectList(Wrappers.<StoryboardItem>lambdaQuery()
+                        .select(StoryboardItem::getId, StoryboardItem::getStoryboardSceneId)
+                        .eq(StoryboardItem::getStoryboardEpisodeId, episode)
+                        .in(StoryboardItem::getId, triage.previews().stream()
+                                .map(RedShotZeroCostPreviewEntity::getShotId).toList()));
+        for (var shot : reds) {
+            ids.add(shot.getId());
+            ids.add(shot.getStoryboardSceneId());
+        }
+        var locked = ownership.protectedTargets(project, ids);
+        return new RedlineProtection(locked.contains(new Key(project, TargetKinds.STORYBOARD_EPISODE, episode)),
+                reds.stream().filter(shot -> locked.contains(new Key(project, TargetKinds.SHOT, shot.getId()))
+                        || locked.contains(new Key(project, TargetKinds.STORYBOARD_SCENE, shot.getStoryboardSceneId())))
+                        .map(StoryboardItem::getId).toList());
+    }
+
     private Triage current(long project, long episode, String revision) {
         boards.requireOwnedStoryboardEpisode(project, episode);
         Triage triage = read(project, episode);
@@ -311,7 +331,7 @@ public class AttentionTriageAndCanvasRedlineService {
         }
         return ownership.locked(keys, rows -> {
             access.requireProjectEditor(project, actor);
-            rows.forEach(ownership::writable);
+            rows.forEach(ownership::redlineWritable);
             var triage = current(project, episode, view.revision());
             var red = pending(triage, preview);
             Shot shot = checkShot(project, triage, target, motionRisks(project, episode));

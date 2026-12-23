@@ -8,13 +8,13 @@ import com.stonewu.fusion.mapper.supervision.phase5a.*;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.DecisionInboxService;
+import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.phase2b.ProductionRunRuntimeService;
 import com.stonewu.fusion.service.supervision.phase4b.AgentWorkbenchAndWorldContinuityService;
 import com.stonewu.fusion.service.supervision.phase4b.Phase4bOwnershipHelper;
 
 import lombok.RequiredArgsConstructor;
 
-import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,7 +40,6 @@ public class DeltaReviewAndProviderGatewayService {
     private final ProviderRetryDispatcher dispatcher;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    @CacheEvict(value = "phase5a", key = "#project")
     public RunDeltaReviewPacketEntity compileDeltaReview(Long project, Review req, Long actor, boolean human) {
         check(req.roundNo() != null && req.roundNo() >= 0 && req.roundNo() <= 5, "复审轮次应为 0 到 5");
         check(req.reviewVerdict() != null && Set.of("PENDING", "PASSED", "REJECTED").contains(req.reviewVerdict()),
@@ -56,9 +55,12 @@ public class DeltaReviewAndProviderGatewayService {
             var session = ownership.requireOwnedSession(project, req.workbenchSessionId());
             check(session.getRunId() == null || session.getRunId().equals(req.runId()), "工作台会话与生产运行不匹配");
         }
+        boolean reset = Boolean.TRUE.equals(req.resetReviewer());
+        if (reset && !human) {
+            throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", "请由项目管理员确认重置评审会话", Map.of());
+        }
         var run = runs.selectByIdForUpdate(req.runId());
         String reviewer = req.pinnedReviewerSessionId();
-        boolean reset = Boolean.TRUE.equals(req.resetReviewer()) && human;
         if (!reviewer.equals(run.getReviewerSessionId())) {
             if (run.getReviewerSessionId() != null && !reset) {
                 throw conflict("REVIEWER_SESSION_CONFLICT", "本次生产已绑定评审会话，请复用原会话");
@@ -85,7 +87,9 @@ public class DeltaReviewAndProviderGatewayService {
         row.setPinnedReviewerSessionId(reviewer);
         row.setCreatedAt(LocalDateTime.now());
         row.setUpdatedAt(row.getCreatedAt());
-        evidence.compile(project, req.targetKeys(), history.subList(0, req.roundNo()), row);
+        var compiled = evidence.compile(project, req.targetKeys(), history.subList(0, req.roundNo()), row);
+        check(!"PASSED".equals(req.reviewVerdict()) || compiled.unresolvedBlockers().isEmpty(),
+                "仍有未解决的阻塞项，请处理后再通过复审");
         boolean escalate = req.roundNo() == 5 && "REJECTED".equals(req.reviewVerdict());
         row.setReviewVerdict(escalate ? "ESCALATED_TO_HUMAN" : req.reviewVerdict());
         if (settling) {
@@ -111,14 +115,13 @@ public class DeltaReviewAndProviderGatewayService {
         return row;
     }
 
-    @CacheEvict(value = "phase5a", key = "#project")
     public Health executeOrRecord(Long project, Gateway req, CanvasActor actor) {
         MediaIoBoundary.requireOutsideTransaction();
         var result = gateway.record(project, req, actor.userId());
         if (req.retryModelId() == null || result.retryAfterMs() == 0) {
             return result;
         }
-        String taskId = dispatcher.dispatch(result, req.retryModelId(), actor);
+        String taskId = dispatcher.dispatch(result, req, actor);
         return new Health(result.audit(), result.rateLimitedRatio(), result.safetyFalsePositiveRatio(),
                 result.retryAfterMs(), taskId);
     }

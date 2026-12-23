@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Image from "next/image";
+import { SafeImage } from "@/components/media/managed-image";
+import { ManagedVideo } from "@/components/media/managed-video";
+import { managedPreviewReference } from "@/lib/supervision-media";
 import { Clapperboard, Loader2, RefreshCw, ShieldAlert, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -27,13 +29,44 @@ import {
   type TasteDimension,
   type TasteOverrideType,
 } from "@/lib/api/supervision-phase3b";
+import { getMediaResource, type ManagedMedia } from "@/lib/api/media";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import {
   AUTONOMY_VERDICT_META,
   formatEpisodeTimecode,
-  resolveManagedPreviewUrl,
   SHOT_TIER_META,
 } from "@/lib/supervision-phase3b-helpers";
+
+function CandidatePreview({ source }: { source: string }) {
+  const [kind, setKind] = useState<ManagedMedia["content"]["kind"] | "FAILED">();
+  useEffect(() => {
+    let current = true;
+    void getMediaResource(source).then((resource) => {
+      if (current) {
+        setKind(resource.content.kind);
+      }
+    }).catch(() => {
+      if (current) {
+        setKind("FAILED");
+      }
+    });
+    return () => {
+      current = false;
+    };
+  }, [source]);
+
+  if (kind === "VIDEO") {
+    return <ManagedVideo controls playsInline preload="metadata" src={source} className="size-full object-contain" />;
+  }
+  if (kind === "IMAGE") {
+    return <SafeImage src={source} alt="候选比对预览" className="size-full object-contain" />;
+  }
+  return (
+    <span role="status" className="flex size-full items-center justify-center text-sm text-muted-foreground">
+      {!kind ? "正在加载候选预览…" : kind === "FAILED" ? "候选预览加载失败，请刷新重试" : "该素材不支持预览"}
+    </span>
+  );
+}
 
 interface Props {
   projectId: number;
@@ -175,7 +208,7 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
 
   const previewCandidateMediaId =
     workspace?.candidateComparisons?.[0]?.candidates?.[0]?.mediaResourceId ?? null;
-  const previewCandidateUrl = resolveManagedPreviewUrl(previewCandidateMediaId);
+  const previewCandidateRef = managedPreviewReference(previewCandidateMediaId);
 
   return (
     <div className="space-y-6">
@@ -318,15 +351,9 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
             五轨对齐时间轴与一键微创派单
           </div>
 
-          {previewCandidateUrl && (
+          {previewCandidateRef && (
             <div className="relative h-32 w-full overflow-hidden rounded-lg border border-border/20 bg-background/70">
-              <Image
-                src={previewCandidateUrl}
-                alt="候选比对预览"
-                fill
-                unoptimized
-                className="object-cover"
-              />
+              <CandidatePreview key={previewCandidateRef} source={previewCandidateRef} />
             </div>
           )}
 

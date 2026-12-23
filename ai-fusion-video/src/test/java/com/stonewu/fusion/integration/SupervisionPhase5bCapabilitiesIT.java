@@ -2,6 +2,7 @@ package com.stonewu.fusion.integration;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.dto.supervision.phase5b.Phase5b.Category;
 import com.stonewu.fusion.dto.supervision.phase5b.Phase5b.Fork;
 import com.stonewu.fusion.dto.supervision.phase5b.Phase5b.Promote;
@@ -22,13 +23,19 @@ import com.stonewu.fusion.entity.supervision.phase4b.DeadEndMemoryEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.GoldenDriftAuditEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.WorldStateSnapshotEntity;
 import com.stonewu.fusion.entity.system.User;
+import com.stonewu.fusion.entity.team.Team;
+import com.stonewu.fusion.entity.team.TeamMember;
+import com.stonewu.fusion.mapper.team.TeamMapper;
+import com.stonewu.fusion.mapper.team.TeamMemberMapper;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.supervision.MediaPrecheckService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase4b.AgentWorkbenchAndWorldContinuityService;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import javax.imageio.ImageIO;
 
@@ -46,13 +53,19 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSupport {
+    @Autowired
+    TeamMapper teams;
+    @Autowired
+    TeamMemberMapper members;
+
     @Test
     void realMediaAndDirectorDecisionsUseMeasuredTimeAndNeverSpend() throws Exception {
         flyway.validate();
         assertThat(Arrays.stream(flyway.info().applied()).map(m -> m.getVersion().toString()))
-                .contains("1.1.4.4.16");
+                .containsSubsequence("1.1.4.4.16", "1.1.4.4.17");
         User owner = user();
         User editor = user();
         var actor = new CanvasActor(owner.getId(), null);
@@ -133,7 +146,7 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
         var refused = rawPost(jwt(owner), f.url("attention-triage/decide"), Map.of("episodeId", f.episode(),
                 "revision", result.path("revision").asText(), "decision", "SIGN_OFF_GREEN", "humanAction", false));
         assertThat(refused.statusCode()).isEqualTo(403);
-        assertThat(refused.body()).contains("HUMAN_APPROVAL_REQUIRED");
+        assertThat(refused.body()).contains("HUMAN_APPROVAL_REQUIRED", "请由项目管理员亲自确认");
         var denied = rawPost(jwt(editor), f.url("attention-triage/decide"), decision);
         assertThat(denied.statusCode()).isEqualTo(403);
         assertThat(denied.body()).contains("HUMAN_APPROVAL_REQUIRED");
@@ -154,8 +167,35 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
                 "frameTimeMs", 0.5, "defect", "IDENTITY_BLEED", "box", List.of(.1, .2, .3, .4)));
         assertThat(invalid.statusCode()).isEqualTo(400);
         assertThat(invalid.body()).contains("BAD_REQUEST");
-        var repaired = restPost(jwt(owner), redline, Map.of("episodeId", f.episode(), "previewId", preview,
-                "frameTimeMs", 2500, "defect", "IDENTITY_BLEED", "box", List.of(.1, .1, .3, .2))).path("data");
+        var request = Map.of("episodeId", f.episode(), "previewId", preview,
+                "frameTimeMs", 2500, "defect", "IDENTITY_BLEED", "box", List.of(.1, .1, .3, .2));
+        // 锁稿发生在生成审片单之后，概览和提交都必须反映实时父级保护。
+        lock(f, TargetKinds.STORYBOARD_EPISODE, f.episode(), owner);
+        assertThat(studio.overview(f.project(), f.episode(), actor).redlineProtection().episodeLocked()).isTrue();
+        var locked = rawPost(jwt(owner), redline, request);
+        assertThat(locked.statusCode()).isEqualTo(403);
+        assertThat(locked.body()).contains("HUMAN_APPROVAL_REQUIRED", "已锁稿", "一次性破锁授权");
+        unlock(f, owner, TargetKinds.STORYBOARD_EPISODE, f.episode());
+        lock(f, TargetKinds.STORYBOARD_SCENE, f.scene(), owner);
+        assertThat(studio.overview(f.project(), f.episode(), actor).redlineProtection().lockedShotIds())
+                .containsExactlyInAnyOrder(red.getId(), mask.getId());
+        assertThat(rawPost(jwt(owner), redline, request).statusCode()).isEqualTo(403);
+        unlock(f, owner, TargetKinds.STORYBOARD_SCENE, f.scene());
+        lock(f, TargetKinds.SHOT, red.getId(), owner);
+        assertThat(studio.overview(f.project(), f.episode(), actor).redlineProtection().lockedShotIds())
+                .containsExactly(red.getId());
+        ObjectNode body = mapper.valueToTree(request);
+        body.put("projectId", String.valueOf(f.project())).put("episodeId", String.valueOf(f.episode()))
+                .put("previewId", String.valueOf(preview)).put("requestId", "single-use-redline");
+        var call = Map.<String, Object>of("name", "fusion_canvas_redline_to_prescription", "arguments", body);
+        var approval = governanceService.issueOverrideAuthorization(f.project(), null, TargetKinds.SHOT, red.getId(),
+                "SINGLE_USE", owner.getId(), "本次画框", 10);
+        body.put("overrideToken", approval.getAuthToken());
+        var repaired = callMcpRpc(token, "tools/call", call).at("/structuredContent/data");
+        assertThat(storyboardItemMapper.selectById(red.getId()).getVideoLocked()).isTrue();
+        body.put("requestId", "repeat-single-use-redline");
+        assertThat(callMcpRpc(token, "tools/call", call).toString()).contains("HUMAN_APPROVAL_REQUIRED");
+        unlock(f, owner, TargetKinds.SHOT, red.getId());
         var annotation = annotations.selectById(repaired.path("linkedAnnotationId").asLong());
         assertThat(annotation.getRegionWidth()).isEqualByComparingTo("0.3000");
         assertThat(annotation.getFrameTimestampMs()).isEqualTo(2500);
@@ -174,6 +214,91 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
                 .isEqualTo(MediaReference.of(result.at("/previews/1/previewMediaId").asText()));
         assertThat(countEvents(f.project(), "ATTENTION_TRIAGE_DECIDED")).isEqualTo(3);
         assertThat(ledger.selectCount(null)).isEqualTo(before);
+    }
+
+    private void unlock(Fixture f, User owner, String kind, long id) {
+        governanceService.issueOverrideAuthorization(f.project(), null, kind, id, "UNLOCK", owner.getId(), "确认解锁", 10);
+    }
+
+    @Test
+    void teamVaultIsolatesMatchingPersonalIdsOtherTeamsAndViewersAndMapsInventoryOnlyAssets() throws Exception {
+        var owner = user();
+        var viewer = user();
+        var team = Team.builder().id(owner.getId()).name("工作室").ownerUserId(owner.getId()).build();
+        teams.insert(team);
+        var other = Team.builder().name("另一工作室").ownerUserId(owner.getId()).build();
+        teams.insert(other);
+        members.insert(TeamMember.builder().teamId(team.getId()).userId(owner.getId()).role(1).build());
+        members.insert(TeamMember.builder().teamId(team.getId()).userId(viewer.getId()).role(3).build());
+        var author = new CanvasActor(owner.getId(), team.getId());
+        var reader = new CanvasActor(viewer.getId(), team.getId());
+        var personal = fixture(owner, 1);
+        var source = fixture(2, team.getId(), 6);
+        var target = fixture(2, team.getId(), 1);
+        var outside = fixture(2, other.getId(), 1);
+        projectMemberMapper.insert(ProjectMember.builder().projectId(outside.project()).userId(owner.getId()).role(3).build());
+        String token = jwt(owner);
+        var sameCode = promoteRig(personal, owner);
+        var rig = SceneAcousticRigEntity.builder().projectId(source.project()).sceneId(source.scene())
+                .spacePreset("DRY_STUDIO").build();
+        acousticRigMapper.insert(rig);
+        lock(source, TargetKinds.STORYBOARD_SCENE, source.scene(), owner);
+        var promote = new Promote(Category.SCENE_ACOUSTIC_RIG, rig.getId(), "rig-" + personal.project(), "录音棚", List.of());
+        String readToken = jwt(viewer);
+        assertThat(rawPost(readToken, source.url("studio-ip-vault/promote"), promote).statusCode()).isEqualTo(403);
+        var item = restPost(token, source.url("studio-ip-vault/promote"), promote).path("data");
+        long itemId = item.path("id").asLong();
+        assertThat(item.path("ownerType").asInt()).isEqualTo(2);
+        assertThat(item.path("ownerId").asLong()).isEqualTo(owner.getId());
+        assertThat(studio.overview(target.project(), null, author).vault()).singleElement()
+                .satisfies(v -> assertThat(v.id()).isEqualTo(itemId));
+        assertThat(studio.overview(personal.project(), null, author).vault()).singleElement()
+                .satisfies(v -> assertThat(v.id()).isEqualTo(sameCode));
+        var readOnly = studio.overview(target.project(), null, reader);
+        assertThat(readOnly.canEdit()).isFalse();
+        assertThat(readOnly.vaultAvailable()).isFalse();
+        assertThat(readOnly.vault()).isEmpty();
+        assertThatThrownBy(() -> mcpCredentials.issue(String.valueOf(target.project()), reader, "权限",
+                McpProjectCredentials.READ_WRITE, 3600)).isInstanceOfSatisfying(CanvasException.class,
+                        error -> assertThat(error.getCode()).isEqualTo(403));
+        for (var dest : List.of(personal, outside, target)) {
+            String caller = dest == target ? readToken : token;
+            assertThat(rawPost(caller, dest.url("studio-ip-vault/fork"), Map.of(
+                    "vaultItemId", itemId, "targetId", dest.scene())).statusCode()).isEqualTo(403);
+            assertThat(rawPost(caller, dest.url("season-canon/handover"), Map.of("sourceProjectId", source.project(),
+                    "sourceFinalEpisodeId", source.episode(), "targetEntryEpisodeId", dest.episode())).statusCode())
+                    .isEqualTo(403);
+        }
+        assertThat(vault.selectById(itemId).getForkCount()).isZero();
+        // 只授予目标项目编辑权，上季仍为只读。
+        projectMemberMapper.insert(ProjectMember.builder().projectId(target.project()).userId(viewer.getId()).role(3).build());
+        var fork = restPost(readToken, target.url("studio-ip-vault/fork"),
+                Map.of("vaultItemId", itemId, "targetId", target.scene())).path("data");
+        assertThat(fork.path("ownerType").asInt()).isEqualTo(2);
+        var prop = Asset.builder().projectId(source.project()).userId(owner.getId()).type("prop").name("钥匙")
+                .ownerType(2).ownerId(team.getId()).build();
+        assetMapper.insert(prop);
+        String old = "ASSET:" + prop.getId();
+        String key = "STORYBOARD_SCENE:" + source.scene();
+        workbenchService.applyWorldStateDelta(source.project(), new AgentWorkbenchAndWorldContinuityService.WorldStateDeltaRequest(
+                6, key, "山门", null, "HEALTHY", List.of(old, "信"), "清晨", null, "HEALTHY",
+                List.of(), List.of(), "山门", Map.of(), "日间", true), owner.getId(), true);
+        lock(source, TargetKinds.STORYBOARD_EPISODE, source.episode(), owner);
+        var handover = restPost(readToken, target.url("season-canon/handover"), Map.of("sourceProjectId", source.project(),
+                "sourceFinalEpisodeId", source.episode(), "targetEntryEpisodeId", target.episode(),
+                "targetBindings", Map.of(key, "STORYBOARD_SCENE:" + target.scene()))).path("data");
+        var copied = assetMapper.selectOne(Wrappers.<Asset>lambdaQuery().eq(Asset::getProjectId, target.project()));
+        assertThat(copied.getOwnerType()).isEqualTo(2);
+        assertThat(copied.getOwnerId()).isEqualTo(team.getId());
+        assertThat(copied.getUserId()).isEqualTo(viewer.getId());
+        String mapped = "ASSET:" + copied.getId();
+        assertThat(mapper.readTree(handover.path("inheritedManifestJson").asText()).path("bindings").path(old).asText())
+                .isEqualTo(mapped);
+        var entry = states.selectOne(Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
+                .eq(WorldStateSnapshotEntity::getProjectId, target.project()));
+        assertThat(mapper.readValue(entry.getPropInventoryJson(), String[].class)).containsExactlyInAnyOrder(mapped, "信");
+        assertThat(studio.overview(target.project(), null, reader).lineage()).hasSize(2)
+                .allSatisfy(row -> assertThat(row.getOwnerType()).isEqualTo(2));
     }
 
     @Test

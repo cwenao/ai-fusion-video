@@ -37,7 +37,7 @@ public class Phase5aSupervisionController {
             @PathVariable Long projectId, @RequestBody Compile req) {
         var actor = actors.current();
         access.requireProjectEditor(projectId, actor);
-        return CommonResult.success(scripts.compileAndGate(projectId, req, actor.userId(), access.canManageProject(projectId, actor)));
+        return CommonResult.success(scripts.compileAndGate(projectId, req, actor, access.canManageProject(projectId, actor)));
     }
 
     @PostMapping("/script-ir/lock-and-derive")

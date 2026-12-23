@@ -146,10 +146,3 @@ export function summarizeDagNodeMatrix<
     succeededCount,
   };
 }
-
-export function resolveManagedPreviewUrl(mediaId: string | null | undefined): string | null {
-  if (!mediaId || !mediaId.trim()) {
-    return null;
-  }
-  return `/api/media-content/${encodeURIComponent(mediaId.trim())}`;
-}

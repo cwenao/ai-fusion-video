@@ -49,6 +49,8 @@ export interface Triage {
 }
 
 export interface VaultItem {
+  ownerType: 1 | 2;
+  ownerId: number;
   id: number;
   sourceProjectId: number;
   vaultCode: string;
@@ -67,6 +69,7 @@ interface Lineage {
   targetEntryEpisodeId: number | null;
   lineageKind: "VAULT_ASSET_FORK" | "SEASON_CANON_HANDOVER";
   inheritedManifestJson: string;
+  ownerType: 1 | 2;
   ownerUserId: number;
   targetProjectId: number;
   executedBy: number;
@@ -82,6 +85,7 @@ export interface Overview {
   canManage: boolean;
   canEdit: boolean;
   vaultAvailable: boolean;
+  redlineProtection: { episodeLocked: boolean; lockedShotIds: number[] } | null;
 }
 
 const base = (projectId: number) => `/api/projects/${projectId}/supervision/phase5b`;

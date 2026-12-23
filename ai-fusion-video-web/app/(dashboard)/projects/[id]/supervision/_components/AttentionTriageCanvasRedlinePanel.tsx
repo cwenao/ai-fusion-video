@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supervisionPhase5bApi as api, type Box, type Decision, type Defect, type RedPreview, type ReviewShot } from "@/lib/api/supervision-phase5b";
-import { decisionLabels, defectLabels, normalizedBox, strategyLabels, type Point } from "@/lib/supervision-phase5b-helpers";
+import { decisionLabels, defectLabels, normalizedBox, redlineLocked, strategyLabels, type Point } from "@/lib/supervision-phase5b-helpers";
 import { StudioPicker, useStudioOverview } from "./phase5b-controls";
 
 function point(event: PointerEvent<HTMLCanvasElement>): Point {
@@ -16,10 +16,11 @@ function point(event: PointerEvent<HTMLCanvasElement>): Point {
   return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
 }
 
-function RedlinePlayer({ shot, preview, disabled, compile }: {
+function RedlinePlayer({ shot, preview, disabled, locked, compile }: {
   shot: ReviewShot;
   preview: RedPreview;
   disabled: boolean;
+  locked: boolean;
   compile: (frameTimeMs: number, box: Box, defect: Defect) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
@@ -104,9 +105,14 @@ function RedlinePlayer({ shot, preview, disabled, compile }: {
         </p>
       ) : preview.humanDecision === "PENDING" && (
         <div className="flex flex-wrap items-center gap-2">
+          {locked && (
+            <p role="status" className="w-full rounded-lg border border-border/20 bg-muted p-3 text-sm">
+              当前分集、场次或镜头已锁稿，请先在监督决策台解锁后再生成画框处方。
+            </p>
+          )}
           <Button
             variant="outline"
-            disabled={disabled || !ready}
+            disabled={disabled || locked || !ready}
             onClick={() => {
               const player = video.current;
               if (!player) {
@@ -130,10 +136,18 @@ function RedlinePlayer({ shot, preview, disabled, compile }: {
                   label="问题类型"
                 />
               </div>
-              <Button variant="outline" disabled={disabled || !box} onClick={() => box && compile(time, box, defect)}>生成处方</Button>
-              {!box && <span className="text-sm text-muted-foreground">在原片上拖动框选问题区域</span>}
             </>
           )}
+          {(active || locked) && (
+            <Button
+              variant="outline"
+              disabled={disabled || locked || !box}
+              onClick={() => active && box && compile(time, box, defect)}
+            >
+              生成处方
+            </Button>
+          )}
+          {active && !box && <span className="text-sm text-muted-foreground">在原片上拖动框选问题区域</span>}
         </div>
       )}
     </div>
@@ -149,6 +163,7 @@ export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
   const triage = data?.triage;
   const red = triage?.previews.find((p) => p.id === selected) ?? triage?.previews[0];
   const original = triage?.shots.find((s) => s.shotId === red?.shotId);
+  const locked = Boolean(red && data && redlineLocked(data.redlineProtection, red.shotId));
   const greens = triage?.shots.filter((shot) => shot.color === "GREEN").length;
   const amber = triage?.shots.filter((shot) => shot.color === "AMBER") ?? [];
 
@@ -184,12 +199,15 @@ export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
         </div>
         <Button
           variant={triage ? "outline" : "default"}
-          disabled={busy || !data.canEdit}
+          disabled={busy || !data.canEdit || data.redlineProtection?.episodeLocked}
           onClick={() => run(() => api.build(projectId, episode), "审片已生成")}
         >
           {busy ? "处理中…" : triage ? "重新生成" : "生成审片"}
         </Button>
       </div>
+      {!red && data.redlineProtection?.episodeLocked && (
+        <p role="status" className="text-sm text-muted-foreground">当前分集已锁稿，请先在监督决策台解锁后再生成审片。</p>
+      )}
       {triage && (
         <>
           <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -215,14 +233,15 @@ export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
                   {red.defectWindowStartMs}–{red.defectWindowEndMs} ms · {original.reasons.join("、")}
                 </span>
               </div>
-              {red.defectWindowStartMs === 0 && red.defectWindowEndMs === original.durationMs && (
+              {!locked && red.defectWindowStartMs === 0 && red.defectWindowEndMs === original.durationMs && (
                 <p className="text-sm text-muted-foreground">尚未定位局部瑕疵，当前展示整镜。请暂停原片，在首帧之后画框指定返修切点。</p>
               )}
               <RedlinePlayer
-                key={red.id}
+                key={`${red.id}-${locked}`}
                 shot={original}
                 preview={red}
                 disabled={busy || !data.canEdit}
+                locked={locked}
                 compile={(frameTimeMs, box, defect) => run(
                   () => api.compile(projectId, { episodeId: episode, previewId: red.id, frameTimeMs, box, defect }),
                   "画框处方已生成",
@@ -230,9 +249,9 @@ export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
               />
               {red.humanDecision === "PENDING" && data.canManage && (
                 <div className="flex flex-wrap gap-2">
-                  <Button disabled={busy} onClick={() => decide("ADOPT_ZERO_COST_PREVIEW", red.id)}>采纳预修并替换原片</Button>
-                  <Button variant="outline" disabled={busy || (!red.compiledL15PlanId && red.defectWindowStartMs === 0)} onClick={() => setAuthorize(true)}>授权付费 L1.5</Button>
-                  <Button variant="ghost" disabled={busy} onClick={() => decide("DISMISS", red.id)}>忽略</Button>
+                  <Button disabled={busy || locked} onClick={() => decide("ADOPT_ZERO_COST_PREVIEW", red.id)}>采纳预修并替换原片</Button>
+                  <Button variant="outline" disabled={busy || locked || (!red.compiledL15PlanId && red.defectWindowStartMs === 0)} onClick={() => setAuthorize(true)}>授权付费 L1.5</Button>
+                  <Button variant="ghost" disabled={busy || locked} onClick={() => decide("DISMISS", red.id)}>忽略</Button>
                 </div>
               )}
               <Dialog open={authorize} onOpenChange={setAuthorize}>
@@ -243,7 +262,7 @@ export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
                   </DialogHeader>
                   <DialogFooter>
                     <Button variant="outline" onClick={() => setAuthorize(false)}>取消</Button>
-                    <Button disabled={busy || !data.canManage} onClick={() => decide("AUTHORIZE_PAID_L15", red.id)}>确认授权</Button>
+                    <Button disabled={busy || locked || !data.canManage} onClick={() => decide("AUTHORIZE_PAID_L15", red.id)}>确认授权</Button>
                   </DialogFooter>
                 </DialogContent>
               </Dialog>
@@ -267,7 +286,7 @@ export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
                 <h3 className="font-medium text-emerald-700 dark:text-emerald-400">绿灯 · 首中尾三帧胶片墙</h3>
                 <Button
                   variant="outline"
-                  disabled={busy || !data.canManage || triage.greenBatchSignedOff}
+                  disabled={busy || !data.canManage || data.redlineProtection?.episodeLocked || triage.greenBatchSignedOff}
                   onClick={() => decide("SIGN_OFF_GREEN")}
                 >
                   <ShieldCheck />{triage.greenBatchSignedOff ? "已签收锁定" : `签收并锁定 ${greens} 镜`}

@@ -25,7 +25,6 @@ import com.stonewu.fusion.service.supervision.phase5a.HitStopCompositor.Clip;
 
 import lombok.RequiredArgsConstructor;
 
-import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -104,7 +103,6 @@ public class KinematicActionAndHitStopService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    @CacheEvict(value = "phase5a", key = "#project")
     public ActionSequenceStripEntity upsertAndGate(Long project, Sequence req, boolean human) {
         text(req.sequenceCode(), 64, "序列编码");
         text(req.title(), 128, "动作名称");
@@ -215,7 +213,6 @@ public class KinematicActionAndHitStopService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    @CacheEvict(value = "phase5a", key = "#project")
     public void requestRecheck(long project, long episode, long shot, List<ActionSequenceStripEntity> expected) {
         var current = episodeStrips(project, episode).stream().filter(s -> shotIds(s).contains(shot)).toList();
         if (!current.equals(expected)) {
@@ -233,9 +230,8 @@ public class KinematicActionAndHitStopService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    @CacheEvict(value = "phase5a", key = "#project")
     public long importPreset(long project, Sequence request) {
-        if (find(project, request.sequenceCode(), true) != null) {
+        if (find(project, request.sequenceCode(), false) != null) {
             throw conflict("SEQUENCE_EXISTS", "目标已有该动作序列，请选择空白目标");
         }
         return upsertAndGate(project, request, false).getId();
@@ -255,7 +251,6 @@ public class KinematicActionAndHitStopService {
     private record Job(ActionSequenceStripEntity row, List<Clip> clips) {
     }
 
-    @CacheEvict(value = "phase5a", key = "#project")
     public ActionSequenceStripEntity renderActionHitStop(Long project, Render req, CanvasActor actor, boolean human) {
         MediaIoBoundary.requireOutsideTransaction();
         text(req.sequenceCode(), 64, "序列编码");

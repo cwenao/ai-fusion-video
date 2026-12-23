@@ -1,13 +1,9 @@
 package com.stonewu.fusion.service.supervision.phase5a;
 
-import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
-import com.stonewu.fusion.entity.supervision.OverrideAuthorizationEntity;
-import com.stonewu.fusion.mapper.project.ProjectMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
-import com.stonewu.fusion.mapper.supervision.OverrideAuthorizationMapper;
 import com.stonewu.fusion.mapper.supervision.TargetGovernanceMapper;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
@@ -26,7 +22,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -42,12 +37,10 @@ public class Phase5aOwnershipHelper {
     private final Phase2bOwnershipValidator ownership;
     private final Phase4aOwnershipHelper craft;
     private final Phase4bOwnershipHelper workbench;
-    private final ProjectMapper projects;
     private final StoryboardMapper boards;
     private final TargetGovernanceMapper rows;
     private final TargetGovernanceService governance;
     private final TargetLeaseService leases;
-    private final OverrideAuthorizationMapper grants;
     private final PlatformTransactionManager transactions;
 
     static void check(boolean valid, String message) {
@@ -104,16 +97,10 @@ public class Phase5aOwnershipHelper {
             TransactionTemplate seed = new TransactionTemplate(transactions);
             seed.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             seed.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-            // 同一项目多行 INSERT IGNORE 会互持重复键共享锁。仅冷启动时串行补行，
-            // 独立提交并释放项目锁后，业务事务才按键升序锁定治理行。
-            seed.executeWithoutResult(status -> {
-                projects.lock(project);
-                for (var key : missing) {
-                    if (governance.getSnapshot(project, key.targetKind(), key.targetId()).id() == null) {
-                        rows.insertIgnoreIfAbsent(project, key.targetKind(), key.targetId());
-                    }
-                }
-            });
+            // 与 5B 一致，每次仅补一个治理键，补行事务不占用项目锁。
+            for (var key : missing) {
+                seed.executeWithoutResult(status -> rows.insertIgnoreIfAbsent(project, key.targetKind(), key.targetId()));
+            }
         }
         for (var key : ordered) {
             if (rows.selectForUpdate(project, key.targetKind(), key.targetId()) == null) {
@@ -147,34 +134,6 @@ public class Phase5aOwnershipHelper {
         if (human) {
             return;
         }
-        String token = SupervisionRequestContext.current().overrideToken();
-        if (token == null || !token.matches("ovr-[0-9a-f]{32}")) {
-            throw approvalRequired();
-        }
-        var now = LocalDateTime.now();
-        var auth = grants.selectOne(Wrappers.<OverrideAuthorizationEntity>lambdaQuery()
-                .eq(OverrideAuthorizationEntity::getProjectId, project)
-                .eq(OverrideAuthorizationEntity::getTargetKind, key.targetKind())
-                .eq(OverrideAuthorizationEntity::getTargetId, key.targetId())
-                .eq(OverrideAuthorizationEntity::getAuthToken, token)
-                .eq(OverrideAuthorizationEntity::getGrantMode, "SINGLE_USE")
-                .isNotNull(OverrideAuthorizationEntity::getGrantedBy)
-                .gt(OverrideAuthorizationEntity::getExpiresAt, now)
-                .eq(OverrideAuthorizationEntity::getRemainingUses, 1));
-        if (auth == null) {
-            throw approvalRequired();
-        }
-        // 序列写入不解锁源视频。渲染预检只验票，回填与消耗在同一事务完成。
-        if (consume && grants.update(null, Wrappers.<OverrideAuthorizationEntity>lambdaUpdate()
-                .eq(OverrideAuthorizationEntity::getId, auth.getId())
-                .eq(OverrideAuthorizationEntity::getRemainingUses, 1)
-                .set(OverrideAuthorizationEntity::getRemainingUses, 0)
-                .set(OverrideAuthorizationEntity::getConsumedAt, now)) != 1) {
-            throw approvalRequired();
-        }
-    }
-
-    private SupervisionException approvalRequired() {
-        return new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", "请先由项目管理员批准本次操作", Map.of());
+        governance.requireSingleUseApproval(project, key, consume, "请先由项目管理员批准本次操作");
     }
 }

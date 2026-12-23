@@ -53,16 +53,19 @@ public final class Phase5b {
                          Integer amberReelDurationMs, List<RedShotZeroCostPreviewEntity> previews) {
     }
 
-    public record VaultItem(long id, long sourceProjectId, String vaultCode, String assetCategory, String title,
+    public record VaultItem(long id, int ownerType, long ownerId, long sourceProjectId, String vaultCode, String assetCategory, String title,
                             List<String> genreTags, BigDecimal provenRetentionScore, int forkCount) {
     }
 
     public record Episode(long id, int number, String title) {
     }
 
+    public record RedlineProtection(boolean episodeLocked, List<Long> lockedShotIds) {
+    }
+
     public record Overview(List<Episode> episodes, Triage triage, List<VaultItem> vault,
                            List<StudioCanonLineageEntity> lineage, boolean canManage, boolean canEdit,
-                           boolean vaultAvailable) {
+                           boolean vaultAvailable, RedlineProtection redlineProtection) {
     }
 
     public static long id(Long value) {

@@ -31,6 +31,7 @@ export default function DashboardLayout({
   const router = useRouter();
   const pathname = usePathname();
   const isCanvasWorkspace = /\/canvases\/[^/]+$/.test(pathname);
+  const isSupervision = /^\/projects\/\d+\/supervision$/.test(pathname);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated());
   const authHydrated = useSyncExternalStore(
     (onStoreChange) => {
@@ -109,7 +110,7 @@ export default function DashboardLayout({
 
         {/* 侧边栏 + 主内容 */}
         <motion.div
-          className="flex pt-20 flex-1 min-h-0"
+          className={cn("flex pt-20 flex-1 min-h-0", isSupervision && "max-lg:pb-20")}
           initial={{ opacity: 0 }}
           animate={ready ? { opacity: 1 } : { opacity: 0 }}
           transition={{ duration: 0.4, delay: 0.15 }}

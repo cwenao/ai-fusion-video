@@ -238,7 +238,7 @@ export default function ProjectSupervisionPage() {
   const budgetPct = funnel?.budget?.usagePct ?? 0;
 
   return (
-    <MainContentFrame>
+    <MainContentFrame className="pb-3">
       <motion.div
         initial={reduceMotion ? false : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
@@ -247,10 +247,10 @@ export default function ProjectSupervisionPage() {
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <ShieldCheck className="size-5 text-primary" />
               <h1 className="text-2xl font-semibold tracking-tight">监督决策台</h1>
-              <Badge variant="outline">{project?.name ?? `项目 #${projectId}`}</Badge>
+              <Badge variant="outline" className="max-w-full truncate">{project?.name ?? `项目 #${projectId}`}</Badge>
             </div>
             <p className="text-sm text-muted-foreground">
               统一编排治理锁稿、总导演看片与整季调度、剧集圣经与视觉预剪、叙事走位与声景母带及赛马飞轮。
@@ -263,7 +263,7 @@ export default function ProjectSupervisionPage() {
         </div>
 
         {/* 顶部关键状态摘要条 */}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <div className="rounded-xl border border-border/30 bg-card/50 p-4 backdrop-blur-sm">
             <div className="text-xs text-muted-foreground">待人类拍板事项</div>
             <div className="mt-1 flex items-baseline gap-2">

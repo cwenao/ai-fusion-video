@@ -38,12 +38,12 @@ class McpProjectPhase5aSupervision {
         }
         var actor = grant.actor();
         String requestId = args.path("requestId").asText();
-        return ledger.executeIdempotent(projectId, actor.userId(), tool.toolName(), requestId, args, () -> {
-            var input = args.deepCopy();
-            input.remove(List.of("projectId", "requestId", "holderId", "dispatchId", "overrideToken"));
+        var input = args.deepCopy();
+        input.remove(List.of("projectId", "requestId", "holderId", "dispatchId", "overrideToken"));
+        var execution = ledger.executeIdempotent(projectId, actor.userId(), tool.toolName(), requestId, input, () -> {
             Object result = switch (tool) {
                 case SCRIPT_IR_COMPILE_AND_GATE ->
-                        scripts.compileAndGate(projectId, read(input, Compile.class), actor.userId(), false);
+                        scripts.compileAndGate(projectId, read(input, Compile.class), actor, false);
                 case SCRIPT_IR_LOCK_AND_DERIVE ->
                         scripts.lockAndDeriveScriptIr(projectId, read(input, Lock.class), actor.userId(), false);
                 case ACTION_SEQUENCE_UPSERT_AND_GATE ->
@@ -57,7 +57,8 @@ class McpProjectPhase5aSupervision {
                 default -> throw new IllegalArgumentException(tool.name());
             };
             return new LedgerResult(requestId, json.object(result), false);
-        }).receipt();
+        });
+        return execution.receipt().deepCopy().put("replayed", execution.replayed());
     }
 
     private <T> T read(ObjectNode input, Class<T> type) {

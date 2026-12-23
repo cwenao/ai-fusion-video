@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import type * as MediaModule from "../lib/supervision-media";
 import type * as NavModule from "../lib/supervision-navigation";
 import type * as HelpersModule from "../lib/supervision-phase4b-helpers";
 
@@ -70,7 +71,7 @@ test("ShowrunnerTriModeShell dynamically maps all registered groups and panels i
   assert.equal(classifyTabToTriModeLane("phase4a-comic-anim", "phase4a-comic"), "screening-craft");
 });
 
-test("supervision page mounts ShowrunnerTriModeShell and all 3 Phase 4B panels with next/image unoptimized", () => {
+test("supervision page mounts ShowrunnerTriModeShell and all 3 Phase 4B panels with managed release media", () => {
   const pageSource = fs.readFileSync(
     path.join(webRoot, "app/(dashboard)/projects/[id]/supervision/page.tsx"),
     "utf8",
@@ -92,18 +93,35 @@ test("supervision page mounts ShowrunnerTriModeShell and all 3 Phase 4B panels w
     ),
     "utf8",
   );
-  assert.ok(releasePanelSource.includes("<Image"), "release panel must use next/image");
-  assert.ok(releasePanelSource.includes("unoptimized"), "release panel dynamic images must set unoptimized");
+  assert.match(releasePanelSource, /<SafeImage\b/);
+  assert.match(releasePanelSource, /<ManagedVideo\b/);
+  assert.doesNotMatch(releasePanelSource, /\/api\/media-content\//);
   assert.ok(!releasePanelSource.includes("<img"), "release panel must not use raw <img>");
 });
 
-test("Phase 4B helpers format percentages, durations, preview URLs, and CSV tokens cleanly", async () => {
-  const { formatPct, formatDurationDeltaMs, resolveManagedPreviewUrl, parseCsvList } = await loadHelpers();
+test("Phase 4B helpers format percentages, durations and CSV tokens cleanly", async () => {
+  const { formatPct, formatDurationDeltaMs, parseCsvList } = await loadHelpers();
   assert.equal(formatPct(0.4567), "45.7%");
   assert.equal(formatPct(null), "—");
   assert.equal(formatDurationDeltaMs(-1500), "-1.5s");
   assert.equal(formatDurationDeltaMs(2200), "+2.2s");
-  assert.equal(resolveManagedPreviewUrl("abc-123"), "/api/media-content/abc-123");
-  assert.equal(resolveManagedPreviewUrl("  "), null);
   assert.deepEqual(parseCsvList("玉佩，密信, 折扇\n长剑"), ["玉佩", "密信", "折扇", "长剑"]);
+});
+
+test("看片室和发行包只传托管媒体引用，留给媒体组件按部署地址申请访问票据", async () => {
+  const url = new URL("../lib/supervision-media.ts", import.meta.url).href;
+  const { managedPreviewReference } = await import(url) as typeof MediaModule;
+  const id = "feb4a47a-5029-4992-b741-95c9d1fb87b2";
+  assert.equal(managedPreviewReference(`  ${id} `), `media://${id}`);
+  assert.equal(managedPreviewReference("  "), null);
+  assert.equal(managedPreviewReference(null), null);
+  const route = "app/(dashboard)/projects/[id]/supervision";
+  for (const folder of [route, "lib", "components"]) {
+    for (const file of fs.readdirSync(path.join(webRoot, folder), { recursive: true, encoding: "utf8" })) {
+      if (!/\.tsx?$/.test(file) || (folder !== route && !/supervis|showrunner/i.test(file))) {
+        continue;
+      }
+      assert.doesNotMatch(fs.readFileSync(path.join(webRoot, folder, file), "utf8"), /\/api\/media-content\//, file);
+    }
+  }
 });

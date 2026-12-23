@@ -22,6 +22,7 @@ import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.phase4b.Phase4bOwnershipHelper;
 import com.stonewu.fusion.service.supervision.phase4b.Phase4bSafeZoneAndRetentionHelper;
 import com.stonewu.fusion.service.supervision.phase5b.Phase5bOwnershipHelper.Key;
+import com.stonewu.fusion.service.supervision.phase5b.Phase5bOwnershipHelper.StudioOwner;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -46,6 +47,9 @@ class SeasonCanon {
     record Source(List<BibleCharacterVariantEntity> characters, List<BibleSceneRigEntity> locations,
                   List<WorldStateSnapshotEntity> exits, List<DeadEndMemoryEntity> blacklist,
                   GoldenDriftAuditEntity golden) {
+    }
+
+    private record Destination(long project, StudioOwner owner, long creator) {
     }
 
     record Prepared(Source data, String digest, Map<String, String> bindings, Set<Key> keys, ObjectNode golden) {
@@ -115,6 +119,15 @@ class SeasonCanon {
             if (boards.isCoreGovernanceKind(ref.targetKind())) {
                 keys.add(new Key(source, ref.targetKind(), ref.targetId()));
             }
+            for (String prop : inventory(exit)) {
+                if (prop.startsWith("ASSET:")) {
+                    var asset = boards.validateCanonicalTargetOwnership(source, prop);
+                    if (!prop.equals(asset.canonicalKey())) {
+                        throw bad("请核对离场道具的资产编号");
+                    }
+                    keys.add(new Key(source, TargetKinds.ASSET, asset.targetId()));
+                }
+            }
         }
         for (var variant : data.characters()) {
             keys.add(new Key(source, TargetKinds.ASSET, variant.getCharacterAssetId()));
@@ -136,7 +149,12 @@ class SeasonCanon {
         return new Prepared(data, digest, bindings, keys, golden);
     }
 
-    Map<String, Object> apply(long target, long owner, Handover req, StoryboardEpisode last, StoryboardEpisode entry,
+    private List<String> inventory(WorldStateSnapshotEntity exit) {
+        return exit.getPropInventoryJson() == null ? List.of()
+                : Arrays.asList(json.read(exit.getPropInventoryJson(), String[].class));
+    }
+
+    Map<String, Object> apply(long target, StudioOwner owner, Handover req, StoryboardEpisode last, StoryboardEpisode entry,
                               Prepared prepared, CanvasActor actor) {
         long source = req.sourceProjectId();
         if (!prepared.digest().equals(json.hash(load(source, last.getEpisodeNumber())))) {
@@ -148,6 +166,7 @@ class SeasonCanon {
             throw conflict("目标分集已有世界状态，请选择空白首集");
         }
         var bindings = prepared.bindings();
+        var destination = new Destination(target, owner, actor.userId());
         var data = prepared.data();
         var now = LocalDateTime.now();
         // 先建目标资产，再回填变体、空间规则和离场状态引用，避免跨季沿用旧主键。
@@ -155,8 +174,8 @@ class SeasonCanon {
             long oldId = variant.getId();
             variant.setId(null);
             variant.setProjectId(target);
-            variant.setCharacterAssetId(asset(source, target, owner, variant.getCharacterAssetId(), bindings));
-            variant.setPropAssetIdsJson(props(source, target, owner, variant.getPropAssetIdsJson(), bindings));
+            variant.setCharacterAssetId(asset(source, destination, variant.getCharacterAssetId(), bindings));
+            variant.setPropAssetIdsJson(props(source, destination, variant.getPropAssetIdsJson(), bindings));
             variant.setFromEpisode(1);
             variant.setFromScene(1);
             variant.setVersion(0);
@@ -179,13 +198,13 @@ class SeasonCanon {
             rig.setProjectId(target);
             rig.setSceneId(CanonicalTargetKey.parse(bindings.get(sceneKey)).targetId());
             rig.setEpisodeNumber(entry.getEpisodeNumber());
-            rig.setPresentPropAssetIdsJson(props(source, target, owner, rig.getPresentPropAssetIdsJson(), bindings));
+            rig.setPresentPropAssetIdsJson(props(source, destination, rig.getPresentPropAssetIdsJson(), bindings));
             if (rig.getCharacterVariantMapJson() != null) {
                 Map<String, String> previous = json.read(rig.getCharacterVariantMapJson(), new TypeReference<>() {
                 });
                 Map<String, String> actors = new TreeMap<>();
                 previous.forEach((id, code) -> actors.put(String.valueOf(
-                        asset(source, target, owner, Long.parseLong(id), bindings)), code));
+                        asset(source, destination, Long.parseLong(id), bindings)), code));
                 rig.setCharacterVariantMapJson(json.write(actors));
             }
             rig.setVersion(0);
@@ -196,10 +215,15 @@ class SeasonCanon {
             bindings.put("SCENE_RIG:" + oldId, "SCENE_RIG:" + rig.getId());
         }
         for (var exit : data.exits()) {
-            resolve(source, target, owner, exit.getEntityKey(), bindings);
+            resolve(source, destination, exit.getEntityKey(), bindings);
+            for (String item : inventory(exit)) {
+                if (item.startsWith("ASSET:")) {
+                    resolve(source, destination, item, bindings);
+                }
+            }
         }
         for (var memory : data.blacklist()) {
-            resolve(source, target, owner, memory.getScopeTargetKey(), bindings);
+            resolve(source, destination, memory.getScopeTargetKey(), bindings);
         }
         for (var exit : data.exits()) {
             exit.setId(null);
@@ -214,8 +238,7 @@ class SeasonCanon {
                 }
                 exit.setActiveVariantId(CanonicalTargetKey.parse(variantKey).targetId());
             }
-            List<String> inventory = exit.getPropInventoryJson() == null ? List.of()
-                    : Arrays.stream(json.read(exit.getPropInventoryJson(), String[].class))
+            List<String> inventory = inventory(exit).stream()
                     .map(item -> bindings.getOrDefault(item, item)).sorted().toList();
             Map<String, Integer> tension = new TreeMap<>();
             if (exit.getRelationshipTensionJson() != null) {
@@ -255,7 +278,7 @@ class SeasonCanon {
                 "goldenMaster", prepared.golden() != null, "sourceDigest", prepared.digest());
     }
 
-    private void resolve(long source, long target, long owner, String key, Map<String, String> bindings) {
+    private void resolve(long source, Destination destination, String key, Map<String, String> bindings) {
         if (bindings.containsKey(key)) {
             return;
         }
@@ -263,25 +286,26 @@ class SeasonCanon {
         if (!TargetKinds.ASSET.equals(ref.targetKind())) {
             throw conflict("请为 " + key + " 指定续季对应对象");
         }
-        asset(source, target, owner, ref.targetId(), bindings);
+        asset(source, destination, ref.targetId(), bindings);
     }
 
-    private String props(long source, long target, long owner, String raw, Map<String, String> bindings) {
+    private String props(long source, Destination destination, String raw, Map<String, String> bindings) {
         if (raw == null) {
             return null;
         }
         return json.write(Arrays.stream(json.read(raw, Long[].class))
-                .map(old -> asset(source, target, owner, old, bindings)).toList());
+                .map(old -> asset(source, destination, old, bindings)).toList());
     }
 
-    private long asset(long source, long target, long owner, long oldId, Map<String, String> bindings) {
+    private long asset(long source, Destination destination, long oldId, Map<String, String> bindings) {
         String key = "ASSET:" + oldId;
         if (!bindings.containsKey(key)) {
             var original = assets.selectById(oldId);
             if (original == null || original.getProjectId() != source) {
                 throw denied();
             }
-            var copy = Asset.builder().projectId(target).userId(owner).ownerType(1).ownerId(owner)
+            var copy = Asset.builder().projectId(destination.project()).userId(destination.creator())
+                    .ownerType(destination.owner().ownerType()).ownerId(destination.owner().ownerId())
                     .type(original.getType()).name(original.getName()).description(original.getDescription())
                     .aiPrompt(original.getAiPrompt()).tags(original.getTags()).build();
             assets.insert(copy);

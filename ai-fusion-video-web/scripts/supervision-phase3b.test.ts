@@ -45,7 +45,7 @@ test("Phase 3B API client exposes all router, autonomy, screening, and season DA
   }
 });
 
-test("supervision page mounts all 3 independent Phase 3B panels and uses next/image unoptimized", () => {
+test("supervision page mounts all 3 independent Phase 3B panels with managed candidate media", () => {
   const pageSource = fs.readFileSync(
     path.join(webRoot, "app/(dashboard)/projects/[id]/supervision/page.tsx"),
     "utf8",
@@ -65,8 +65,9 @@ test("supervision page mounts all 3 independent Phase 3B panels and uses next/im
     ),
     "utf8",
   );
-  assert.ok(screeningSource.includes("<Image"), "screening panel must use next/image");
-  assert.ok(screeningSource.includes("unoptimized"), "dynamic preview image must set unoptimized");
+  assert.match(screeningSource, /<SafeImage\b/);
+  assert.match(screeningSource, /<ManagedVideo\b/);
+  assert.doesNotMatch(screeningSource, /\/api\/media-content\//);
 });
 
 test("Phase 3B pure helpers calculate savings, win rate, timecode, episode parsing, and DAG matrix", async () => {
@@ -76,7 +77,6 @@ test("Phase 3B pure helpers calculate savings, win rate, timecode, episode parsi
     formatEpisodeTimecode,
     parseEpisodeNumbersInput,
     summarizeDagNodeMatrix,
-    resolveManagedPreviewUrl,
   } = await loadHelpers();
 
   const savings = computeSavingsSummary(154, 10);
@@ -106,6 +106,4 @@ test("Phase 3B pure helpers calculate savings, win rate, timecode, episode parsi
   assert.equal(matrix.frozenCount, 1);
   assert.equal(matrix.readyCount, 1);
 
-  assert.equal(resolveManagedPreviewUrl("abc-123"), "/api/media-content/abc-123");
-  assert.equal(resolveManagedPreviewUrl(" "), null);
 });

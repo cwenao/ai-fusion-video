@@ -217,9 +217,14 @@ abstract class SupervisionPhase5IntegrationSupport {
     }
 
     Fixture fixture(User owner, int number) {
-        var project = Project.builder().name("第 " + number + " 集").ownerType(1).ownerId(owner.getId()).scope(2).build();
+        return fixture(1, owner.getId(), number);
+    }
+
+    Fixture fixture(int ownerType, long ownerId, int number) {
+        var project = Project.builder().name("第 " + number + " 集")
+                .ownerType(ownerType).ownerId(ownerId).scope(2).build();
         projectMapper.insert(project);
-        var board = Storyboard.builder().projectId(project.getId()).ownerType(1).ownerId(owner.getId())
+        var board = Storyboard.builder().projectId(project.getId()).ownerType(ownerType).ownerId(ownerId)
                 .title("分镜").version(0).build();
         storyboardMapper.insert(board);
         var episode = StoryboardEpisode.builder().storyboardId(board.getId()).episodeNumber(number)

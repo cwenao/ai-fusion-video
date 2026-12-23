@@ -41,6 +41,7 @@ final class McpProjectPhase5bSchemas {
                 required.addAll(List.of("episodeId", "revision", "decision"));
             }
             case CANVAS_REDLINE_TO_PRESCRIPTION -> {
+                params.put("overrideToken", Map.of("type", "string", "minLength", 1, "maxLength", 128));
                 params.put("episodeId", ID);
                 params.put("previewId", ID);
                 params.put("frameTimeMs", Map.of("type", "integer", "minimum", 0, "maximum", 2147483647));
