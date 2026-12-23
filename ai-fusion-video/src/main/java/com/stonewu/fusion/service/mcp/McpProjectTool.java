@@ -199,8 +199,17 @@ enum McpProjectTool {
     RELEASE_BUNDLE_PACKAGE(true, "事务外封装商业投放发行包（安全区预览图、3张标题封面、3秒钩子导流片与合规清单）"),
     RETENTION_TELEMETRY_INGEST(true, "回填单集平台真实观众留存时间码曲线与完播/付费转化指标"),
     RETENTION_ATTRIBUTION_ANALYZE(true, "将留存曲线时间码精确归因回具体镜头、叙事节拍与 ShotRecipe 权重飞轮"),
-    RETENTION_PLAYBOOK_RECOMMENDATIONS(false, "查询基于真实留存归因生成的防流失编导策略建议汇总");
+    RETENTION_PLAYBOOK_RECOMMENDATIONS(false, "查询基于真实留存归因生成的防流失编导策略建议汇总"),
     // === END PHASE 4B ===
+    // BEGIN PHASE 5A
+    SCRIPT_IR_COMPILE_AND_GATE(true, "SCRIPT 编译单集剧本块并校验资产预算、口播与可拍性"),
+    SCRIPT_IR_LOCK_AND_DERIVE(true, "SCRIPT 使用单次人类授权锁稿并派生叙事节拍与资产草案"),
+    ACTION_SEQUENCE_UPSERT_AND_GATE(true, "SHOT_PLAN 编排连续动作并检查相邻镜头动势"),
+    ACTION_HITSTOP_RENDER(true, "SURGICAL_REPAIR 使用托管视频离线合成变速与打击顿帧"),
+    RUN_DELTA_REVIEW_COMPILE(true, "全工序复用生产运行评审会话并生成增量证据"),
+    PROVIDER_GATEWAY_EXECUTE_OR_RECORD(true, "VIDEO_SUBMIT 审计通道健康、审批模型切换与安全转写重试"),
+    PHASE5A_OVERVIEW_GET(false, "全工序只读查看剧本、动作、复审和通道健康");
+    // END PHASE 5A
 
     final boolean write;
     final String description;

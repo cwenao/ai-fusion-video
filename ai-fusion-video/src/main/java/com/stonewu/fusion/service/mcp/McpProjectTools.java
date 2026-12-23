@@ -70,6 +70,11 @@ class McpProjectTools {
     private final McpProjectPhase4bSupervision phase4bSupervision;
     // === END PHASE 4B ===
 
+    // BEGIN PHASE 5A
+    @Autowired
+    private McpProjectPhase5aSupervision phase5aSupervision;
+    // END PHASE 5A
+
     @Autowired
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
                     McpProjectMedia media, McpProjectGeneration generation, McpProjectVideos videos,
@@ -416,6 +421,11 @@ class McpProjectTools {
                 yield Outcome.read(phase4bSupervision.execute(tool, grant, args, key));
             }
             // === END PHASE 4B ===
+            // BEGIN PHASE 5A
+            case SCRIPT_IR_COMPILE_AND_GATE, SCRIPT_IR_LOCK_AND_DERIVE, ACTION_SEQUENCE_UPSERT_AND_GATE,
+                 ACTION_HITSTOP_RENDER, RUN_DELTA_REVIEW_COMPILE, PROVIDER_GATEWAY_EXECUTE_OR_RECORD,
+                 PHASE5A_OVERVIEW_GET -> Outcome.read(phase5aSupervision.execute(tool, grant, args));
+            // END PHASE 5A
         };
     }
 
