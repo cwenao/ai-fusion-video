@@ -75,7 +75,8 @@ public class Phase4bSupervisionController {
             @RequestBody AgentWorkbenchAndWorldContinuityService.WorldStateDeltaRequest req) {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
-        return CommonResult.success(workbenchService.applyWorldStateDelta(projectId, req, actor.userId()));
+        return CommonResult.success(workbenchService.applyWorldStateDelta(
+                projectId, req, actor.userId(), access.canManageProject(projectId, actor)));
     }
 
     @Operation(summary = "查询跨集世界状态快照")
@@ -164,7 +165,7 @@ public class Phase4bSupervisionController {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
         return CommonResult.success(executiveService.chooseExecutiveBriefOption(
-                projectId, decisionId, req, actor.userId()));
+                projectId, decisionId, req, actor.userId(), access.canManageProject(projectId, actor)));
     }
 
     @Operation(summary = "查询项目十秒拍板简报列表")
@@ -191,7 +192,8 @@ public class Phase4bSupervisionController {
             @RequestBody ExecutiveBriefAndDirectiveService.ExecuteDirectiveRequest req) {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
-        return CommonResult.success(executiveService.executeDirectorDirective(projectId, req, actor.userId()));
+        return CommonResult.success(executiveService.executeDirectorDirective(
+                projectId, req, actor.userId(), access.canManageProject(projectId, actor)));
     }
 
     @Operation(summary = "查询全局导演手令台账列表")
@@ -222,7 +224,8 @@ public class Phase4bSupervisionController {
             @RequestBody ReleasePackagerAndRetentionFlywheelService.BundlePackageRequest req) {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
-        return CommonResult.success(releaseService.packageReleaseBundle(projectId, req, actor));
+        return CommonResult.success(releaseService.packageReleaseBundle(
+                projectId, req, actor, access.canManageProject(projectId, actor)));
     }
 
     @Operation(summary = "查询项目商业投放发行包列表")
@@ -239,8 +242,10 @@ public class Phase4bSupervisionController {
     public CommonResult<ReleasePackagerAndRetentionFlywheelService.RetentionCurveView> ingestRetention(
             @PathVariable Long projectId,
             @RequestBody ReleasePackagerAndRetentionFlywheelService.IngestRetentionRequest req) {
-        access.requireProjectEditor(projectId, actors.current());
-        return CommonResult.success(releaseService.ingestRetentionTelemetry(projectId, req));
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        return CommonResult.success(releaseService.ingestRetentionTelemetry(
+                projectId, req, access.canManageProject(projectId, actor)));
     }
 
     @Operation(summary = "查询观众留存遥测曲线列表")
@@ -257,8 +262,10 @@ public class Phase4bSupervisionController {
     public CommonResult<List<ReleasePackagerAndRetentionFlywheelService.ShotAttributionView>> analyzeRetention(
             @PathVariable Long projectId,
             @RequestBody ReleasePackagerAndRetentionFlywheelService.AnalyzeAttributionRequest req) {
-        access.requireProjectEditor(projectId, actors.current());
-        return CommonResult.success(releaseService.analyzeRetentionAttribution(projectId, req));
+        CanvasActor actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        return CommonResult.success(releaseService.analyzeRetentionAttribution(
+                projectId, req, access.canManageProject(projectId, actor)));
     }
 
     @Operation(summary = "查询防流失编导策略建议汇总")

@@ -134,6 +134,7 @@ export interface ChooseOptionResult {
   decision: DecisionView;
   createdPrescriptionId: number | null;
   overrideToken: string | null;
+  surgeryPlanId: number | null;
 }
 
 export interface MatchedTargetItem {
@@ -395,6 +396,9 @@ export const supervisionPhase4bApi = {
         lutPreset?: string;
         motionPreset?: string;
         setShotTier?: string;
+        panelLayout?: string;
+        speedlineStyle?: string;
+        acousticSpacePreset?: string;
       };
     },
   ) {

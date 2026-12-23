@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
+import com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity;
+import com.stonewu.fusion.entity.supervision.phase2a.BibleSceneRigEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.DirectorDirectiveEntity;
 import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
@@ -11,17 +13,26 @@ import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
 import com.stonewu.fusion.mapper.supervision.DecisionInboxMapper;
 import com.stonewu.fusion.mapper.supervision.TargetGovernanceMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.BibleSceneRigMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ShotRecipeMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.DeadEndMemoryMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.DirectorDirectiveMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.ExecutiveDecisionBriefMapper;
+import com.stonewu.fusion.mapper.supervision.phase4b.GoldenDriftAuditMapper;
+import com.stonewu.fusion.mapper.supervision.phase4b.ReleasePackageBundleMapper;
+import com.stonewu.fusion.mapper.supervision.phase4b.RetentionShotAttributionMapper;
+import com.stonewu.fusion.mapper.supervision.phase4b.RetentionTelemetryCurveMapper;
+import com.stonewu.fusion.mapper.supervision.phase4b.AgentWorkbenchSessionMapper;
+import com.stonewu.fusion.mapper.supervision.phase4b.WorldStateSnapshotMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
 import com.stonewu.fusion.service.supervision.DecisionInboxService;
 import com.stonewu.fusion.service.supervision.ImpactLineageService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
+import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.service.media.MediaContentReader;
 import com.stonewu.fusion.service.media.MediaIntakeService;
@@ -30,6 +41,7 @@ import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.ObjectProvider;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -194,6 +206,125 @@ class Phase4bSupervisionServicesTests {
         verify(directiveMapper).insert(cap.capture());
         assertThat(cap.getValue().getLockedTargetBreakCount()).isEqualTo(1);
         assertThat(EventOutboxEntity.class).isNotNull();
+    }
+
+    @Test
+    void ownershipHelperRejectsCrossProjectVariantSceneRigAndUnknownTargetKinds() {
+        // [P1-2] 严禁跳过 CHARACTER_VARIANT / SCENE_RIG 归属校验
+        var variantMapper = mock(BibleCharacterVariantMapper.class);
+        var rigMapper = mock(BibleSceneRigMapper.class);
+        when(variantMapper.selectById(99L)).thenReturn(
+                BibleCharacterVariantEntity.builder().id(99L).projectId(2L).build());
+        when(rigMapper.selectById(88L)).thenReturn(
+                BibleSceneRigEntity.builder().id(88L).projectId(2L).build());
+        var helperWithMappers = new Phase4bOwnershipHelper(
+                mock(Phase2bOwnershipValidator.class),
+                providerOf(mock(StoryboardMapper.class)),
+                providerOf(mock(StoryboardEpisodeMapper.class)),
+                providerOf(mock(StoryboardItemMapper.class)),
+                providerOf(mock(DecisionInboxMapper.class)),
+                providerOf(mock(ProductionRunMapper.class)),
+                providerOf(mock(ShotRecipeMapper.class)),
+                providerOf(mock(AgentWorkbenchSessionMapper.class)),
+                providerOf(mock(ExecutiveDecisionBriefMapper.class)),
+                providerOf(mock(DirectorDirectiveMapper.class)),
+                providerOf(mock(ReleasePackageBundleMapper.class)),
+                providerOf(mock(RetentionTelemetryCurveMapper.class)),
+                providerOf(variantMapper),
+                providerOf(rigMapper));
+
+        assertThatThrownBy(() -> helperWithMappers.validateCanonicalTargetOwnership(1L, "CHARACTER_VARIANT:99"))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("code").isEqualTo(403);
+        assertThatThrownBy(() -> helperWithMappers.validateCanonicalTargetOwnership(1L, "SCENE_RIG:88"))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("code").isEqualTo(403);
+        assertThatThrownBy(() -> helperWithMappers.validateCanonicalTargetOwnership(1L, "CHARACTER_VARIANT:777"))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("code").isEqualTo(403);
+    }
+
+    @Test
+    void executiveBriefChooseRequiresHumanManagerApprovalAndRejectsNonFiniteThresholds() {
+        // [P1-3] 非人类/MCP 调用 chooseExecutiveBriefOption 必须拒绝 403 HUMAN_APPROVAL_REQUIRED
+        var ownership = new Phase4bOwnershipHelper(
+                mock(Phase2bOwnershipValidator.class),
+                mock(StoryboardMapper.class), mock(StoryboardEpisodeMapper.class),
+                mock(StoryboardItemMapper.class), mock(DecisionInboxMapper.class),
+                mock(ProductionRunMapper.class), mock(ShotRecipeMapper.class));
+        var execService = new ExecutiveBriefAndDirectiveService(
+                mock(ExecutiveDecisionBriefMapper.class),
+                mock(DirectorDirectiveMapper.class),
+                mock(DeadEndMemoryMapper.class),
+                null, null, null,
+                mock(TargetGovernanceMapper.class), mock(StoryboardItemMapper.class), null, null,
+                mock(DecisionInboxService.class),
+                mock(TargetGovernanceService.class),
+                mock(BudgetObservabilityService.class),
+                mock(ImpactLineageService.class),
+                mock(ReactiveEventOutboxService.class),
+                ownership, null, json);
+        assertThatThrownBy(() -> execService.chooseExecutiveBriefOption(
+                1L, 10L,
+                new ExecutiveBriefAndDirectiveService.ChooseOptionRequest("OPTION_A_SALVAGE", "auto", 30),
+                1L, false))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("errorCode").isEqualTo("HUMAN_APPROVAL_REQUIRED");
+
+        // [P2-4] 越界 circuitTripThreshold / identityFeatureDrift 返回 400 而非静默 clamp
+        var wbService = new AgentWorkbenchAndWorldContinuityService(
+                mock(AgentWorkbenchSessionMapper.class),
+                mock(WorldStateSnapshotMapper.class),
+                mock(GoldenDriftAuditMapper.class),
+                mock(DeadEndMemoryMapper.class),
+                null, null, null, null, null, null, null, null, null,
+                mock(TargetLeaseService.class),
+                mock(TargetGovernanceService.class),
+                null,
+                mock(ReactiveEventOutboxService.class),
+                ownership, mediaHelper, helper, null, json);
+        assertThatThrownBy(() -> wbService.evaluateGoldenDrift(1L,
+                new AgentWorkbenchAndWorldContinuityService.EvaluateGoldenDriftRequest(
+                        1, 1, null, null, 0.2, List.of(), List.of(), 1.5, true),
+                null))
+                .isInstanceOf(SupervisionException.class).extracting("code").isEqualTo(400);
+        assertThatThrownBy(() -> wbService.evaluateGoldenDrift(1L,
+                new AgentWorkbenchAndWorldContinuityService.EvaluateGoldenDriftRequest(
+                        1, 1, null, null, -0.2, List.of(), List.of(), 0.55, true),
+                null))
+                .isInstanceOf(SupervisionException.class).extracting("code").isEqualTo(400);
+
+        // [P2-4] 越界 hookDurationSec 返回 400
+        var sbMapper = mock(StoryboardMapper.class);
+        var epMapper = mock(StoryboardEpisodeMapper.class);
+        when(sbMapper.selectById(10L)).thenReturn(Storyboard.builder().id(10L).projectId(1L).build());
+        when(epMapper.selectById(100L)).thenReturn(StoryboardEpisode.builder().id(100L).storyboardId(10L).episodeNumber(1).build());
+        var relValidator = mock(Phase2bOwnershipValidator.class);
+        when(relValidator.findOwnedStoryboardEpisode(1L, 100L))
+                .thenReturn(StoryboardEpisode.builder().id(100L).storyboardId(10L).episodeNumber(1).build());
+        when(relValidator.validateOptionalMediaReference(1L, "vid-1", null)).thenReturn("vid-1");
+        var relOwnership = new Phase4bOwnershipHelper(
+                relValidator, sbMapper, epMapper, mock(StoryboardItemMapper.class),
+                mock(DecisionInboxMapper.class), mock(ProductionRunMapper.class), mock(ShotRecipeMapper.class));
+        var relService = new ReleasePackagerAndRetentionFlywheelService(
+                mock(ReleasePackageBundleMapper.class),
+                mock(RetentionTelemetryCurveMapper.class),
+                mock(RetentionShotAttributionMapper.class),
+                null, null, null, null,
+                mock(ReactiveEventOutboxService.class),
+                relOwnership, mediaHelper, helper, null, json);
+        assertThatThrownBy(() -> relService.packageReleaseBundle(1L,
+                new ReleasePackagerAndRetentionFlywheelService.BundlePackageRequest(
+                        100L, "DOUYIN_9X16", "vid-1", "标题", "EP1", 25.0, null),
+                null, true))
+                .isInstanceOf(SupervisionException.class).extracting("code").isEqualTo(400);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> ObjectProvider<T> providerOf(T instance) {
+        ObjectProvider<T> p = mock(ObjectProvider.class);
+        when(p.getIfAvailable()).thenReturn(instance);
+        return p;
     }
 
     private BufferedImage solidImage(int w, int h, Color color) {

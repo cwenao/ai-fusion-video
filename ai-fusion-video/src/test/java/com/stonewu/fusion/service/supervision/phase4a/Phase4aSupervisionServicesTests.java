@@ -7,6 +7,7 @@ import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.storyboard.StoryboardScene;
 import com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity;
+import com.stonewu.fusion.entity.supervision.phase4a.MangaFxLayerSpecEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.SubShotSurgeryPlanEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.TableReadSessionEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.VisualAnchorMatrixEntity;
@@ -289,6 +290,9 @@ class Phase4aSupervisionServicesTests {
                 .isInstanceOf(SupervisionException.class)
                 .extracting("code").isEqualTo(403);
 
+        when(sessionMapper.selectOne(any())).thenReturn(TableReadSessionEntity.builder()
+                .id(1L).projectId(PROJECT_A).episodeId(301L)
+                .renderedAudioMediaId(MEDIA_A).gatePassed(0).emotionMismatchCount(1).build());
         when(sessionMapper.selectForUpdate(PROJECT_A, 301L)).thenReturn(TableReadSessionEntity.builder()
                 .id(1L).projectId(PROJECT_A).episodeId(301L)
                 .renderedAudioMediaId(MEDIA_A).gatePassed(0).emotionMismatchCount(1).build());
@@ -297,6 +301,14 @@ class Phase4aSupervisionServicesTests {
                 ACTOR_ID, true))
                 .isInstanceOf(SupervisionException.class)
                 .extracting("errorCode").isEqualTo("PROSODY_GATE_FAILED");
+
+        // [P2-3] 未渲染集数审批须在 selectForUpdate 前拦截返回 404（杜绝间隙锁）
+        when(sessionMapper.selectOne(any())).thenReturn(null);
+        assertThatThrownBy(() -> vocalService.approveOrGetTableRead(PROJECT_A,
+                new VocalProsodyAndAcousticService.TableReadActionRequest(301L, "APPROVE", "early", null, null),
+                ACTOR_ID, true))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("code").isEqualTo(404);
 
         // 变更情绪或唤醒度必须重置门禁并使 Table Read 会话失效
         StoryboardItem ownShot = StoryboardItem.builder().id(501L).storyboardId(10L).storyboardEpisodeId(301L).build();
@@ -321,6 +333,88 @@ class Phase4aSupervisionServicesTests {
         assertThat(updated.processedAudioMediaId()).isNull();
         assertThat(approvedSession.getGatePassed()).isEqualTo(0);
         assertThat(approvedSession.getHumanApproved()).isEqualTo(0);
+
+        // [P3-6] shotId 不属于 req.episodeId 时返回 400
+        StoryboardItem otherEpShot = StoryboardItem.builder().id(509L).storyboardId(10L).storyboardEpisodeId(399L).build();
+        when(shotMapper.selectById(509L)).thenReturn(otherEpShot);
+        assertThatThrownBy(() -> vocalService.upsertVocalActingScore(PROJECT_A,
+                new VocalProsodyAndAcousticService.VocalActingScoreUpsertRequest(
+                        301L, 509L, 0, null, "台词", "CALM", 0.3, 1.0,
+                        List.of(), List.of(), null, "SEQUENTIAL", 0, MEDIA_A, null, null),
+                ACTOR_ID, true))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("code").isEqualTo(400);
+
+        // [P2-3] 仅变更 dialogueText/nonVerbalCue/beatPausesMs/transitionOffsetMs 同样须重置门禁
+        existingScore.setProsodyGatePassed(1);
+        existingScore.setProcessedAudioMediaId(MEDIA_A);
+        approvedSession.setGatePassed(1);
+        approvedSession.setHumanApproved(1);
+        var textChanged = vocalService.upsertVocalActingScore(PROJECT_A,
+                new VocalProsodyAndAcousticService.VocalActingScoreUpsertRequest(
+                        301L, 501L, 0, null, "新台词！", "RAGE", 0.9, 1.15,
+                        List.of(100), List.of("住手"), "GASP", "OVERLAP_INTERRUPT", -250, MEDIA_A, null, null),
+                ACTOR_ID, true);
+        assertThat(textChanged.prosodyGatePassed()).isFalse();
+        assertThat(textChanged.processedAudioMediaId()).isNull();
+        assertThat(approvedSession.getGatePassed()).isEqualTo(0);
+        assertThat(approvedSession.getHumanApproved()).isEqualTo(0);
+    }
+
+    @Test
+    void mangaFxClearsStaleRenderedMediaAndRejectsOutOfRangeParamsWith400() {
+        StoryboardItem ownShot = StoryboardItem.builder().id(501L).storyboardId(10L).build();
+        when(shotMapper.selectById(501L)).thenReturn(ownShot);
+        // [P3-2] 修改规格重置 appliedToTimeline=0 时清空陈旧 renderedFxMediaId
+        var existingSpec = MangaFxLayerSpecEntity.builder()
+                .id(12L).projectId(PROJECT_A).shotId(501L)
+                .panelLayout("FULL").speedlineStyle("NONE").moodLutPreset("NONE")
+                .renderedFxMediaId(MEDIA_A).appliedToTimeline(1).build();
+        when(fxMapper.selectForUpdate(PROJECT_A, 501L)).thenReturn(existingSpec);
+        var view = surgeryFxService.upsertMangaFxSpec(PROJECT_A,
+                new SubShotSurgeryAndMangaFxService.MangaFxSpecUpsertRequest(
+                        501L, "DUAL_DIAGONAL_CLASH", "RADIAL_FOCUS",
+                        List.of(), List.of(), List.of(), "MEMORY_DESAT_COOL", List.of(), null, null),
+                ACTOR_ID, false);
+        assertThat(view.renderedFxMediaId()).isNull();
+        assertThat(view.appliedToTimeline()).isFalse();
+
+        // [P2-4] 越界震屏/花字参数返回 400 而非静默 clamp
+        assertThatThrownBy(() -> surgeryFxService.upsertMangaFxSpec(PROJECT_A,
+                new SubShotSurgeryAndMangaFxService.MangaFxSpecUpsertRequest(
+                        501L, "FULL", "NONE", List.of(),
+                        List.of(new Phase4aMediaCompositorHelper.ShakeSegment(0.0, 1.0, 99, 40.0)),
+                        List.of(), "NONE", List.of(), null, null),
+                ACTOR_ID, false))
+                .isInstanceOf(SupervisionException.class).extracting("code").isEqualTo(400);
+        assertThatThrownBy(() -> surgeryFxService.upsertMangaFxSpec(PROJECT_A,
+                new SubShotSurgeryAndMangaFxService.MangaFxSpecUpsertRequest(
+                        501L, "FULL", "NONE", List.of(),
+                        List.of(new Phase4aMediaCompositorHelper.ShakeSegment(0.0, 1.0, 8, 120.0)),
+                        List.of(), "NONE", List.of(), null, null),
+                ACTOR_ID, false))
+                .isInstanceOf(SupervisionException.class).extracting("code").isEqualTo(400);
+        assertThatThrownBy(() -> surgeryFxService.upsertMangaFxSpec(PROJECT_A,
+                new SubShotSurgeryAndMangaFxService.MangaFxSpecUpsertRequest(
+                        501L, "FULL", "NONE", List.of(), List.of(),
+                        List.of(new Phase4aMediaCompositorHelper.OnomatopoeiaItem("轰", 1.2, 0.5, 64, 0.0, "#FFF")),
+                        "NONE", List.of(), null, null),
+                ACTOR_ID, false))
+                .isInstanceOf(SupervisionException.class).extracting("code").isEqualTo(400);
+        assertThatThrownBy(() -> surgeryFxService.upsertMangaFxSpec(PROJECT_A,
+                new SubShotSurgeryAndMangaFxService.MangaFxSpecUpsertRequest(
+                        501L, "FULL", "NONE", List.of(), List.of(),
+                        List.of(new Phase4aMediaCompositorHelper.OnomatopoeiaItem("轰", 0.5, 0.5, 200, 0.0, "#FFF")),
+                        "NONE", List.of(), null, null),
+                ACTOR_ID, false))
+                .isInstanceOf(SupervisionException.class).extracting("code").isEqualTo(400);
+        assertThatThrownBy(() -> surgeryFxService.upsertMangaFxSpec(PROJECT_A,
+                new SubShotSurgeryAndMangaFxService.MangaFxSpecUpsertRequest(
+                        501L, "FULL", "NONE", List.of(), List.of(),
+                        List.of(new Phase4aMediaCompositorHelper.OnomatopoeiaItem("轰", 0.5, 0.5, 64, 90.0, "#FFF")),
+                        "NONE", List.of(), null, null),
+                ACTOR_ID, false))
+                .isInstanceOf(SupervisionException.class).extracting("code").isEqualTo(400);
     }
 
     private void stubOwnedStoryboard(Long storyboardId, Long projectId) {

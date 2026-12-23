@@ -158,6 +158,11 @@ final class McpProjectPhase4bSchemas {
             case RETENTION_PLAYBOOK_RECOMMENDATIONS -> params.put("episodeId", ID);
             default -> throw new IllegalStateException("未处理的 Phase 4B 工具 Schema: " + tool);
         }
+        if (tool.write) {
+            params.putIfAbsent("holderId", SHORT_TOKEN);
+            params.putIfAbsent("dispatchId", SHORT_TOKEN);
+            params.putIfAbsent("overrideToken", SHORT_TOKEN);
+        }
         return object(params, required.toArray(String[]::new));
     }
 

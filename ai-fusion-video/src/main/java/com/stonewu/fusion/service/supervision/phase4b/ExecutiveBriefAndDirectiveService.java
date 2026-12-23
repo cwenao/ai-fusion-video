@@ -31,9 +31,11 @@ import com.stonewu.fusion.service.supervision.DecisionInboxService;
 import com.stonewu.fusion.service.supervision.DefectTag;
 import com.stonewu.fusion.service.supervision.ImpactLineageService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase4a.SubShotSurgeryAndMangaFxService;
@@ -49,16 +51,22 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Queue;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -103,6 +111,7 @@ public class ExecutiveBriefAndDirectiveService {
     private final RepairPrescriptionMapper prescriptionMapper;
     private final DecisionInboxService decisionInboxService;
     private final TargetGovernanceService governanceService;
+    private final TargetLeaseService leaseService;
     private final BudgetObservabilityService budgetService;
     private final ImpactLineageService lineageService;
     private final ReactiveEventOutboxService eventOutboxService;
@@ -126,6 +135,7 @@ public class ExecutiveBriefAndDirectiveService {
             ObjectProvider<RepairPrescriptionMapper> prescriptionMapperProvider,
             DecisionInboxService decisionInboxService,
             TargetGovernanceService governanceService,
+            ObjectProvider<TargetLeaseService> leaseServiceProvider,
             BudgetObservabilityService budgetService,
             ImpactLineageService lineageService,
             ReactiveEventOutboxService eventOutboxService,
@@ -146,6 +156,7 @@ public class ExecutiveBriefAndDirectiveService {
         this.prescriptionMapper = getIfAvailable(prescriptionMapperProvider);
         this.decisionInboxService = decisionInboxService;
         this.governanceService = governanceService;
+        this.leaseService = getIfAvailable(leaseServiceProvider);
         this.budgetService = budgetService;
         this.lineageService = lineageService;
         this.eventOutboxService = eventOutboxService;
@@ -178,7 +189,7 @@ public class ExecutiveBriefAndDirectiveService {
         this(briefMapper, directiveMapper, deadEndMapper, modelProfileMapperProvider,
                 routingPlanMapperProvider, mixPlanMapperProvider, governanceMapper, storyboardItemMapper,
                 annotationMapperProvider, prescriptionMapperProvider, decisionInboxService, governanceService,
-                budgetService, lineageService, eventOutboxService, null, null,
+                null, budgetService, lineageService, eventOutboxService, null, null,
                 ownershipHelper, transactionManager, json);
     }
 
@@ -304,10 +315,19 @@ public class ExecutiveBriefAndDirectiveService {
             String directiveCode,
             Boolean confirmBreakLocks,
             Boolean propagateDirty,
-            String executionNote) {
+            String executionNote,
+            String holderId,
+            String dispatchId,
+            String overrideToken) {
+        public ExecuteDirectiveRequest(
+                String directiveCode,
+                Boolean confirmBreakLocks,
+                Boolean propagateDirty,
+                String executionNote) {
+            this(directiveCode, confirmBreakLocks, propagateDirty, executionNote, null, null, null);
+        }
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public ExecutiveBriefView generateOrGetExecutiveBrief(Long projectId, Long decisionId, boolean forceRegenerate) {
         DecisionInboxEntity decision = ownershipHelper.requireOwnedDecision(projectId, decisionId);
         String targetKey = buildDecisionTargetKey(projectId, decision);
@@ -375,26 +395,35 @@ public class ExecutiveBriefAndDirectiveService {
         String headline = buildHeadlineConflict(decision, gov);
         String rootCause = buildAttemptsRootCause(gov, deadEnds, budget);
         Map<String, Object> visualEvidence = buildVisualEvidence(decision, gov, deadEnds, budget);
+        String optionsJson = json.write(options);
 
-        ensureBriefRow(projectId, decisionId, targetKey, headline, rootCause,
-                json.write(options), recommended);
-        ExecutiveDecisionBriefEntity locked = briefMapper.selectForUpdate(projectId, decisionId);
-        if (forceRegenerate || locked.getSelectedOptionCode() == null) {
-            locked.setTargetKey(targetKey);
-            locked.setHeadlineConflict(headline);
-            locked.setAttemptsRootCause(rootCause);
-            locked.setVisualEvidenceJson(json.write(visualEvidence));
-            locked.setOptionCardsJson(json.write(options));
-            locked.setRecommendedOptionCode(recommended);
-            locked.setUpdatedAt(LocalDateTime.now());
-            briefMapper.updateById(locked);
-        }
-        return toBriefView(locked);
+        // 事务前预初始化简报行，杜绝事务内嵌套 REQUIRES_NEW 双连接占用
+        briefMapper.insertIgnoreIfAbsent(projectId, decisionId, targetKey, headline, rootCause,
+                optionsJson, recommended);
+        return runInTransaction(() -> {
+            ExecutiveDecisionBriefEntity locked = briefMapper.selectForUpdate(projectId, decisionId);
+            if (forceRegenerate || locked.getSelectedOptionCode() == null) {
+                locked.setTargetKey(targetKey);
+                locked.setHeadlineConflict(headline);
+                locked.setAttemptsRootCause(rootCause);
+                locked.setVisualEvidenceJson(json.write(visualEvidence));
+                locked.setOptionCardsJson(optionsJson);
+                locked.setRecommendedOptionCode(recommended);
+                locked.setUpdatedAt(LocalDateTime.now());
+                briefMapper.updateById(locked);
+            }
+            return toBriefView(locked);
+        });
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public ChooseOptionResult chooseExecutiveBriefOption(Long projectId, Long decisionId,
                                                          ChooseOptionRequest req, Long actorId) {
+        return chooseExecutiveBriefOption(projectId, decisionId, req, actorId, false);
+    }
+
+    public ChooseOptionResult chooseExecutiveBriefOption(Long projectId, Long decisionId,
+                                                         ChooseOptionRequest req, Long actorId,
+                                                         boolean humanAction) {
         if (req == null || req.selectedOptionCode() == null || req.selectedOptionCode().isBlank()) {
             throw SupervisionException.invalid("selectedOptionCode 不能为空");
         }
@@ -402,13 +431,18 @@ public class ExecutiveBriefAndDirectiveService {
         if (!VALID_OPTIONS.contains(chosen)) {
             throw SupervisionException.invalid("不支持的拍板方案: " + req.selectedOptionCode());
         }
-
-        DecisionInboxEntity decision = ownershipHelper.requireOwnedDecision(projectId, decisionId);
-        // 全局锁序：afv_target_governance 最先
-        if (decision.getTargetKind() != null && decision.getTargetId() != null) {
-            governanceService.lockRowForUpdate(projectId, decision.getTargetKind(), decision.getTargetId());
+        if (!humanAction) {
+            throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED",
+                    "十秒拍板简报裁定与破锁令牌签发须由人类项目管理员审批确认",
+                    Map.of("decisionId", String.valueOf(decisionId), "selectedOptionCode", chosen));
         }
 
+        DecisionInboxEntity decision = ownershipHelper.requireOwnedDecision(projectId, decisionId);
+        // 事务外预初始化治理行与简报行，杜绝加锁事务内嵌套 REQUIRES_NEW
+        if (decision.getTargetKind() != null && decision.getTargetId() != null) {
+            governanceMapper.insertIgnoreIfAbsent(
+                    projectId, TargetKinds.normalize(decision.getTargetKind()), decision.getTargetId());
+        }
         Long existingBriefCount = briefMapper.selectCount(
                 Wrappers.<ExecutiveDecisionBriefEntity>lambdaQuery()
                         .eq(ExecutiveDecisionBriefEntity::getProjectId, projectId)
@@ -416,122 +450,132 @@ public class ExecutiveBriefAndDirectiveService {
         if (existingBriefCount == null || existingBriefCount == 0L) {
             generateOrGetExecutiveBrief(projectId, decisionId, false);
         }
-        ExecutiveDecisionBriefEntity brief = briefMapper.selectForUpdate(projectId, decisionId);
-        if (brief.getSelectedOptionCode() != null) {
-            throw new SupervisionException(409, "BRIEF_ALREADY_RESOLVED",
-                    "该拍板简报已完成裁定，选定方案为 " + brief.getSelectedOptionCode(), Map.of());
-        }
 
-        String note = (req.note() == null || req.note().isBlank())
-                ? "总导演 10 秒拍板简报选定 " + chosen
-                : req.note().trim();
-        DecisionInboxService.DecisionView decidedView = decisionInboxService.get(projectId, decisionId);
-        Long createdPrescriptionId = null;
-        String overrideToken = decidedView.overrideToken();
-
-        if ("PENDING".equals(decidedView.status())) {
-            int ttlMinutes = req.overrideTtlMinutes() == null ? 60 : Math.max(5, req.overrideTtlMinutes());
-            if (OPTION_SALVAGE.equals(chosen)) {
-                decidedView = decisionInboxService.decide(
-                        projectId, decisionId,
-                        new DecisionInboxService.DecideRequest(
-                                "REJECT_WITH_INSTRUCTIONS", note, List.of(DefectTag.ACTION_DISCONTINUITY.name()),
-                                null, null, null, decidedView.version()),
-                        actorId);
-            } else {
-                decidedView = decisionInboxService.decide(
-                        projectId, decisionId,
-                        new DecisionInboxService.DecideRequest(
-                                "GRANT_OVERRIDE", note, List.of(),
-                                "SINGLE_USE", ttlMinutes, null, decidedView.version()),
-                        actorId);
-                overrideToken = decidedView.overrideToken();
+        return runInTransaction(() -> {
+            // 全局锁序：afv_target_governance 最先
+            if (decision.getTargetKind() != null && decision.getTargetId() != null) {
+                governanceService.lockRowForUpdate(projectId, decision.getTargetKind(), decision.getTargetId());
             }
-        }
+            ExecutiveDecisionBriefEntity brief = briefMapper.selectForUpdate(projectId, decisionId);
+            if (brief == null) {
+                throw SupervisionException.notFound("拍板简报初始化失败: decisionId=" + decisionId);
+            }
+            if (brief.getSelectedOptionCode() != null) {
+                throw new SupervisionException(409, "BRIEF_ALREADY_RESOLVED",
+                        "该拍板简报已完成裁定，选定方案为 " + brief.getSelectedOptionCode(), Map.of());
+            }
 
-        if ((OPTION_SALVAGE.equals(chosen) || OPTION_HERO_UPGRADE.equals(chosen))
-                && decision.getTargetKind() != null && decision.getTargetId() != null
-                && annotationMapper != null && prescriptionMapper != null) {
-            LocalDateTime now = LocalDateTime.now();
-            RepairPinpointAnnotationEntity ann = RepairPinpointAnnotationEntity.builder()
-                    .projectId(projectId)
-                    .targetKind(decision.getTargetKind())
-                    .targetId(decision.getTargetId())
-                    .frameTimestampMs(0L)
-                    .directorComment(note)
-                    .defectTagsJson(json.write(List.of()))
-                    .createdBy(actorId)
-                    .createTime(now)
-                    .build();
-            annotationMapper.insert(ann);
+            String note = (req.note() == null || req.note().isBlank())
+                    ? "总导演 10 秒拍板简报选定 " + chosen
+                    : req.note().trim();
+            DecisionInboxService.DecisionView decidedView = decisionInboxService.get(projectId, decisionId);
+            Long createdPrescriptionId = null;
+            String overrideToken = decidedView.overrideToken();
 
-            List<OptionCard> cards = readOptionCards(brief.getOptionCardsJson());
-            int cost = 0;
-            String strategy = OPTION_SALVAGE.equals(chosen)
-                    ? "L1_TIMELINE_AUDIO_TRIM"
-                    : "L2_ANCHORED_CONTROLLED_REGEN";
-            for (OptionCard card : cards) {
-                if (chosen.equals(card.optionCode())) {
-                    cost = card.estimatedCreditsCost();
-                    break;
+            if ("PENDING".equals(decidedView.status())) {
+                int ttlMinutes = req.overrideTtlMinutes() == null ? 60 : Math.max(5, req.overrideTtlMinutes());
+                if (OPTION_SALVAGE.equals(chosen)) {
+                    decidedView = decisionInboxService.decide(
+                            projectId, decisionId,
+                            new DecisionInboxService.DecideRequest(
+                                    "REJECT_WITH_INSTRUCTIONS", note, List.of(DefectTag.ACTION_DISCONTINUITY.name()),
+                                    null, null, null, decidedView.version()),
+                            actorId);
+                } else {
+                    decidedView = decisionInboxService.decide(
+                            projectId, decisionId,
+                            new DecisionInboxService.DecideRequest(
+                                    "GRANT_OVERRIDE", note, List.of(),
+                                    "SINGLE_USE", ttlMinutes, null, decidedView.version()),
+                            actorId);
+                    overrideToken = decidedView.overrideToken();
                 }
             }
-            RepairPrescriptionEntity rx = RepairPrescriptionEntity.builder()
-                    .projectId(projectId)
-                    .annotationId(ann.getId())
-                    .targetKind(decision.getTargetKind())
-                    .targetId(decision.getTargetId())
-                    .repairLevel(strategy)
-                    .status("ISSUED")
-                    .intentSummary("十秒拍板简报执行 [" + chosen + "]：" + note)
-                    .estimatedComputeUnits(cost)
-                    .createdBy(actorId)
-                    .createTime(now)
-                    .updateTime(now)
-                    .build();
-            prescriptionMapper.insert(rx);
-            createdPrescriptionId = rx.getId();
-        }
 
-        // 闭环 J：选定 OPTION_A_SALVAGE 且目标镜头存在有效媒体时，同事务自动创建/关联 L1.5 亚镜头微创手术计划
-        Long surgeryPlanId = null;
-        if (OPTION_SALVAGE.equals(chosen)
-                && TargetKinds.SHOT.equals(decision.getTargetKind())
-                && decision.getTargetId() != null
-                && surgeryFxService != null) {
-            StoryboardItem shot = ownershipHelper.findOwnedShot(projectId, decision.getTargetId());
-            String sourceMediaCandidate = extractSalvageMediaCandidate(projectId, decision, shot);
-            if (sourceMediaCandidate != null) {
-                long estDurationMs = shot != null && shot.getDuration() != null
-                        && shot.getDuration().doubleValue() > 0.0
-                        ? Math.round(shot.getDuration().doubleValue() * 1000.0)
-                        : 4000L;
-                surgeryPlanId = surgeryFxService.createOrLinkSalvagePlanInCurrentTx(
-                        projectId, decision.getTargetId(), sourceMediaCandidate, estDurationMs, note);
+            if ((OPTION_SALVAGE.equals(chosen) || OPTION_HERO_UPGRADE.equals(chosen))
+                    && decision.getTargetKind() != null && decision.getTargetId() != null
+                    && annotationMapper != null && prescriptionMapper != null) {
+                LocalDateTime now = LocalDateTime.now();
+                RepairPinpointAnnotationEntity ann = RepairPinpointAnnotationEntity.builder()
+                        .projectId(projectId)
+                        .targetKind(decision.getTargetKind())
+                        .targetId(decision.getTargetId())
+                        .frameTimestampMs(0L)
+                        .directorComment(note)
+                        .defectTagsJson(json.write(List.of()))
+                        .createdBy(actorId)
+                        .createTime(now)
+                        .build();
+                annotationMapper.insert(ann);
+
+                List<OptionCard> cards = readOptionCards(brief.getOptionCardsJson());
+                int cost = 0;
+                String strategy = OPTION_SALVAGE.equals(chosen)
+                        ? "L1_TIMELINE_AUDIO_TRIM"
+                        : "L2_ANCHORED_CONTROLLED_REGEN";
+                for (OptionCard card : cards) {
+                    if (chosen.equals(card.optionCode())) {
+                        cost = card.estimatedCreditsCost();
+                        break;
+                    }
+                }
+                RepairPrescriptionEntity rx = RepairPrescriptionEntity.builder()
+                        .projectId(projectId)
+                        .annotationId(ann.getId())
+                        .targetKind(decision.getTargetKind())
+                        .targetId(decision.getTargetId())
+                        .repairLevel(strategy)
+                        .status("ISSUED")
+                        .intentSummary("十秒拍板简报执行 [" + chosen + "]：" + note)
+                        .estimatedComputeUnits(cost)
+                        .createdBy(actorId)
+                        .createTime(now)
+                        .updateTime(now)
+                        .build();
+                prescriptionMapper.insert(rx);
+                createdPrescriptionId = rx.getId();
             }
-        }
 
-        LocalDateTime now = LocalDateTime.now();
-        brief.setSelectedOptionCode(chosen);
-        brief.setResolvedBy(actorId);
-        brief.setResolvedAt(now);
-        brief.setUpdatedAt(now);
-        briefMapper.updateById(brief);
+            // 闭环 J：选定 OPTION_A_SALVAGE 且目标镜头存在有效媒体时，同事务自动创建/关联 L1.5 亚镜头微创手术计划
+            Long surgeryPlanId = null;
+            if (OPTION_SALVAGE.equals(chosen)
+                    && TargetKinds.SHOT.equals(decision.getTargetKind())
+                    && decision.getTargetId() != null
+                    && surgeryFxService != null) {
+                StoryboardItem shot = ownershipHelper.findOwnedShot(projectId, decision.getTargetId());
+                String sourceMediaCandidate = extractSalvageMediaCandidate(projectId, decision, shot);
+                if (sourceMediaCandidate != null) {
+                    long estDurationMs = shot != null && shot.getDuration() != null
+                            && shot.getDuration().doubleValue() > 0.0
+                            ? Math.round(shot.getDuration().doubleValue() * 1000.0)
+                            : 4000L;
+                    surgeryPlanId = surgeryFxService.createOrLinkSalvagePlanInCurrentTx(
+                            projectId, decision.getTargetId(), sourceMediaCandidate, estDurationMs, note);
+                }
+            }
 
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("briefId", brief.getId());
-        payload.put("decisionId", decisionId);
-        payload.put("targetKey", brief.getTargetKey());
-        payload.put("selectedOptionCode", chosen);
-        payload.put("createdPrescriptionId", createdPrescriptionId);
-        payload.put("surgeryPlanId", surgeryPlanId);
-        payload.put("hasOverrideToken", overrideToken != null && !overrideToken.isBlank());
-        payload.put("actorId", actorId);
-        eventOutboxService.publishEvent(
-                projectId, null, Phase2bEventTypes.EXECUTIVE_BRIEF_RESOLVED,
-                "executiveDecisionBrief", brief.getId(), payload);
+            LocalDateTime now = LocalDateTime.now();
+            brief.setSelectedOptionCode(chosen);
+            brief.setResolvedBy(actorId);
+            brief.setResolvedAt(now);
+            brief.setUpdatedAt(now);
+            briefMapper.updateById(brief);
 
-        return new ChooseOptionResult(toBriefView(brief), decidedView, createdPrescriptionId, overrideToken, surgeryPlanId);
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("briefId", brief.getId());
+            payload.put("decisionId", decisionId);
+            payload.put("targetKey", brief.getTargetKey());
+            payload.put("selectedOptionCode", chosen);
+            payload.put("createdPrescriptionId", createdPrescriptionId);
+            payload.put("surgeryPlanId", surgeryPlanId);
+            payload.put("hasOverrideToken", overrideToken != null && !overrideToken.isBlank());
+            payload.put("actorId", actorId);
+            eventOutboxService.publishEvent(
+                    projectId, null, Phase2bEventTypes.EXECUTIVE_BRIEF_RESOLVED,
+                    "executiveDecisionBrief", brief.getId(), payload);
+
+            return new ChooseOptionResult(toBriefView(brief), decidedView, createdPrescriptionId, overrideToken, surgeryPlanId);
+        });
     }
 
     public List<ExecutiveBriefView> listExecutiveBriefs(Long projectId) {
@@ -697,191 +741,327 @@ public class ExecutiveBriefAndDirectiveService {
         return toDirectiveView(created);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public DirectiveView executeDirectorDirective(Long projectId, ExecuteDirectiveRequest req, Long actorId) {
+        return executeDirectorDirective(projectId, req, actorId, false);
+    }
+
+    public DirectiveView executeDirectorDirective(Long projectId, ExecuteDirectiveRequest req,
+                                                  Long actorId, boolean humanAction) {
         if (req == null || req.directiveCode() == null || req.directiveCode().isBlank()) {
             throw SupervisionException.invalid("directiveCode 不能为空");
         }
         DirectorDirectiveEntity preview = ownershipHelper.requireOwnedDirectiveByCode(
                 projectId, req.directiveCode());
-        List<MatchedTargetItem> preMatched = readMatchedTargets(preview.getMatchedTargetsJson());
+        if ("EXECUTED".equals(preview.getStatus())) {
+            throw new SupervisionException(409, "DIRECTIVE_ALREADY_EXECUTED",
+                    "导演手令 " + preview.getDirectiveCode() + " 已执行", Map.of());
+        }
+        if ("CANCELLED".equals(preview.getStatus())) {
+            throw SupervisionException.invalid("已取消的手令无法执行");
+        }
 
-        // 全局锁序 1：严格按 (targetKind ASC, targetId ASC) 锁定全部命中目标的 afv_target_governance 行
+        List<MatchedTargetItem> preMatched = readMatchedTargets(preview.getMatchedTargetsJson());
+        PatchActions preActions = json.read(preview.getPatchActionsJson(), PatchActions.class);
         List<Long> sortedShotIds = preMatched.stream()
                 .map(MatchedTargetItem::shotId)
                 .filter(Objects::nonNull)
                 .distinct()
                 .sorted(Comparator.naturalOrder())
                 .toList();
+
+        // Phase A（加锁事务之前）：校验归属、预计算血缘可达治理闭包并预初始化全部行（零嵌套 REQUIRES_NEW）
+        Set<Long> preSceneIds = new TreeSet<>();
+        Set<Long> preEpisodeIds = new TreeSet<>();
         for (Long shotId : sortedShotIds) {
-            governanceService.lockRowForUpdate(projectId, TargetKinds.SHOT, shotId);
+            StoryboardItem ownedShot = ownershipHelper.findOwnedShot(projectId, shotId);
+            if (ownedShot != null) {
+                if (ownedShot.getStoryboardSceneId() != null) {
+                    preSceneIds.add(ownedShot.getStoryboardSceneId());
+                }
+                if (ownedShot.getStoryboardEpisodeId() != null) {
+                    preEpisodeIds.add(ownedShot.getStoryboardEpisodeId());
+                }
+            }
+        }
+        List<ImpactLineageService.NodeKey> governanceClosure = computeGovernanceLockClosure(
+                projectId, sortedShotIds, preSceneIds, preEpisodeIds, Boolean.TRUE.equals(req.propagateDirty()));
+        for (ImpactLineageService.NodeKey nk : governanceClosure) {
+            governanceMapper.insertIgnoreIfAbsent(projectId, nk.kind(), nk.id());
         }
 
-        // 全局锁序 2：锁定导演手令行
-        DirectorDirectiveEntity entity = directiveMapper.selectByCodeForUpdate(
-                projectId, preview.getDirectiveCode());
-        if ("EXECUTED".equals(entity.getStatus())) {
-            throw new SupervisionException(409, "DIRECTIVE_ALREADY_EXECUTED",
-                    "导演手令 " + entity.getDirectiveCode() + " 已执行", Map.of());
-        }
-        if ("CANCELLED".equals(entity.getStatus())) {
-            throw SupervisionException.invalid("已取消的手令无法执行");
-        }
-
-        int lockedCount = entity.getLockedTargetBreakCount() == null ? 0 : entity.getLockedTargetBreakCount();
-        if (lockedCount > 0 && !Boolean.TRUE.equals(req.confirmBreakLocks())) {
-            throw new SupervisionException(409, "LOCKED_TARGET_OVERRIDE_REQUIRED",
-                    "该手令将破锁 " + lockedCount + " 个已锁稿目标，必须显式传入 confirmBreakLocks=true 确认",
-                    Map.of("lockedTargetBreakCount", lockedCount));
-        }
-
-        PatchActions actions = json.read(entity.getPatchActionsJson(), PatchActions.class);
-        String batchOverrideToken = lockedCount > 0
-                ? "bovr-" + UUID.randomUUID().toString().replace("-", "")
-                : null;
-        LocalDateTime now = LocalDateTime.now();
-        Set<Long> touchedEpisodeIds = new LinkedHashSet<>();
-        Set<Long> touchedSceneIds = new LinkedHashSet<>();
-        int mangaFxUpdatedCount = 0;
-        int acousticRigUpdatedCount = 0;
-        String resolvedLutForFx = resolveValidMangaLut(actions.lutPreset());
-        String resolvedLayoutForFx = resolveValidPanelLayout(actions.panelLayout(), actions.motionPreset());
-        String resolvedSpeedlineForFx = resolveValidSpeedline(actions.speedlineStyle(), actions.motionPreset());
+        String resolvedLutForFx = resolveValidMangaLut(preActions.lutPreset());
+        String resolvedLayoutForFx = resolveValidPanelLayout(preActions.panelLayout(), preActions.motionPreset());
+        String resolvedSpeedlineForFx = resolveValidSpeedline(preActions.speedlineStyle(), preActions.motionPreset());
         boolean hasMangaFxDirective = resolvedLutForFx != null
                 || resolvedLayoutForFx != null
                 || resolvedSpeedlineForFx != null;
+        if (hasMangaFxDirective && surgeryFxService != null) {
+            for (Long shotId : sortedShotIds) {
+                surgeryFxService.ensureMangaFxRowPreTx(projectId, shotId);
+            }
+        }
+        boolean hasAcousticDirective = preActions.acousticSpacePreset() != null
+                && !preActions.acousticSpacePreset().isBlank()
+                && vocalAcousticService != null
+                && !preSceneIds.isEmpty();
+        if (hasAcousticDirective) {
+            for (Long sceneId : preSceneIds) {
+                vocalAcousticService.ensureAcousticRowPreTx(projectId, sceneId);
+            }
+        }
 
+        String effHolderId = (req.holderId() != null && !req.holderId().isBlank())
+                ? req.holderId().trim()
+                : SupervisionRequestContext.current().holderId();
+
+        // Phase B（单一短事务）：严格全局锁序 afv_target_governance 全部闭包 -> 租约校验 -> 手令行 -> 实时锁重算 -> 子表行
+        return runInTransaction(() -> {
+            Map<String, TargetGovernanceEntity> lockedGovByKey = new HashMap<>();
+            for (ImpactLineageService.NodeKey nk : governanceClosure) {
+                TargetGovernanceEntity gov = governanceService.lockRowForUpdate(projectId, nk.kind(), nk.id());
+                lockedGovByKey.put(CanonicalTargetKey.format(nk.kind(), nk.id()), gov);
+            }
+
+            if (leaseService != null) {
+                for (Long shotId : sortedShotIds) {
+                    leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, shotId, effHolderId);
+                }
+                for (Long sceneId : preSceneIds) {
+                    leaseService.requireWriteAllowed(projectId, TargetKinds.STORYBOARD_SCENE, sceneId, effHolderId);
+                }
+                for (Long episodeId : preEpisodeIds) {
+                    leaseService.requireWriteAllowed(projectId, TargetKinds.STORYBOARD_EPISODE, episodeId, effHolderId);
+                }
+            }
+
+            DirectorDirectiveEntity entity = directiveMapper.selectByCodeForUpdate(
+                    projectId, preview.getDirectiveCode());
+            if ("EXECUTED".equals(entity.getStatus())) {
+                throw new SupervisionException(409, "DIRECTIVE_ALREADY_EXECUTED",
+                        "导演手令 " + entity.getDirectiveCode() + " 已执行", Map.of());
+            }
+            if ("CANCELLED".equals(entity.getStatus())) {
+                throw SupervisionException.invalid("已取消的手令无法执行");
+            }
+
+            // 消除 TOCTOU：从实时加锁态重新计算 liveLockedCount，不信任 dry-run 缓存值
+            Map<Long, StoryboardItem> lockedShots = new LinkedHashMap<>();
+            int liveLockedCount = 0;
+            for (Long shotId : sortedShotIds) {
+                StoryboardItem shot = storyboardItemMapper.selectById(shotId);
+                if (shot == null) {
+                    continue;
+                }
+                lockedShots.put(shotId, shot);
+                TargetGovernanceEntity gov = lockedGovByKey.get(CanonicalTargetKey.format(TargetKinds.SHOT, shotId));
+                boolean protectedNow = Boolean.TRUE.equals(shot.getVideoLocked())
+                        || (gov != null && TargetGovernanceState.parse(gov.getState()).isProtected());
+                if (protectedNow) {
+                    liveLockedCount++;
+                }
+            }
+            entity.setLockedTargetBreakCount(liveLockedCount);
+            if (liveLockedCount > 0) {
+                if (!humanAction) {
+                    throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED",
+                            "破锁执行全局导演手令（涉及 " + liveLockedCount + " 个已锁稿目标）须由人类项目管理员审批",
+                            Map.of("directiveCode", entity.getDirectiveCode(),
+                                    "lockedTargetBreakCount", liveLockedCount));
+                }
+                if (!Boolean.TRUE.equals(req.confirmBreakLocks())) {
+                    throw new SupervisionException(409, "LOCKED_TARGET_OVERRIDE_REQUIRED",
+                            "该手令将破锁 " + liveLockedCount + " 个已锁稿目标，必须显式传入 confirmBreakLocks=true 确认",
+                            Map.of("lockedTargetBreakCount", liveLockedCount));
+                }
+            }
+
+            PatchActions actions = json.read(entity.getPatchActionsJson(), PatchActions.class);
+            String batchOverrideToken = liveLockedCount > 0
+                    ? "bovr-" + UUID.randomUUID().toString().replace("-", "")
+                    : null;
+            LocalDateTime now = LocalDateTime.now();
+            Set<Long> touchedEpisodeIds = new LinkedHashSet<>();
+            Set<Long> touchedSceneIds = new LinkedHashSet<>();
+            int mangaFxUpdatedCount = 0;
+            int acousticRigUpdatedCount = 0;
+
+            for (Map.Entry<Long, StoryboardItem> shotEntry : lockedShots.entrySet()) {
+                Long shotId = shotEntry.getKey();
+                StoryboardItem shot = shotEntry.getValue();
+                if (shot.getStoryboardEpisodeId() != null) {
+                    touchedEpisodeIds.add(shot.getStoryboardEpisodeId());
+                }
+                if (shot.getStoryboardSceneId() != null) {
+                    touchedSceneIds.add(shot.getStoryboardSceneId());
+                }
+                boolean shotUpdated = false;
+                if (actions.maxDurationSec() != null) {
+                    BigDecimal maxDur = BigDecimal.valueOf(actions.maxDurationSec()).setScale(2, RoundingMode.HALF_UP);
+                    if (shot.getDuration() == null || shot.getDuration().compareTo(maxDur) > 0) {
+                        shot.setDuration(maxDur);
+                        shotUpdated = true;
+                    }
+                }
+                if (actions.appendNegativeGuard() != null && !actions.appendNegativeGuard().isBlank()) {
+                    String guard = actions.appendNegativeGuard().trim();
+                    String existingPrompt = shot.getVideoPrompt() == null ? "" : shot.getVideoPrompt();
+                    if (!existingPrompt.contains(guard)) {
+                        String sep = existingPrompt.isBlank() ? "" : "\n";
+                        shot.setVideoPrompt(existingPrompt + sep + "Negative guard: " + guard);
+                        shotUpdated = true;
+                    }
+                }
+                if ((actions.lutPreset() != null && !actions.lutPreset().isBlank())
+                        || (actions.motionPreset() != null && !actions.motionPreset().isBlank())
+                        || batchOverrideToken != null) {
+                    Map<String, Object> custom = (shot.getCustomData() == null || shot.getCustomData().isBlank())
+                            ? new LinkedHashMap<>()
+                            : new LinkedHashMap<>(json.read(shot.getCustomData(), MAP_TYPE));
+                    if (actions.lutPreset() != null && !actions.lutPreset().isBlank()) {
+                        custom.put("directorLutPreset", actions.lutPreset().trim());
+                    }
+                    if (actions.motionPreset() != null && !actions.motionPreset().isBlank()) {
+                        custom.put("directorMotionPreset", actions.motionPreset().trim());
+                    }
+                    if (batchOverrideToken != null) {
+                        custom.put("batchOverrideToken", batchOverrideToken);
+                    }
+                    custom.put("directiveCode", entity.getDirectiveCode());
+                    shot.setCustomData(json.write(custom));
+                    shotUpdated = true;
+                }
+                if (shotUpdated) {
+                    shot.setVersion((shot.getVersion() == null ? 0 : shot.getVersion()) + 1);
+                    storyboardItemMapper.updateById(shot);
+                }
+
+                // 闭环 K：当前事务内直接更新已预初始化的 afv_manga_fx_layer_spec（零嵌套 REQUIRES_NEW）
+                if (hasMangaFxDirective && surgeryFxService != null) {
+                    if (surgeryFxService.upsertMangaFxSpecInCurrentTx(
+                            projectId, shotId, resolvedLayoutForFx, resolvedSpeedlineForFx, resolvedLutForFx) != null) {
+                        mangaFxUpdatedCount++;
+                    }
+                }
+
+                if (actions.setShotTier() != null && !actions.setShotTier().isBlank() && routingPlanMapper != null) {
+                    ShotTierRoutingPlanEntity plan = routingPlanMapper.selectOne(
+                            Wrappers.<ShotTierRoutingPlanEntity>lambdaQuery()
+                                    .eq(ShotTierRoutingPlanEntity::getProjectId, projectId)
+                                    .eq(ShotTierRoutingPlanEntity::getShotId, shotId));
+                    if (plan != null) {
+                        plan.setShotTier(actions.setShotTier().trim().toUpperCase(Locale.ROOT));
+                        plan.setUpdateTime(now);
+                        routingPlanMapper.updateById(plan);
+                    }
+                }
+
+                if (Boolean.TRUE.equals(req.propagateDirty())) {
+                    lineageService.propagateDirty(
+                            projectId, TargetKinds.SHOT, shotId,
+                            "导演手令 " + entity.getDirectiveCode() + " 批量修订触发下游标脏", actorId);
+                }
+            }
+
+            // 闭环 K：命中声学预设指令时按 sceneId ASC 在当前事务内联动 Phase 4A 场次声学预设（零嵌套 REQUIRES_NEW）
+            if (hasAcousticDirective && !touchedSceneIds.isEmpty()) {
+                List<Long> sortedSceneIds = touchedSceneIds.stream().sorted().toList();
+                for (Long sceneId : sortedSceneIds) {
+                    if (vocalAcousticService.upsertSceneAcousticPresetInCurrentTx(
+                            projectId, sceneId, actions.acousticSpacePreset()) != null) {
+                        acousticRigUpdatedCount++;
+                    }
+                }
+            }
+
+            if (actions.bgmDuckingDb() != null && mixPlanMapper != null) {
+                var mixQuery = Wrappers.<SoundscapeEpisodeMixPlanEntity>lambdaQuery()
+                        .eq(SoundscapeEpisodeMixPlanEntity::getProjectId, projectId);
+                if (!touchedEpisodeIds.isEmpty()) {
+                    mixQuery.in(SoundscapeEpisodeMixPlanEntity::getEpisodeId, touchedEpisodeIds);
+                }
+                BigDecimal duckDb = BigDecimal.valueOf(actions.bgmDuckingDb()).setScale(2, RoundingMode.HALF_UP);
+                for (SoundscapeEpisodeMixPlanEntity mixPlan : mixPlanMapper.selectList(mixQuery)) {
+                    mixPlan.setDuckingEnabled(1);
+                    mixPlan.setDuckingAttenuationDb(duckDb);
+                    mixPlan.setUpdateTime(now);
+                    mixPlanMapper.updateById(mixPlan);
+                }
+            }
+
+            entity.setStatus("EXECUTED");
+            entity.setBatchOverrideToken(batchOverrideToken);
+            entity.setExecutedBy(actorId);
+            entity.setExecutedAt(now);
+            entity.setUpdatedAt(now);
+            directiveMapper.updateById(entity);
+
+            // 严格单事务只发布 1 条 DIRECTOR_DIRECTIVE_EXECUTED 聚合事件
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("directiveId", entity.getId());
+            payload.put("directiveCode", entity.getDirectiveCode());
+            payload.put("matchedCount", lockedShots.size());
+            payload.put("lockedTargetBreakCount", liveLockedCount);
+            payload.put("batchOverrideToken", batchOverrideToken);
+            payload.put("mangaFxUpdatedCount", mangaFxUpdatedCount);
+            payload.put("acousticRigUpdatedCount", acousticRigUpdatedCount);
+            payload.put("estimatedCreditsCost", entity.getEstimatedCreditsCost());
+            payload.put("estimatedDurationDeltaMs", entity.getEstimatedDurationDeltaMs());
+            payload.put("executionNote", req.executionNote() == null ? "" : req.executionNote().trim());
+            payload.put("actorId", actorId);
+            eventOutboxService.publishEvent(
+                    projectId, null, Phase2bEventTypes.DIRECTOR_DIRECTIVE_EXECUTED,
+                    "directorDirective", entity.getId(), payload);
+
+            return toDirectiveView(entity);
+        });
+    }
+
+    private List<ImpactLineageService.NodeKey> computeGovernanceLockClosure(
+            Long projectId, List<Long> sortedShotIds, Set<Long> sceneIds, Set<Long> episodeIds,
+            boolean includeLineageDownstream) {
+        Set<ImpactLineageService.NodeKey> keys = new LinkedHashSet<>();
         for (Long shotId : sortedShotIds) {
-            StoryboardItem shot = storyboardItemMapper.selectById(shotId);
-            if (shot == null) {
-                continue;
-            }
-            if (shot.getStoryboardEpisodeId() != null) {
-                touchedEpisodeIds.add(shot.getStoryboardEpisodeId());
-            }
-            if (shot.getStoryboardSceneId() != null) {
-                touchedSceneIds.add(shot.getStoryboardSceneId());
-            }
-            boolean shotUpdated = false;
-            if (actions.maxDurationSec() != null) {
-                BigDecimal maxDur = BigDecimal.valueOf(actions.maxDurationSec()).setScale(2, RoundingMode.HALF_UP);
-                if (shot.getDuration() == null || shot.getDuration().compareTo(maxDur) > 0) {
-                    shot.setDuration(maxDur);
-                    shotUpdated = true;
-                }
-            }
-            if (actions.appendNegativeGuard() != null && !actions.appendNegativeGuard().isBlank()) {
-                String guard = actions.appendNegativeGuard().trim();
-                String existingPrompt = shot.getVideoPrompt() == null ? "" : shot.getVideoPrompt();
-                if (!existingPrompt.contains(guard)) {
-                    String sep = existingPrompt.isBlank() ? "" : "\n";
-                    shot.setVideoPrompt(existingPrompt + sep + "Negative guard: " + guard);
-                    shotUpdated = true;
-                }
-            }
-            if ((actions.lutPreset() != null && !actions.lutPreset().isBlank())
-                    || (actions.motionPreset() != null && !actions.motionPreset().isBlank())
-                    || batchOverrideToken != null) {
-                Map<String, Object> custom = (shot.getCustomData() == null || shot.getCustomData().isBlank())
-                        ? new LinkedHashMap<>()
-                        : new LinkedHashMap<>(json.read(shot.getCustomData(), MAP_TYPE));
-                if (actions.lutPreset() != null && !actions.lutPreset().isBlank()) {
-                    custom.put("directorLutPreset", actions.lutPreset().trim());
-                }
-                if (actions.motionPreset() != null && !actions.motionPreset().isBlank()) {
-                    custom.put("directorMotionPreset", actions.motionPreset().trim());
-                }
-                if (batchOverrideToken != null) {
-                    custom.put("batchOverrideToken", batchOverrideToken);
-                }
-                custom.put("directiveCode", entity.getDirectiveCode());
-                shot.setCustomData(json.write(custom));
-                shotUpdated = true;
-            }
-            if (shotUpdated) {
-                shot.setVersion((shot.getVersion() == null ? 0 : shot.getVersion()) + 1);
-                storyboardItemMapper.updateById(shot);
-            }
-
-            // 闭环 K：跨阶段联动 Phase 4A 批量 upsert afv_manga_fx_layer_spec 并标脏待重渲染
-            if (hasMangaFxDirective && surgeryFxService != null) {
-                if (surgeryFxService.upsertMangaFxSpecFromDirective(
-                        projectId, shotId, resolvedLayoutForFx, resolvedSpeedlineForFx, resolvedLutForFx) != null) {
-                    mangaFxUpdatedCount++;
-                }
-            }
-
-            if (actions.setShotTier() != null && !actions.setShotTier().isBlank() && routingPlanMapper != null) {
-                ShotTierRoutingPlanEntity plan = routingPlanMapper.selectOne(
-                        Wrappers.<ShotTierRoutingPlanEntity>lambdaQuery()
-                                .eq(ShotTierRoutingPlanEntity::getProjectId, projectId)
-                                .eq(ShotTierRoutingPlanEntity::getShotId, shotId));
-                if (plan != null) {
-                    plan.setShotTier(actions.setShotTier().trim().toUpperCase(Locale.ROOT));
-                    plan.setUpdateTime(now);
-                    routingPlanMapper.updateById(plan);
-                }
-            }
-
-            if (Boolean.TRUE.equals(req.propagateDirty())) {
-                lineageService.propagateDirty(
-                        projectId, TargetKinds.SHOT, shotId,
-                        "导演手令 " + entity.getDirectiveCode() + " 批量修订触发下游标脏", actorId);
-            }
+            keys.add(new ImpactLineageService.NodeKey(TargetKinds.SHOT, shotId));
         }
-
-        // 闭环 K：命中声学预设指令时按 sceneId ASC 联动 Phase 4A 场次声学预设
-        if (actions.acousticSpacePreset() != null && !actions.acousticSpacePreset().isBlank()
-                && vocalAcousticService != null && !touchedSceneIds.isEmpty()) {
-            List<Long> sortedSceneIds = touchedSceneIds.stream().sorted().toList();
-            for (Long sceneId : sortedSceneIds) {
-                if (vocalAcousticService.upsertSceneAcousticPresetFromDirective(
-                        projectId, sceneId, actions.acousticSpacePreset()) != null) {
-                    acousticRigUpdatedCount++;
+        for (Long sceneId : sceneIds) {
+            keys.add(new ImpactLineageService.NodeKey(TargetKinds.STORYBOARD_SCENE, sceneId));
+        }
+        for (Long episodeId : episodeIds) {
+            keys.add(new ImpactLineageService.NodeKey(TargetKinds.STORYBOARD_EPISODE, episodeId));
+        }
+        if (includeLineageDownstream && !sortedShotIds.isEmpty()) {
+            var edges = lineageService.listEdges(projectId);
+            if (edges != null && !edges.isEmpty()) {
+                Map<ImpactLineageService.NodeKey, List<ImpactLineageService.NodeKey>> adj = new HashMap<>();
+                for (var edge : edges) {
+                    ImpactLineageService.NodeKey from = new ImpactLineageService.NodeKey(
+                            TargetKinds.normalize(edge.getUpstreamKind()), edge.getUpstreamId());
+                    ImpactLineageService.NodeKey to = new ImpactLineageService.NodeKey(
+                            TargetKinds.normalize(edge.getDownstreamKind()), edge.getDownstreamId());
+                    adj.computeIfAbsent(from, ignored -> new ArrayList<>()).add(to);
+                }
+                Queue<ImpactLineageService.NodeKey> queue = new ArrayDeque<>();
+                Set<ImpactLineageService.NodeKey> visited = new HashSet<>();
+                for (Long shotId : sortedShotIds) {
+                    ImpactLineageService.NodeKey start = new ImpactLineageService.NodeKey(TargetKinds.SHOT, shotId);
+                    visited.add(start);
+                    queue.add(start);
+                }
+                while (!queue.isEmpty()) {
+                    ImpactLineageService.NodeKey cur = queue.poll();
+                    for (ImpactLineageService.NodeKey next : adj.getOrDefault(cur, List.of())) {
+                        if (visited.add(next)) {
+                            keys.add(next);
+                            queue.add(next);
+                        }
+                    }
                 }
             }
         }
-
-        if (actions.bgmDuckingDb() != null && mixPlanMapper != null) {
-            var mixQuery = Wrappers.<SoundscapeEpisodeMixPlanEntity>lambdaQuery()
-                    .eq(SoundscapeEpisodeMixPlanEntity::getProjectId, projectId);
-            if (!touchedEpisodeIds.isEmpty()) {
-                mixQuery.in(SoundscapeEpisodeMixPlanEntity::getEpisodeId, touchedEpisodeIds);
-            }
-            BigDecimal duckDb = BigDecimal.valueOf(actions.bgmDuckingDb()).setScale(2, RoundingMode.HALF_UP);
-            for (SoundscapeEpisodeMixPlanEntity mixPlan : mixPlanMapper.selectList(mixQuery)) {
-                mixPlan.setDuckingEnabled(1);
-                mixPlan.setDuckingAttenuationDb(duckDb);
-                mixPlan.setUpdateTime(now);
-                mixPlanMapper.updateById(mixPlan);
-            }
-        }
-
-        entity.setStatus("EXECUTED");
-        entity.setBatchOverrideToken(batchOverrideToken);
-        entity.setExecutedBy(actorId);
-        entity.setExecutedAt(now);
-        entity.setUpdatedAt(now);
-        directiveMapper.updateById(entity);
-
-        // 严格单事务只发布 1 条 DIRECTOR_DIRECTIVE_EXECUTED 聚合事件
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("directiveId", entity.getId());
-        payload.put("directiveCode", entity.getDirectiveCode());
-        payload.put("matchedCount", sortedShotIds.size());
-        payload.put("lockedTargetBreakCount", lockedCount);
-        payload.put("batchOverrideToken", batchOverrideToken);
-        payload.put("mangaFxUpdatedCount", mangaFxUpdatedCount);
-        payload.put("acousticRigUpdatedCount", acousticRigUpdatedCount);
-        payload.put("estimatedCreditsCost", entity.getEstimatedCreditsCost());
-        payload.put("estimatedDurationDeltaMs", entity.getEstimatedDurationDeltaMs());
-        payload.put("executionNote", req.executionNote() == null ? "" : req.executionNote().trim());
-        payload.put("actorId", actorId);
-        eventOutboxService.publishEvent(
-                projectId, null, Phase2bEventTypes.DIRECTOR_DIRECTIVE_EXECUTED,
-                "directorDirective", entity.getId(), payload);
-
-        return toDirectiveView(entity);
+        List<ImpactLineageService.NodeKey> sorted = new ArrayList<>(keys);
+        sorted.sort(Comparator.comparing(ImpactLineageService.NodeKey::kind)
+                .thenComparing(ImpactLineageService.NodeKey::id));
+        return sorted;
     }
 
     public List<DirectiveView> listDirectorDirectives(Long projectId, String status) {
@@ -1282,27 +1462,12 @@ public class ExecutiveBriefAndDirectiveService {
         return evidence;
     }
 
-    private void ensureBriefRow(Long projectId, Long decisionId, String targetKey,
-                                String headline, String rootCause, String optionsJson,
-                                String recommended) {
-        Long count = briefMapper.selectCount(
-                Wrappers.<ExecutiveDecisionBriefEntity>lambdaQuery()
-                        .eq(ExecutiveDecisionBriefEntity::getProjectId, projectId)
-                        .eq(ExecutiveDecisionBriefEntity::getDecisionId, decisionId));
-        if (count == null || count == 0L) {
-            runInNewTransaction(() -> briefMapper.insertIgnoreIfAbsent(
-                    projectId, decisionId, targetKey, headline, rootCause, optionsJson, recommended));
-        }
-    }
-
-    private void runInNewTransaction(Runnable action) {
+    private <T> T runInTransaction(Supplier<T> action) {
         if (transactionManager == null) {
-            action.run();
-            return;
+            return action.get();
         }
         TransactionTemplate template = new TransactionTemplate(transactionManager);
-        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        template.executeWithoutResult(status -> action.run());
+        return template.execute(status -> action.get());
     }
 
     private List<OptionCard> readOptionCards(String rawJson) {

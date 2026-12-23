@@ -5,31 +5,39 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.project.Project;
+import com.stonewu.fusion.entity.project.ProjectMember;
 import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.storyboard.StoryboardScene;
 import com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity;
+import com.stonewu.fusion.entity.supervision.phase2a.BibleSceneRigEntity;
 import com.stonewu.fusion.entity.supervision.phase2a.TimelineManifestEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.ShotRecipeEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.MangaFxLayerSpecEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.SceneAcousticRigEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.SubShotSurgeryPlanEntity;
+import com.stonewu.fusion.entity.supervision.phase4a.TableReadSessionEntity;
+import com.stonewu.fusion.entity.supervision.phase4a.VocalActingScoreEntity;
 import com.stonewu.fusion.entity.system.User;
 import com.stonewu.fusion.mapper.asset.AssetMapper;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
+import com.stonewu.fusion.mapper.project.ProjectMemberMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardSceneMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.BibleSceneRigMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.TimelineManifestMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.EventOutboxMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ShotRecipeMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.MangaFxLayerSpecMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.SceneAcousticRigMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.SubShotSurgeryPlanMapper;
+import com.stonewu.fusion.mapper.supervision.phase4a.TableReadSessionMapper;
+import com.stonewu.fusion.mapper.supervision.phase4a.VocalActingScoreMapper;
 import com.stonewu.fusion.mapper.system.UserMapper;
 import com.stonewu.fusion.security.TokenService;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
@@ -38,15 +46,19 @@ import com.stonewu.fusion.service.media.MediaIntakeService;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import com.stonewu.fusion.service.supervision.DecisionInboxService;
+import com.stonewu.fusion.service.supervision.ImpactLineageService;
+import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase4a.SubShotSurgeryAndMangaFxService;
 import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticService;
 import com.stonewu.fusion.service.supervision.phase4b.AgentWorkbenchAndWorldContinuityService;
+import com.stonewu.fusion.service.supervision.phase4b.ExecutiveBriefAndDirectiveService;
 import com.stonewu.fusion.service.supervision.phase4b.ReleasePackagerAndRetentionFlywheelService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -85,6 +97,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 第四轮阶段二统一协同全栈真实容器 IT：
@@ -137,6 +150,8 @@ class SupervisionPhase4UnifiedSynergyIT {
     @Autowired
     ProjectMapper projectMapper;
     @Autowired
+    ProjectMemberMapper projectMemberMapper;
+    @Autowired
     AssetMapper assetMapper;
     @Autowired
     StoryboardMapper storyboardMapper;
@@ -148,6 +163,8 @@ class SupervisionPhase4UnifiedSynergyIT {
     StoryboardItemMapper storyboardItemMapper;
     @Autowired
     BibleCharacterVariantMapper variantMapper;
+    @Autowired
+    BibleSceneRigMapper sceneRigMapper;
     @Autowired
     TimelineManifestMapper timelineManifestMapper;
     @Autowired
@@ -161,6 +178,10 @@ class SupervisionPhase4UnifiedSynergyIT {
     @Autowired
     SceneAcousticRigMapper acousticRigMapper;
     @Autowired
+    VocalActingScoreMapper vocalActingScoreMapper;
+    @Autowired
+    TableReadSessionMapper tableReadSessionMapper;
+    @Autowired
     TokenService tokenService;
     @Autowired
     McpProjectCredentials mcpCredentials;
@@ -171,6 +192,10 @@ class SupervisionPhase4UnifiedSynergyIT {
     @Autowired
     TargetGovernanceService governanceService;
     @Autowired
+    TargetLeaseService leaseService;
+    @Autowired
+    ImpactLineageService lineageService;
+    @Autowired
     DecisionInboxService decisionInboxService;
     @Autowired
     AnimaticAndTimelineService animaticAndTimelineService;
@@ -180,6 +205,8 @@ class SupervisionPhase4UnifiedSynergyIT {
     VocalProsodyAndAcousticService vocalAcousticService;
     @Autowired
     AgentWorkbenchAndWorldContinuityService workbenchService;
+    @Autowired
+    ExecutiveBriefAndDirectiveService executiveService;
     @Autowired
     ReleasePackagerAndRetentionFlywheelService releaseService;
 
@@ -581,6 +608,375 @@ class SupervisionPhase4UnifiedSynergyIT {
         var concDead = workbenchService.listDeadEndMemories(projectId, "SHOT:" + shot2.getId(), "VIDEO_PROMPT", true);
         assertThat(concDead).hasSize(1);
         assertThat(concDead.getFirst().hitCount()).isEqualTo(4);
+    }
+
+    @Test
+    void verifiesBlindReviewHardeningRegressionsAcrossPhase4() throws Exception {
+        User owner = User.builder()
+                .username("p4h_owner_" + UUID.randomUUID().toString().substring(0, 8))
+                .password("$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyhash1")
+                .nickname("OwnerManager").status(1).build();
+        userMapper.insert(owner);
+        User editor = User.builder()
+                .username("p4h_edit_" + UUID.randomUUID().toString().substring(0, 8))
+                .password("$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyhash1")
+                .nickname("NonManagerEditor").status(1).build();
+        userMapper.insert(editor);
+
+        String ownerJwt = tokenService.createToken(owner.getId(), owner.getUsername(), null).getAccessToken();
+        String editorJwt = tokenService.createToken(editor.getId(), editor.getUsername(), null).getAccessToken();
+        CanvasActor ownerActor = new CanvasActor(owner.getId(), null);
+
+        Project project = Project.builder().name("P4加固主项目").ownerType(1).ownerId(owner.getId())
+                .scope(2).status(1).version(0).build();
+        projectMapper.insert(project);
+        Long projectId = project.getId();
+        projectMemberMapper.insert(ProjectMember.builder()
+                .projectId(projectId).userId(editor.getId()).role(3).build());
+
+        Project foreign = Project.builder().name("P4加固外部项目").ownerType(1).ownerId(owner.getId())
+                .scope(2).status(1).version(0).build();
+        projectMapper.insert(foreign);
+        Long foreignId = foreign.getId();
+
+        Asset hero = Asset.builder().userId(owner.getId()).projectId(projectId).type("character").name("沈云")
+                .ownerType(1).ownerId(owner.getId()).version(0).build();
+        assetMapper.insert(hero);
+        Asset foreignHero = Asset.builder().userId(owner.getId()).projectId(foreignId).type("character").name("外客")
+                .ownerType(1).ownerId(owner.getId()).version(0).build();
+        assetMapper.insert(foreignHero);
+
+        BibleCharacterVariantEntity varOwn = BibleCharacterVariantEntity.builder()
+                .projectId(projectId).characterAssetId(hero.getId()).variantCode("OWN_V1")
+                .variantName("沈云本尊").fromEpisode(1).fromScene(1).toEpisode(10).toScene(99)
+                .appearanceTraits("青衣").referenceMediaIdsJson("[]").propAssetIdsJson("[]")
+                .version(0).active(1).createdBy(owner.getId())
+                .createTime(LocalDateTime.now()).updateTime(LocalDateTime.now()).build();
+        variantMapper.insert(varOwn);
+
+        BibleCharacterVariantEntity varForeign = BibleCharacterVariantEntity.builder()
+                .projectId(foreignId).characterAssetId(foreignHero.getId()).variantCode("FOR_V1")
+                .variantName("外部角色变体").fromEpisode(1).fromScene(1).toEpisode(10).toScene(99)
+                .appearanceTraits("红衣").referenceMediaIdsJson("[]").propAssetIdsJson("[]")
+                .version(0).active(1).createdBy(owner.getId())
+                .createTime(LocalDateTime.now()).updateTime(LocalDateTime.now()).build();
+        variantMapper.insert(varForeign);
+
+        Storyboard board = Storyboard.builder().projectId(projectId).title("加固分镜")
+                .ownerType(1).ownerId(owner.getId()).version(0).build();
+        storyboardMapper.insert(board);
+        StoryboardEpisode ep1 = StoryboardEpisode.builder().storyboardId(board.getId()).episodeNumber(1)
+                .title("第1集").version(0).build();
+        storyboardEpisodeMapper.insert(ep1);
+        StoryboardEpisode ep2 = StoryboardEpisode.builder().storyboardId(board.getId()).episodeNumber(2)
+                .title("第2集").version(0).build();
+        storyboardEpisodeMapper.insert(ep2);
+        StoryboardScene scene1 = StoryboardScene.builder().storyboardId(board.getId())
+                .episodeId(ep1.getId()).sceneNumber("S01").sceneHeading("客栈")
+                .sortOrder(1).version(0).build();
+        storyboardSceneMapper.insert(scene1);
+        StoryboardItem shot1 = StoryboardItem.builder().storyboardId(board.getId())
+                .storyboardEpisodeId(ep1.getId()).storyboardSceneId(scene1.getId())
+                .shotNumber("S1-1").content("对峙").duration(BigDecimal.valueOf(4.0))
+                .sortOrder(1).version(0).build();
+        storyboardItemMapper.insert(shot1);
+        StoryboardItem shot2 = StoryboardItem.builder().storyboardId(board.getId())
+                .storyboardEpisodeId(ep1.getId()).storyboardSceneId(scene1.getId())
+                .shotNumber("S1-2").content("出手").duration(BigDecimal.valueOf(4.0))
+                .sortOrder(2).version(0).build();
+        storyboardItemMapper.insert(shot2);
+
+        BibleSceneRigEntity foreignRig = BibleSceneRigEntity.builder()
+                .projectId(foreignId).episodeNumber(1).sceneId(99991L).sceneCode("FRIG-1")
+                .lightingDirection("TOP_LEFT_MOONLIGHT").colorTempTag("6500K_COOL_NIGHT")
+                .axis180Rule("默认轴线").establishingMasterMediaId(null).version(0).build();
+        sceneRigMapper.insert(foreignRig);
+
+        // [P1-2] 跨项目 CHARACTER_VARIANT / SCENE_RIG 严禁跳过归属校验
+        assertThat(rawPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/workbench/checkout",
+                Map.of("stageCode", "ASSET_ANCHOR", "scopeTargetKey", "CHARACTER_VARIANT:" + varForeign.getId(),
+                        "holderId", "h1")).statusCode()).isEqualTo(403);
+        assertThat(rawPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/world-state/delta",
+                Map.of("episodeNo", 1, "entityKey", "SCENE_RIG:" + foreignRig.getId())).statusCode()).isEqualTo(403);
+
+        // [P3-3] 第 1 集无世界状态时，严禁误拉取未来第 2 集快照
+        Path frontPng = tempDir.resolve("p4h-front.png");
+        writePng(frontPng, 240, 360, new Color(56, 189, 248));
+        String frontMediaId = intake(frontPng, "p4h-front.png", "image/png", "p4h-front", projectId, ownerActor);
+        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4a/anchors",
+                Map.of("targetKind", "CHARACTER_VARIANT", "targetId", varOwn.getId(),
+                        "frontMediaId", frontMediaId, "heightCm", 178.0));
+        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/world-state/delta",
+                Map.of("episodeNo", 2, "entityKey", "ASSET:" + hero.getId(),
+                        "entryLocationSceneCode", "S02", "entryActiveVariantId", varOwn.getId()));
+        JsonNode ep1RefPack = restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4a/ref-packs/compile",
+                Map.of("shotId", shot1.getId(), "cameraAzimuthDeg", 0.0, "shotScaleCode", "MS", "maxSlotBudget", 4));
+        assertThat(ep1RefPack.path("data").path("diagnosisText").asText()).doesNotContain("世界状态");
+
+        // [P1-3] MCP 与非管理员编辑调用 chooseExecutiveBriefOption 均须拦截 403 HUMAN_APPROVAL_REQUIRED
+        String mcpToken = mcpCredentials.issue(
+                projectId.toString(), ownerActor, "p4h-rw", McpProjectCredentials.READ_WRITE, 3600).token();
+        DecisionInboxService.DecisionView pending = decisionInboxService.submit(
+                projectId,
+                new DecisionInboxService.SubmitDecisionRequest(
+                        "EXCEPTION_ESCALATION", "REWORK_LIMIT", "拍板权限验证",
+                        "测试非管理员拦截", TargetKinds.SHOT, shot1.getId(), null, Map.of(),
+                        "DIRECTOR_AGENT", null, false),
+                owner.getId());
+        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/executive-briefs/" + pending.id(),
+                Map.of("forceRegenerate", true));
+        HttpResponse<String> editorChoose = rawPost(editorJwt,
+                "/api/projects/" + projectId + "/supervision/phase4b/executive-briefs/" + pending.id() + "/choose",
+                Map.of("selectedOptionCode", "OPTION_A_SALVAGE"));
+        assertThat(editorChoose.statusCode()).isEqualTo(403);
+        assertThat(editorChoose.body()).contains("HUMAN_APPROVAL_REQUIRED");
+        JsonNode mcpChoose = callMcpRpc(mcpToken, "tools/call", Map.of(
+                "name", "fusion_executive_brief_choose_option",
+                "arguments", Map.of("projectId", projectId.toString(), "requestId", "mcp-choose-1",
+                        "decisionId", pending.id().toString(), "selectedOptionCode", "OPTION_A_SALVAGE")));
+        assertThat(mcpChoose.path("isError").asBoolean()).isTrue();
+        assertThat(mcpChoose.path("content").get(0).path("text").asText()).contains("审批");
+
+        // [P1-4] 干跑(0锁) -> 锁稿(TOCTOU) -> 实时重算拦截非管理员/MCP 403 与未确认破锁 409，并校验租约冲突 409
+        JsonNode dryUnlocked = restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/dry-run",
+                Map.of("directiveCode", "dir-toctou",
+                        "rawDirectiveText", "第1集时长上限3.0秒",
+                        "scopeSelector", Map.of("explicitShotIds", List.of(shot1.getId()))));
+        assertThat(dryUnlocked.path("data").path("lockedTargetBreakCount").asInt()).isEqualTo(0);
+
+        governanceService.transition(projectId, TargetKinds.SHOT, shot1.getId(),
+                null, TargetGovernanceState.LOCKED, owner.getId(), "TOCTOU 锁稿", null, true);
+        HttpResponse<String> editorExec = rawPost(editorJwt,
+                "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
+                Map.of("directiveCode", "dir-toctou", "confirmBreakLocks", true));
+        assertThat(editorExec.statusCode()).isEqualTo(403);
+        assertThat(editorExec.body()).contains("HUMAN_APPROVAL_REQUIRED");
+        JsonNode mcpExec = callMcpRpc(mcpToken, "tools/call", Map.of(
+                "name", "fusion_director_directive_execute",
+                "arguments", Map.of("projectId", projectId.toString(), "requestId", "mcp-exec-1",
+                        "directiveCode", "dir-toctou", "confirmBreakLocks", true)));
+        assertThat(mcpExec.path("isError").asBoolean()).isTrue();
+        HttpResponse<String> toctouFail = rawPost(ownerJwt,
+                "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
+                Map.of("directiveCode", "dir-toctou", "confirmBreakLocks", false));
+        assertThat(toctouFail.statusCode()).isEqualTo(409);
+        assertThat(toctouFail.body()).contains("LOCKED_TARGET_OVERRIDE_REQUIRED");
+
+        var shotLease = leaseService.acquire(projectId,
+                List.of(new TargetLeaseService.LeaseTarget(TargetKinds.SHOT, shot1.getId())),
+                "other-lease-holder", "disp-x", 300, "test").getFirst();
+        assertThat(rawPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
+                Map.of("directiveCode", "dir-toctou", "confirmBreakLocks", true)).statusCode()).isEqualTo(409);
+        leaseService.release(projectId, shotLease.leaseToken(), "other-lease-holder", false);
+        JsonNode execOk = restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
+                Map.of("directiveCode", "dir-toctou", "confirmBreakLocks", true));
+        assertThat(execOk.path("data").path("lockedTargetBreakCount").asInt()).isEqualTo(1);
+        assertThat(execOk.path("data").path("batchOverrideToken").asText()).startsWith("bovr-");
+
+        // [P1-5] 多线程并发 executeDirectorDirective(propagateDirty=true) + lineageService.propagateDirty 零死锁
+        lineageService.addEdge(projectId, TargetKinds.SHOT, shot1.getId(),
+                TargetKinds.SHOT, shot2.getId(), "DEPENDS_ON");
+        executiveService.dryRunDirectorDirective(projectId,
+                new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(
+                        "dir-conc-a", "时长上限2.8秒",
+                        new ExecutiveBriefAndDirectiveService.ScopeSelector(null, null, null, null, null,
+                                List.of(shot1.getId())),
+                        null));
+        executiveService.dryRunDirectorDirective(projectId,
+                new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(
+                        "dir-conc-b", "时长上限2.6秒",
+                        new ExecutiveBriefAndDirectiveService.ScopeSelector(null, null, null, null, null,
+                                List.of(shot2.getId())),
+                        null));
+        ExecutorService dirPool = Executors.newFixedThreadPool(4);
+        CountDownLatch dirReady = new CountDownLatch(4);
+        CountDownLatch dirGo = new CountDownLatch(1);
+        List<Future<?>> dirFutures = new ArrayList<>();
+        try {
+            dirFutures.add(dirPool.submit(() -> {
+                dirReady.countDown();
+                dirGo.await();
+                executiveService.executeDirectorDirective(projectId,
+                        new ExecutiveBriefAndDirectiveService.ExecuteDirectiveRequest(
+                                "dir-conc-a", true, true, "conc-a"), owner.getId(), true);
+                return null;
+            }));
+            dirFutures.add(dirPool.submit(() -> {
+                dirReady.countDown();
+                dirGo.await();
+                executiveService.executeDirectorDirective(projectId,
+                        new ExecutiveBriefAndDirectiveService.ExecuteDirectiveRequest(
+                                "dir-conc-b", true, true, "conc-b"), owner.getId(), true);
+                return null;
+            }));
+            dirFutures.add(dirPool.submit(() -> {
+                dirReady.countDown();
+                dirGo.await();
+                lineageService.propagateDirty(projectId, TargetKinds.SHOT, shot1.getId(), "并发标脏-1", owner.getId());
+                return null;
+            }));
+            dirFutures.add(dirPool.submit(() -> {
+                dirReady.countDown();
+                dirGo.await();
+                lineageService.propagateDirty(projectId, TargetKinds.SHOT, shot2.getId(), "并发标脏-2", owner.getId());
+                return null;
+            }));
+            assertThat(dirReady.await(10, TimeUnit.SECONDS)).isTrue();
+            dirGo.countDown();
+            for (Future<?> f : dirFutures) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            dirPool.shutdownNow();
+        }
+
+        // [P2-1] 已锁定 EXIT 世界状态快照拒绝无授权覆写；单次覆写令牌可放行且消费后再次拒绝
+        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/world-state/delta",
+                Map.of("episodeNo", 1, "entityKey", "ASSET:" + hero.getId(),
+                        "entryLocationSceneCode", "S01", "lockExitSnapshot", true));
+        assertThatThrownBy(() -> workbenchService.applyWorldStateDelta(projectId,
+                new AgentWorkbenchAndWorldContinuityService.WorldStateDeltaRequest(
+                        1, "ASSET:" + hero.getId(), null, null, null, null, null,
+                        null, null, List.of("私改道具"), null, null, null, null, false),
+                editor.getId(), false))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("errorCode").isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+        var wsOverride = governanceService.issueOverrideAuthorization(
+                projectId, null, TargetKinds.ASSET, hero.getId(),
+                "SINGLE_USE", owner.getId(), "允许修订锁稿 EXIT", 30);
+        workbenchService.applyWorldStateDelta(projectId,
+                new AgentWorkbenchAndWorldContinuityService.WorldStateDeltaRequest(
+                        1, "ASSET:" + hero.getId(), null, null, null, null, null,
+                        null, null, List.of("授权道具"), null, null, null, null, false,
+                        null, null, wsOverride.getAuthToken()),
+                editor.getId(), false);
+        assertThatThrownBy(() -> workbenchService.applyWorldStateDelta(projectId,
+                new AgentWorkbenchAndWorldContinuityService.WorldStateDeltaRequest(
+                        1, "ASSET:" + hero.getId(), null, null, null, null, null,
+                        null, null, List.of("重放令牌"), null, null, null, null, false,
+                        null, null, wsOverride.getAuthToken()),
+                editor.getId(), false))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("errorCode").isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+
+        // [P2-2] 宽高比不匹配与 coverBadgeText 敏感词均须置 BLOCKED
+        Path landscapeMp4 = tempDir.resolve("p4h-land.mp4");
+        Path portraitMp4 = tempDir.resolve("p4h-port.mp4");
+        mediaHelper.runFfmpeg(List.of(
+                "-f", "lavfi", "-i", "color=c=0x1e293b:s=640x360:r=24:d=2.0",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=2.0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+                landscapeMp4.toAbsolutePath().toString()), 60);
+        mediaHelper.runFfmpeg(List.of(
+                "-f", "lavfi", "-i", "color=c=0x1e293b:s=360x640:r=24:d=2.0",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=2.0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+                portraitMp4.toAbsolutePath().toString()), 60);
+        String landscapeId = intake(landscapeMp4, "land.mp4", "video/mp4", "p4h-land", projectId, ownerActor);
+        String portraitId = intake(portraitMp4, "port.mp4", "video/mp4", "p4h-port", projectId, ownerActor);
+        JsonNode blockedAspect = restPost(ownerJwt,
+                "/api/projects/" + projectId + "/supervision/phase4b/release/bundle-package",
+                Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",
+                        "masterVideoMediaId", landscapeId, "coverTitle", "正常标题", "coverBadgeText", "EP1"));
+        assertThat(blockedAspect.path("data").path("aspectRatioMatched").asBoolean()).isFalse();
+        assertThat(blockedAspect.path("data").path("bundleStatus").asText()).isEqualTo("BLOCKED");
+        JsonNode blockedBadge = restPost(ownerJwt,
+                "/api/projects/" + projectId + "/supervision/phase4b/release/bundle-package",
+                Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",
+                        "masterVideoMediaId", portraitId, "coverTitle", "正常标题", "coverBadgeText", "诈骗诱导"));
+        assertThat(blockedBadge.path("data").path("complianceManifest").path("complianceClean").asBoolean()).isFalse();
+        assertThat(blockedBadge.path("data").path("bundleStatus").asText()).isEqualTo("BLOCKED");
+        JsonNode packagedClean = restPost(ownerJwt,
+                "/api/projects/" + projectId + "/supervision/phase4b/release/bundle-package",
+                Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",
+                        "masterVideoMediaId", portraitId, "coverTitle", "正常标题", "coverBadgeText", "EP1"));
+        assertThat(packagedClean.path("data").path("bundleStatus").asText()).isEqualTo("PACKAGED");
+
+        // [P2-3] 未渲染集数审批返回 404；声学预设变更联动清空 processedAudioMediaId 与 tableRead 审批态
+        assertThat(rawPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4a/table-read/approve",
+                Map.of("episodeId", ep2.getId(), "action", "APPROVE")).statusCode()).isEqualTo(404);
+        Path loudWav = tempDir.resolve("p4h-loud.wav");
+        mediaHelper.runFfmpeg(List.of(
+                "-f", "lavfi",
+                "-i", "aevalsrc='0.75*sin(2*PI*300*t)*(0.5+0.5*sin(2*PI*4*t))':s=48000:d=1.2",
+                "-c:a", "pcm_s16le", loudWav.toAbsolutePath().toString()), 45);
+        String loudAudioId = intake(loudWav, "p4h-loud.wav", "audio/wav", "p4h-loud", projectId, ownerActor);
+        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4a/vocal/scores",
+                Map.ofEntries(
+                        Map.entry("episodeId", ep1.getId()), Map.entry("shotId", shot1.getId()),
+                        Map.entry("lineIndex", 0), Map.entry("speakerCharacterId", hero.getId()),
+                        Map.entry("dialogueText", "动手！"), Map.entry("emotionTag", "RAGE"),
+                        Map.entry("arousalLevel", 0.85), Map.entry("paceMultiplier", 1.0),
+                        Map.entry("turnTakingMode", "SEQUENTIAL"), Map.entry("transitionOffsetMs", 0),
+                        Map.entry("sourceAudioMediaId", loudAudioId)));
+        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4a/vocal/prosody-gate",
+                Map.of("episodeId", ep1.getId()));
+        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4a/table-read/render",
+                Map.of("episodeId", ep1.getId(), "includePreviewVideo", false));
+        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4a/table-read/approve",
+                Map.of("episodeId", ep1.getId(), "action", "APPROVE", "note", "审批通过"));
+        VocalActingScoreEntity beforeRigChange = vocalActingScoreMapper.selectOne(
+                Wrappers.<VocalActingScoreEntity>lambdaQuery()
+                        .eq(VocalActingScoreEntity::getProjectId, projectId)
+                        .eq(VocalActingScoreEntity::getShotId, shot1.getId()));
+        assertThat(beforeRigChange.getProcessedAudioMediaId()).isNotBlank();
+        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4a/acoustics/rigs",
+                Map.of("sceneId", scene1.getId(), "spacePreset", "CAVE_ECHO",
+                        "reverbWetRatio", 0.65, "highpassHz", 120, "lowpassHz", 9500));
+        VocalActingScoreEntity afterRigChange = vocalActingScoreMapper.selectById(beforeRigChange.getId());
+        assertThat(afterRigChange.getProcessedAudioMediaId()).isNull();
+        TableReadSessionEntity afterTr = tableReadSessionMapper.selectOne(
+                Wrappers.<TableReadSessionEntity>lambdaQuery()
+                        .eq(TableReadSessionEntity::getProjectId, projectId)
+                        .eq(TableReadSessionEntity::getEpisodeId, ep1.getId()));
+        assertThat(afterTr.getGatePassed()).isEqualTo(0);
+        assertThat(afterTr.getHumanApproved()).isEqualTo(0);
+
+        // [P3-2] 修改漫剧动效规格必须通过 SQL 显式清空陈旧 renderedFxMediaId
+        surgeryFxService.upsertMangaFxSpecFromDirective(projectId, shot1.getId(), null, null, "DREAM_SOFT_BLOOM");
+        MangaFxLayerSpecEntity fxSeed = mangaFxMapper.selectOne(Wrappers.<MangaFxLayerSpecEntity>lambdaQuery()
+                .eq(MangaFxLayerSpecEntity::getProjectId, projectId)
+                .eq(MangaFxLayerSpecEntity::getShotId, shot1.getId()));
+        fxSeed.setRenderedFxMediaId(portraitId);
+        fxSeed.setAppliedToTimeline(1);
+        mangaFxMapper.updateById(fxSeed);
+        surgeryFxService.upsertMangaFxSpecFromDirective(projectId, shot1.getId(), null, null, "MEMORY_DESAT_COOL");
+        MangaFxLayerSpecEntity fxCleared = mangaFxMapper.selectById(fxSeed.getId());
+        assertThat(fxCleared.getRenderedFxMediaId()).isNull();
+        assertThat(fxCleared.getAppliedToTimeline()).isEqualTo(0);
+
+        // [P3-4] 留存归因禁止反写 GLOBAL 共享配方；[P3-8] 集级写入租约拦截留存遥测写入
+        ShotRecipeEntity globalRecipe = ShotRecipeEntity.builder()
+                .projectId(0L).scope("GLOBAL").title("全局通用配方")
+                .genreStyleTag("通用").sceneCategory("动作").framingScale("中景").cameraMotion("推镜")
+                .promptSlotSkeletonJson("{}").refBindingPatternJson("[]").negativeGuardTermsJson("[]")
+                .modelParamsJson("{}").reuseCount(10).approvedCount(5).rejectedCount(0)
+                .winRateScore(BigDecimal.valueOf(0.5000)).active(1).createdBy(owner.getId())
+                .createTime(LocalDateTime.now()).updateTime(LocalDateTime.now()).build();
+        shotRecipeMapper.insert(globalRecipe);
+        JsonNode curve = restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/retention/telemetry",
+                Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",
+                        "sampleViews", 10000, "hook3sRetentionRate", 0.80, "completionRate", 0.45,
+                        "paywallConversionRate", 0.10,
+                        "timecodeBuckets", List.of(Map.of("startMs", 0, "endMs", 4000, "retentionPct", 80))));
+        long telemetryId = curve.path("data").path("id").asLong();
+        assertThat(rawPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/retention/analyze",
+                Map.of("telemetryId", telemetryId,
+                        "shotRecipeBindings", Map.of(String.valueOf(shot1.getId()), globalRecipe.getId()),
+                        "writeBackRecipeWeights", true)).statusCode()).isEqualTo(403);
+        assertThat(shotRecipeMapper.selectById(globalRecipe.getId()).getWinRateScore())
+                .isEqualByComparingTo("0.5000");
+
+        var epLease = leaseService.acquire(projectId,
+                List.of(new TargetLeaseService.LeaseTarget(TargetKinds.STORYBOARD_EPISODE, ep1.getId())),
+                "ep-holder", "disp-ep", 300, "test").getFirst();
+        assertThat(rawPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/retention/telemetry",
+                Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",
+                        "sampleViews", 12000, "hook3sRetentionRate", 0.81, "completionRate", 0.46,
+                        "paywallConversionRate", 0.10,
+                        "timecodeBuckets", List.of(Map.of("startMs", 0, "endMs", 4000, "retentionPct", 81))))
+                .statusCode()).isEqualTo(409);
+        leaseService.release(projectId, epLease.leaseToken(), "ep-holder", false);
     }
 
     private String intake(Path file, String name, String mime, String reqKey, Long projectId, CanvasActor actor)

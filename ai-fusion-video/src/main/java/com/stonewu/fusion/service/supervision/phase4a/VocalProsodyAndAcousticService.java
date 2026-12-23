@@ -18,6 +18,7 @@ import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -40,10 +41,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * 能力 3：可执行对白表演谱（Vocal Acting Score）、情绪抢白接力与声学空间一致性引擎。
  */
+@Slf4j
 @Service
 public class VocalProsodyAndAcousticService {
     private static final Set<String> VALID_NON_VERBAL = Set.of(
@@ -273,7 +276,11 @@ public class VocalProsodyAndAcousticService {
             throw SupervisionException.invalid("episodeId 与 shotId 不能为空");
         }
         String epKind = ownership.requireOwnedEpisodeAndResolveTargetKind(projectId, req.episodeId());
-        ownership.requireOwnedShot(projectId, req.shotId());
+        StoryboardItem ownedShot = ownership.requireOwnedShot(projectId, req.shotId());
+        if (ownedShot != null && ownedShot.getStoryboardEpisodeId() != null
+                && !Objects.equals(ownedShot.getStoryboardEpisodeId(), req.episodeId())) {
+            throw SupervisionException.invalid("shotId 不属于指定的 episodeId");
+        }
         ownership.verifyOptionalAssetOwnership(projectId, req.speakerCharacterId(), "speakerCharacter");
         String srcAudioId = ownership.verifyOptionalManagedMedia(projectId, req.sourceAudioMediaId());
 
@@ -305,32 +312,51 @@ public class VocalProsodyAndAcousticService {
                 req.holderId(), req.overrideToken(), humanAction);
 
         ensureScoreRowExists(projectId, req.episodeId(), req.shotId(), lineIndex, req.dialogueText().trim(), emotion);
+        String pausesJson = json.write(pauses);
+        String trimmedDialogue = req.dialogueText().trim();
         return inTx(() -> {
-            ownership.requireControlledWriteAllowed(
-                    projectId, TargetKinds.SHOT, req.shotId(), false, false,
-                    req.holderId(), req.overrideToken(), humanAction);
+            // 按规范 (targetKind ASC, targetId ASC) 顺序同时复核 SHOT 与 epKind 的治理/租约写保护
+            if (TargetKinds.SHOT.compareTo(epKind) <= 0) {
+                ownership.requireControlledWriteAllowed(
+                        projectId, TargetKinds.SHOT, req.shotId(), false, false,
+                        req.holderId(), req.overrideToken(), humanAction);
+                ownership.requireControlledWriteAllowed(
+                        projectId, epKind, req.episodeId(), false, false,
+                        req.holderId(), req.overrideToken(), humanAction);
+            } else {
+                ownership.requireControlledWriteAllowed(
+                        projectId, epKind, req.episodeId(), false, false,
+                        req.holderId(), req.overrideToken(), humanAction);
+                ownership.requireControlledWriteAllowed(
+                        projectId, TargetKinds.SHOT, req.shotId(), false, false,
+                        req.holderId(), req.overrideToken(), humanAction);
+            }
             VocalActingScoreEntity locked = scoreMapper.selectForUpdate(projectId, req.shotId(), lineIndex);
             if (locked == null) {
                 throw SupervisionException.notFound("对白表演谱初始化失败");
             }
             Long previousEpisodeId = locked.getEpisodeId();
             boolean gateInvalidatingChange =
-                    !Objects.equals(locked.getEmotionTag(), emotion)
+                    !Objects.equals(locked.getDialogueText(), trimmedDialogue)
+                            || !Objects.equals(locked.getEmotionTag(), emotion)
                             || locked.getArousalLevel() == null
                             || Math.abs(locked.getArousalLevel().doubleValue() - arousal) > 0.001
                             || locked.getPaceMultiplier() == null
                             || Math.abs(locked.getPaceMultiplier().doubleValue() - pace) > 0.001
+                            || !Objects.equals(locked.getNonVerbalCue(), nonVerbal)
+                            || !Objects.equals(locked.getBeatPausesJson(), pausesJson)
+                            || !Objects.equals(locked.getTransitionOffsetMs(), offsetMs)
                             || (req.sourceAudioMediaId() != null && !Objects.equals(locked.getSourceAudioMediaId(), srcAudioId))
                             || !Objects.equals(locked.getTurnTakingMode(), turnMode)
                             || !Objects.equals(previousEpisodeId, req.episodeId());
 
             locked.setEpisodeId(req.episodeId());
             locked.setSpeakerCharacterId(req.speakerCharacterId());
-            locked.setDialogueText(req.dialogueText().trim());
+            locked.setDialogueText(trimmedDialogue);
             locked.setEmotionTag(emotion);
             locked.setArousalLevel(dec(arousal, 3));
             locked.setPaceMultiplier(dec(pace, 3));
-            locked.setBeatPausesJson(json.write(pauses));
+            locked.setBeatPausesJson(pausesJson);
             locked.setEmphasisTokensJson(json.write(emph));
             locked.setNonVerbalCue(nonVerbal);
             locked.setTurnTakingMode(turnMode);
@@ -353,6 +379,13 @@ public class VocalProsodyAndAcousticService {
             }
             locked.setUpdatedAt(LocalDateTime.now());
             scoreMapper.updateById(locked);
+            if (gateInvalidatingChange) {
+                // MyBatis-Plus 默认 FieldStrategy.NOT_NULL 会跳过 null 字段，显式 SQL SET NULL 清除旧音频与诊断
+                scoreMapper.update(null, Wrappers.<VocalActingScoreEntity>lambdaUpdate()
+                        .eq(VocalActingScoreEntity::getId, locked.getId())
+                        .set(VocalActingScoreEntity::getProcessedAudioMediaId, null)
+                        .set(VocalActingScoreEntity::getMismatchDiagnosis, null));
+            }
             return toScoreView(locked);
         });
     }
@@ -402,6 +435,13 @@ public class VocalProsodyAndAcousticService {
             if (locked == null) {
                 throw SupervisionException.notFound("场次声学配置初始化失败");
             }
+            boolean acousticChanged = !Objects.equals(locked.getSpacePreset(), preset)
+                    || locked.getReverbWetRatio() == null
+                    || Math.abs(locked.getReverbWetRatio().doubleValue() - wet) > 0.0005
+                    || !Objects.equals(locked.getHighpassHz(), hp)
+                    || !Objects.equals(locked.getLowpassHz(), lp)
+                    || locked.getDistanceAttenuationDb() == null
+                    || Math.abs(locked.getDistanceAttenuationDb().doubleValue() - distDb) > 0.005;
             locked.setSpacePreset(preset);
             locked.setReverbWetRatio(dec(wet, 3));
             locked.setHighpassHz(hp);
@@ -409,6 +449,9 @@ public class VocalProsodyAndAcousticService {
             locked.setDistanceAttenuationDb(dec(distDb, 2));
             locked.setUpdatedAt(LocalDateTime.now());
             acousticMapper.updateById(locked);
+            if (acousticChanged) {
+                invalidateAcousticDependents(projectId, req.sceneId());
+            }
             return toAcousticView(locked);
         });
     }
@@ -591,7 +634,9 @@ public class VocalProsodyAndAcousticService {
                                 previewFrame = mediaHelper.copyManagedMediaToTemp(projectId, imgId, actor, "afv-p4a-trf-", ".img");
                                 tempFiles.add(previewFrame);
                             }
-                        } catch (Exception ignored) {
+                        } catch (Exception ex) {
+                            log.warn("Table Read 预览帧读取失败，跳过视频预览图 [projectId={}, shotId={}, mediaRef={}]",
+                                    projectId, score.getShotId(), candidateImg, ex);
                             previewFrame = null;
                         }
                     }
@@ -759,9 +804,17 @@ public class VocalProsodyAndAcousticService {
             ownership.requireControlledWriteAllowed(
                     projectId, epKind, req.episodeId(), false, false,
                     req.holderId(), req.overrideToken(), true);
+            // 非锁定存在性检查先行，杜绝未渲染集数触发 InnoDB 间隙锁
+            TableReadSessionEntity existing = sessionMapper.selectOne(
+                    Wrappers.<TableReadSessionEntity>lambdaQuery()
+                            .eq(TableReadSessionEntity::getProjectId, projectId)
+                            .eq(TableReadSessionEntity::getEpisodeId, req.episodeId()));
+            if (existing == null || !hasText(existing.getRenderedAudioMediaId())) {
+                throw SupervisionException.notFound("尚未渲染 Table Read 音轨，请先渲染后再审批");
+            }
             TableReadSessionEntity locked = sessionMapper.selectForUpdate(projectId, req.episodeId());
             if (locked == null || !hasText(locked.getRenderedAudioMediaId())) {
-                throw SupervisionException.invalid("尚未渲染 Table Read 音轨，请先渲染后再审批");
+                throw SupervisionException.notFound("尚未渲染 Table Read 音轨，请先渲染后再审批");
             }
             if (!Integer.valueOf(1).equals(locked.getGatePassed())
                     || (locked.getEmotionMismatchCount() != null && locked.getEmotionMismatchCount() > 0)) {
@@ -832,22 +885,80 @@ public class VocalProsodyAndAcousticService {
     }
 
     /**
-     * 闭环 K：供全局导演手令批量更新场次声学空间预设（冷启动先 REQUIRES_NEW + insertIgnoreIfAbsent）。
+     * 闭环 K：在开启加锁事务前预初始化场次声学行，避免事务内嵌套 REQUIRES_NEW 双连接占用。
      */
-    public SceneAcousticRigView upsertSceneAcousticPresetFromDirective(Long projectId, Long sceneId, String spacePreset) {
+    public void ensureAcousticRowPreTx(Long projectId, Long sceneId) {
+        ownership.requireProjectId(projectId);
+        ownership.requireOwnedSceneAndResolveTargetKind(projectId, sceneId);
+        acousticMapper.insertIgnoreIfAbsent(projectId, sceneId);
+    }
+
+    /**
+     * 闭环 K：供全局导演手令在当前事务内直接更新已预初始化的场次声学预设（零嵌套 REQUIRES_NEW）。
+     */
+    public SceneAcousticRigView upsertSceneAcousticPresetInCurrentTx(Long projectId, Long sceneId, String spacePreset) {
         ownership.requireProjectId(projectId);
         ownership.requireOwnedSceneAndResolveTargetKind(projectId, sceneId);
         String preset = normalizeEnum(spacePreset, VALID_SPACE_PRESETS, "DRY_STUDIO", "spacePreset");
-        ensureAcousticRowExists(projectId, sceneId);
         SceneAcousticRigEntity locked = acousticMapper.selectForUpdate(projectId, sceneId);
         if (locked == null) {
-            throw SupervisionException.notFound("场次声学配置初始化失败");
+            throw SupervisionException.notFound("场次声学配置尚未预初始化: sceneId=" + sceneId);
         }
+        double wet = defaultWetForPreset(preset);
+        boolean changed = !Objects.equals(locked.getSpacePreset(), preset)
+                || locked.getReverbWetRatio() == null
+                || Math.abs(locked.getReverbWetRatio().doubleValue() - wet) > 0.0005;
         locked.setSpacePreset(preset);
-        locked.setReverbWetRatio(dec(defaultWetForPreset(preset), 3));
+        locked.setReverbWetRatio(dec(wet, 3));
         locked.setUpdatedAt(LocalDateTime.now());
         acousticMapper.updateById(locked);
+        if (changed) {
+            invalidateAcousticDependents(projectId, sceneId);
+        }
         return toAcousticView(locked);
+    }
+
+    /**
+     * 闭环 K（事务外入口）：先独立预初始化行再更新场次声学空间预设。
+     */
+    public SceneAcousticRigView upsertSceneAcousticPresetFromDirective(Long projectId, Long sceneId, String spacePreset) {
+        ensureAcousticRowPreTx(projectId, sceneId);
+        return inTx(() -> upsertSceneAcousticPresetInCurrentTx(projectId, sceneId, spacePreset));
+    }
+
+    private void invalidateAcousticDependents(Long projectId, Long sceneId) {
+        List<StoryboardItem> sceneShots = ownership.findShotsByScene(projectId, sceneId);
+        if (sceneShots == null || sceneShots.isEmpty()) {
+            return;
+        }
+        List<Long> shotIds = sceneShots.stream().map(StoryboardItem::getId).sorted().toList();
+        List<VocalActingScoreEntity> scores = scoreMapper.selectList(Wrappers.<VocalActingScoreEntity>lambdaQuery()
+                .eq(VocalActingScoreEntity::getProjectId, projectId)
+                .in(VocalActingScoreEntity::getShotId, shotIds)
+                .orderByAsc(VocalActingScoreEntity::getShotId)
+                .orderByAsc(VocalActingScoreEntity::getLineIndex));
+        if (scores == null || scores.isEmpty()) {
+            return;
+        }
+        TreeSet<Long> affectedEpisodes = new TreeSet<>();
+        LocalDateTime now = LocalDateTime.now();
+        for (VocalActingScoreEntity s : scores) {
+            VocalActingScoreEntity lockedScore = scoreMapper.selectForUpdate(projectId, s.getShotId(), s.getLineIndex());
+            if (lockedScore != null) {
+                lockedScore.setProcessedAudioMediaId(null);
+                lockedScore.setUpdatedAt(now);
+                scoreMapper.updateById(lockedScore);
+                scoreMapper.update(null, Wrappers.<VocalActingScoreEntity>lambdaUpdate()
+                        .eq(VocalActingScoreEntity::getId, lockedScore.getId())
+                        .set(VocalActingScoreEntity::getProcessedAudioMediaId, null));
+                if (lockedScore.getEpisodeId() != null) {
+                    affectedEpisodes.add(lockedScore.getEpisodeId());
+                }
+            }
+        }
+        for (Long epId : affectedEpisodes) {
+            invalidateTableReadSession(projectId, epId);
+        }
     }
 
     public static boolean isValidSpacePreset(String raw) {

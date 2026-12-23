@@ -168,7 +168,7 @@ enum McpProjectTool {
     // === END PHASE 3B ===
     // === BEGIN PHASE 4A ===
     ANCHOR_MATRIX_UPSERT(true, "新增或更新角色变体/道具多视角定妆锚点矩阵并重算完备度门禁"),
-    ANCHOR_MATRIX_COMPLETENESS_GATE(false, "按机位方位角、景别与镜头分级校验多视角定妆锚点完备度"),
+    ANCHOR_MATRIX_COMPLETENESS_GATE(true, "按机位方位角、景别与镜头分级校验多视角定妆锚点完备度并回写门禁状态"),
     SCALE_LINEUP_COMPOSE(true, "事务外调用 Java2D 按真实 height_cm 合成角色身高比例尺 PNG 标定板"),
     VIEW_AWARE_REF_PACK_COMPILE(true, "按机位方位角优选定妆参考槽位并合成实拍级首尾防串脸锚定板"),
     VIEW_AWARE_REF_PACK_GET(false, "读取镜头机位感知参考图装配包与防串脸分区布局"),

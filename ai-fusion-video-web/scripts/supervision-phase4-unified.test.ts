@@ -137,6 +137,13 @@ test("Phase 4A (21) and Phase 4B (23) REST controllers match TS API clients verb
       assert.match(apiSource, new RegExp(escaped), `API client missing endpoint ${endpoint}`);
     }
   }
+
+  // [P2-5] 校验 3 处已修复的前端 DTO 契约字段
+  const p4aApi = fs.readFileSync(path.join(webRoot, "lib/api/supervision-phase4a.ts"), "utf8");
+  const p4bApi = fs.readFileSync(path.join(webRoot, "lib/api/supervision-phase4b.ts"), "utf8");
+  assert.match(p4aApi, /executeSurgerySplice[\s\S]*applyToTimeline\?:\s*boolean/);
+  assert.match(p4bApi, /ChooseOptionResult[\s\S]*surgeryPlanId:\s*number\s*\|\s*null/);
+  assert.match(p4bApi, /dryRunDirective[\s\S]*panelLayout\?:\s*string[\s\S]*speedlineStyle\?:\s*string[\s\S]*acousticSpacePreset\?:\s*string/);
 });
 
 test("SKILL.md is 100% verbatim aligned with all 184/112 MCP tools and 23 Phase2bEventTypes events", () => {

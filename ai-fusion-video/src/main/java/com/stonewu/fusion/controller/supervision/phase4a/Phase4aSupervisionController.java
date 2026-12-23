@@ -65,7 +65,8 @@ public class Phase4aSupervisionController {
             @RequestBody TurnaroundAnchorAndRefPackerService.CompletenessGateRequest req) {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
-        return CommonResult.success(anchorService.evaluateCompletenessGate(projectId, req));
+        boolean humanAction = access.canManageProject(projectId, actor);
+        return CommonResult.success(anchorService.evaluateCompletenessGate(projectId, req, humanAction));
     }
 
     @Operation(summary = "查询身高比例尺合成板列表")

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials.ProjectGrant;
 import com.stonewu.fusion.service.supervision.IdempotencyLedgerService;
+import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.phase4b.AgentWorkbenchAndWorldContinuityService;
 import com.stonewu.fusion.service.supervision.phase4b.ExecutiveBriefAndDirectiveService;
 import com.stonewu.fusion.service.supervision.phase4b.ReleasePackagerAndRetentionFlywheelService;
@@ -80,8 +81,11 @@ class McpProjectPhase4bSupervision {
                         args.path("locationMove").asText(null),
                         readIntMap(args.get("relationshipDelta")),
                         args.path("timelineMarker").asText(null),
-                        args.has("lockExitSnapshot") ? args.path("lockExitSnapshot").asBoolean() : Boolean.FALSE);
-                return json.object(Map.of("snapshot", workbenchService.applyWorldStateDelta(projectId, req, actorId)));
+                        args.has("lockExitSnapshot") ? args.path("lockExitSnapshot").asBoolean() : Boolean.FALSE,
+                        optText(args, "holderId"),
+                        optText(args, "dispatchId"),
+                        optText(args, "overrideToken"));
+                return json.object(Map.of("snapshot", workbenchService.applyWorldStateDelta(projectId, req, actorId, false)));
             });
             case WORLD_STATE_CONTINUITY_GATE -> json.object(workbenchService.evaluateWorldStateContinuityGate(
                     projectId,
@@ -132,7 +136,7 @@ class McpProjectPhase4bSupervision {
                         args.path("note").asText(null),
                         args.has("overrideTtlMinutes") ? args.path("overrideTtlMinutes").intValue() : null);
                 return json.object(executiveService.chooseExecutiveBriefOption(
-                        projectId, id(args, "decisionId"), req, actorId));
+                        projectId, id(args, "decisionId"), req, actorId, false));
             });
             case DIRECTOR_DIRECTIVE_DRY_RUN -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
                 var selector = parseScopeSelector(args.get("scopeSelector"));
@@ -149,9 +153,12 @@ class McpProjectPhase4bSupervision {
                         args.path("directiveCode").asText(),
                         args.has("confirmBreakLocks") ? args.path("confirmBreakLocks").asBoolean() : Boolean.FALSE,
                         args.has("propagateDirty") ? args.path("propagateDirty").asBoolean() : Boolean.FALSE,
-                        args.path("executionNote").asText(null));
+                        args.path("executionNote").asText(null),
+                        optText(args, "holderId"),
+                        optText(args, "dispatchId"),
+                        optText(args, "overrideToken"));
                 return json.object(Map.of("directive", executiveService.executeDirectorDirective(
-                        projectId, req, actorId)));
+                        projectId, req, actorId, false)));
             });
             case DIRECTOR_DIRECTIVE_LIST -> json.object(Map.of("directives", executiveService.listDirectorDirectives(
                     projectId, args.path("status").asText(null))));
@@ -171,9 +178,12 @@ class McpProjectPhase4bSupervision {
                         args.path("coverTitle").asText(null),
                         args.path("coverBadgeText").asText(null),
                         args.has("hookDurationSec") ? args.path("hookDurationSec").doubleValue() : null,
-                        args.path("sourceRunId").asText(null));
+                        args.path("sourceRunId").asText(null),
+                        optText(args, "holderId"),
+                        optText(args, "dispatchId"),
+                        optText(args, "overrideToken"));
                 return json.object(Map.of("bundle", releaseService.packageReleaseBundle(
-                        projectId, req, grant.actor())));
+                        projectId, req, grant.actor(), false)));
             });
             case RETENTION_TELEMETRY_INGEST -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
                 var req = new ReleasePackagerAndRetentionFlywheelService.IngestRetentionRequest(
@@ -183,8 +193,11 @@ class McpProjectPhase4bSupervision {
                         args.has("hook3sRetentionRate") ? args.path("hook3sRetentionRate").doubleValue() : 0.0,
                         args.has("completionRate") ? args.path("completionRate").doubleValue() : 0.0,
                         args.has("paywallConversionRate") ? args.path("paywallConversionRate").doubleValue() : 0.0,
-                        readBuckets(args.get("timecodeBuckets")));
-                return json.object(Map.of("curve", releaseService.ingestRetentionTelemetry(projectId, req)));
+                        readBuckets(args.get("timecodeBuckets")),
+                        optText(args, "holderId"),
+                        optText(args, "dispatchId"),
+                        optText(args, "overrideToken"));
+                return json.object(Map.of("curve", releaseService.ingestRetentionTelemetry(projectId, req, false)));
             });
             case RETENTION_ATTRIBUTION_ANALYZE -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
                 var req = new ReleasePackagerAndRetentionFlywheelService.AnalyzeAttributionRequest(
@@ -194,8 +207,11 @@ class McpProjectPhase4bSupervision {
                         readLongKeyLongMap(args.get("shotRecipeBindings")),
                         args.has("writeBackRecipeWeights")
                                 ? args.path("writeBackRecipeWeights").asBoolean()
-                                : Boolean.FALSE);
-                return json.object(Map.of("attributions", releaseService.analyzeRetentionAttribution(projectId, req)));
+                                : Boolean.FALSE,
+                        optText(args, "holderId"),
+                        optText(args, "dispatchId"),
+                        optText(args, "overrideToken"));
+                return json.object(Map.of("attributions", releaseService.analyzeRetentionAttribution(projectId, req, false)));
             });
             case RETENTION_PLAYBOOK_RECOMMENDATIONS -> json.object(
                     releaseService.getRetentionPlaybookRecommendations(
@@ -293,8 +309,13 @@ class McpProjectPhase4bSupervision {
         }
         List<Long> list = new ArrayList<>();
         for (JsonNode item : node) {
-            if (item != null && !item.isNull()) {
-                list.add(item.isNumber() ? item.longValue() : Long.parseLong(item.asText()));
+            if (item == null || item.isNull()) {
+                continue;
+            }
+            if (item.isIntegralNumber()) {
+                list.add(item.longValue());
+            } else {
+                list.add(parsePositiveLong(item.asText(), "explicitShotIds"));
             }
         }
         return list;
@@ -312,14 +333,47 @@ class McpProjectPhase4bSupervision {
         if (node == null || !node.isObject()) {
             return Map.of();
         }
-        Map<String, Long> parsed = json.read(json.write(node), LONG_MAP);
+        Map<String, Long> parsed;
+        try {
+            parsed = json.read(json.write(node), LONG_MAP);
+        } catch (RuntimeException ex) {
+            throw SupervisionException.invalid("shotRecipeBindings 键值必须为有效整数 ID");
+        }
         if (parsed == null) {
             return Map.of();
         }
         Map<Long, Long> out = new LinkedHashMap<>();
         for (Map.Entry<String, Long> entry : parsed.entrySet()) {
-            out.put(Long.parseLong(entry.getKey()), entry.getValue());
+            long shotId = parsePositiveLong(entry.getKey(), "shotRecipeBindings.shotId");
+            Long recipeId = entry.getValue();
+            if (recipeId == null || recipeId <= 0) {
+                throw SupervisionException.invalid("shotRecipeBindings.recipeId 必须为正整数");
+            }
+            out.put(shotId, recipeId);
         }
         return out;
+    }
+
+    private long parsePositiveLong(String raw, String field) {
+        if (raw == null || raw.isBlank()) {
+            throw SupervisionException.invalid(field + " 必须为正整数");
+        }
+        try {
+            long val = Long.parseLong(raw.trim());
+            if (val <= 0) {
+                throw SupervisionException.invalid(field + " 必须为正整数");
+            }
+            return val;
+        } catch (NumberFormatException ex) {
+            throw SupervisionException.invalid(field + " 格式非法，必须为正整数: " + raw);
+        }
+    }
+
+    private String optText(JsonNode node, String field) {
+        if (node == null || !node.has(field) || node.get(field).isNull()) {
+            return null;
+        }
+        String val = node.get(field).asText();
+        return (val == null || val.isBlank()) ? null : val.trim();
     }
 }

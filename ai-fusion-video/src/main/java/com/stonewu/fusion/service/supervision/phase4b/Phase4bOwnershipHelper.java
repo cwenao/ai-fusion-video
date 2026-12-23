@@ -5,6 +5,8 @@ import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
+import com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity;
+import com.stonewu.fusion.entity.supervision.phase2a.BibleSceneRigEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.ProductionRunEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.ShotRecipeEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.AgentWorkbenchSessionEntity;
@@ -16,6 +18,8 @@ import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
 import com.stonewu.fusion.mapper.supervision.DecisionInboxMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.BibleSceneRigMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ShotRecipeMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.AgentWorkbenchSessionMapper;
@@ -54,6 +58,8 @@ public class Phase4bOwnershipHelper {
     private final DirectorDirectiveMapper directiveMapper;
     private final ReleasePackageBundleMapper releaseBundleMapper;
     private final RetentionTelemetryCurveMapper retentionCurveMapper;
+    private final BibleCharacterVariantMapper bibleVariantMapper;
+    private final BibleSceneRigMapper bibleSceneRigMapper;
 
     @Autowired
     public Phase4bOwnershipHelper(
@@ -68,7 +74,9 @@ public class Phase4bOwnershipHelper {
             ObjectProvider<ExecutiveDecisionBriefMapper> executiveBriefMapperProvider,
             ObjectProvider<DirectorDirectiveMapper> directiveMapperProvider,
             ObjectProvider<ReleasePackageBundleMapper> releaseBundleMapperProvider,
-            ObjectProvider<RetentionTelemetryCurveMapper> retentionCurveMapperProvider) {
+            ObjectProvider<RetentionTelemetryCurveMapper> retentionCurveMapperProvider,
+            ObjectProvider<BibleCharacterVariantMapper> bibleVariantMapperProvider,
+            ObjectProvider<BibleSceneRigMapper> bibleSceneRigMapperProvider) {
         this.baseValidator = baseValidator;
         this.storyboardMapper = getIfAvailable(storyboardMapperProvider);
         this.storyboardEpisodeMapper = getIfAvailable(storyboardEpisodeMapperProvider);
@@ -81,6 +89,8 @@ public class Phase4bOwnershipHelper {
         this.directiveMapper = getIfAvailable(directiveMapperProvider);
         this.releaseBundleMapper = getIfAvailable(releaseBundleMapperProvider);
         this.retentionCurveMapper = getIfAvailable(retentionCurveMapperProvider);
+        this.bibleVariantMapper = getIfAvailable(bibleVariantMapperProvider);
+        this.bibleSceneRigMapper = getIfAvailable(bibleSceneRigMapperProvider);
     }
 
     public Phase4bOwnershipHelper(
@@ -103,6 +113,8 @@ public class Phase4bOwnershipHelper {
         this.directiveMapper = null;
         this.releaseBundleMapper = null;
         this.retentionCurveMapper = null;
+        this.bibleVariantMapper = null;
+        this.bibleSceneRigMapper = null;
     }
 
     public void requireProjectMatch(Long expectedProjectId, Long actualProjectId, String entityName, Object entityId) {
@@ -113,8 +125,41 @@ public class Phase4bOwnershipHelper {
         CanonicalTargetKey.DirtyTargetRef ref = CanonicalTargetKey.parse(rawKey);
         if (isCoreGovernanceKind(ref.targetKind())) {
             baseValidator.validateTargetOwnership(projectId, ref.targetKind(), ref.targetId());
+            return ref;
         }
-        return ref;
+        if (CanonicalTargetKey.CHARACTER_VARIANT.equals(ref.targetKind())) {
+            if (bibleVariantMapper == null) {
+                throw new SupervisionException(403, "ACCESS_DENIED",
+                        "无法校验角色变体归属，拒绝访问",
+                        Map.of("targetKind", ref.targetKind(), "targetId", String.valueOf(ref.targetId())));
+            }
+            BibleCharacterVariantEntity variant = bibleVariantMapper.selectById(ref.targetId());
+            if (variant == null || !Objects.equals(projectId, variant.getProjectId())) {
+                throw new SupervisionException(403, "ACCESS_DENIED",
+                        "角色变体不存在或不属于当前项目，禁止访问",
+                        Map.of("targetKind", ref.targetKind(), "targetId", String.valueOf(ref.targetId()),
+                                "projectId", String.valueOf(projectId)));
+            }
+            return ref;
+        }
+        if (CanonicalTargetKey.SCENE_RIG.equals(ref.targetKind())) {
+            if (bibleSceneRigMapper == null) {
+                throw new SupervisionException(403, "ACCESS_DENIED",
+                        "无法校验场次 SceneRig 归属，拒绝访问",
+                        Map.of("targetKind", ref.targetKind(), "targetId", String.valueOf(ref.targetId())));
+            }
+            BibleSceneRigEntity rig = bibleSceneRigMapper.selectById(ref.targetId());
+            if (rig == null || !Objects.equals(projectId, rig.getProjectId())) {
+                throw new SupervisionException(403, "ACCESS_DENIED",
+                        "场次 SceneRig 不存在或不属于当前项目，禁止访问",
+                        Map.of("targetKind", ref.targetKind(), "targetId", String.valueOf(ref.targetId()),
+                                "projectId", String.valueOf(projectId)));
+            }
+            return ref;
+        }
+        throw new SupervisionException(403, "ACCESS_DENIED",
+                "不支持或无权访问的目标类型: " + ref.targetKind(),
+                Map.of("targetKind", ref.targetKind(), "targetId", String.valueOf(ref.targetId())));
     }
 
     public String formatCanonicalKey(String rawKey) {

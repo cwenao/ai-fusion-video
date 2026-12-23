@@ -338,6 +338,17 @@ public class Phase4aOwnershipHelper {
                 .orderByAsc(StoryboardItem::getId));
     }
 
+    public List<StoryboardItem> findShotsByScene(Long projectId, Long sceneId) {
+        if (storyboardItemMapper == null || sceneId == null) {
+            return List.of();
+        }
+        return storyboardItemMapper.selectList(Wrappers.<StoryboardItem>lambdaQuery()
+                .eq(StoryboardItem::getStoryboardSceneId, sceneId)
+                .orderByAsc(StoryboardItem::getStoryboardEpisodeId)
+                .orderByAsc(StoryboardItem::getSortOrder)
+                .orderByAsc(StoryboardItem::getId));
+    }
+
     public String findAssetName(Long projectId, Long assetId) {
         if (assetMapper == null || assetId == null) {
             return null;

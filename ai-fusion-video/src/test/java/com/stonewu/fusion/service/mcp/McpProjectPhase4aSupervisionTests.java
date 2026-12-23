@@ -61,8 +61,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -98,6 +101,7 @@ class McpProjectPhase4aSupervisionTests {
     private final TurnaroundAnchorAndRefPackerService anchorService = mock(TurnaroundAnchorAndRefPackerService.class);
     private final SubShotSurgeryAndMangaFxService surgeryFxService = mock(SubShotSurgeryAndMangaFxService.class);
     private final VocalProsodyAndAcousticService vocalService = mock(VocalProsodyAndAcousticService.class);
+    private final IdempotencyLedgerService idempotencyLedger = mock(IdempotencyLedgerService.class);
     private final McpProjectEndpoint endpoint;
 
     McpProjectPhase4aSupervisionTests() {
@@ -107,7 +111,6 @@ class McpProjectPhase4aSupervisionTests {
                 mock(MediaIntakeService.class), credentials, json, mock(SystemConfigService.class));
         var videos = new McpProjectVideos(mock(ResourceQueryService.class), mock(StoryboardReadRepository.class), media,
                 mock(StoryboardResourceQueryService.class), json, mock(VideoEditGuard.class));
-        var idempotencyLedger = mock(IdempotencyLedgerService.class);
         var generation = new McpProjectGeneration(mock(AgentScopePipelineRunService.class), mock(AgentRunRepository.class),
                 mock(ResourceQueryService.class), videos, json, mock(TargetGovernanceService.class),
                 mock(TargetLeaseService.class), idempotencyLedger, mock(BudgetObservabilityService.class));
@@ -165,16 +168,39 @@ class McpProjectPhase4aSupervisionTests {
                         "episodeId", "1", "action", "APPROVE")));
         assertThat(deniedWrite.at("/result/isError").asBoolean()).isTrue();
 
-        // 可正常调用只读 gate 查询工具
-        when(anchorService.evaluateCompletenessGate(org.mockito.ArgumentMatchers.eq(PROJECT),
-                org.mockito.ArgumentMatchers.any()))
+        // [P1-1] ANCHOR_MATRIX_COMPLETENESS_GATE 已修正为 write=true：只读凭证必须拦截，且 schema 含租约/覆写字段
+        JsonNode deniedGate = rpc(reader, "tools/call", Map.of(
+                "name", "fusion_anchor_matrix_completeness_gate",
+                "arguments", Map.of("projectId", String.valueOf(PROJECT), "requestId", "ro-gate-1",
+                        "targetKind", "CHARACTER_VARIANT", "targetId", "1")));
+        assertThat(deniedGate.at("/result/isError").asBoolean()).isTrue();
+        assertThat(schemas.contract(McpProjectTool.ANCHOR_MATRIX_COMPLETENESS_GATE).wire())
+                .contains("\"holderId\"")
+                .contains("\"dispatchId\"")
+                .contains("\"overrideToken\"")
+                .contains("\"requestId\"");
+
+        // 读写凭证携带 requestId 可正常执行并传入 humanAction=false
+        when(idempotencyLedger.executeIdempotent(
+                eq(PROJECT),
+                eq(actor.userId()),
+                eq("fusion_anchor_matrix_completeness_gate"),
+                any(),
+                any(),
+                any()))
+                .thenAnswer(inv -> {
+                    Supplier<IdempotencyLedgerService.LedgerResult> action = inv.getArgument(5);
+                    return action.get();
+                });
+        when(anchorService.evaluateCompletenessGate(eq(PROJECT), any(), eq(false)))
                 .thenReturn(new TurnaroundAnchorAndRefPackerService.CompletenessGateReport(
                         PROJECT, "CHARACTER_VARIANT", 1L, 100, true,
                         List.of("FRONT", "SIDE_3Q", "BACK", "EXPRESSION_GRID"), List.of(), List.of(), "ok"));
-        JsonNode gateResp = rpc(reader, "tools/call", Map.of(
+        JsonNode gateResp = rpc(writer, "tools/call", Map.of(
                 "name", "fusion_anchor_matrix_completeness_gate",
-                "arguments", Map.of("projectId", String.valueOf(PROJECT),
-                        "targetKind", "CHARACTER_VARIANT", "targetId", "1")));
+                "arguments", Map.of("projectId", String.valueOf(PROJECT), "requestId", "rw-gate-1",
+                        "targetKind", "CHARACTER_VARIANT", "targetId", "1",
+                        "holderId", "worker-1", "dispatchId", "disp-1")));
         assertThat(gateResp.at("/result/isError").asBoolean()).isFalse();
         assertThat(gateResp.at("/result/structuredContent/data/gatePassed").asBoolean()).isTrue();
     }

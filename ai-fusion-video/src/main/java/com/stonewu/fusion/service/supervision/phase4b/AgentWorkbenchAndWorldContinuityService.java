@@ -16,6 +16,7 @@ import com.stonewu.fusion.entity.supervision.phase4b.GoldenDriftAuditEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.WorldStateSnapshotEntity;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.supervision.AestheticMemoryMapper;
+import com.stonewu.fusion.mapper.supervision.TargetGovernanceMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.VlmCriticReportMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ShotRecipeMapper;
@@ -31,6 +32,7 @@ import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.CanonicalTargetKey;
 import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
@@ -41,7 +43,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -168,6 +169,7 @@ public class AgentWorkbenchAndWorldContinuityService {
     private final ReleasePackagerAndRetentionFlywheelService releaseRetentionService;
     private final TargetLeaseService leaseService;
     private final TargetGovernanceService governanceService;
+    private final TargetGovernanceMapper governanceMapper;
     private final ReactiveEventOutboxService eventOutboxService;
     private final Phase4bOwnershipHelper ownershipHelper;
     private final Phase2aManagedMediaHelper mediaHelper;
@@ -192,6 +194,7 @@ public class AgentWorkbenchAndWorldContinuityService {
             ObjectProvider<ReleasePackagerAndRetentionFlywheelService> releaseRetentionServiceProvider,
             TargetLeaseService leaseService,
             TargetGovernanceService governanceService,
+            ObjectProvider<TargetGovernanceMapper> governanceMapperProvider,
             ReactiveEventOutboxService eventOutboxService,
             Phase4bOwnershipHelper ownershipHelper,
             Phase2aManagedMediaHelper mediaHelper,
@@ -213,6 +216,7 @@ public class AgentWorkbenchAndWorldContinuityService {
         this.releaseRetentionService = getIfAvailable(releaseRetentionServiceProvider);
         this.leaseService = leaseService;
         this.governanceService = governanceService;
+        this.governanceMapper = getIfAvailable(governanceMapperProvider);
         this.eventOutboxService = eventOutboxService;
         this.ownershipHelper = ownershipHelper;
         this.mediaHelper = mediaHelper;
@@ -273,7 +277,31 @@ public class AgentWorkbenchAndWorldContinuityService {
             String locationMove,
             Map<String, Integer> relationshipDelta,
             String timelineMarker,
-            Boolean lockExitSnapshot) {
+            Boolean lockExitSnapshot,
+            String holderId,
+            String dispatchId,
+            String overrideToken) {
+        public WorldStateDeltaRequest(
+                Integer episodeNo,
+                String entityKey,
+                String entryLocationSceneCode,
+                Long entryActiveVariantId,
+                String entryInjuryStateTag,
+                List<String> entryProps,
+                String entryTimelineMarker,
+                Long variantSwitch,
+                String injuryUpdate,
+                List<String> propAcquire,
+                List<String> propLose,
+                String locationMove,
+                Map<String, Integer> relationshipDelta,
+                String timelineMarker,
+                Boolean lockExitSnapshot) {
+            this(episodeNo, entityKey, entryLocationSceneCode, entryActiveVariantId,
+                    entryInjuryStateTag, entryProps, entryTimelineMarker, variantSwitch,
+                    injuryUpdate, propAcquire, propLose, locationMove, relationshipDelta,
+                    timelineMarker, lockExitSnapshot, null, null, null);
+        }
     }
 
     public record WorldStateSnapshotView(
@@ -510,8 +538,12 @@ public class AgentWorkbenchAndWorldContinuityService {
         return sessionMapper.selectList(query).stream().map(this::toSessionView).toList();
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public WorldStateSnapshotView applyWorldStateDelta(Long projectId, WorldStateDeltaRequest req, Long actorId) {
+        return applyWorldStateDelta(projectId, req, actorId, false);
+    }
+
+    public WorldStateSnapshotView applyWorldStateDelta(Long projectId, WorldStateDeltaRequest req,
+                                                       Long actorId, boolean humanAction) {
         if (req == null || req.episodeNo() == null || req.episodeNo() <= 0) {
             throw SupervisionException.invalid("episodeNo 必须为正整数");
         }
@@ -522,110 +554,159 @@ public class AgentWorkbenchAndWorldContinuityService {
         validateOptionalOwnedVariant(projectId, req.entryActiveVariantId(), "entryActiveVariantId");
         validateOptionalOwnedVariant(projectId, req.variantSwitch(), "variantSwitch");
 
-        // 若本集 ENTRY 尚未建立，冷启动初始化 ENTRY（优先承接上一集 EXIT）
-        WorldStateSnapshotEntity entry = lockOrCreateSnapshot(projectId, episodeNo, "ENTRY", entityKey);
-        if (req.entryLocationSceneCode() != null || req.entryActiveVariantId() != null
-                || req.entryInjuryStateTag() != null || req.entryProps() != null
-                || req.entryTimelineMarker() != null) {
-            if (req.entryLocationSceneCode() != null) {
-                entry.setLocationSceneCode(trimOrNull(req.entryLocationSceneCode()));
+        String effHolderId = (req.holderId() != null && !req.holderId().isBlank())
+                ? req.holderId().trim()
+                : SupervisionRequestContext.current().holderId();
+        String effOverrideToken = (req.overrideToken() != null && !req.overrideToken().isBlank())
+                ? req.overrideToken().trim()
+                : SupervisionRequestContext.current().overrideToken();
+        boolean isCoreKind = ownershipHelper.isCoreGovernanceKind(ref.targetKind());
+
+        // 事务外预初始化治理行与 ENTRY/EXIT 快照行，杜绝事务内嵌套 REQUIRES_NEW 双连接占用
+        if (isCoreKind && governanceMapper != null) {
+            governanceMapper.insertIgnoreIfAbsent(projectId, ref.targetKind(), ref.targetId());
+        }
+        String emptyHash = computeWorldStateHash(
+                entityKey, null, null, "HEALTHY", List.of(), Map.of(), null);
+        worldStateMapper.insertIgnoreIfAbsent(projectId, episodeNo, "ENTRY", entityKey, emptyHash);
+        worldStateMapper.insertIgnoreIfAbsent(projectId, episodeNo, "EXIT", entityKey, emptyHash);
+
+        return runInTransaction(() -> {
+            // 全局锁序 1：核心目标治理行最先 -> 租约校验
+            if (isCoreKind) {
+                governanceService.lockRowForUpdate(projectId, ref.targetKind(), ref.targetId());
+                leaseService.requireWriteAllowed(projectId, ref.targetKind(), ref.targetId(), effHolderId);
             }
-            if (req.entryActiveVariantId() != null) {
-                entry.setActiveVariantId(req.entryActiveVariantId());
+
+            // 全局锁序 2：按 ENTRY -> EXIT 顺序锁定快照行
+            WorldStateSnapshotEntity entry = worldStateMapper.selectForUpdate(
+                    projectId, episodeNo, "ENTRY", entityKey);
+            WorldStateSnapshotEntity exit = worldStateMapper.selectForUpdate(
+                    projectId, episodeNo, "EXIT", entityKey);
+            if (entry == null || exit == null) {
+                throw SupervisionException.notFound("世界状态快照初始化失败: " + entityKey);
             }
-            if (req.entryInjuryStateTag() != null) {
-                entry.setInjuryStateTag(normalizeInjuryTag(req.entryInjuryStateTag()));
+
+            // 锁稿保护：既有 EXIT 已锁定时禁止覆写（409），除非人类审批或原子消费有效 overrideToken
+            boolean exitLocked = Integer.valueOf(1).equals(exit.getLocked());
+            if (exitLocked) {
+                if (!humanAction) {
+                    if (!isCoreKind || effOverrideToken == null || effOverrideToken.isBlank()) {
+                        throw SupervisionException.lockedOverwrite(
+                                ref.targetKind(), ref.targetId(), "WORLD_STATE_EXIT_LOCKED");
+                    }
+                    governanceService.consumeOverrideAuthorization(
+                            projectId, ref.targetKind(), ref.targetId(),
+                            "WORLD_STATE_EXIT_LOCKED", effOverrideToken);
+                }
+            } else if (isCoreKind) {
+                governanceService.requireWritable(
+                        projectId, ref.targetKind(), ref.targetId(),
+                        false, false, effOverrideToken, humanAction);
             }
-            if (req.entryProps() != null) {
-                entry.setPropInventoryJson(json.write(normalizeSortedList(req.entryProps())));
-            }
-            if (req.entryTimelineMarker() != null) {
-                entry.setTimelineMarker(trimOrNull(req.entryTimelineMarker()));
-            }
-            entry.setStateHash(computeWorldStateHash(
-                    entityKey,
-                    entry.getLocationSceneCode(),
-                    entry.getActiveVariantId(),
-                    normalizeInjuryTag(entry.getInjuryStateTag()),
-                    readSortedStringList(entry.getPropInventoryJson()),
-                    readSortedIntMap(entry.getRelationshipTensionJson()),
-                    entry.getTimelineMarker()));
-            entry.setUpdatedAt(LocalDateTime.now());
-            worldStateMapper.updateById(entry);
-        } else if (entry.getLocationSceneCode() == null && entry.getActiveVariantId() == null
-                && entry.getInjuryStateTag() == null && episodeNo > 1) {
-            WorldStateSnapshotEntity prevExit = worldStateMapper.selectOne(
-                    Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
-                            .eq(WorldStateSnapshotEntity::getProjectId, projectId)
-                            .eq(WorldStateSnapshotEntity::getEpisodeNo, episodeNo - 1)
-                            .eq(WorldStateSnapshotEntity::getBoundaryType, "EXIT")
-                            .eq(WorldStateSnapshotEntity::getEntityKey, entityKey));
-            if (prevExit != null) {
-                entry.setLocationSceneCode(prevExit.getLocationSceneCode());
-                entry.setActiveVariantId(prevExit.getActiveVariantId());
-                entry.setInjuryStateTag(prevExit.getInjuryStateTag());
-                entry.setPropInventoryJson(prevExit.getPropInventoryJson());
-                entry.setRelationshipTensionJson(prevExit.getRelationshipTensionJson());
-                entry.setTimelineMarker(prevExit.getTimelineMarker());
-                entry.setStateHash(prevExit.getStateHash());
+
+            if (req.entryLocationSceneCode() != null || req.entryActiveVariantId() != null
+                    || req.entryInjuryStateTag() != null || req.entryProps() != null
+                    || req.entryTimelineMarker() != null) {
+                if (req.entryLocationSceneCode() != null) {
+                    entry.setLocationSceneCode(trimOrNull(req.entryLocationSceneCode()));
+                }
+                if (req.entryActiveVariantId() != null) {
+                    entry.setActiveVariantId(req.entryActiveVariantId());
+                }
+                if (req.entryInjuryStateTag() != null) {
+                    entry.setInjuryStateTag(normalizeInjuryTag(req.entryInjuryStateTag()));
+                }
+                if (req.entryProps() != null) {
+                    entry.setPropInventoryJson(json.write(normalizeSortedList(req.entryProps())));
+                }
+                if (req.entryTimelineMarker() != null) {
+                    entry.setTimelineMarker(trimOrNull(req.entryTimelineMarker()));
+                }
+                entry.setStateHash(computeWorldStateHash(
+                        entityKey,
+                        entry.getLocationSceneCode(),
+                        entry.getActiveVariantId(),
+                        normalizeInjuryTag(entry.getInjuryStateTag()),
+                        readSortedStringList(entry.getPropInventoryJson()),
+                        readSortedIntMap(entry.getRelationshipTensionJson()),
+                        entry.getTimelineMarker()));
                 entry.setUpdatedAt(LocalDateTime.now());
                 worldStateMapper.updateById(entry);
-            }
-        }
-
-        // 基于 ENTRY 确定性计算 EXIT
-        String nextLocation = req.locationMove() != null && !req.locationMove().isBlank()
-                ? req.locationMove().trim()
-                : entry.getLocationSceneCode();
-        Long nextVariant = req.variantSwitch() != null ? req.variantSwitch() : entry.getActiveVariantId();
-        String nextInjury = req.injuryUpdate() != null && !req.injuryUpdate().isBlank()
-                ? normalizeInjuryTag(req.injuryUpdate())
-                : normalizeInjuryTag(entry.getInjuryStateTag());
-        TreeSet<String> nextProps = new TreeSet<>(readSortedStringList(entry.getPropInventoryJson()));
-        if (req.propAcquire() != null) {
-            for (String p : req.propAcquire()) {
-                if (p != null && !p.isBlank()) {
-                    nextProps.add(p.trim());
+            } else if (entry.getLocationSceneCode() == null && entry.getActiveVariantId() == null
+                    && entry.getInjuryStateTag() == null && episodeNo > 1) {
+                WorldStateSnapshotEntity prevExit = worldStateMapper.selectOne(
+                        Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
+                                .eq(WorldStateSnapshotEntity::getProjectId, projectId)
+                                .eq(WorldStateSnapshotEntity::getEpisodeNo, episodeNo - 1)
+                                .eq(WorldStateSnapshotEntity::getBoundaryType, "EXIT")
+                                .eq(WorldStateSnapshotEntity::getEntityKey, entityKey));
+                if (prevExit != null) {
+                    entry.setLocationSceneCode(prevExit.getLocationSceneCode());
+                    entry.setActiveVariantId(prevExit.getActiveVariantId());
+                    entry.setInjuryStateTag(prevExit.getInjuryStateTag());
+                    entry.setPropInventoryJson(prevExit.getPropInventoryJson());
+                    entry.setRelationshipTensionJson(prevExit.getRelationshipTensionJson());
+                    entry.setTimelineMarker(prevExit.getTimelineMarker());
+                    entry.setStateHash(prevExit.getStateHash());
+                    entry.setUpdatedAt(LocalDateTime.now());
+                    worldStateMapper.updateById(entry);
                 }
             }
-        }
-        if (req.propLose() != null) {
-            for (String p : req.propLose()) {
-                if (p != null && !p.isBlank()) {
-                    nextProps.remove(p.trim());
+
+            // 基于 ENTRY 确定性计算 EXIT
+            String nextLocation = req.locationMove() != null && !req.locationMove().isBlank()
+                    ? req.locationMove().trim()
+                    : entry.getLocationSceneCode();
+            Long nextVariant = req.variantSwitch() != null ? req.variantSwitch() : entry.getActiveVariantId();
+            String nextInjury = req.injuryUpdate() != null && !req.injuryUpdate().isBlank()
+                    ? normalizeInjuryTag(req.injuryUpdate())
+                    : normalizeInjuryTag(entry.getInjuryStateTag());
+            TreeSet<String> nextProps = new TreeSet<>(readSortedStringList(entry.getPropInventoryJson()));
+            if (req.propAcquire() != null) {
+                for (String p : req.propAcquire()) {
+                    if (p != null && !p.isBlank()) {
+                        nextProps.add(p.trim());
+                    }
                 }
             }
-        }
-        TreeMap<String, Integer> nextTension = new TreeMap<>(readSortedIntMap(entry.getRelationshipTensionJson()));
-        if (req.relationshipDelta() != null) {
-            for (Map.Entry<String, Integer> delta : req.relationshipDelta().entrySet()) {
-                if (delta.getKey() == null || delta.getKey().isBlank() || delta.getValue() == null) {
-                    continue;
+            if (req.propLose() != null) {
+                for (String p : req.propLose()) {
+                    if (p != null && !p.isBlank()) {
+                        nextProps.remove(p.trim());
+                    }
                 }
-                int updated = nextTension.getOrDefault(delta.getKey().trim(), 0) + delta.getValue();
-                nextTension.put(delta.getKey().trim(), Math.max(-100, Math.min(100, updated)));
             }
-        }
-        String nextTimeline = req.timelineMarker() != null && !req.timelineMarker().isBlank()
-                ? req.timelineMarker().trim()
-                : entry.getTimelineMarker();
+            TreeMap<String, Integer> nextTension = new TreeMap<>(readSortedIntMap(entry.getRelationshipTensionJson()));
+            if (req.relationshipDelta() != null) {
+                for (Map.Entry<String, Integer> delta : req.relationshipDelta().entrySet()) {
+                    if (delta.getKey() == null || delta.getKey().isBlank() || delta.getValue() == null) {
+                        continue;
+                    }
+                    int updated = nextTension.getOrDefault(delta.getKey().trim(), 0) + delta.getValue();
+                    nextTension.put(delta.getKey().trim(), Math.max(-100, Math.min(100, updated)));
+                }
+            }
+            String nextTimeline = req.timelineMarker() != null && !req.timelineMarker().isBlank()
+                    ? req.timelineMarker().trim()
+                    : entry.getTimelineMarker();
 
-        List<String> propList = new ArrayList<>(nextProps);
-        String exitHash = computeWorldStateHash(
-                entityKey, nextLocation, nextVariant, nextInjury, propList, nextTension, nextTimeline);
+            List<String> propList = new ArrayList<>(nextProps);
+            String exitHash = computeWorldStateHash(
+                    entityKey, nextLocation, nextVariant, nextInjury, propList, nextTension, nextTimeline);
 
-        WorldStateSnapshotEntity exit = lockOrCreateSnapshot(projectId, episodeNo, "EXIT", entityKey);
-        exit.setLocationSceneCode(nextLocation);
-        exit.setActiveVariantId(nextVariant);
-        exit.setInjuryStateTag(nextInjury);
-        exit.setPropInventoryJson(json.write(propList));
-        exit.setRelationshipTensionJson(json.write(nextTension));
-        exit.setTimelineMarker(nextTimeline);
-        exit.setStateHash(exitHash);
-        exit.setLocked(Boolean.TRUE.equals(req.lockExitSnapshot()) ? 1 : exit.getLocked());
-        exit.setUpdatedAt(LocalDateTime.now());
-        worldStateMapper.updateById(exit);
-        return toSnapshotView(exit);
+            exit.setLocationSceneCode(nextLocation);
+            exit.setActiveVariantId(nextVariant);
+            exit.setInjuryStateTag(nextInjury);
+            exit.setPropInventoryJson(json.write(propList));
+            exit.setRelationshipTensionJson(json.write(nextTension));
+            exit.setTimelineMarker(nextTimeline);
+            exit.setStateHash(exitHash);
+            exit.setLocked(Boolean.TRUE.equals(req.lockExitSnapshot()) ? 1 : exit.getLocked());
+            exit.setUpdatedAt(LocalDateTime.now());
+            worldStateMapper.updateById(exit);
+            return toSnapshotView(exit);
+        });
     }
 
     public ContinuityGateResult evaluateWorldStateContinuityGate(Long projectId, int fromEpisodeNo, int toEpisodeNo) {
@@ -726,11 +807,14 @@ public class AgentWorkbenchAndWorldContinuityService {
         int baselineEp = req.baselineEpisodeNo() == null || req.baselineEpisodeNo() <= 0
                 ? 1
                 : req.baselineEpisodeNo();
-        double tripThreshold = req.circuitTripThreshold() == null
-                ? 0.55
-                : Phase4bSafeZoneAndRetentionHelper.clamp01(
-                        Phase4bSafeZoneAndRetentionHelper.requireFinite(
-                                req.circuitTripThreshold(), "circuitTripThreshold"));
+        double tripThreshold = 0.55;
+        if (req.circuitTripThreshold() != null) {
+            tripThreshold = Phase4bSafeZoneAndRetentionHelper.requireFinite(
+                    req.circuitTripThreshold(), "circuitTripThreshold");
+            if (tripThreshold < 0.1 || tripThreshold > 1.0) {
+                throw SupervisionException.invalid("circuitTripThreshold 必须在 [0.1, 1.0] 范围内");
+            }
+        }
         double warnThreshold = Math.min(0.30, tripThreshold * 0.65);
 
         boolean mediaEvaluated = false;
@@ -770,9 +854,11 @@ public class AgentWorkbenchAndWorldContinuityService {
 
         double identityDrift;
         if (req.identityFeatureDrift() != null) {
-            identityDrift = Phase4bSafeZoneAndRetentionHelper.clamp01(
-                    Phase4bSafeZoneAndRetentionHelper.requireFinite(
-                            req.identityFeatureDrift(), "identityFeatureDrift"));
+            identityDrift = Phase4bSafeZoneAndRetentionHelper.requireFinite(
+                    req.identityFeatureDrift(), "identityFeatureDrift");
+            if (identityDrift < 0.0 || identityDrift > 1.0) {
+                throw SupervisionException.invalid("identityFeatureDrift 必须在 [0.0, 1.0] 范围内");
+            }
         } else {
             identityDrift = deriveIdentityDriftFromCriticReports(projectId);
         }
@@ -804,8 +890,13 @@ public class AgentWorkbenchAndWorldContinuityService {
         final boolean finalHalt = haltAutopilot;
         final Long actorId = actor == null ? null : actor.userId();
 
+        // 事务外预初始化审计行与自治策略行，杜绝加锁事务内嵌套 REQUIRES_NEW
+        goldenDriftMapper.insertIgnoreIfAbsent(projectId, episodeNo, baselineEp);
+        if ("CIRCUIT_TRIP".equals(finalAlert) && finalHalt && autonomyPolicyMapper != null) {
+            autonomyPolicyMapper.insertIgnoreIfAbsent(projectId, DEFAULT_MANDATORY_GATES);
+        }
+
         return runInTransaction(() -> {
-            ensureGoldenDriftRow(projectId, episodeNo, baselineEp);
             GoldenDriftAuditEntity locked = goldenDriftMapper.selectForUpdate(projectId, episodeNo);
             locked.setBaselineEpisodeNo(baselineEp);
             locked.setPaletteHistogramDrift(Phase4bSafeZoneAndRetentionHelper.bd4(finalPalette));
@@ -820,7 +911,6 @@ public class AgentWorkbenchAndWorldContinuityService {
 
             if ("CIRCUIT_TRIP".equals(finalAlert)) {
                 if (finalHalt && autonomyPolicyMapper != null) {
-                    ensureAutonomyPolicyRow(projectId);
                     AutonomyGovernancePolicyEntity policy =
                             autonomyPolicyMapper.selectByProjectForUpdate(projectId);
                     if (policy != null && !Objects.equals(policy.getEnabled(), 0)) {
@@ -854,7 +944,6 @@ public class AgentWorkbenchAndWorldContinuityService {
                 .stream().map(this::toDriftView).toList();
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public DeadEndMemoryView recordDeadEndMemory(Long projectId, DeadEndMemoryRequest req) {
         if (req == null) {
             throw SupervisionException.invalid("死胡同记忆参数不能为空");
@@ -880,17 +969,20 @@ public class AgentWorkbenchAndWorldContinuityService {
                 : Phase4bSafeZoneAndRetentionHelper.sha256Hex(
                         stageCode + "|" + rejectionCode + "|" + summary.toLowerCase(Locale.ROOT));
 
-        ensureDeadEndRow(projectId, scopeKey, stageCode, sigHash, summary, rejectionCode, directive);
-        DeadEndMemoryEntity locked = deadEndMapper.selectForUpdate(projectId, scopeKey, sigHash);
-        locked.setStageCode(stageCode);
-        locked.setFailedMutationSummary(summary);
-        locked.setRejectionCode(rejectionCode);
-        locked.setAvoidanceDirective(directive);
-        locked.setHitCount((locked.getHitCount() == null ? 0 : locked.getHitCount()) + 1);
-        locked.setActive(1);
-        locked.setUpdatedAt(LocalDateTime.now());
-        deadEndMapper.updateById(locked);
-        return toDeadEndView(locked);
+        // 事务外预初始化死胡同记录行，杜绝加锁事务内嵌套 REQUIRES_NEW
+        deadEndMapper.insertIgnoreIfAbsent(projectId, scopeKey, stageCode, sigHash, summary, rejectionCode, directive);
+        return runInTransaction(() -> {
+            DeadEndMemoryEntity locked = deadEndMapper.selectForUpdate(projectId, scopeKey, sigHash);
+            locked.setStageCode(stageCode);
+            locked.setFailedMutationSummary(summary);
+            locked.setRejectionCode(rejectionCode);
+            locked.setAvoidanceDirective(directive);
+            locked.setHitCount((locked.getHitCount() == null ? 0 : locked.getHitCount()) + 1);
+            locked.setActive(1);
+            locked.setUpdatedAt(LocalDateTime.now());
+            deadEndMapper.updateById(locked);
+            return toDeadEndView(locked);
+        });
     }
 
     public List<DeadEndMemoryView> listDeadEndMemories(Long projectId, String scopeTargetKey,
@@ -1172,71 +1264,12 @@ public class AgentWorkbenchAndWorldContinuityService {
         return totalLines == 0 ? 0.0 : Phase4bSafeZoneAndRetentionHelper.clamp01((double) violatedLines / totalLines);
     }
 
-    private WorldStateSnapshotEntity lockOrCreateSnapshot(Long projectId, int episodeNo,
-                                                          String boundaryType, String entityKey) {
-        WorldStateSnapshotEntity existing = worldStateMapper.selectOne(
-                Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
-                        .eq(WorldStateSnapshotEntity::getProjectId, projectId)
-                        .eq(WorldStateSnapshotEntity::getEpisodeNo, episodeNo)
-                        .eq(WorldStateSnapshotEntity::getBoundaryType, boundaryType)
-                        .eq(WorldStateSnapshotEntity::getEntityKey, entityKey));
-        if (existing == null) {
-            String emptyHash = computeWorldStateHash(
-                    entityKey, null, null, "HEALTHY", List.of(), Map.of(), null);
-            runInNewTransaction(() -> worldStateMapper.insertIgnoreIfAbsent(
-                    projectId, episodeNo, boundaryType, entityKey, emptyHash));
-        }
-        return worldStateMapper.selectForUpdate(projectId, episodeNo, boundaryType, entityKey);
-    }
-
-    private void ensureGoldenDriftRow(Long projectId, int episodeNo, int baselineEp) {
-        Long count = goldenDriftMapper.selectCount(
-                Wrappers.<GoldenDriftAuditEntity>lambdaQuery()
-                        .eq(GoldenDriftAuditEntity::getProjectId, projectId)
-                        .eq(GoldenDriftAuditEntity::getEpisodeNo, episodeNo));
-        if (count == null || count == 0L) {
-            runInNewTransaction(() -> goldenDriftMapper.insertIgnoreIfAbsent(projectId, episodeNo, baselineEp));
-        }
-    }
-
-    private void ensureDeadEndRow(Long projectId, String scopeKey, String stageCode, String sigHash,
-                                  String summary, String rejectionCode, String directive) {
-        Long count = deadEndMapper.selectCount(
-                Wrappers.<DeadEndMemoryEntity>lambdaQuery()
-                        .eq(DeadEndMemoryEntity::getProjectId, projectId)
-                        .eq(DeadEndMemoryEntity::getScopeTargetKey, scopeKey)
-                        .eq(DeadEndMemoryEntity::getSignatureHash, sigHash));
-        if (count == null || count == 0L) {
-            runInNewTransaction(() -> deadEndMapper.insertIgnoreIfAbsent(
-                    projectId, scopeKey, stageCode, sigHash, summary, rejectionCode, directive));
-        }
-    }
-
-    private void ensureAutonomyPolicyRow(Long projectId) {
-        Long count = autonomyPolicyMapper.selectCount(
-                Wrappers.<AutonomyGovernancePolicyEntity>lambdaQuery()
-                        .eq(AutonomyGovernancePolicyEntity::getProjectId, projectId));
-        if (count == null || count == 0L) {
-            runInNewTransaction(() -> autonomyPolicyMapper.insertIgnoreIfAbsent(projectId, DEFAULT_MANDATORY_GATES));
-        }
-    }
-
     private <T> T runInTransaction(Supplier<T> action) {
         if (transactionManager == null) {
             return action.get();
         }
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         return template.execute(status -> action.get());
-    }
-
-    private void runInNewTransaction(Runnable action) {
-        if (transactionManager == null) {
-            action.run();
-            return;
-        }
-        TransactionTemplate template = new TransactionTemplate(transactionManager);
-        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        template.executeWithoutResult(status -> action.run());
     }
 
     private String computeWorldStateHash(String entityKey, String location, Long variantId,

@@ -169,7 +169,18 @@ public class TurnaroundAnchorAndRefPackerService {
             Long targetId,
             Double cameraAzimuthDeg,
             String shotScaleCode,
-            String shotTier) {
+            String shotTier,
+            String holderId,
+            String dispatchId,
+            String overrideToken) {
+        public CompletenessGateRequest(
+                String targetKind,
+                Long targetId,
+                Double cameraAzimuthDeg,
+                String shotScaleCode,
+                String shotTier) {
+            this(targetKind, targetId, cameraAzimuthDeg, shotScaleCode, shotTier, null, null, null);
+        }
     }
 
     public record CompletenessGateReport(
@@ -364,15 +375,24 @@ public class TurnaroundAnchorAndRefPackerService {
     }
 
     public CompletenessGateReport evaluateCompletenessGate(Long projectId, CompletenessGateRequest req) {
+        return evaluateCompletenessGate(projectId, req, false);
+    }
+
+    public CompletenessGateReport evaluateCompletenessGate(Long projectId, CompletenessGateRequest req,
+                                                           boolean humanAction) {
         ownership.requireProjectId(projectId);
         if (req == null) {
             throw SupervisionException.invalid("请求体不能为空");
         }
         String targetKind = normalizeTargetKind(req.targetKind());
-        resolveGovernanceKeyForTarget(projectId, targetKind, req.targetId());
+        Long govAssetId = resolveGovernanceKeyForTarget(projectId, targetKind, req.targetId());
         double azimuth = req.cameraAzimuthDeg() == null ? 0.0 : normalizeAzimuth180(req.cameraAzimuthDeg());
         String scaleCode = normalizeScaleCode(req.shotScaleCode());
         String tier = req.shotTier() == null ? null : req.shotTier().trim().toUpperCase(Locale.ROOT);
+
+        ownership.verifyControlledWriteAllowedWithoutConsume(
+                projectId, TargetKinds.ASSET, govAssetId, false, false,
+                req.holderId(), req.overrideToken(), humanAction);
 
         VisualAnchorMatrixEntity entity = anchorMapper.selectOne(Wrappers.<VisualAnchorMatrixEntity>lambdaQuery()
                 .eq(VisualAnchorMatrixEntity::getProjectId, projectId)
@@ -383,6 +403,9 @@ public class TurnaroundAnchorAndRefPackerService {
         }
         CompletenessGateReport report = computeCompleteness(projectId, entity, azimuth, scaleCode, tier);
         inTx(() -> {
+            ownership.requireControlledWriteAllowed(
+                    projectId, TargetKinds.ASSET, govAssetId, false, false,
+                    req.holderId(), req.overrideToken(), humanAction);
             VisualAnchorMatrixEntity locked = anchorMapper.selectForUpdate(projectId, targetKind, req.targetId());
             if (locked != null) {
                 locked.setCompletenessScore(report.completenessScore());
@@ -901,13 +924,8 @@ public class TurnaroundAnchorAndRefPackerService {
                         .toList();
             }
         }
-        List<WorldStateSnapshotEntity> latest = worldStateMapper.selectList(
-                Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
-                        .eq(WorldStateSnapshotEntity::getProjectId, projectId)
-                        .orderByDesc(WorldStateSnapshotEntity::getEpisodeNo)
-                        .orderByAsc(WorldStateSnapshotEntity::getEntityKey)
-                        .last("LIMIT 10"));
-        return latest == null ? List.of() : latest;
+        // [P3-3] 当前集及更早集数无快照时返回空列表，禁止跨集回退拉取未来集状态
+        return List.of();
     }
 
     private List<ActorRefInput> applyWorldStateVariants(Long projectId,

@@ -55,14 +55,18 @@ class McpProjectPhase4aSupervision {
                 return json.object(Map.of("matrix",
                         anchorService.upsertAnchorMatrix(projectId, req, actorId, false)));
             });
-            case ANCHOR_MATRIX_COMPLETENESS_GATE -> json.object(
-                    anchorService.evaluateCompletenessGate(projectId,
+            case ANCHOR_MATRIX_COMPLETENESS_GATE -> executeIdempotent(projectId, actorId, tool.toolName(), args, () ->
+                    json.object(anchorService.evaluateCompletenessGate(projectId,
                             new TurnaroundAnchorAndRefPackerService.CompletenessGateRequest(
                                     args.path("targetKind").asText(),
                                     id(args, "targetId"),
                                     optDouble(args, "cameraAzimuthDeg"),
                                     optText(args, "shotScaleCode"),
-                                    optText(args, "shotTier"))));
+                                    optText(args, "shotTier"),
+                                    optText(args, "holderId"),
+                                    optText(args, "dispatchId"),
+                                    optText(args, "overrideToken")),
+                            false)));
             case SCALE_LINEUP_COMPOSE -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
                 List<TurnaroundAnchorAndRefPackerService.LineupMemberSpec> members = new ArrayList<>();
                 for (JsonNode n : args.path("members")) {

@@ -493,9 +493,14 @@ public class SubShotSurgeryAndMangaFxService {
             locked.setOnomatopoeiaItemsJson(json.write(onos));
             locked.setMoodLutPreset(moodLut);
             locked.setPartnerMediaIdsJson(json.write(verifiedPartners));
+            locked.setRenderedFxMediaId(null);
             locked.setAppliedToTimeline(0);
             locked.setUpdatedAt(LocalDateTime.now());
             fxMapper.updateById(locked);
+            // MyBatis-Plus 默认 FieldStrategy.NOT_NULL 会跳过 null 字段，显式 SQL SET NULL 清除陈旧渲染产物
+            fxMapper.update(null, Wrappers.<MangaFxLayerSpecEntity>lambdaUpdate()
+                    .eq(MangaFxLayerSpecEntity::getId, locked.getId())
+                    .set(MangaFxLayerSpecEntity::getRenderedFxMediaId, null));
             return toMangaFxView(locked);
         });
     }
@@ -688,12 +693,20 @@ public class SubShotSurgeryAndMangaFxService {
     }
 
     /**
-     * 闭环 K：供全局导演手令在已锁 afv_target_governance 的当前事务内批量 upsert 漫剧 LUT/分格/速度线预设并重置应用态。
-     * 冷启动懒初始化严格走 REQUIRES_NEW + insertIgnoreIfAbsent。
+     * 闭环 K：在开启加锁事务前预初始化漫剧动效行，避免事务内嵌套 REQUIRES_NEW 双连接占用。
      */
-    public MangaFxSpecView upsertMangaFxSpecFromDirective(Long projectId, Long shotId,
-                                                         String panelLayout, String speedlineStyle,
-                                                         String moodLutPreset) {
+    public void ensureMangaFxRowPreTx(Long projectId, Long shotId) {
+        ownership.requireProjectId(projectId);
+        ownership.requireOwnedShot(projectId, shotId);
+        fxMapper.insertIgnoreIfAbsent(projectId, shotId);
+    }
+
+    /**
+     * 闭环 K：供全局导演手令在当前事务内直接更新已预初始化的漫剧动效层规格并清空陈旧渲染产物。
+     */
+    public MangaFxSpecView upsertMangaFxSpecInCurrentTx(Long projectId, Long shotId,
+                                                        String panelLayout, String speedlineStyle,
+                                                        String moodLutPreset) {
         ownership.requireProjectId(projectId);
         ownership.requireOwnedShot(projectId, shotId);
         String layout = hasText(panelLayout)
@@ -705,10 +718,9 @@ public class SubShotSurgeryAndMangaFxService {
         if (layout == null && speedline == null && lut == null) {
             return null;
         }
-        ensureMangaFxRowExists(projectId, shotId);
         MangaFxLayerSpecEntity locked = fxMapper.selectForUpdate(projectId, shotId);
         if (locked == null) {
-            throw SupervisionException.notFound("漫剧动效配置初始化失败");
+            throw SupervisionException.notFound("漫剧动效配置尚未预初始化: shotId=" + shotId);
         }
         if (layout != null) {
             locked.setPanelLayout(layout);
@@ -719,10 +731,33 @@ public class SubShotSurgeryAndMangaFxService {
         if (lut != null) {
             locked.setMoodLutPreset(lut);
         }
+        locked.setRenderedFxMediaId(null);
         locked.setAppliedToTimeline(0);
         locked.setUpdatedAt(LocalDateTime.now());
         fxMapper.updateById(locked);
+        fxMapper.update(null, Wrappers.<MangaFxLayerSpecEntity>lambdaUpdate()
+                .eq(MangaFxLayerSpecEntity::getId, locked.getId())
+                .set(MangaFxLayerSpecEntity::getRenderedFxMediaId, null));
         return toMangaFxView(locked);
+    }
+
+    /**
+     * 闭环 K（事务外入口）：先独立预初始化行再批量更新漫剧 LUT/分格/速度线预设并重置应用态。
+     */
+    public MangaFxSpecView upsertMangaFxSpecFromDirective(Long projectId, Long shotId,
+                                                         String panelLayout, String speedlineStyle,
+                                                         String moodLutPreset) {
+        String layout = hasText(panelLayout)
+                ? normalizeEnum(panelLayout, VALID_PANEL_LAYOUTS, "FULL", "panelLayout") : null;
+        String speedline = hasText(speedlineStyle)
+                ? normalizeEnum(speedlineStyle, VALID_SPEEDLINES, "NONE", "speedlineStyle") : null;
+        String lut = hasText(moodLutPreset)
+                ? normalizeEnum(moodLutPreset, VALID_MOOD_LUTS, "NONE", "moodLutPreset") : null;
+        if (layout == null && speedline == null && lut == null) {
+            return null;
+        }
+        ensureMangaFxRowPreTx(projectId, shotId);
+        return inTx(() -> upsertMangaFxSpecInCurrentTx(projectId, shotId, layout, speedline, lut));
     }
 
     public static boolean isValidPanelLayout(String raw) {
@@ -806,9 +841,14 @@ public class SubShotSurgeryAndMangaFxService {
                     || !Double.isFinite(s.frequencyHz()) || s.startSec() < 0 || s.endSec() <= s.startSec()) {
                 throw SupervisionException.invalid("cameraShakeCurve 含非法时间或频率参数");
             }
-            int amp = Math.max(2, Math.min(24, s.amplitudePx()));
-            double freq = Math.max(5.0, Math.min(80.0, s.frequencyHz()));
-            res.add(new Phase4aMediaCompositorHelper.ShakeSegment(s.startSec(), s.endSec(), amp, freq));
+            if (s.amplitudePx() < 2 || s.amplitudePx() > 24) {
+                throw SupervisionException.invalid("cameraShakeCurve.amplitudePx 必须在 [2, 24] 范围内");
+            }
+            if (s.frequencyHz() < 5.0 || s.frequencyHz() > 80.0) {
+                throw SupervisionException.invalid("cameraShakeCurve.frequencyHz 必须在 [5, 80] 范围内");
+            }
+            res.add(new Phase4aMediaCompositorHelper.ShakeSegment(
+                    s.startSec(), s.endSec(), s.amplitudePx(), s.frequencyHz()));
         }
         return res;
     }
@@ -826,17 +866,25 @@ public class SubShotSurgeryAndMangaFxService {
             if (!Double.isFinite(item.xRatio()) || !Double.isFinite(item.yRatio()) || !Double.isFinite(item.angleDeg())) {
                 throw SupervisionException.invalid("onomatopoeiaItems 含非法坐标或旋转参数");
             }
+            if (item.xRatio() < 0.05 || item.xRatio() > 0.95) {
+                throw SupervisionException.invalid("onomatopoeiaItems.xRatio 必须在 [0.05, 0.95] 范围内");
+            }
+            if (item.yRatio() < 0.05 || item.yRatio() > 0.95) {
+                throw SupervisionException.invalid("onomatopoeiaItems.yRatio 必须在 [0.05, 0.95] 范围内");
+            }
+            if (item.angleDeg() < -45.0 || item.angleDeg() > 45.0) {
+                throw SupervisionException.invalid("onomatopoeiaItems.angleDeg 必须在 [-45, 45] 范围内");
+            }
+            int fontSize = item.fontSize() == 0 ? 64 : item.fontSize();
+            if (fontSize < 24 || fontSize > 140) {
+                throw SupervisionException.invalid("onomatopoeiaItems.fontSize 必须在 [24, 140] 范围内");
+            }
             String text = item.text().trim();
             if (text.length() > 16) {
-                text = text.substring(0, 16);
+                throw SupervisionException.invalid("onomatopoeiaItems.text 长度不能超过 16");
             }
             res.add(new Phase4aMediaCompositorHelper.OnomatopoeiaItem(
-                    text,
-                    Math.max(0.08, Math.min(0.92, item.xRatio())),
-                    Math.max(0.12, Math.min(0.90, item.yRatio())),
-                    Math.max(24, Math.min(140, item.fontSize() > 0 ? item.fontSize() : 64)),
-                    Math.max(-45.0, Math.min(45.0, item.angleDeg())),
-                    item.colorHex()));
+                    text, item.xRatio(), item.yRatio(), fontSize, item.angleDeg(), item.colorHex()));
         }
         return res;
     }

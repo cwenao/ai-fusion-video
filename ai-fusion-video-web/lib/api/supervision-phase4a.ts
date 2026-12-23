@@ -317,6 +317,7 @@ export const supervisionPhase4aApi = {
     bridgeClipMediaId?: string;
     speedFactor?: number;
     applyToShot?: boolean;
+    applyToTimeline?: boolean;
   }) {
     return http.post<never, SurgeryPlanView>(`${base(projectId)}/surgery/plans/${planId}/splice`, payload ?? {});
   },

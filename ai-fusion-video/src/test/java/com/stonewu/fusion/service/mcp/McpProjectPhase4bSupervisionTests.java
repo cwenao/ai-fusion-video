@@ -64,9 +64,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 校验 Phase 4B 16 个新增 Fusion MCP 工具全部注册唯一、Schema 完整且无宿主机路径，
@@ -104,6 +109,7 @@ class McpProjectPhase4bSupervisionTests {
     private final CanvasActor actor = new CanvasActor(100L, 1L);
     private final Grant writer = new Grant("p4b-rw", PROJECT, actor, McpProjectCredentials.READ_WRITE);
     private final McpProjectToolSchemas schemas = new McpProjectToolSchemas(new CanvasMcpSchemas(), json);
+    private final IdempotencyLedgerService idempotencyLedger = mock(IdempotencyLedgerService.class);
     private McpProjectEndpoint endpoint;
 
     @BeforeEach
@@ -114,7 +120,6 @@ class McpProjectPhase4bSupervisionTests {
                 mock(MediaIntakeService.class), credentials, json, mock(SystemConfigService.class));
         var videos = new McpProjectVideos(mock(ResourceQueryService.class), mock(StoryboardReadRepository.class), media,
                 mock(StoryboardResourceQueryService.class), json, mock(VideoEditGuard.class));
-        var idempotencyLedger = mock(IdempotencyLedgerService.class);
         var generation = new McpProjectGeneration(mock(AgentScopePipelineRunService.class), mock(AgentRunRepository.class),
                 mock(ResourceQueryService.class), videos, json, mock(TargetGovernanceService.class),
                 mock(TargetLeaseService.class), idempotencyLedger, mock(BudgetObservabilityService.class));
@@ -194,5 +199,75 @@ class McpProjectPhase4bSupervisionTests {
             assertThat(pullWire).contains("\"" + ev + "\"");
             assertThat(subWire).contains("\"" + ev + "\"");
         }
+
+        // [P3-7] Phase 4B 全部写工具均须声明统一可选 holderId / dispatchId / overrideToken
+        for (String toolName : PHASE4B_TOOLS) {
+            McpProjectTool tool = McpProjectTool.valueOf(toolName.substring("fusion_".length()).toUpperCase());
+            if (tool.write) {
+                String wire = schemas.contract(tool).wire();
+                assertThat(wire).as("%s missing holderId", toolName).contains("\"holderId\"");
+                assertThat(wire).as("%s missing dispatchId", toolName).contains("\"dispatchId\"");
+                assertThat(wire).as("%s missing overrideToken", toolName).contains("\"overrideToken\"");
+            }
+        }
+    }
+
+    @Test
+    void rejectsMalformedNumericIdsWith400InsteadOf500() throws Exception {
+        // [P3-1] readLongList / readLongKeyLongMap 捕获 NumberFormatException 并返回 400 INVALID_ARGUMENT
+        when(idempotencyLedger.executeIdempotent(
+                eq(PROJECT),
+                eq(actor.userId()),
+                anyString(),
+                any(),
+                any(),
+                any()))
+                .thenAnswer(inv -> {
+                    Supplier<IdempotencyLedgerService.LedgerResult> action = inv.getArgument(5);
+                    return action.get();
+                });
+
+        var req1 = new MockHttpServletRequest("POST", McpProjectSecurity.ENDPOINT);
+        req1.setAttribute(McpProjectSecurity.class.getName() + ".grant", writer);
+        req1.addHeader("Accept", "application/json, text/event-stream");
+        req1.addHeader("MCP-Protocol-Version", "2025-06-18");
+        req1.setContentType("application/json; charset=UTF-8");
+        req1.setContent(mapper.writeValueAsBytes(Map.of(
+                "jsonrpc", "2.0", "id", 2, "method", "tools/call",
+                "params", Map.of(
+                        "name", "fusion_director_directive_dry_run",
+                        "arguments", Map.of(
+                                "projectId", String.valueOf(PROJECT),
+                                "requestId", "bad-long-list",
+                                "scopeSelector", Map.of("explicitShotIds", List.of("not-a-number")))))));
+        var resp1 = new MockHttpServletResponse();
+        endpoint.protocol(req1, resp1);
+        JsonNode body1 = mapper.readTree(resp1.getContentAsByteArray());
+        assertThat(body1.at("/result/isError").asBoolean()).isTrue();
+        assertThat(body1.at("/result/content/0/text").asText())
+                .contains("explicitShotIds")
+                .doesNotContain("NumberFormatException");
+
+        var req2 = new MockHttpServletRequest("POST", McpProjectSecurity.ENDPOINT);
+        req2.setAttribute(McpProjectSecurity.class.getName() + ".grant", writer);
+        req2.addHeader("Accept", "application/json, text/event-stream");
+        req2.addHeader("MCP-Protocol-Version", "2025-06-18");
+        req2.setContentType("application/json; charset=UTF-8");
+        req2.setContent(mapper.writeValueAsBytes(Map.of(
+                "jsonrpc", "2.0", "id", 3, "method", "tools/call",
+                "params", Map.of(
+                        "name", "fusion_retention_attribution_analyze",
+                        "arguments", Map.of(
+                                "projectId", String.valueOf(PROJECT),
+                                "requestId", "bad-long-map",
+                                "telemetryId", "1",
+                                "shotRecipeBindings", Map.of("abc", 10))))));
+        var resp2 = new MockHttpServletResponse();
+        endpoint.protocol(req2, resp2);
+        JsonNode body2 = mapper.readTree(resp2.getContentAsByteArray());
+        assertThat(body2.at("/result/isError").asBoolean()).isTrue();
+        assertThat(body2.at("/result/content/0/text").asText())
+                .contains("shotRecipeBindings")
+                .doesNotContain("NumberFormatException");
     }
 }

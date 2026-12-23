@@ -11,6 +11,7 @@ import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.ReleasePackageBundleEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.RetentionShotAttributionEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.RetentionTelemetryCurveEntity;
+import com.stonewu.fusion.mapper.supervision.TargetGovernanceMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.TimelineManifestMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ShotRecipeMapper;
 import com.stonewu.fusion.mapper.supervision.phase3a.NarrativeBeatNodeMapper;
@@ -23,6 +24,10 @@ import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.media.model.MediaResource;
 import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService;
+import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
@@ -30,8 +35,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
@@ -47,6 +50,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Supplier;
@@ -73,6 +77,9 @@ public class ReleasePackagerAndRetentionFlywheelService {
     private final ShotRecipeMapper shotRecipeMapper;
     private final ShotTierRoutingPlanMapper routingPlanMapper;
     private final ReactiveEventOutboxService eventOutboxService;
+    private final TargetLeaseService leaseService;
+    private final TargetGovernanceService governanceService;
+    private final TargetGovernanceMapper governanceMapper;
     private final Phase4bOwnershipHelper ownershipHelper;
     private final Phase2aManagedMediaHelper mediaHelper;
     private final Phase4bSafeZoneAndRetentionHelper safeZoneHelper;
@@ -89,6 +96,9 @@ public class ReleasePackagerAndRetentionFlywheelService {
             ObjectProvider<ShotRecipeMapper> shotRecipeMapperProvider,
             ObjectProvider<ShotTierRoutingPlanMapper> routingPlanMapperProvider,
             ReactiveEventOutboxService eventOutboxService,
+            ObjectProvider<TargetLeaseService> leaseServiceProvider,
+            ObjectProvider<TargetGovernanceService> governanceServiceProvider,
+            ObjectProvider<TargetGovernanceMapper> governanceMapperProvider,
             Phase4bOwnershipHelper ownershipHelper,
             Phase2aManagedMediaHelper mediaHelper,
             Phase4bSafeZoneAndRetentionHelper safeZoneHelper,
@@ -102,11 +112,34 @@ public class ReleasePackagerAndRetentionFlywheelService {
         this.shotRecipeMapper = getIfAvailable(shotRecipeMapperProvider);
         this.routingPlanMapper = getIfAvailable(routingPlanMapperProvider);
         this.eventOutboxService = eventOutboxService;
+        this.leaseService = getIfAvailable(leaseServiceProvider);
+        this.governanceService = getIfAvailable(governanceServiceProvider);
+        this.governanceMapper = getIfAvailable(governanceMapperProvider);
         this.ownershipHelper = ownershipHelper;
         this.mediaHelper = mediaHelper;
         this.safeZoneHelper = safeZoneHelper;
         this.transactionManager = transactionManager;
         this.json = json;
+    }
+
+    public ReleasePackagerAndRetentionFlywheelService(
+            ReleasePackageBundleMapper bundleMapper,
+            RetentionTelemetryCurveMapper telemetryMapper,
+            RetentionShotAttributionMapper attributionMapper,
+            ObjectProvider<TimelineManifestMapper> timelineManifestMapperProvider,
+            ObjectProvider<NarrativeBeatNodeMapper> narrativeBeatMapperProvider,
+            ObjectProvider<ShotRecipeMapper> shotRecipeMapperProvider,
+            ObjectProvider<ShotTierRoutingPlanMapper> routingPlanMapperProvider,
+            ReactiveEventOutboxService eventOutboxService,
+            Phase4bOwnershipHelper ownershipHelper,
+            Phase2aManagedMediaHelper mediaHelper,
+            Phase4bSafeZoneAndRetentionHelper safeZoneHelper,
+            PlatformTransactionManager transactionManager,
+            CanvasJson json) {
+        this(bundleMapper, telemetryMapper, attributionMapper, timelineManifestMapperProvider,
+                narrativeBeatMapperProvider, shotRecipeMapperProvider, routingPlanMapperProvider,
+                eventOutboxService, null, null, null, ownershipHelper, mediaHelper,
+                safeZoneHelper, transactionManager, json);
     }
 
     public record SafeZonePrecheckRequest(
@@ -122,7 +155,21 @@ public class ReleasePackagerAndRetentionFlywheelService {
             String coverTitle,
             String coverBadgeText,
             Double hookDurationSec,
-            String sourceRunId) {
+            String sourceRunId,
+            String holderId,
+            String dispatchId,
+            String overrideToken) {
+        public BundlePackageRequest(
+                Long episodeId,
+                String platformProfile,
+                String masterVideoMediaId,
+                String coverTitle,
+                String coverBadgeText,
+                Double hookDurationSec,
+                String sourceRunId) {
+            this(episodeId, platformProfile, masterVideoMediaId, coverTitle, coverBadgeText,
+                    hookDurationSec, sourceRunId, null, null, null);
+        }
     }
 
     public record CoverCandidateView(
@@ -164,7 +211,21 @@ public class ReleasePackagerAndRetentionFlywheelService {
             Double hook3sRetentionRate,
             Double completionRate,
             Double paywallConversionRate,
-            List<TimecodeBucket> timecodeBuckets) {
+            List<TimecodeBucket> timecodeBuckets,
+            String holderId,
+            String dispatchId,
+            String overrideToken) {
+        public IngestRetentionRequest(
+                Long episodeId,
+                String platformProfile,
+                Long sampleViews,
+                Double hook3sRetentionRate,
+                Double completionRate,
+                Double paywallConversionRate,
+                List<TimecodeBucket> timecodeBuckets) {
+            this(episodeId, platformProfile, sampleViews, hook3sRetentionRate,
+                    completionRate, paywallConversionRate, timecodeBuckets, null, null, null);
+        }
     }
 
     public record RetentionCurveView(
@@ -185,7 +246,19 @@ public class ReleasePackagerAndRetentionFlywheelService {
             Long episodeId,
             String platformProfile,
             Map<Long, Long> shotRecipeBindings,
-            Boolean writeBackRecipeWeights) {
+            Boolean writeBackRecipeWeights,
+            String holderId,
+            String dispatchId,
+            String overrideToken) {
+        public AnalyzeAttributionRequest(
+                Long telemetryId,
+                Long episodeId,
+                String platformProfile,
+                Map<Long, Long> shotRecipeBindings,
+                Boolean writeBackRecipeWeights) {
+            this(telemetryId, episodeId, platformProfile, shotRecipeBindings,
+                    writeBackRecipeWeights, null, null, null);
+        }
     }
 
     public record ShotAttributionView(
@@ -266,8 +339,9 @@ public class ReleasePackagerAndRetentionFlywheelService {
         final boolean finalAspect = aspectMatched;
         final Phase4bSafeZoneAndRetentionHelper.SafeZoneMetrics finalMetrics = metrics;
         final String finalPreviewId = previewMediaId;
+        // 事务外预初始化发行包行，杜绝加锁事务内嵌套 REQUIRES_NEW
+        bundleMapper.insertIgnoreIfAbsent(projectId, req.episodeId(), zone.profileCode(), masterMediaId);
         return runInTransaction(() -> {
-            ensureBundleRow(projectId, req.episodeId(), zone.profileCode(), masterMediaId);
             ReleasePackageBundleEntity locked = bundleMapper.selectForUpdate(
                     projectId, req.episodeId(), zone.profileCode());
             locked.setMasterVideoMediaId(masterMediaId);
@@ -292,10 +366,15 @@ public class ReleasePackagerAndRetentionFlywheelService {
         });
     }
 
+    public ReleaseBundleView packageReleaseBundle(Long projectId, BundlePackageRequest req, CanvasActor actor) {
+        return packageReleaseBundle(projectId, req, actor, false);
+    }
+
     /**
      * 事务外执行完整发行包封装：安全区 HUD 预览图 + 3 张 Java2D 标题封面 + 3 秒 FFmpeg 钩子导流片 MP4 + 合规清单。
      */
-    public ReleaseBundleView packageReleaseBundle(Long projectId, BundlePackageRequest req, CanvasActor actor) {
+    public ReleaseBundleView packageReleaseBundle(Long projectId, BundlePackageRequest req,
+                                                  CanvasActor actor, boolean humanAction) {
         if (req == null) {
             throw SupervisionException.invalid("商业发行包参数不能为空");
         }
@@ -305,10 +384,24 @@ public class ReleasePackagerAndRetentionFlywheelService {
                 safeZoneHelper.requirePlatformZone(req.platformProfile());
         String masterMediaId = ownershipHelper.validateRequiredMedia(
                 projectId, req.masterVideoMediaId(), "masterVideoMediaId");
-        double hookSec = req.hookDurationSec() == null
-                ? 3.0
-                : Math.max(1.0, Math.min(10.0, Phase4bSafeZoneAndRetentionHelper.requireFinite(
-                        req.hookDurationSec(), "hookDurationSec")));
+        double hookSec = 3.0;
+        if (req.hookDurationSec() != null) {
+            hookSec = Phase4bSafeZoneAndRetentionHelper.requireFinite(req.hookDurationSec(), "hookDurationSec");
+            if (hookSec < 1.0 || hookSec > 10.0) {
+                throw SupervisionException.invalid("hookDurationSec 必须在 [1.0, 10.0] 秒范围内");
+            }
+        }
+
+        String effHolderId = resolveHolderId(req.holderId());
+        String effOverrideToken = resolveOverrideToken(req.overrideToken());
+        if (leaseService != null) {
+            leaseService.requireWriteAllowed(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId(), effHolderId);
+        }
+        if (governanceService != null) {
+            governanceService.verifyWritableWithoutConsume(
+                    projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId(),
+                    false, false, effOverrideToken, humanAction);
+        }
 
         List<StoryboardItem> shots = ownershipHelper.listProjectShots(projectId, List.of(req.episodeId()));
         List<String> complianceTexts = new ArrayList<>();
@@ -320,6 +413,9 @@ public class ReleasePackagerAndRetentionFlywheelService {
         }
         if (req.coverTitle() != null) {
             complianceTexts.add(req.coverTitle());
+        }
+        if (req.coverBadgeText() != null && !req.coverBadgeText().isBlank()) {
+            complianceTexts.add(req.coverBadgeText());
         }
         for (StoryboardItem shot : shots) {
             if (shot.getDialogue() != null) {
@@ -410,10 +506,28 @@ public class ReleasePackagerAndRetentionFlywheelService {
         final String finalPreviewId = previewMediaId;
         final String finalHookId = hookTeaserMediaId;
         final Long actorId = actor == null ? null : actor.userId();
-        final String finalStatus = compliance.clean() ? "PACKAGED" : "BLOCKED";
+        final String finalStatus = (compliance.clean() && finalAspect && finalMetrics.safeZonePassed())
+                ? "PACKAGED"
+                : "BLOCKED";
+
+        // 事务外预初始化治理行与发行包行，杜绝加锁事务内嵌套 REQUIRES_NEW
+        if (governanceMapper != null) {
+            governanceMapper.insertIgnoreIfAbsent(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId());
+        }
+        bundleMapper.insertIgnoreIfAbsent(projectId, req.episodeId(), zone.profileCode(), masterMediaId);
 
         return runInTransaction(() -> {
-            ensureBundleRow(projectId, req.episodeId(), zone.profileCode(), masterMediaId);
+            if (governanceService != null) {
+                governanceService.lockRowForUpdate(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId());
+            }
+            if (leaseService != null) {
+                leaseService.requireWriteAllowed(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId(), effHolderId);
+            }
+            if (governanceService != null) {
+                governanceService.requireWritable(
+                        projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId(),
+                        false, false, effOverrideToken, humanAction);
+            }
             ReleasePackageBundleEntity locked = bundleMapper.selectForUpdate(
                     projectId, req.episodeId(), zone.profileCode());
             locked.setMasterVideoMediaId(masterMediaId);
@@ -459,8 +573,11 @@ public class ReleasePackagerAndRetentionFlywheelService {
         return bundleMapper.selectList(query).stream().map(this::toBundleView).toList();
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public RetentionCurveView ingestRetentionTelemetry(Long projectId, IngestRetentionRequest req) {
+        return ingestRetentionTelemetry(projectId, req, false);
+    }
+
+    public RetentionCurveView ingestRetentionTelemetry(Long projectId, IngestRetentionRequest req, boolean humanAction) {
         if (req == null) {
             throw SupervisionException.invalid("留存遥测参数不能为空");
         }
@@ -490,16 +607,37 @@ public class ReleasePackagerAndRetentionFlywheelService {
         }
         normalizedBuckets.sort(Comparator.comparingLong(TimecodeBucket::startMs));
 
-        ensureTelemetryRow(projectId, req.episodeId(), profile);
-        RetentionTelemetryCurveEntity locked = telemetryMapper.selectForUpdate(projectId, req.episodeId(), profile);
-        locked.setSampleViews(sampleViews);
-        locked.setHook3sRetentionRate(Phase4bSafeZoneAndRetentionHelper.bd4(hook3s));
-        locked.setCompletionRate(Phase4bSafeZoneAndRetentionHelper.bd4(completion));
-        locked.setPaywallConversionRate(Phase4bSafeZoneAndRetentionHelper.bd4(paywall));
-        locked.setTimecodeBucketsJson(json.write(normalizedBuckets));
-        locked.setUpdatedAt(LocalDateTime.now());
-        telemetryMapper.updateById(locked);
-        return toCurveView(locked);
+        String effHolderId = resolveHolderId(req.holderId());
+        String effOverrideToken = resolveOverrideToken(req.overrideToken());
+
+        // 事务外预初始化治理行与遥测行，杜绝加锁事务内嵌套 REQUIRES_NEW
+        if (governanceMapper != null) {
+            governanceMapper.insertIgnoreIfAbsent(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId());
+        }
+        telemetryMapper.insertIgnoreIfAbsent(projectId, req.episodeId(), profile);
+
+        return runInTransaction(() -> {
+            if (governanceService != null) {
+                governanceService.lockRowForUpdate(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId());
+            }
+            if (leaseService != null) {
+                leaseService.requireWriteAllowed(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId(), effHolderId);
+            }
+            if (governanceService != null) {
+                governanceService.requireWritable(
+                        projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId(),
+                        false, false, effOverrideToken, humanAction);
+            }
+            RetentionTelemetryCurveEntity locked = telemetryMapper.selectForUpdate(projectId, req.episodeId(), profile);
+            locked.setSampleViews(sampleViews);
+            locked.setHook3sRetentionRate(Phase4bSafeZoneAndRetentionHelper.bd4(hook3s));
+            locked.setCompletionRate(Phase4bSafeZoneAndRetentionHelper.bd4(completion));
+            locked.setPaywallConversionRate(Phase4bSafeZoneAndRetentionHelper.bd4(paywall));
+            locked.setTimecodeBucketsJson(json.write(normalizedBuckets));
+            locked.setUpdatedAt(LocalDateTime.now());
+            telemetryMapper.updateById(locked);
+            return toCurveView(locked);
+        });
     }
 
     public List<RetentionCurveView> listRetentionCurves(Long projectId, Long episodeId) {
@@ -513,181 +651,224 @@ public class ReleasePackagerAndRetentionFlywheelService {
         return telemetryMapper.selectList(query).stream().map(this::toCurveView).toList();
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public List<ShotAttributionView> analyzeRetentionAttribution(Long projectId, AnalyzeAttributionRequest req) {
+        return analyzeRetentionAttribution(projectId, req, false);
+    }
+
+    public List<ShotAttributionView> analyzeRetentionAttribution(Long projectId, AnalyzeAttributionRequest req,
+                                                                 boolean humanAction) {
         if (req == null) {
             throw SupervisionException.invalid("留存归因参数不能为空");
         }
-        RetentionTelemetryCurveEntity curve;
+        RetentionTelemetryCurveEntity initialCurve;
         if (req.telemetryId() != null) {
-            curve = ownershipHelper.requireOwnedTelemetry(projectId, req.telemetryId());
+            initialCurve = ownershipHelper.requireOwnedTelemetry(projectId, req.telemetryId());
         } else {
             ownershipHelper.requireOwnedStoryboardEpisode(projectId, req.episodeId());
             String profile = safeZoneHelper.requirePlatformZone(req.platformProfile()).profileCode();
-            curve = telemetryMapper.selectOne(Wrappers.<RetentionTelemetryCurveEntity>lambdaQuery()
+            initialCurve = telemetryMapper.selectOne(Wrappers.<RetentionTelemetryCurveEntity>lambdaQuery()
                     .eq(RetentionTelemetryCurveEntity::getProjectId, projectId)
                     .eq(RetentionTelemetryCurveEntity::getEpisodeId, req.episodeId())
                     .eq(RetentionTelemetryCurveEntity::getPlatformProfile, profile));
-            if (curve == null) {
+            if (initialCurve == null) {
                 throw SupervisionException.notFound("未找到对应的留存曲线，请先调用 telemetry ingest");
             }
         }
 
-        // 严格串行锁：先锁定当前遥测曲线行，保证同一 (telemetryId, shotId) 重复归因绝对幂等
-        curve = telemetryMapper.selectForUpdate(projectId, curve.getEpisodeId(), curve.getPlatformProfile());
-        if (curve == null) {
-            throw SupervisionException.notFound("留存曲线不存在或已被删除");
-        }
-
-        List<TimecodeBucket> buckets = readBuckets(curve.getTimecodeBucketsJson());
-        if (buckets.isEmpty()) {
-            return List.of();
-        }
-
-        List<ShotWindow> windows = resolveShotWindows(projectId, curve.getEpisodeId());
-        if (windows.isEmpty()) {
-            throw SupervisionException.invalid("该分集尚未建立分镜或时间线镜头时序");
-        }
-        Map<Long, String> beatTypeByShot = loadBeatTypeByShot(projectId);
+        boolean writeBack = Boolean.TRUE.equals(req.writeBackRecipeWeights());
         Map<Long, Long> explicitBindings = req.shotRecipeBindings() == null
                 ? Map.of()
                 : req.shotRecipeBindings();
-        // 预先校验绑定配方的跨项目归属
+        // 预先校验绑定配方的跨项目归属；writeBack=true 时严禁反写 GLOBAL 或跨项目共享配方
         for (Long recipeId : explicitBindings.values()) {
             if (recipeId != null) {
-                ownershipHelper.requireOwnedOrGlobalRecipe(projectId, recipeId);
+                ShotRecipeEntity recipe = ownershipHelper.requireOwnedOrGlobalRecipe(projectId, recipeId);
+                if (writeBack && ("GLOBAL".equalsIgnoreCase(recipe.getScope())
+                        || !Objects.equals(recipe.getProjectId(), projectId))) {
+                    throw new SupervisionException(403, "ACCESS_DENIED",
+                            "禁止通过项目留存归因反写 GLOBAL 或跨项目共享镜头配方",
+                            Map.of("recipeId", String.valueOf(recipeId), "projectId", String.valueOf(projectId)));
+                }
             }
         }
 
-        // 读取该曲线上次已应用的归因记录，用于计算净差值（严禁重复叠加双倍权重）
-        List<RetentionShotAttributionEntity> previousRows = attributionMapper.selectList(
-                Wrappers.<RetentionShotAttributionEntity>lambdaQuery()
-                        .eq(RetentionShotAttributionEntity::getProjectId, projectId)
-                        .eq(RetentionShotAttributionEntity::getTelemetryId, curve.getId()));
-        boolean writeBack = Boolean.TRUE.equals(req.writeBackRecipeWeights());
-        boolean hasAppliedBaseline = previousRows.stream().anyMatch(prev ->
-                prev.getLinkedRecipeId() != null
-                        && prev.getRecipeWeightDelta() != null
-                        && Math.abs(prev.getRecipeWeightDelta().doubleValue()) > 1e-9);
-        boolean persistRows = writeBack || !hasAppliedBaseline;
-        TreeMap<Long, RecipeDeltaAcc> recipeAdjustments = new TreeMap<>();
-        if (writeBack) {
-            for (RetentionShotAttributionEntity prev : previousRows) {
-                Long prevRecipeId = prev.getLinkedRecipeId();
-                double prevDelta = prev.getRecipeWeightDelta() == null
-                        ? 0.0
-                        : prev.getRecipeWeightDelta().doubleValue();
-                if (prevRecipeId != null && Math.abs(prevDelta) > 1e-9) {
-                    ownershipHelper.requireOwnedOrGlobalRecipe(projectId, prevRecipeId);
-                    RecipeDeltaAcc acc = recipeAdjustments.computeIfAbsent(prevRecipeId, k -> new RecipeDeltaAcc());
-                    acc.scoreDelta -= prevDelta;
-                    if (prevDelta > 0.0) {
-                        acc.approvedDelta -= 1;
-                    } else {
-                        acc.rejectedDelta -= 1;
+        String effHolderId = resolveHolderId(req.holderId());
+        String effOverrideToken = resolveOverrideToken(req.overrideToken());
+        Long targetEpisodeId = initialCurve.getEpisodeId();
+        String targetProfile = initialCurve.getPlatformProfile();
+
+        if (writeBack && governanceMapper != null) {
+            governanceMapper.insertIgnoreIfAbsent(projectId, TargetKinds.STORYBOARD_EPISODE, targetEpisodeId);
+        }
+
+        return runInTransaction(() -> {
+            if (writeBack) {
+                if (governanceService != null) {
+                    governanceService.lockRowForUpdate(projectId, TargetKinds.STORYBOARD_EPISODE, targetEpisodeId);
+                }
+                if (leaseService != null) {
+                    leaseService.requireWriteAllowed(
+                            projectId, TargetKinds.STORYBOARD_EPISODE, targetEpisodeId, effHolderId);
+                }
+                if (governanceService != null) {
+                    governanceService.requireWritable(
+                            projectId, TargetKinds.STORYBOARD_EPISODE, targetEpisodeId,
+                            false, false, effOverrideToken, humanAction);
+                }
+            }
+
+            // 严格串行锁：锁定当前遥测曲线行，保证同一 (telemetryId, shotId) 重复归因绝对幂等
+            RetentionTelemetryCurveEntity curve = telemetryMapper.selectForUpdate(
+                    projectId, targetEpisodeId, targetProfile);
+            if (curve == null) {
+                throw SupervisionException.notFound("留存曲线不存在或已被删除");
+            }
+
+            List<TimecodeBucket> buckets = readBuckets(curve.getTimecodeBucketsJson());
+            if (buckets.isEmpty()) {
+                return List.of();
+            }
+
+            List<ShotWindow> windows = resolveShotWindows(projectId, curve.getEpisodeId());
+            if (windows.isEmpty()) {
+                throw SupervisionException.invalid("该分集尚未建立分镜或时间线镜头时序");
+            }
+            Map<Long, String> beatTypeByShot = loadBeatTypeByShot(projectId);
+
+            // 读取该曲线上次已应用的归因记录，用于计算净差值（严禁重复叠加双倍权重）
+            List<RetentionShotAttributionEntity> previousRows = attributionMapper.selectList(
+                    Wrappers.<RetentionShotAttributionEntity>lambdaQuery()
+                            .eq(RetentionShotAttributionEntity::getProjectId, projectId)
+                            .eq(RetentionShotAttributionEntity::getTelemetryId, curve.getId()));
+            boolean hasAppliedBaseline = previousRows.stream().anyMatch(prev ->
+                    prev.getLinkedRecipeId() != null
+                            && prev.getRecipeWeightDelta() != null
+                            && Math.abs(prev.getRecipeWeightDelta().doubleValue()) > 1e-9);
+            boolean persistRows = writeBack || !hasAppliedBaseline;
+            TreeMap<Long, RecipeDeltaAcc> recipeAdjustments = new TreeMap<>();
+            if (writeBack) {
+                for (RetentionShotAttributionEntity prev : previousRows) {
+                    Long prevRecipeId = prev.getLinkedRecipeId();
+                    double prevDelta = prev.getRecipeWeightDelta() == null
+                            ? 0.0
+                            : prev.getRecipeWeightDelta().doubleValue();
+                    if (prevRecipeId != null && Math.abs(prevDelta) > 1e-9) {
+                        ShotRecipeEntity prevRecipe = ownershipHelper.requireOwnedOrGlobalRecipe(projectId, prevRecipeId);
+                        if ("GLOBAL".equalsIgnoreCase(prevRecipe.getScope())
+                                || !Objects.equals(prevRecipe.getProjectId(), projectId)) {
+                            continue;
+                        }
+                        RecipeDeltaAcc acc = recipeAdjustments.computeIfAbsent(prevRecipeId, k -> new RecipeDeltaAcc());
+                        acc.scoreDelta -= prevDelta;
+                        if (prevDelta > 0.0) {
+                            acc.approvedDelta -= 1;
+                        } else {
+                            acc.rejectedDelta -= 1;
+                        }
                     }
                 }
             }
-        }
 
-        // 仅在允许落库时替换旧归因记录；若已有已反写权重基线而本次为 writeBack=false 预演，保留基线以免破坏后续幂等回滚
-        if (persistRows) {
-            attributionMapper.delete(Wrappers.<RetentionShotAttributionEntity>lambdaQuery()
-                    .eq(RetentionShotAttributionEntity::getProjectId, projectId)
-                    .eq(RetentionShotAttributionEntity::getTelemetryId, curve.getId()));
-        }
-
-        List<RetentionShotAttributionEntity> saved = new ArrayList<>();
-        LocalDateTime now = LocalDateTime.now();
-
-        for (ShotWindow window : windows) {
-            double startPct = interpolateRetention(buckets, window.startMs());
-            double endPct = interpolateRetention(buckets, window.endMs());
-            double deltaPct = Phase4bSafeZoneAndRetentionHelper.round4(endPct - startPct);
-
-            String attrClass;
-            double computedWeightDelta;
-            String recommendation;
-            if (window.startMs() < 5000L && deltaPct >= -2.0) {
-                attrClass = "VIRAL_HOOK_PEAK";
-                computedWeightDelta = 0.08;
-                recommendation = "黄金开场高留存镜头，建议沉淀为项目标准 Hook 配方并优先复用。";
-            } else if (deltaPct <= -8.0) {
-                attrClass = "DROP_OFF_SPIKE";
-                computedWeightDelta = -0.10;
-                recommendation = "明显掉人断崖（" + deltaPct + "%），建议收紧时长、前置冲突或改用 S 级强动态运镜。";
-            } else if (deltaPct >= 0.0) {
-                attrClass = "HIGH_HOLD";
-                computedWeightDelta = 0.05;
-                recommendation = "高留存承接镜头，保持当前节奏密度与情绪衔接。";
-            } else {
-                attrClass = "DRAG_ZONE";
-                computedWeightDelta = -0.04;
-                recommendation = "轻微流失拖拽区（" + deltaPct + "%），建议插入动作反打或压缩纯对白停顿。";
-            }
-
-            Long linkedRecipeId = explicitBindings.get(window.shotId());
-            String linkedBeatType = beatTypeByShot.get(window.shotId());
-            double appliedDelta = (writeBack && linkedRecipeId != null && shotRecipeMapper != null)
-                    ? computedWeightDelta
-                    : 0.0;
-
-            if (appliedDelta != 0.0) {
-                RecipeDeltaAcc acc = recipeAdjustments.computeIfAbsent(linkedRecipeId, k -> new RecipeDeltaAcc());
-                acc.scoreDelta += appliedDelta;
-                if (appliedDelta > 0.0) {
-                    acc.approvedDelta += 1;
-                } else {
-                    acc.rejectedDelta += 1;
-                }
-            }
-
-            RetentionShotAttributionEntity row = RetentionShotAttributionEntity.builder()
-                    .projectId(projectId)
-                    .telemetryId(curve.getId())
-                    .episodeId(curve.getEpisodeId())
-                    .shotId(window.shotId())
-                    .startMs(window.startMs())
-                    .endMs(window.endMs())
-                    .retentionDeltaPct(BigDecimal.valueOf(deltaPct).setScale(4, RoundingMode.HALF_UP))
-                    .attributionClass(attrClass)
-                    .linkedBeatType(linkedBeatType)
-                    .linkedRecipeId(linkedRecipeId)
-                    .recipeWeightDelta(Phase4bSafeZoneAndRetentionHelper.bd4(appliedDelta))
-                    .playbookRecommendation(recommendation)
-                    .createdAt(now)
-                    .build();
+            // 仅在允许落库时替换旧归因记录；若已有已反写权重基线而本次为 writeBack=false 预演，保留基线以免破坏后续幂等回滚
             if (persistRows) {
-                attributionMapper.insert(row);
+                attributionMapper.delete(Wrappers.<RetentionShotAttributionEntity>lambdaQuery()
+                        .eq(RetentionShotAttributionEntity::getProjectId, projectId)
+                        .eq(RetentionShotAttributionEntity::getTelemetryId, curve.getId()));
             }
-            saved.add(row);
-        }
 
-        // 闭环 L：按 recipeId ASC 顺序应用净差值反写 ShotRecipe 商业权重（重复执行净差值为 0，杜绝双倍叠加与死锁）
-        if (writeBack && shotRecipeMapper != null) {
-            for (Map.Entry<Long, RecipeDeltaAcc> entry : recipeAdjustments.entrySet()) {
-                RecipeDeltaAcc acc = entry.getValue();
-                if (Math.abs(acc.scoreDelta) <= 1e-9 && acc.approvedDelta == 0 && acc.rejectedDelta == 0) {
-                    continue;
+            List<RetentionShotAttributionEntity> saved = new ArrayList<>();
+            LocalDateTime now = LocalDateTime.now();
+
+            for (ShotWindow window : windows) {
+                double startPct = interpolateRetention(buckets, window.startMs());
+                double endPct = interpolateRetention(buckets, window.endMs());
+                double deltaPct = Phase4bSafeZoneAndRetentionHelper.round4(endPct - startPct);
+
+                String attrClass;
+                double computedWeightDelta;
+                String recommendation;
+                if (window.startMs() < 5000L && deltaPct >= -2.0) {
+                    attrClass = "VIRAL_HOOK_PEAK";
+                    computedWeightDelta = 0.08;
+                    recommendation = "黄金开场高留存镜头，建议沉淀为项目标准 Hook 配方并优先复用。";
+                } else if (deltaPct <= -8.0) {
+                    attrClass = "DROP_OFF_SPIKE";
+                    computedWeightDelta = -0.10;
+                    recommendation = "明显掉人断崖（" + deltaPct + "%），建议收紧时长、前置冲突或改用 S 级强动态运镜。";
+                } else if (deltaPct >= 0.0) {
+                    attrClass = "HIGH_HOLD";
+                    computedWeightDelta = 0.05;
+                    recommendation = "高留存承接镜头，保持当前节奏密度与情绪衔接。";
+                } else {
+                    attrClass = "DRAG_ZONE";
+                    computedWeightDelta = -0.04;
+                    recommendation = "轻微流失拖拽区（" + deltaPct + "%），建议插入动作反打或压缩纯对白停顿。";
                 }
-                ShotRecipeEntity recipe = shotRecipeMapper.selectByIdForUpdate(entry.getKey());
-                if (recipe == null) {
-                    continue;
+
+                Long linkedRecipeId = explicitBindings.get(window.shotId());
+                String linkedBeatType = beatTypeByShot.get(window.shotId());
+                double appliedDelta = (writeBack && linkedRecipeId != null && shotRecipeMapper != null)
+                        ? computedWeightDelta
+                        : 0.0;
+
+                if (appliedDelta != 0.0) {
+                    RecipeDeltaAcc acc = recipeAdjustments.computeIfAbsent(linkedRecipeId, k -> new RecipeDeltaAcc());
+                    acc.scoreDelta += appliedDelta;
+                    if (appliedDelta > 0.0) {
+                        acc.approvedDelta += 1;
+                    } else {
+                        acc.rejectedDelta += 1;
+                    }
                 }
-                int nextApproved = Math.max(0,
-                        (recipe.getApprovedCount() == null ? 0 : recipe.getApprovedCount()) + acc.approvedDelta);
-                int nextRejected = Math.max(0,
-                        (recipe.getRejectedCount() == null ? 0 : recipe.getRejectedCount()) + acc.rejectedDelta);
-                double curScore = recipe.getWinRateScore() == null ? 0.5 : recipe.getWinRateScore().doubleValue();
-                double nextScore = Phase4bSafeZoneAndRetentionHelper.clamp01(curScore + acc.scoreDelta);
-                recipe.setApprovedCount(nextApproved);
-                recipe.setRejectedCount(nextRejected);
-                recipe.setWinRateScore(BigDecimal.valueOf(nextScore).setScale(4, RoundingMode.HALF_UP));
-                recipe.setUpdateTime(now);
-                shotRecipeMapper.updateById(recipe);
+
+                RetentionShotAttributionEntity row = RetentionShotAttributionEntity.builder()
+                        .projectId(projectId)
+                        .telemetryId(curve.getId())
+                        .episodeId(curve.getEpisodeId())
+                        .shotId(window.shotId())
+                        .startMs(window.startMs())
+                        .endMs(window.endMs())
+                        .retentionDeltaPct(BigDecimal.valueOf(deltaPct).setScale(4, RoundingMode.HALF_UP))
+                        .attributionClass(attrClass)
+                        .linkedBeatType(linkedBeatType)
+                        .linkedRecipeId(linkedRecipeId)
+                        .recipeWeightDelta(Phase4bSafeZoneAndRetentionHelper.bd4(appliedDelta))
+                        .playbookRecommendation(recommendation)
+                        .createdAt(now)
+                        .build();
+                if (persistRows) {
+                    attributionMapper.insert(row);
+                }
+                saved.add(row);
             }
-        }
-        return saved.stream().map(this::toAttributionView).toList();
+
+            // 闭环 L：按 recipeId ASC 顺序应用净差值反写当前项目专属 ShotRecipe 商业权重（严禁污染 GLOBAL 或跨项目配方）
+            if (writeBack && shotRecipeMapper != null) {
+                for (Map.Entry<Long, RecipeDeltaAcc> entry : recipeAdjustments.entrySet()) {
+                    RecipeDeltaAcc acc = entry.getValue();
+                    if (Math.abs(acc.scoreDelta) <= 1e-9 && acc.approvedDelta == 0 && acc.rejectedDelta == 0) {
+                        continue;
+                    }
+                    ShotRecipeEntity recipe = shotRecipeMapper.selectByIdForUpdate(entry.getKey());
+                    if (recipe == null || "GLOBAL".equalsIgnoreCase(recipe.getScope())
+                            || !Objects.equals(recipe.getProjectId(), projectId)) {
+                        continue;
+                    }
+                    int nextApproved = Math.max(0,
+                            (recipe.getApprovedCount() == null ? 0 : recipe.getApprovedCount()) + acc.approvedDelta);
+                    int nextRejected = Math.max(0,
+                            (recipe.getRejectedCount() == null ? 0 : recipe.getRejectedCount()) + acc.rejectedDelta);
+                    double curScore = recipe.getWinRateScore() == null ? 0.5 : recipe.getWinRateScore().doubleValue();
+                    double nextScore = Phase4bSafeZoneAndRetentionHelper.clamp01(curScore + acc.scoreDelta);
+                    recipe.setApprovedCount(nextApproved);
+                    recipe.setRejectedCount(nextRejected);
+                    recipe.setWinRateScore(BigDecimal.valueOf(nextScore).setScale(4, RoundingMode.HALF_UP));
+                    recipe.setUpdateTime(now);
+                    shotRecipeMapper.updateById(recipe);
+                }
+            }
+            return saved.stream().map(this::toAttributionView).toList();
+        });
     }
 
     private static final class RecipeDeltaAcc {
@@ -857,27 +1038,18 @@ public class ReleasePackagerAndRetentionFlywheelService {
         return finite;
     }
 
-    private void ensureBundleRow(Long projectId, Long episodeId, String profile, String masterMediaId) {
-        Long count = bundleMapper.selectCount(
-                Wrappers.<ReleasePackageBundleEntity>lambdaQuery()
-                        .eq(ReleasePackageBundleEntity::getProjectId, projectId)
-                        .eq(ReleasePackageBundleEntity::getEpisodeId, episodeId)
-                        .eq(ReleasePackageBundleEntity::getPlatformProfile, profile));
-        if (count == null || count == 0L) {
-            runInNewTransaction(() -> bundleMapper.insertIgnoreIfAbsent(
-                    projectId, episodeId, profile, masterMediaId));
+    private String resolveHolderId(String raw) {
+        if (raw != null && !raw.isBlank()) {
+            return raw.trim();
         }
+        return SupervisionRequestContext.current().holderId();
     }
 
-    private void ensureTelemetryRow(Long projectId, Long episodeId, String profile) {
-        Long count = telemetryMapper.selectCount(
-                Wrappers.<RetentionTelemetryCurveEntity>lambdaQuery()
-                        .eq(RetentionTelemetryCurveEntity::getProjectId, projectId)
-                        .eq(RetentionTelemetryCurveEntity::getEpisodeId, episodeId)
-                        .eq(RetentionTelemetryCurveEntity::getPlatformProfile, profile));
-        if (count == null || count == 0L) {
-            runInNewTransaction(() -> telemetryMapper.insertIgnoreIfAbsent(projectId, episodeId, profile));
+    private String resolveOverrideToken(String raw) {
+        if (raw != null && !raw.isBlank()) {
+            return raw.trim();
         }
+        return SupervisionRequestContext.current().overrideToken();
     }
 
     private <T> T runInTransaction(Supplier<T> action) {
@@ -886,16 +1058,6 @@ public class ReleasePackagerAndRetentionFlywheelService {
         }
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         return template.execute(status -> action.get());
-    }
-
-    private void runInNewTransaction(Runnable action) {
-        if (transactionManager == null) {
-            action.run();
-            return;
-        }
-        TransactionTemplate template = new TransactionTemplate(transactionManager);
-        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        template.executeWithoutResult(status -> action.run());
     }
 
     private void deleteDirectoryQuietly(Path dir) {
