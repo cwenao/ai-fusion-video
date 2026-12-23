@@ -199,8 +199,17 @@ enum McpProjectTool {
     RELEASE_BUNDLE_PACKAGE(true, "事务外封装商业投放发行包（安全区预览图、3张标题封面、3秒钩子导流片与合规清单）"),
     RETENTION_TELEMETRY_INGEST(true, "回填单集平台真实观众留存时间码曲线与完播/付费转化指标"),
     RETENTION_ATTRIBUTION_ANALYZE(true, "将留存曲线时间码精确归因回具体镜头、叙事节拍与 ShotRecipe 权重飞轮"),
-    RETENTION_PLAYBOOK_RECOMMENDATIONS(false, "查询基于真实留存归因生成的防流失编导策略建议汇总");
+    RETENTION_PLAYBOOK_RECOMMENDATIONS(false, "查询基于真实留存归因生成的防流失编导策略建议汇总"),
     // === END PHASE 4B ===
+    // BEGIN PHASE 5B
+    ATTENTION_TRIAGE_BUILD(true, "生成单集三色审片、三帧胶片墙和最多 90 秒精华带"),
+    ATTENTION_TRIAGE_DECIDE(true, "导演签收或授权，项目凭证不能代替本人拍板"),
+    CANVAS_REDLINE_TO_PRESCRIPTION(true, "将原片上的时空框选编译为亚镜头计划或漫剧动效层"),
+    STUDIO_IP_VAULT_PROMOTE(true, "将已签收或留存验证的资产晋升到工作室金库"),
+    STUDIO_IP_VAULT_FORK(true, "将同一所有者的金库快照独立克隆到当前项目"),
+    SEASON_CANON_HANDOVER(true, "将上季锁稿正史继承到当前项目首集"),
+    PHASE5B_OVERVIEW_GET(false, "读取分集审片、可访问的金库资产和继承记录");
+    // END PHASE 5B
 
     final boolean write;
     final String description;

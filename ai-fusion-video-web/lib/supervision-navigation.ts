@@ -8,6 +8,9 @@ export type SupervisionGroupKey =
   | "phase4a-craft-studio"
   // === END PHASE 4A ===
   // === BEGIN PHASE 4B ===
+  // BEGIN PHASE 5B
+  | "phase5b-showrunner"
+  // END PHASE 5B
   | "phase4b-showrunner";
   // === END PHASE 4B ===
 
@@ -36,6 +39,10 @@ export type SupervisionTabKey =
   // === BEGIN PHASE 4B ===
   | "phase4b-workbench-drift"
   | "phase4b-executive-directives"
+  // BEGIN PHASE 5B
+  | "phase5b-attention-triage"
+  | "phase5b-studio-vault"
+  // END PHASE 5B
   | "phase4b-release-retention";
   // === END PHASE 4B ===
 
@@ -127,6 +134,17 @@ export const SUPERVISION_GROUPS: readonly SupervisionGroup[] = [
     ],
   },
   // === END PHASE 4B ===
+  // BEGIN PHASE 5B
+  {
+    key: "phase5b-showrunner",
+    label: "审片与续季",
+    description: "三色审片、画框返修和工作室正史交接",
+    tabs: [
+      { key: "phase5b-attention-triage", label: "90 秒审片与画框" },
+      { key: "phase5b-studio-vault", label: "IP 金库与续季交接" },
+    ],
+  },
+  // END PHASE 5B
 ] as const;
 
 export const ALL_SUPERVISION_TABS: readonly SupervisionTabKey[] = SUPERVISION_GROUPS.flatMap((group) =>

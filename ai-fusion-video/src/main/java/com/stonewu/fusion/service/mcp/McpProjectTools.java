@@ -69,6 +69,10 @@ class McpProjectTools {
     // === BEGIN PHASE 4B ===
     private final McpProjectPhase4bSupervision phase4bSupervision;
     // === END PHASE 4B ===
+    // BEGIN PHASE 5B
+    @Autowired
+    private McpProjectPhase5bSupervision phase5bSupervision;
+    // END PHASE 5B
 
     @Autowired
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
@@ -416,6 +420,11 @@ class McpProjectTools {
                 yield Outcome.read(phase4bSupervision.execute(tool, grant, args, key));
             }
             // === END PHASE 4B ===
+            // BEGIN PHASE 5B
+            case ATTENTION_TRIAGE_BUILD, ATTENTION_TRIAGE_DECIDE, CANVAS_REDLINE_TO_PRESCRIPTION,
+                 STUDIO_IP_VAULT_PROMOTE, STUDIO_IP_VAULT_FORK, SEASON_CANON_HANDOVER, PHASE5B_OVERVIEW_GET ->
+                    Outcome.read(phase5bSupervision.execute(tool, grant, args));
+            // END PHASE 5B
         };
     }
 

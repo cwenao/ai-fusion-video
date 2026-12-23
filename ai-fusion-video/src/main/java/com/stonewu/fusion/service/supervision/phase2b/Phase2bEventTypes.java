@@ -40,6 +40,11 @@ public final class Phase2bEventTypes {
     public static final String TABLE_READ_APPROVED = "TABLE_READ_APPROVED";
     // === END PHASE 4 UNIFIED ===
 
+    // BEGIN PHASE 5B
+    public static final String ATTENTION_TRIAGE_DECIDED = "ATTENTION_TRIAGE_DECIDED";
+    public static final String SEASON_CANON_HANDOVER_COMPLETED = "SEASON_CANON_HANDOVER_COMPLETED";
+    // END PHASE 5B
+
     public static final Set<String> ALL = Set.of(
             RUN_STAGE_UPDATED,
             REVIEW_REQUESTED,
@@ -70,8 +75,11 @@ public final class Phase2bEventTypes {
             // === END PHASE 4B ===
             // === BEGIN PHASE 4 UNIFIED ===
             SUBSHOT_SURGERY_SPLICED,
-            TABLE_READ_APPROVED);
+            TABLE_READ_APPROVED,
             // === END PHASE 4 UNIFIED ===
+            // BEGIN PHASE 5B
+            ATTENTION_TRIAGE_DECIDED, SEASON_CANON_HANDOVER_COMPLETED);
+            // END PHASE 5B
 
     private Phase2bEventTypes() {
     }
