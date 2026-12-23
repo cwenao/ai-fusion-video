@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase4b.DeadEndMemoryMapper">
+    <insert id="insertIgnoreIfAbsent">
+        INSERT IGNORE INTO afv_dead_end_memory (
+            project_id, scope_target_key, stage_code, signature_hash,
+            failed_mutation_summary, rejection_code, avoidance_directive,
+            hit_count, active
+        ) VALUES (
+            #{projectId}, #{scopeTargetKey}, #{stageCode}, #{signatureHash},
+            #{failedMutationSummary}, #{rejectionCode}, #{avoidanceDirective},
+            0, 1
+        )
+    </insert>
+
+    <select id="selectForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase4b.DeadEndMemoryEntity">
+        SELECT *
+        FROM afv_dead_end_memory
+        WHERE project_id = #{projectId}
+          AND scope_target_key = #{scopeTargetKey}
+          AND signature_hash = #{signatureHash}
+        FOR UPDATE
+    </select>
+</mapper>

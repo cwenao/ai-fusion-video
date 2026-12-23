@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.phase4b.RetentionTelemetryCurveMapper">
+    <insert id="insertIgnoreIfAbsent">
+        INSERT IGNORE INTO afv_retention_telemetry_curve (
+            project_id, episode_id, platform_profile, sample_views,
+            hook_3s_retention_rate, completion_rate, paywall_conversion_rate,
+            timecode_buckets_json
+        ) VALUES (
+            #{projectId}, #{episodeId}, #{platformProfile}, 0,
+            0.0000, 0.0000, 0.0000,
+            '[]'
+        )
+    </insert>
+
+    <select id="selectForUpdate"
+            resultType="com.stonewu.fusion.entity.supervision.phase4b.RetentionTelemetryCurveEntity">
+        SELECT *
+        FROM afv_retention_telemetry_curve
+        WHERE project_id = #{projectId}
+          AND episode_id = #{episodeId}
+          AND platform_profile = #{platformProfile}
+        FOR UPDATE
+    </select>
+</mapper>

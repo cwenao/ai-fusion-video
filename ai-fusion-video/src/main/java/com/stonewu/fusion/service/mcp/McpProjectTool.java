@@ -181,8 +181,26 @@ enum McpProjectTool {
     SCENE_ACOUSTIC_RIG_UPSERT(true, "新增或更新场次声学空间预设（混响干湿比、高/低通滤波与距离衰减）"),
     VOCAL_PROSODY_EMOTION_GATE(true, "事务外真实解码 PCM 测算 RMS 与动态范围，拦截情绪能量错位台词"),
     TABLE_READ_RENDER(true, "事务外执行声学滤波与 -250ms 抢白叠音混音，渲染整集 Table Read 音轨与轻量预览"),
-    TABLE_READ_APPROVE_OR_GET(true, "查询整集 Table Read 会话或由人类总导演审批锁定对白节奏");
+    TABLE_READ_APPROVE_OR_GET(true, "查询整集 Table Read 会话或由人类总导演审批锁定对白节奏"),
     // === END PHASE 4A ===
+    // === BEGIN PHASE 4B ===
+    WORKBENCH_CHECKOUT(true, "检出指定工序精简 MCP 工具白名单工作台、申请目标租约并聚合裁剪上下文包"),
+    WORKBENCH_COMMIT_STAGE(true, "校验工序门禁核对单后提交或中止工作台会话并安全释放目标租约"),
+    WORLD_STATE_DELTA_APPLY(true, "应用单集世界状态变更 delta 并确定性计算 EXIT 快照与 SHA-256 指纹"),
+    WORLD_STATE_CONTINUITY_GATE(false, "校验跨集 Ep(N).EXIT 与 Ep(N+1).ENTRY 连续性，硬拦截道具复活、伤势重置与空间瞬移"),
+    GOLDEN_DRIFT_EVALUATE(true, "事务外对比第 1 集黄金基准帧与当前集直方图/外观/口癖漂移，超阈自动熔断自动驾驶"),
+    DEAD_END_MEMORY_RECORD_OR_LIST(true, "按作用域与失败签名去重累加死胡同避坑记忆，或查询有效避坑指令列表"),
+    EXECUTIVE_BRIEF_GENERATE_OR_GET(true, "基于修订历史、死胡同记忆、预算池与模型胜率生成总导演 10 秒拍板简报与 3 方案卡"),
+    EXECUTIVE_BRIEF_CHOOSE_OPTION(true, "拍板选定 10 秒简报方案卡并同事务裁定 Decision Inbox、生成处方或豁免令牌"),
+    DIRECTOR_DIRECTIVE_DRY_RUN(true, "解析结构化或受控中文导演手令，零副作用 Dry-Run 输出命中目标、撞锁数与预估积分/时长"),
+    DIRECTOR_DIRECTIVE_EXECUTE(true, "按全局锁序单事务批量执行导演手令（撞锁须显式确认）并发布单条聚合事件"),
+    DIRECTOR_DIRECTIVE_LIST(false, "查询项目全局导演手令 Dry-Run 与已执行台账"),
+    RELEASE_SAFE_ZONE_PRECHECK(true, "事务外执行 FFprobe/FFmpeg/Java2D 平台 UI 安全区预检并生成热区预览图"),
+    RELEASE_BUNDLE_PACKAGE(true, "事务外封装商业投放发行包（安全区预览图、3张标题封面、3秒钩子导流片与合规清单）"),
+    RETENTION_TELEMETRY_INGEST(true, "回填单集平台真实观众留存时间码曲线与完播/付费转化指标"),
+    RETENTION_ATTRIBUTION_ANALYZE(true, "将留存曲线时间码精确归因回具体镜头、叙事节拍与 ShotRecipe 权重飞轮"),
+    RETENTION_PLAYBOOK_RECOMMENDATIONS(false, "查询基于真实留存归因生成的防流失编导策略建议汇总");
+    // === END PHASE 4B ===
 
     final boolean write;
     final String description;
