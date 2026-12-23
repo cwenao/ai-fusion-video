@@ -43,7 +43,6 @@ import {
 } from "@/lib/api/supervision";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import {
-  SUPERVISION_GROUPS,
   findGroupForTab,
   type SupervisionGroupKey,
   type SupervisionTabKey,
@@ -65,6 +64,12 @@ import { PerformanceSoundscapeMasteringPanel } from "./_components/PerformanceSo
 import { ModelTierCapabilityRouterPanel } from "./_components/ModelTierCapabilityRouterPanel";
 import { ShowrunnerScreeningAutonomyPanel } from "./_components/ShowrunnerScreeningAutonomyPanel";
 import { SeasonBatchDagSimulatorPanel } from "./_components/SeasonBatchDagSimulatorPanel";
+// === BEGIN PHASE 4B ===
+import { AgentWorkbenchWorldDriftPanel } from "./_components/AgentWorkbenchWorldDriftPanel";
+import { ExecutiveDirectiveCockpitPanel } from "./_components/ExecutiveDirectiveCockpitPanel";
+import { ReleaseSafeZoneRetentionPanel } from "./_components/ReleaseSafeZoneRetentionPanel";
+import { ShowrunnerTriModeShell } from "./_components/ShowrunnerTriModeShell";
+// === END PHASE 4B ===
 
 function renderTabIcon(tab: SupervisionTabKey) {
   switch (tab) {
@@ -100,6 +105,14 @@ function renderTabIcon(tab: SupervisionTabKey) {
       return <Cpu className="size-4" />;
     case "season-dag":
       return <Network className="size-4" />;
+    // === BEGIN PHASE 4B ===
+    case "phase4b-executive-directives":
+      return <Sparkles className="size-4" />;
+    case "phase4b-workbench-drift":
+      return <Activity className="size-4" />;
+    case "phase4b-release-retention":
+      return <Film className="size-4" />;
+    // === END PHASE 4B ===
   }
 }
 
@@ -108,8 +121,8 @@ export default function ProjectSupervisionPage() {
   const { project } = useProject();
   const reduceMotion = useReducedMotion();
 
-  const [activeGroup, setActiveGroup] = useState<SupervisionGroupKey>("governance");
-  const [activeTab, setActiveTab] = useState<SupervisionTabKey>("decisions");
+  const [activeGroup, setActiveGroup] = useState<SupervisionGroupKey>("phase4b-showrunner");
+  const [activeTab, setActiveTab] = useState<SupervisionTabKey>("phase4b-executive-directives");
 
   const [loading, setLoading] = useState(true);
   const [decisions, setDecisions] = useState<DecisionView[]>([]);
@@ -176,10 +189,6 @@ export default function ProjectSupervisionPage() {
 
   const handleGroupSelect = (groupKey: SupervisionGroupKey) => {
     setActiveGroup(groupKey);
-    const group = SUPERVISION_GROUPS.find((item) => item.key === groupKey);
-    if (group && !group.tabs.some((tab) => tab.key === activeTab)) {
-      setActiveTab(group.tabs[0].key);
-    }
   };
 
   const handleTabChange = (nextTab: string) => {
@@ -188,7 +197,6 @@ export default function ProjectSupervisionPage() {
     setActiveGroup(findGroupForTab(typedTab));
   };
 
-  const currentGroup = SUPERVISION_GROUPS.find((item) => item.key === activeGroup) ?? SUPERVISION_GROUPS[0];
   const pendingDecisions = decisions.filter((item) => item.status === "PENDING").length;
   const rerunCount = manifest?.totalRerunTargets ?? 0;
   const budgetPct = funnel?.budget?.usagePct ?? 0;
@@ -217,50 +225,6 @@ export default function ProjectSupervisionPage() {
             刷新全部
           </Button>
         </div>
-
-        {/* 一级域分组导航 */}
-        <nav
-          aria-label="监督能力域导航"
-          className="flex flex-wrap items-center gap-2 rounded-xl border border-border/30 bg-card/50 p-1.5 backdrop-blur-sm"
-        >
-          {SUPERVISION_GROUPS.map((group) => {
-            const isSelected = group.key === activeGroup;
-            const badgeCount =
-              group.key === "governance" ? pendingDecisions + rerunCount : 0;
-            return (
-              <button
-                key={group.key}
-                type="button"
-                aria-pressed={isSelected}
-                onClick={() => handleGroupSelect(group.key)}
-                className={
-                  isSelected
-                    ? "inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                    : "inline-flex h-9 items-center gap-2 rounded-lg px-3.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                }
-              >
-                <span>{group.label}</span>
-                <span
-                  className={
-                    isSelected
-                      ? "text-xs text-primary-foreground/80"
-                      : "text-xs text-muted-foreground/80"
-                  }
-                >
-                  {group.tabs.length}
-                </span>
-                {badgeCount > 0 && (
-                  <Badge variant={isSelected ? "secondary" : "destructive"}>
-                    {badgeCount}
-                  </Badge>
-                )}
-              </button>
-            );
-          })}
-          <span className="ml-auto hidden px-2 text-xs text-muted-foreground md:inline">
-            {currentGroup.description}
-          </span>
-        </nav>
 
         {/* 顶部关键状态摘要条 */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -303,23 +267,22 @@ export default function ProjectSupervisionPage() {
             <Loader2 className="size-6 animate-spin text-muted-foreground" />
           </div>
         ) : (
+          // === BEGIN PHASE 4B ===
+          <ShowrunnerTriModeShell
+            activeTab={activeTab}
+            activeGroup={activeGroup}
+            pendingDecisions={pendingDecisions}
+            rerunCount={rerunCount}
+            onSelectTab={(tab) => handleTabChange(tab)}
+            onSelectGroup={handleGroupSelect}
+          >
           <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4">
-            <div className="overflow-x-auto pb-1">
-              <TabsList>
-                {currentGroup.tabs.map((tab) => (
-                  <TabsTrigger key={tab.key} value={tab.key}>
-                    {renderTabIcon(tab.key)}
-                    {tab.label}
-                    {tab.key === "decisions" && pendingDecisions > 0 && (
-                      <Badge variant="secondary">{pendingDecisions}</Badge>
-                    )}
-                    {tab.key === "signoff" && rerunCount > 0 && (
-                      <Badge variant="destructive">{rerunCount}</Badge>
-                    )}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </div>
+            <TabsList className="sr-only">
+              <TabsTrigger value={activeTab}>
+                {renderTabIcon(activeTab)}
+                {activeTab}
+              </TabsTrigger>
+            </TabsList>
 
             <TabsContent value="decisions">
               <DecisionInboxPanel
@@ -409,7 +372,25 @@ export default function ProjectSupervisionPage() {
             <TabsContent value="season-dag">
               <SeasonBatchDagSimulatorPanel projectId={projectId} />
             </TabsContent>
+
+            <TabsContent value="phase4b-executive-directives">
+              <ExecutiveDirectiveCockpitPanel
+                projectId={projectId}
+                decisions={decisions}
+                onRefreshParent={loadAll}
+              />
+            </TabsContent>
+
+            <TabsContent value="phase4b-workbench-drift">
+              <AgentWorkbenchWorldDriftPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="phase4b-release-retention">
+              <ReleaseSafeZoneRetentionPanel projectId={projectId} />
+            </TabsContent>
           </Tabs>
+          </ShowrunnerTriModeShell>
+          // === END PHASE 4B ===
         )}
       </motion.div>
     </MainContentFrame>
