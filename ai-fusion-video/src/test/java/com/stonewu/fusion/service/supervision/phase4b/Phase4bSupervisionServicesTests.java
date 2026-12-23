@@ -4,10 +4,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
+import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
+import com.stonewu.fusion.entity.supervision.TargetGovernanceEntity;
 import com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity;
 import com.stonewu.fusion.entity.supervision.phase2a.BibleSceneRigEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
+import com.stonewu.fusion.entity.supervision.phase3a.SoundscapeEpisodeMixPlanEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.DirectorDirectiveEntity;
+import com.stonewu.fusion.entity.supervision.phase4b.ExecutiveDecisionBriefEntity;
 import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
@@ -17,6 +21,7 @@ import com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper
 import com.stonewu.fusion.mapper.supervision.phase2a.BibleSceneRigMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ShotRecipeMapper;
+import com.stonewu.fusion.mapper.supervision.phase3a.SoundscapeEpisodeMixPlanMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.DeadEndMemoryMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.DirectorDirectiveMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.ExecutiveDecisionBriefMapper;
@@ -32,6 +37,8 @@ import com.stonewu.fusion.service.supervision.DecisionInboxService;
 import com.stonewu.fusion.service.supervision.ImpactLineageService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
+import com.stonewu.fusion.service.supervision.TargetGovernanceState;
+import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.service.media.MediaContentReader;
@@ -53,7 +60,10 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -153,8 +163,9 @@ class Phase4bSupervisionServicesTests {
         var sbMapper = mock(StoryboardMapper.class);
         var epMapper = mock(StoryboardEpisodeMapper.class);
         var itemMapper = mock(StoryboardItemMapper.class);
+        var validator = mock(Phase2bOwnershipValidator.class);
         var ownership = new Phase4bOwnershipHelper(
-                mock(Phase2bOwnershipValidator.class),
+                validator,
                 sbMapper, epMapper, itemMapper,
                 mock(DecisionInboxMapper.class),
                 mock(ProductionRunMapper.class),
@@ -318,6 +329,208 @@ class Phase4bSupervisionServicesTests {
                         100L, "DOUYIN_9X16", "vid-1", "标题", "EP1", 25.0, null),
                 null, true))
                 .isInstanceOf(SupervisionException.class).extracting("code").isEqualTo(400);
+    }
+
+    @Test
+    void parentEpisodeAndSceneLocksBlockDirectiveAndZeroMatchNeverMutatesMixPlan() {
+        // [P2-NEW-1] 父级分集/场次锁稿态计入 dryRun 与实时 liveLockedCount，空命中绝不覆写 SoundscapeEpisodeMixPlan
+        var directiveMapper = mock(DirectorDirectiveMapper.class);
+        var govMapper = mock(TargetGovernanceMapper.class);
+        var mixPlanMapper = mock(SoundscapeEpisodeMixPlanMapper.class);
+        var sbMapper = mock(StoryboardMapper.class);
+        var epMapper = mock(StoryboardEpisodeMapper.class);
+        var itemMapper = mock(StoryboardItemMapper.class);
+        var govService = mock(TargetGovernanceService.class);
+        var validator = mock(Phase2bOwnershipValidator.class);
+        var ownership = new Phase4bOwnershipHelper(
+                validator,
+                providerOf(sbMapper), providerOf(epMapper), providerOf(itemMapper),
+                providerOf(mock(DecisionInboxMapper.class)),
+                providerOf(mock(ProductionRunMapper.class)),
+                providerOf(mock(ShotRecipeMapper.class)),
+                providerOf(mock(AgentWorkbenchSessionMapper.class)),
+                providerOf(mock(ExecutiveDecisionBriefMapper.class)),
+                providerOf(directiveMapper),
+                providerOf(mock(ReleasePackageBundleMapper.class)),
+                providerOf(mock(RetentionTelemetryCurveMapper.class)),
+                providerOf(mock(BibleCharacterVariantMapper.class)),
+                providerOf(mock(BibleSceneRigMapper.class)));
+        var service = new ExecutiveBriefAndDirectiveService(
+                mock(ExecutiveDecisionBriefMapper.class),
+                directiveMapper,
+                mock(DeadEndMemoryMapper.class),
+                null, null, providerOf(mixPlanMapper),
+                govMapper, itemMapper, null, null,
+                mock(DecisionInboxService.class),
+                govService,
+                null,
+                mock(BudgetObservabilityService.class),
+                mock(ImpactLineageService.class),
+                mock(ReactiveEventOutboxService.class),
+                null, null,
+                ownership, null, json);
+
+        when(sbMapper.selectList(any())).thenReturn(List.of(Storyboard.builder().id(10L).projectId(1L).build()));
+        when(epMapper.selectList(any())).thenReturn(List.of(
+                StoryboardEpisode.builder().id(100L).storyboardId(10L).episodeNumber(1).title("Ep1").build()));
+        StoryboardItem draftShot = StoryboardItem.builder()
+                .id(1001L).storyboardId(10L).storyboardEpisodeId(100L).storyboardSceneId(200L)
+                .shotNumber("S1-1").duration(BigDecimal.valueOf(3.0))
+                .content("对峙").videoLocked(false).build();
+        when(itemMapper.selectList(any())).thenReturn(List.of(draftShot));
+        when(itemMapper.selectById(1001L)).thenReturn(draftShot);
+        when(validator.findOwnedShot(1L, 1001L)).thenReturn(draftShot);
+
+        // 1) 父级 STORYBOARD_EPISODE 已锁，镜头本身 DRAFT
+        TargetGovernanceEntity lockedEpGov = TargetGovernanceEntity.builder()
+                .projectId(1L).targetKind(TargetKinds.STORYBOARD_EPISODE).targetId(100L)
+                .state(TargetGovernanceState.LOCKED.name()).build();
+        TargetGovernanceEntity draftShotGov = TargetGovernanceEntity.builder()
+                .projectId(1L).targetKind(TargetKinds.SHOT).targetId(1001L)
+                .state(TargetGovernanceState.DRAFT.name()).build();
+        TargetGovernanceEntity draftSceneGov = TargetGovernanceEntity.builder()
+                .projectId(1L).targetKind(TargetKinds.STORYBOARD_SCENE).targetId(200L)
+                .state(TargetGovernanceState.DRAFT.name()).build();
+        when(govMapper.selectList(any())).thenReturn(List.of(), List.of(), List.of(lockedEpGov));
+        when(govService.lockRowForUpdate(1L, TargetKinds.SHOT, 1001L)).thenReturn(draftShotGov);
+        when(govService.lockRowForUpdate(1L, TargetKinds.STORYBOARD_SCENE, 200L)).thenReturn(draftSceneGov);
+        when(govService.lockRowForUpdate(1L, TargetKinds.STORYBOARD_EPISODE, 100L)).thenReturn(lockedEpGov);
+
+        DirectorDirectiveEntity[] stored = new DirectorDirectiveEntity[1];
+        when(directiveMapper.insert(any(DirectorDirectiveEntity.class))).thenAnswer(inv -> {
+            DirectorDirectiveEntity e = inv.getArgument(0);
+            e.setId(88L);
+            stored[0] = e;
+            return 1;
+        });
+        when(directiveMapper.selectOne(any())).thenAnswer(inv -> stored[0]);
+        when(directiveMapper.selectByCodeForUpdate(eq(1L), any())).thenAnswer(inv -> stored[0]);
+
+        var dryEp = service.dryRunDirectorDirective(1L,
+                new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(
+                        "dir-ep-lock", "第1集时长上限2.5秒", null, null));
+        assertThat(dryEp.lockedTargetBreakCount()).isEqualTo(1);
+        assertThat(dryEp.matchedTargets().getFirst().locked()).isTrue();
+        assertThatThrownBy(() -> service.executeDirectorDirective(1L,
+                new ExecutiveBriefAndDirectiveService.ExecuteDirectiveRequest("dir-ep-lock", true, false, "bot"),
+                2L, false))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("errorCode").isEqualTo("HUMAN_APPROVAL_REQUIRED");
+        assertThatThrownBy(() -> service.executeDirectorDirective(1L,
+                new ExecutiveBriefAndDirectiveService.ExecuteDirectiveRequest("dir-ep-lock", false, false, "human"),
+                2L, true))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("errorCode").isEqualTo("LOCKED_TARGET_OVERRIDE_REQUIRED");
+
+        // 2) 父级 STORYBOARD_SCENE 已锁，镜头与分集均 DRAFT
+        stored[0] = null;
+        TargetGovernanceEntity lockedSceneGov = TargetGovernanceEntity.builder()
+                .projectId(1L).targetKind(TargetKinds.STORYBOARD_SCENE).targetId(200L)
+                .state(TargetGovernanceState.LOCKED.name()).build();
+        TargetGovernanceEntity draftEpGov = TargetGovernanceEntity.builder()
+                .projectId(1L).targetKind(TargetKinds.STORYBOARD_EPISODE).targetId(100L)
+                .state(TargetGovernanceState.DRAFT.name()).build();
+        when(govMapper.selectList(any())).thenReturn(List.of(), List.of(lockedSceneGov), List.of());
+        when(govService.lockRowForUpdate(1L, TargetKinds.STORYBOARD_SCENE, 200L)).thenReturn(lockedSceneGov);
+        when(govService.lockRowForUpdate(1L, TargetKinds.STORYBOARD_EPISODE, 100L)).thenReturn(draftEpGov);
+        var dryScene = service.dryRunDirectorDirective(1L,
+                new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(
+                        "dir-scene-lock", "第1集时长上限2.5秒", null, null));
+        assertThat(dryScene.lockedTargetBreakCount()).isEqualTo(1);
+        assertThatThrownBy(() -> service.executeDirectorDirective(1L,
+                new ExecutiveBriefAndDirectiveService.ExecuteDirectiveRequest("dir-scene-lock", true, false, "bot"),
+                2L, false))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("errorCode").isEqualTo("HUMAN_APPROVAL_REQUIRED");
+        assertThatThrownBy(() -> service.executeDirectorDirective(1L,
+                new ExecutiveBriefAndDirectiveService.ExecuteDirectiveRequest("dir-scene-lock", false, false, "human"),
+                2L, true))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("errorCode").isEqualTo("LOCKED_TARGET_OVERRIDE_REQUIRED");
+
+        // 3) 0 命中 bgmDuckingDb 手令绝不触碰 SoundscapeEpisodeMixPlan
+        stored[0] = null;
+        when(govMapper.selectList(any())).thenReturn(List.of(), List.of(), List.of());
+        var dryZero = service.dryRunDirectorDirective(1L,
+                new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(
+                        "dir-zero-bgm", "第99集BGM闪避-6dB", null, null));
+        assertThat(dryZero.matchedTargets()).isEmpty();
+        var execZero = service.executeDirectorDirective(1L,
+                new ExecutiveBriefAndDirectiveService.ExecuteDirectiveRequest("dir-zero-bgm", false, false, "empty"),
+                2L, true);
+        assertThat(execZero.status()).isEqualTo("EXECUTED");
+        verify(mixPlanMapper, never()).selectList(any());
+        verify(mixPlanMapper, never()).updateById(any(SoundscapeEpisodeMixPlanEntity.class));
+    }
+
+    @Test
+    void multiTargetBriefPreInitsAllGovernanceRowsAndSafeZonePrecheckChecksLocks() {
+        // [P3-5 residual] chooseExecutiveBriefOption 预初始化 targetIdsJson 中全部目标治理行
+        var decisionMapper = mock(DecisionInboxMapper.class);
+        var govMapper = mock(TargetGovernanceMapper.class);
+        var briefMapper = mock(ExecutiveDecisionBriefMapper.class);
+        var govService = mock(TargetGovernanceService.class);
+        var decisionService = mock(DecisionInboxService.class);
+        var ownership = new Phase4bOwnershipHelper(
+                mock(Phase2bOwnershipValidator.class),
+                mock(StoryboardMapper.class), mock(StoryboardEpisodeMapper.class),
+                mock(StoryboardItemMapper.class), decisionMapper,
+                mock(ProductionRunMapper.class), mock(ShotRecipeMapper.class));
+        when(decisionMapper.selectById(50L)).thenReturn(DecisionInboxEntity.builder()
+                .id(50L).projectId(1L).status("PENDING").version(1)
+                .targetKind(TargetKinds.SHOT).targetId(201L).targetIdsJson("[201,202]").build());
+        when(briefMapper.selectCount(any())).thenReturn(1L);
+        when(briefMapper.selectForUpdate(1L, 50L)).thenReturn(ExecutiveDecisionBriefEntity.builder()
+                .id(60L).projectId(1L).decisionId(50L).targetKey("SHOT:201")
+                .optionCardsJson("[]").build());
+        when(decisionService.get(1L, 50L)).thenReturn(new DecisionInboxService.DecisionView(
+                50L, 1L, "EXCEPTION_ESCALATION", "REWORK_LIMIT", "t", "s", "RESOLVED",
+                TargetKinds.SHOT, 201L, List.of(201L, 202L), Map.of(), null, "DIRECTOR",
+                null, "GRANT_OVERRIDE", "ok", 1L, null, "ovr-1", Map.of(), 2, null, null));
+        var execService = new ExecutiveBriefAndDirectiveService(
+                briefMapper, mock(DirectorDirectiveMapper.class), mock(DeadEndMemoryMapper.class),
+                null, null, null, govMapper, mock(StoryboardItemMapper.class), null, null,
+                decisionService, govService, null, mock(BudgetObservabilityService.class),
+                mock(ImpactLineageService.class), mock(ReactiveEventOutboxService.class),
+                null, null, ownership, null, json);
+        execService.chooseExecutiveBriefOption(1L, 50L,
+                new ExecutiveBriefAndDirectiveService.ChooseOptionRequest("OPTION_C_WAIVER", "ok", 30),
+                1L, true);
+        verify(govMapper).insertIgnoreIfAbsent(1L, TargetKinds.SHOT, 201L);
+        verify(govMapper).insertIgnoreIfAbsent(1L, TargetKinds.SHOT, 202L);
+        verify(govService).lockRowForUpdate(1L, TargetKinds.SHOT, 201L);
+        verify(govService).lockRowForUpdate(1L, TargetKinds.SHOT, 202L);
+
+        // [P3-8 residual] precheckReleaseSafeZone 在锁定分集且未授权时抛 409 LOCKED_OVERWRITE_FORBIDDEN
+        var relValidator = mock(Phase2bOwnershipValidator.class);
+        when(relValidator.findOwnedStoryboardEpisode(1L, 100L))
+                .thenReturn(StoryboardEpisode.builder().id(100L).storyboardId(10L).episodeNumber(1).build());
+        when(relValidator.validateOptionalMediaReference(1L, "vid-1", null)).thenReturn("vid-1");
+        var relOwnership = new Phase4bOwnershipHelper(
+                relValidator, mock(StoryboardMapper.class), mock(StoryboardEpisodeMapper.class),
+                mock(StoryboardItemMapper.class), mock(DecisionInboxMapper.class),
+                mock(ProductionRunMapper.class), mock(ShotRecipeMapper.class));
+        var relGovService = mock(TargetGovernanceService.class);
+        doThrow(SupervisionException.lockedOverwrite(TargetKinds.STORYBOARD_EPISODE, 100L, "LOCKED"))
+                .when(relGovService).verifyWritableWithoutConsume(
+                        eq(1L), eq(TargetKinds.STORYBOARD_EPISODE), eq(100L),
+                        eq(false), eq(false), any(), eq(false));
+        var relService = new ReleasePackagerAndRetentionFlywheelService(
+                mock(ReleasePackageBundleMapper.class),
+                mock(RetentionTelemetryCurveMapper.class),
+                mock(RetentionShotAttributionMapper.class),
+                null, null, null, null,
+                mock(ReactiveEventOutboxService.class),
+                providerOf(mock(TargetLeaseService.class)),
+                providerOf(relGovService),
+                providerOf(mock(TargetGovernanceMapper.class)),
+                relOwnership, mediaHelper, helper, null, json);
+        assertThatThrownBy(() -> relService.precheckReleaseSafeZone(1L,
+                new ReleasePackagerAndRetentionFlywheelService.SafeZonePrecheckRequest(
+                        100L, "DOUYIN_9X16", "vid-1"),
+                null, false))
+                .isInstanceOf(SupervisionException.class)
+                .extracting("errorCode").isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
     }
 
     @SuppressWarnings("unchecked")

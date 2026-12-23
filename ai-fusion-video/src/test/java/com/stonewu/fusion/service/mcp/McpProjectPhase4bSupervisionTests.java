@@ -269,5 +269,51 @@ class McpProjectPhase4bSupervisionTests {
         assertThat(body2.at("/result/content/0/text").asText())
                 .contains("shotRecipeBindings")
                 .doesNotContain("NumberFormatException");
+
+        // [P3-1 residual] readLongList 传入 0 或负数整数必须返回 400 INVALID_ARGUMENT
+        for (int badId : List.of(0, -5)) {
+            var reqBad = new MockHttpServletRequest("POST", McpProjectSecurity.ENDPOINT);
+            reqBad.setAttribute(McpProjectSecurity.class.getName() + ".grant", writer);
+            reqBad.addHeader("Accept", "application/json, text/event-stream");
+            reqBad.addHeader("MCP-Protocol-Version", "2025-06-18");
+            reqBad.setContentType("application/json; charset=UTF-8");
+            reqBad.setContent(mapper.writeValueAsBytes(Map.of(
+                    "jsonrpc", "2.0", "id", 4, "method", "tools/call",
+                    "params", Map.of(
+                            "name", "fusion_director_directive_dry_run",
+                            "arguments", Map.of(
+                                    "projectId", String.valueOf(PROJECT),
+                                    "requestId", "bad-int-" + badId,
+                                    "scopeSelector", Map.of("explicitShotIds", List.of(badId)))))));
+            var respBad = new MockHttpServletResponse();
+            endpoint.protocol(reqBad, respBad);
+            JsonNode bodyBad = mapper.readTree(respBad.getContentAsByteArray());
+            assertThat(bodyBad.at("/result/isError").asBoolean()).isTrue();
+            assertThat(bodyBad.at("/result/content/0/text").asText())
+                    .contains("explicitShotIds")
+                    .contains("正整数");
+        }
+
+        // [P3-8 residual] 只读凭证禁止调用写工具 fusion_release_safe_zone_precheck
+        Grant reader = new Grant("p4b-ro", PROJECT, actor, McpProjectCredentials.READ);
+        var reqRo = new MockHttpServletRequest("POST", McpProjectSecurity.ENDPOINT);
+        reqRo.setAttribute(McpProjectSecurity.class.getName() + ".grant", reader);
+        reqRo.addHeader("Accept", "application/json, text/event-stream");
+        reqRo.addHeader("MCP-Protocol-Version", "2025-06-18");
+        reqRo.setContentType("application/json; charset=UTF-8");
+        reqRo.setContent(mapper.writeValueAsBytes(Map.of(
+                "jsonrpc", "2.0", "id", 5, "method", "tools/call",
+                "params", Map.of(
+                        "name", "fusion_release_safe_zone_precheck",
+                        "arguments", Map.of(
+                                "projectId", String.valueOf(PROJECT),
+                                "requestId", "ro-sz-1",
+                                "episodeId", "1",
+                                "platformProfile", "DOUYIN_9X16",
+                                "masterVideoMediaId", "11111111-1111-4111-8111-111111111111")))));
+        var respRo = new MockHttpServletResponse();
+        endpoint.protocol(reqRo, respRo);
+        JsonNode bodyRo = mapper.readTree(respRo.getContentAsByteArray());
+        assertThat(bodyRo.at("/result/isError").asBoolean()).isTrue();
     }
 }

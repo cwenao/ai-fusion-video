@@ -85,6 +85,8 @@ public class ExecutiveBriefAndDirectiveService {
     };
     private static final TypeReference<List<Map<String, Object>>> MAP_LIST = new TypeReference<>() {
     };
+    private static final TypeReference<List<Long>> LONG_LIST = new TypeReference<>() {
+    };
     private static final Pattern EP_RANGE_PATTERN = Pattern.compile("第\\s*(\\d+)\\s*[-至到~]\\s*(\\d+)\\s*集");
     private static final Pattern EP_SINGLE_PATTERN = Pattern.compile("第\\s*(\\d+)\\s*集");
     private static final Pattern MAX_DUR_PATTERN = Pattern.compile("(?:时长(?:上限)?|收紧至|压到)\\s*(?:<=|不超过|至)?\\s*(\\d+(?:\\.\\d+)?)\\s*秒");
@@ -438,10 +440,15 @@ public class ExecutiveBriefAndDirectiveService {
         }
 
         DecisionInboxEntity decision = ownershipHelper.requireOwnedDecision(projectId, decisionId);
-        // 事务外预初始化治理行与简报行，杜绝加锁事务内嵌套 REQUIRES_NEW
-        if (decision.getTargetKind() != null && decision.getTargetId() != null) {
-            governanceMapper.insertIgnoreIfAbsent(
-                    projectId, TargetKinds.normalize(decision.getTargetKind()), decision.getTargetId());
+        List<Long> allDecisionTargetIds = collectDecisionTargetIds(decision);
+        String normalizedDecisionKind = (decision.getTargetKind() != null && !decision.getTargetKind().isBlank())
+                ? TargetKinds.normalize(decision.getTargetKind())
+                : null;
+        // 事务外预初始化全部关联目标（含 targetIdsJson）治理行与简报行，杜绝加锁事务内嵌套 REQUIRES_NEW
+        if (normalizedDecisionKind != null) {
+            for (Long tid : allDecisionTargetIds) {
+                governanceMapper.insertIgnoreIfAbsent(projectId, normalizedDecisionKind, tid);
+            }
         }
         Long existingBriefCount = briefMapper.selectCount(
                 Wrappers.<ExecutiveDecisionBriefEntity>lambdaQuery()
@@ -452,9 +459,11 @@ public class ExecutiveBriefAndDirectiveService {
         }
 
         return runInTransaction(() -> {
-            // 全局锁序：afv_target_governance 最先
-            if (decision.getTargetKind() != null && decision.getTargetId() != null) {
-                governanceService.lockRowForUpdate(projectId, decision.getTargetKind(), decision.getTargetId());
+            // 全局锁序：按 targetId ASC 锁定全部关联目标的 afv_target_governance 行最先
+            if (normalizedDecisionKind != null) {
+                for (Long tid : allDecisionTargetIds) {
+                    governanceService.lockRowForUpdate(projectId, normalizedDecisionKind, tid);
+                }
             }
             ExecutiveDecisionBriefEntity brief = briefMapper.selectForUpdate(projectId, decisionId);
             if (brief == null) {
@@ -653,9 +662,12 @@ public class ExecutiveBriefAndDirectiveService {
                 : ownershipHelper.listProjectShots(projectId, filteredEpIds.isEmpty() ? null : filteredEpIds);
 
         Map<Long, ShotTierRoutingPlanEntity> routingByShot = loadRoutingByShot(projectId);
-        Map<Long, TargetGovernanceEntity> govByShot = loadGovernanceByShot(projectId);
+        Map<Long, TargetGovernanceEntity> govByShot = loadGovernanceByKind(projectId, TargetKinds.SHOT);
+        Map<Long, TargetGovernanceEntity> govByScene = loadGovernanceByKind(projectId, TargetKinds.STORYBOARD_SCENE);
+        Map<Long, TargetGovernanceEntity> govByEpisode = loadGovernanceByKind(projectId, TargetKinds.STORYBOARD_EPISODE);
 
         List<MatchedTargetItem> matched = new ArrayList<>();
+        Set<String> protectedParentKeys = new LinkedHashSet<>();
         int lockBreakCount = 0;
         int totalCredits = 0;
         int totalDurationDeltaMs = 0;
@@ -670,6 +682,24 @@ public class ExecutiveBriefAndDirectiveService {
                     || (gov != null && TargetGovernanceState.parse(gov.getState()).isProtected());
             if (isLocked) {
                 lockBreakCount++;
+            }
+            boolean sceneProtected = false;
+            if (shot.getStoryboardSceneId() != null) {
+                TargetGovernanceEntity sceneGov = govByScene.get(shot.getStoryboardSceneId());
+                if (sceneGov != null && TargetGovernanceState.parse(sceneGov.getState()).isProtected()) {
+                    sceneProtected = true;
+                    protectedParentKeys.add(CanonicalTargetKey.format(
+                            TargetKinds.STORYBOARD_SCENE, shot.getStoryboardSceneId()));
+                }
+            }
+            boolean episodeProtected = false;
+            if (shot.getStoryboardEpisodeId() != null) {
+                TargetGovernanceEntity epGov = govByEpisode.get(shot.getStoryboardEpisodeId());
+                if (epGov != null && TargetGovernanceState.parse(epGov.getState()).isProtected()) {
+                    episodeProtected = true;
+                    protectedParentKeys.add(CanonicalTargetKey.format(
+                            TargetKinds.STORYBOARD_EPISODE, shot.getStoryboardEpisodeId()));
+                }
             }
 
             double curDur = shot.getDuration() == null ? 3.0 : shot.getDuration().doubleValue();
@@ -690,11 +720,12 @@ public class ExecutiveBriefAndDirectiveService {
                     ep == null ? null : ep.getEpisodeNumber(),
                     shot.getShotNumber() == null ? shot.getAutoShotNumber() : shot.getShotNumber(),
                     plan == null ? "A_CORE" : plan.getShotTier(),
-                    isLocked,
+                    isLocked || sceneProtected || episodeProtected,
                     Phase4bSafeZoneAndRetentionHelper.round2(curDur),
                     Phase4bSafeZoneAndRetentionHelper.round2(projDur),
                     shotCredits));
         }
+        lockBreakCount += protectedParentKeys.size();
 
         String directiveCode = (req.directiveCode() != null && !req.directiveCode().isBlank())
                 ? req.directiveCode().trim()
@@ -844,8 +875,10 @@ public class ExecutiveBriefAndDirectiveService {
                 throw SupervisionException.invalid("已取消的手令无法执行");
             }
 
-            // 消除 TOCTOU：从实时加锁态重新计算 liveLockedCount，不信任 dry-run 缓存值
+            // 消除 TOCTOU：从实时加锁态重新计算 liveLockedCount（含受影响的父级 STORYBOARD_SCENE / STORYBOARD_EPISODE 保护态）
             Map<Long, StoryboardItem> lockedShots = new LinkedHashMap<>();
+            Set<String> lockedParentKeys = new LinkedHashSet<>();
+            PatchActions actions = json.read(entity.getPatchActionsJson(), PatchActions.class);
             int liveLockedCount = 0;
             for (Long shotId : sortedShotIds) {
                 StoryboardItem shot = storyboardItemMapper.selectById(shotId);
@@ -859,7 +892,42 @@ public class ExecutiveBriefAndDirectiveService {
                 if (protectedNow) {
                     liveLockedCount++;
                 }
+                if (shot.getStoryboardSceneId() != null) {
+                    String sceneKey = CanonicalTargetKey.format(
+                            TargetKinds.STORYBOARD_SCENE, shot.getStoryboardSceneId());
+                    TargetGovernanceEntity sceneGov = lockedGovByKey.get(sceneKey);
+                    if (sceneGov != null && TargetGovernanceState.parse(sceneGov.getState()).isProtected()) {
+                        lockedParentKeys.add(sceneKey);
+                    }
+                }
+                if (shot.getStoryboardEpisodeId() != null) {
+                    String epKey = CanonicalTargetKey.format(
+                            TargetKinds.STORYBOARD_EPISODE, shot.getStoryboardEpisodeId());
+                    TargetGovernanceEntity epGov = lockedGovByKey.get(epKey);
+                    if (epGov != null && TargetGovernanceState.parse(epGov.getState()).isProtected()) {
+                        lockedParentKeys.add(epKey);
+                    }
+                }
             }
+            if (hasAcousticDirective) {
+                for (Long sceneId : preSceneIds) {
+                    String sceneKey = CanonicalTargetKey.format(TargetKinds.STORYBOARD_SCENE, sceneId);
+                    TargetGovernanceEntity sceneGov = lockedGovByKey.get(sceneKey);
+                    if (sceneGov != null && TargetGovernanceState.parse(sceneGov.getState()).isProtected()) {
+                        lockedParentKeys.add(sceneKey);
+                    }
+                }
+            }
+            if (actions.bgmDuckingDb() != null) {
+                for (Long episodeId : preEpisodeIds) {
+                    String epKey = CanonicalTargetKey.format(TargetKinds.STORYBOARD_EPISODE, episodeId);
+                    TargetGovernanceEntity epGov = lockedGovByKey.get(epKey);
+                    if (epGov != null && TargetGovernanceState.parse(epGov.getState()).isProtected()) {
+                        lockedParentKeys.add(epKey);
+                    }
+                }
+            }
+            liveLockedCount += lockedParentKeys.size();
             entity.setLockedTargetBreakCount(liveLockedCount);
             if (liveLockedCount > 0) {
                 if (!humanAction) {
@@ -875,7 +943,6 @@ public class ExecutiveBriefAndDirectiveService {
                 }
             }
 
-            PatchActions actions = json.read(entity.getPatchActionsJson(), PatchActions.class);
             String batchOverrideToken = liveLockedCount > 0
                     ? "bovr-" + UUID.randomUUID().toString().replace("-", "")
                     : null;
@@ -973,12 +1040,10 @@ public class ExecutiveBriefAndDirectiveService {
                 }
             }
 
-            if (actions.bgmDuckingDb() != null && mixPlanMapper != null) {
+            if (actions.bgmDuckingDb() != null && mixPlanMapper != null && !touchedEpisodeIds.isEmpty()) {
                 var mixQuery = Wrappers.<SoundscapeEpisodeMixPlanEntity>lambdaQuery()
-                        .eq(SoundscapeEpisodeMixPlanEntity::getProjectId, projectId);
-                if (!touchedEpisodeIds.isEmpty()) {
-                    mixQuery.in(SoundscapeEpisodeMixPlanEntity::getEpisodeId, touchedEpisodeIds);
-                }
+                        .eq(SoundscapeEpisodeMixPlanEntity::getProjectId, projectId)
+                        .in(SoundscapeEpisodeMixPlanEntity::getEpisodeId, touchedEpisodeIds);
                 BigDecimal duckDb = BigDecimal.valueOf(actions.bgmDuckingDb()).setScale(2, RoundingMode.HALF_UP);
                 for (SoundscapeEpisodeMixPlanEntity mixPlan : mixPlanMapper.selectList(mixQuery)) {
                     mixPlan.setDuckingEnabled(1);
@@ -1374,12 +1439,34 @@ public class ExecutiveBriefAndDirectiveService {
         return map;
     }
 
-    private Map<Long, TargetGovernanceEntity> loadGovernanceByShot(Long projectId) {
+    private List<Long> collectDecisionTargetIds(DecisionInboxEntity decision) {
+        TreeSet<Long> ids = new TreeSet<>();
+        if (decision.getTargetId() != null && decision.getTargetId() > 0) {
+            ids.add(decision.getTargetId());
+        }
+        if (decision.getTargetIdsJson() != null && !decision.getTargetIdsJson().isBlank()) {
+            List<Long> parsed = json.read(decision.getTargetIdsJson(), LONG_LIST);
+            if (parsed != null) {
+                for (Long tid : parsed) {
+                    if (tid != null && tid > 0) {
+                        ids.add(tid);
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(ids);
+    }
+
+    private Map<Long, TargetGovernanceEntity> loadGovernanceByKind(Long projectId, String targetKind) {
         Map<Long, TargetGovernanceEntity> map = new LinkedHashMap<>();
-        for (TargetGovernanceEntity g : governanceMapper.selectList(
+        List<TargetGovernanceEntity> rows = governanceMapper.selectList(
                 Wrappers.<TargetGovernanceEntity>lambdaQuery()
                         .eq(TargetGovernanceEntity::getProjectId, projectId)
-                        .eq(TargetGovernanceEntity::getTargetKind, TargetKinds.SHOT))) {
+                        .eq(TargetGovernanceEntity::getTargetKind, targetKind));
+        if (rows == null) {
+            return map;
+        }
+        for (TargetGovernanceEntity g : rows) {
             map.put(g.getTargetId(), g);
         }
         return map;

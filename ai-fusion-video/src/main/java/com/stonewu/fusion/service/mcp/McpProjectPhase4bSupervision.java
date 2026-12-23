@@ -166,9 +166,12 @@ class McpProjectPhase4bSupervision {
                 var req = new ReleasePackagerAndRetentionFlywheelService.SafeZonePrecheckRequest(
                         id(args, "episodeId"),
                         args.path("platformProfile").asText(),
-                        args.path("masterVideoMediaId").asText());
+                        args.path("masterVideoMediaId").asText(),
+                        optText(args, "holderId"),
+                        optText(args, "dispatchId"),
+                        optText(args, "overrideToken"));
                 return json.object(Map.of("bundle", releaseService.precheckReleaseSafeZone(
-                        projectId, req, grant.actor())));
+                        projectId, req, grant.actor(), false)));
             });
             case RELEASE_BUNDLE_PACKAGE -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
                 var req = new ReleasePackagerAndRetentionFlywheelService.BundlePackageRequest(
@@ -313,7 +316,14 @@ class McpProjectPhase4bSupervision {
                 continue;
             }
             if (item.isIntegralNumber()) {
-                list.add(item.longValue());
+                if (!item.canConvertToLong()) {
+                    throw SupervisionException.invalid("explicitShotIds 数值超出有效整数范围");
+                }
+                long val = item.longValue();
+                if (val <= 0) {
+                    throw SupervisionException.invalid("explicitShotIds 必须为正整数: " + val);
+                }
+                list.add(val);
             } else {
                 list.add(parsePositiveLong(item.asText(), "explicitShotIds"));
             }

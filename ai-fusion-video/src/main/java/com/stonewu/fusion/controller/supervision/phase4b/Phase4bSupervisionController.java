@@ -214,7 +214,8 @@ public class Phase4bSupervisionController {
             @RequestBody ReleasePackagerAndRetentionFlywheelService.SafeZonePrecheckRequest req) {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
-        return CommonResult.success(releaseService.precheckReleaseSafeZone(projectId, req, actor));
+        return CommonResult.success(releaseService.precheckReleaseSafeZone(
+                projectId, req, actor, access.canManageProject(projectId, actor)));
     }
 
     @Operation(summary = "封装商业投放发行包（安全区预览图/3张封面/3秒钩子导流片/合规清单）")

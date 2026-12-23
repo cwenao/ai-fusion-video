@@ -145,7 +145,16 @@ public class ReleasePackagerAndRetentionFlywheelService {
     public record SafeZonePrecheckRequest(
             Long episodeId,
             String platformProfile,
-            String masterVideoMediaId) {
+            String masterVideoMediaId,
+            String holderId,
+            String dispatchId,
+            String overrideToken) {
+        public SafeZonePrecheckRequest(
+                Long episodeId,
+                String platformProfile,
+                String masterVideoMediaId) {
+            this(episodeId, platformProfile, masterVideoMediaId, null, null, null);
+        }
     }
 
     public record BundlePackageRequest(
@@ -290,10 +299,15 @@ public class ReleasePackagerAndRetentionFlywheelService {
             List<ShotAttributionView> topDropOffs) {
     }
 
-    /**
-     * 事务外执行 FFprobe + FFmpeg 抽帧 + Java2D 安全区热区预览图渲染与入库。
-     */
     public ReleaseBundleView precheckReleaseSafeZone(Long projectId, SafeZonePrecheckRequest req, CanvasActor actor) {
+        return precheckReleaseSafeZone(projectId, req, actor, false);
+    }
+
+    /**
+     * 事务外执行 FFprobe + FFmpeg 抽帧 + Java2D 安全区热区预览图渲染与入库，并受分集租约与锁稿治理保护。
+     */
+    public ReleaseBundleView precheckReleaseSafeZone(Long projectId, SafeZonePrecheckRequest req,
+                                                     CanvasActor actor, boolean humanAction) {
         if (req == null) {
             throw SupervisionException.invalid("安全区预检参数不能为空");
         }
@@ -303,6 +317,17 @@ public class ReleasePackagerAndRetentionFlywheelService {
                 safeZoneHelper.requirePlatformZone(req.platformProfile());
         String masterMediaId = ownershipHelper.validateRequiredMedia(
                 projectId, req.masterVideoMediaId(), "masterVideoMediaId");
+
+        String effHolderId = resolveHolderId(req.holderId());
+        String effOverrideToken = resolveOverrideToken(req.overrideToken());
+        if (leaseService != null) {
+            leaseService.requireWriteAllowed(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId(), effHolderId);
+        }
+        if (governanceService != null) {
+            governanceService.verifyWritableWithoutConsume(
+                    projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId(),
+                    false, false, effOverrideToken, humanAction);
+        }
 
         Path workDir = null;
         Path videoTemp = null;
@@ -339,9 +364,23 @@ public class ReleasePackagerAndRetentionFlywheelService {
         final boolean finalAspect = aspectMatched;
         final Phase4bSafeZoneAndRetentionHelper.SafeZoneMetrics finalMetrics = metrics;
         final String finalPreviewId = previewMediaId;
-        // 事务外预初始化发行包行，杜绝加锁事务内嵌套 REQUIRES_NEW
+        // 事务外预初始化治理行与发行包行，杜绝加锁事务内嵌套 REQUIRES_NEW
+        if (governanceMapper != null) {
+            governanceMapper.insertIgnoreIfAbsent(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId());
+        }
         bundleMapper.insertIgnoreIfAbsent(projectId, req.episodeId(), zone.profileCode(), masterMediaId);
         return runInTransaction(() -> {
+            if (governanceService != null) {
+                governanceService.lockRowForUpdate(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId());
+            }
+            if (leaseService != null) {
+                leaseService.requireWriteAllowed(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId(), effHolderId);
+            }
+            if (governanceService != null) {
+                governanceService.requireWritable(
+                        projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId(),
+                        false, false, effOverrideToken, humanAction);
+            }
             ReleasePackageBundleEntity locked = bundleMapper.selectForUpdate(
                     projectId, req.episodeId(), zone.profileCode());
             locked.setMasterVideoMediaId(masterMediaId);

@@ -59,7 +59,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - 每次产出与返修通过 `fusion_trajectory_record` / `fusion_trajectory_diff_get` 记录演化轨迹；一次过审标杆或赛马胜出镜头调用 `fusion_shot_recipe_distill` 沉淀 8 维配方，复用后通过 `fusion_shot_recipe_feedback` 升降权，并通过 `fusion_flywheel_metrics_get` 追踪跨集一次过审率与单镜成本改善。
 
 ### 5. 多端商业投放安全区发行包与观众留存时间码归因飞轮（闭环 L）
-- **安全区预检与商业发行包**：面向抖音/红果/快手/ReelShort（9:16）及 B 站（16:9）交付前，先调用 `fusion_release_safe_zone_precheck` 在事务外完成 FFprobe 画幅核验、字幕死区与主体 ROI 遮挡风险测算并生成 Java2D 热区预览图；确认达标后调用 `fusion_release_bundle_package` 产出含热区预览图、3 张标题花字封面候选、3 秒 FFmpeg 实裁钩子导流片 MP4 与合规敏感词/模型溯源清单的发行包（发布 `RELEASE_BUNDLE_PACKAGED` 事件）。
+- **安全区预检与商业发行包**：面向抖音/红果/快手/ReelShort（9:16）及 B 站（16:9）交付前，先调用写工具 `fusion_release_safe_zone_precheck`（受 `requestId`、分集租约与锁稿治理保护，支持可选 `holderId` / `dispatchId` / `overrideToken`）在事务外完成 FFprobe 画幅核验、字幕死区与主体 ROI 遮挡风险测算、生成 Java2D 热区预览图并落库发行包预检状态；确认达标后调用 `fusion_release_bundle_package` 产出含热区预览图、3 张标题花字封面候选、3 秒 FFmpeg 实裁钩子导流片 MP4 与合规敏感词/模型溯源清单的发行包（发布 `RELEASE_BUNDLE_PACKAGED` 事件）。
 - **观众留存时间码归因飞轮（严格净差值幂等）**：平台上线后调用 `fusion_retention_telemetry_ingest` 回填单集真实留存时间码曲线、3 秒钩子留存率、完播率与付费转化率；随后调用 `fusion_retention_attribution_analyze`（`writeBackRecipeWeights: true`）按时间码精确归因回具体镜头、`VIRAL_HOOK_PEAK` / `HIGH_HOLD` / `DRAG_ZONE` / `DROP_OFF_SPIKE` 与关联 `ShotRecipe`。同一 `(telemetryId, shotId)` 重复执行归因严格按净差值更新（先回滚上次已应用的权重增量再写入新增量），绝不重复叠加双倍权重；产出的防流失编导策略可通过 `fusion_retention_playbook_recommendations` 查询并在闭环 I 中自动回流至后续创作 worker 的 `fusion_workbench_checkout` 上下文包。
 
 ### 6. 零轮询反应式事件唤醒与 Orca 派工纪律

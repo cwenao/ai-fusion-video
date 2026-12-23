@@ -15,11 +15,13 @@ import com.stonewu.fusion.entity.supervision.phase2a.BibleSceneRigEntity;
 import com.stonewu.fusion.entity.supervision.phase2a.TimelineManifestEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.ShotRecipeEntity;
+import com.stonewu.fusion.entity.supervision.phase3a.SoundscapeEpisodeMixPlanEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.MangaFxLayerSpecEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.SceneAcousticRigEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.SubShotSurgeryPlanEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.TableReadSessionEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.VocalActingScoreEntity;
+import com.stonewu.fusion.entity.supervision.phase4b.ReleasePackageBundleEntity;
 import com.stonewu.fusion.entity.system.User;
 import com.stonewu.fusion.mapper.asset.AssetMapper;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
@@ -33,11 +35,13 @@ import com.stonewu.fusion.mapper.supervision.phase2a.BibleSceneRigMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.TimelineManifestMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.EventOutboxMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ShotRecipeMapper;
+import com.stonewu.fusion.mapper.supervision.phase3a.SoundscapeEpisodeMixPlanMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.MangaFxLayerSpecMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.SceneAcousticRigMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.SubShotSurgeryPlanMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.TableReadSessionMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.VocalActingScoreMapper;
+import com.stonewu.fusion.mapper.supervision.phase4b.ReleasePackageBundleMapper;
 import com.stonewu.fusion.mapper.system.UserMapper;
 import com.stonewu.fusion.security.TokenService;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
@@ -181,6 +185,10 @@ class SupervisionPhase4UnifiedSynergyIT {
     VocalActingScoreMapper vocalActingScoreMapper;
     @Autowired
     TableReadSessionMapper tableReadSessionMapper;
+    @Autowired
+    SoundscapeEpisodeMixPlanMapper mixPlanMapper;
+    @Autowired
+    ReleasePackageBundleMapper releaseBundleMapper;
     @Autowired
     TokenService tokenService;
     @Autowired
@@ -977,6 +985,92 @@ class SupervisionPhase4UnifiedSynergyIT {
                         "timecodeBuckets", List.of(Map.of("startMs", 0, "endMs", 4000, "retentionPct", 81))))
                 .statusCode()).isEqualTo(409);
         leaseService.release(projectId, epLease.leaseToken(), "ep-holder", false);
+
+        // [P2-NEW-1] 父级分集/场次锁稿（镜头仍为 DRAFT）必须计入 dryRun 与 execute 实时锁数；0 命中 bgmDuckingDb 绝不覆写混音计划
+        StoryboardScene scene2 = StoryboardScene.builder().storyboardId(board.getId())
+                .episodeId(ep2.getId()).sceneNumber("S02").sceneHeading("山巅")
+                .sortOrder(2).version(0).build();
+        storyboardSceneMapper.insert(scene2);
+        StoryboardItem ep2DraftShot = StoryboardItem.builder().storyboardId(board.getId())
+                .storyboardEpisodeId(ep2.getId()).storyboardSceneId(scene2.getId())
+                .shotNumber("S2-1").content("远眺").duration(BigDecimal.valueOf(3.0))
+                .sortOrder(1).version(0).build();
+        storyboardItemMapper.insert(ep2DraftShot);
+
+        SoundscapeEpisodeMixPlanEntity untouchedMix = SoundscapeEpisodeMixPlanEntity.builder()
+                .projectId(projectId).episodeId(ep2.getId())
+                .bgmSegmentsJson("[]").sfxEventsJson("[]")
+                .duckingEnabled(0).duckingAttenuationDb(BigDecimal.valueOf(-10.00))
+                .targetLufs(BigDecimal.valueOf(-14.00)).version(0)
+                .createTime(LocalDateTime.now()).updateTime(LocalDateTime.now()).build();
+        mixPlanMapper.insert(untouchedMix);
+
+        // 0 命中 bgmDuckingDb 手令执行后既有混音计划必须完全保持不变
+        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/dry-run",
+                Map.of("directiveCode", "dir-zero-mix", "rawDirectiveText", "第99集BGM闪避-3dB"));
+        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
+                Map.of("directiveCode", "dir-zero-mix", "confirmBreakLocks", false));
+        SoundscapeEpisodeMixPlanEntity afterZeroMix = mixPlanMapper.selectById(untouchedMix.getId());
+        assertThat(afterZeroMix.getDuckingEnabled()).isEqualTo(0);
+        assertThat(afterZeroMix.getDuckingAttenuationDb()).isEqualByComparingTo("-10.00");
+
+        // 锁定父级分集 ep2（镜头仍 DRAFT）-> dryRun 检出 lockedTargetBreakCount=1，非管理员 403，未确认破锁 409
+        governanceService.transition(projectId, TargetKinds.STORYBOARD_EPISODE, ep2.getId(),
+                null, TargetGovernanceState.LOCKED, owner.getId(), "锁集基线", null, true);
+        JsonNode epLockDry = restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/dry-run",
+                Map.of("directiveCode", "dir-parent-ep", "rawDirectiveText", "第2集时长上限2.5秒"));
+        assertThat(epLockDry.path("data").path("lockedTargetBreakCount").asInt()).isEqualTo(1);
+        assertThat(rawPost(editorJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
+                Map.of("directiveCode", "dir-parent-ep", "confirmBreakLocks", true)).statusCode()).isEqualTo(403);
+        assertThat(rawPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
+                Map.of("directiveCode", "dir-parent-ep", "confirmBreakLocks", false)).statusCode()).isEqualTo(409);
+
+        // 解锁 ep2 后改锁父级场次 scene2（镜头仍 DRAFT）-> 同样拦截 403 / 409
+        governanceService.transition(projectId, TargetKinds.STORYBOARD_EPISODE, ep2.getId(),
+                null, TargetGovernanceState.DRAFT, owner.getId(), "解锁分集", null, true);
+        governanceService.transition(projectId, TargetKinds.STORYBOARD_SCENE, scene2.getId(),
+                null, TargetGovernanceState.LOCKED, owner.getId(), "锁场基线", null, true);
+        JsonNode sceneLockDry = restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/dry-run",
+                Map.of("directiveCode", "dir-parent-scene", "rawDirectiveText", "第2集时长上限2.4秒"));
+        assertThat(sceneLockDry.path("data").path("lockedTargetBreakCount").asInt()).isEqualTo(1);
+        assertThat(rawPost(editorJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
+                Map.of("directiveCode", "dir-parent-scene", "confirmBreakLocks", true)).statusCode()).isEqualTo(403);
+        assertThat(rawPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
+                Map.of("directiveCode", "dir-parent-scene", "confirmBreakLocks", false)).statusCode()).isEqualTo(409);
+
+        // [P3-8 residual] precheckReleaseSafeZone 受分集租约与锁稿治理保护（只读 MCP 与锁定分集未授权均拦截，不改写 bundleStatus）
+        String roMcpToken = mcpCredentials.issue(
+                projectId.toString(), ownerActor, "p4h-ro", McpProjectCredentials.READ, 3600).token();
+        JsonNode roSz = callMcpRpc(roMcpToken, "tools/call", Map.of(
+                "name", "fusion_release_safe_zone_precheck",
+                "arguments", Map.of("projectId", projectId.toString(), "requestId", "ro-sz-it-1",
+                        "episodeId", ep1.getId().toString(), "platformProfile", "DOUYIN_9X16",
+                        "masterVideoMediaId", portraitId)));
+        assertThat(roSz.path("isError").asBoolean()).isTrue();
+
+        governanceService.transition(projectId, TargetKinds.STORYBOARD_EPISODE, ep1.getId(),
+                null, TargetGovernanceState.LOCKED, owner.getId(), "锁分集发行包", null, true);
+        assertThat(rawPost(editorJwt,
+                "/api/projects/" + projectId + "/supervision/phase4b/release/safe-zone-precheck",
+                Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",
+                        "masterVideoMediaId", landscapeId)).statusCode()).isEqualTo(409);
+        ReleasePackageBundleEntity ep1Bundle = releaseBundleMapper.selectOne(
+                Wrappers.<ReleasePackageBundleEntity>lambdaQuery()
+                        .eq(ReleasePackageBundleEntity::getProjectId, projectId)
+                        .eq(ReleasePackageBundleEntity::getEpisodeId, ep1.getId())
+                        .eq(ReleasePackageBundleEntity::getPlatformProfile, "DOUYIN_9X16"));
+        assertThat(ep1Bundle.getBundleStatus()).isEqualTo("PACKAGED");
+
+        governanceService.transition(projectId, TargetKinds.STORYBOARD_EPISODE, ep1.getId(),
+                null, TargetGovernanceState.DRAFT, owner.getId(), "解锁分集", null, true);
+        var szLease = leaseService.acquire(projectId,
+                List.of(new TargetLeaseService.LeaseTarget(TargetKinds.STORYBOARD_EPISODE, ep1.getId())),
+                "sz-holder", "disp-sz", 300, "test").getFirst();
+        assertThat(rawPost(ownerJwt,
+                "/api/projects/" + projectId + "/supervision/phase4b/release/safe-zone-precheck",
+                Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",
+                        "masterVideoMediaId", portraitId)).statusCode()).isEqualTo(409);
+        leaseService.release(projectId, szLease.leaseToken(), "sz-holder", false);
     }
 
     private String intake(Path file, String name, String mime, String reqKey, Long projectId, CanvasActor actor)
