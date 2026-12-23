@@ -164,8 +164,25 @@ enum McpProjectTool {
     SEASON_DAG_CLAIM_NEXT(true, "并发安全领活下一个 READY 的整季 DAG 节点（严格受 max_parallel_episodes 约束）"),
     SEASON_DAG_NODE_COMPLETE(true, "回填整季 DAG 节点完成状态并按拓扑自动解锁下游节点"),
     SEASON_CIRCUIT_TRIP(true, "触发跨集血缘实时熔断器，原子冻结其他集数依赖脏资产的节点并记录避免浪费算力"),
-    SEASON_CIRCUIT_RECOVER(true, "校验上游脏资产已脱离 DIRTY 后精准解冻恢复跨集熔断节点");
+    SEASON_CIRCUIT_RECOVER(true, "校验上游脏资产已脱离 DIRTY 后精准解冻恢复跨集熔断节点"),
     // === END PHASE 3B ===
+    // === BEGIN PHASE 4A ===
+    ANCHOR_MATRIX_UPSERT(true, "新增或更新角色变体/道具多视角定妆锚点矩阵并重算完备度门禁"),
+    ANCHOR_MATRIX_COMPLETENESS_GATE(false, "按机位方位角、景别与镜头分级校验多视角定妆锚点完备度"),
+    SCALE_LINEUP_COMPOSE(true, "事务外调用 Java2D 按真实 height_cm 合成角色身高比例尺 PNG 标定板"),
+    VIEW_AWARE_REF_PACK_COMPILE(true, "按机位方位角优选定妆参考槽位并合成实拍级首尾防串脸锚定板"),
+    VIEW_AWARE_REF_PACK_GET(false, "读取镜头机位感知参考图装配包与防串脸分区布局"),
+    SUBSHOT_SURGERY_PLAN_CREATE(true, "创建 L1.5 亚镜头微创手术计划并用 FFmpeg 提取黄金保留段末帧锚点"),
+    SUBSHOT_SURGERY_SPLICE_EXECUTE(true, "事务外执行 FFmpeg 亚镜头断点续接/黑白打击闪帧遮罩/变速裁切无缝拼接"),
+    MANGA_FX_SPEC_UPSERT(true, "新增或更新声明式漫剧原生分格、速度线、闪帧震屏、拟声花字与情绪调色层配置"),
+    MANGA_FX_RENDER(true, "事务外使用 Java2D 叠层与 FFmpeg 滤镜图渲染漫剧原生分格与动效成片"),
+    MANGA_FX_SPEC_GET(false, "读取镜头漫剧原生分格与动效合成层配置"),
+    VOCAL_ACTING_SCORE_UPSERT(true, "新增或更新可执行对白表演谱（情绪唤醒度、语速、气口、抢白接力模式）并重置门禁"),
+    SCENE_ACOUSTIC_RIG_UPSERT(true, "新增或更新场次声学空间预设（混响干湿比、高/低通滤波与距离衰减）"),
+    VOCAL_PROSODY_EMOTION_GATE(true, "事务外真实解码 PCM 测算 RMS 与动态范围，拦截情绪能量错位台词"),
+    TABLE_READ_RENDER(true, "事务外执行声学滤波与 -250ms 抢白叠音混音，渲染整集 Table Read 音轨与轻量预览"),
+    TABLE_READ_APPROVE_OR_GET(true, "查询整集 Table Read 会话或由人类总导演审批锁定对白节奏");
+    // === END PHASE 4A ===
 
     final boolean write;
     final String description;

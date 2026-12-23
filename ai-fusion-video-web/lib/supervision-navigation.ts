@@ -3,7 +3,10 @@ export type SupervisionGroupKey =
   | "showrunner-orchestration"
   | "creation-preview"
   | "narrative-stage-sound"
-  | "exploration-flywheel";
+  | "exploration-flywheel"
+  // BEGIN PHASE 4A
+  | "phase4a-craft-studio";
+  // END PHASE 4A
 
 export type SupervisionTabKey =
   | "decisions"
@@ -21,7 +24,12 @@ export type SupervisionTabKey =
   | "phase3a-soundscape"
   | "phase2b-tournament"
   | "phase2b-runtime"
-  | "phase2b-flywheel";
+  | "phase2b-flywheel"
+  // BEGIN PHASE 4A
+  | "phase4a-anchors"
+  | "phase4a-surgery-mangafx"
+  | "phase4a-vocal-acoustics";
+  // END PHASE 4A
 
 export interface SupervisionTabItem {
   key: SupervisionTabKey;
@@ -87,6 +95,18 @@ export const SUPERVISION_GROUPS: readonly SupervisionGroup[] = [
       { key: "phase2b-flywheel", label: "轨迹与配方飞轮" },
     ],
   },
+  // BEGIN PHASE 4A
+  {
+    key: "phase4a-craft-studio",
+    label: "定妆微创与声学表演",
+    description: "多视角定妆锚点与比例板、L1.5 亚镜头微创与漫剧原生分格动效、对白表演谱与声学空间",
+    tabs: [
+      { key: "phase4a-anchors", label: "定妆锚点与参考装配" },
+      { key: "phase4a-surgery-mangafx", label: "亚镜头微创与漫剧动效" },
+      { key: "phase4a-vocal-acoustics", label: "对白表演与声学空间" },
+    ],
+  },
+  // END PHASE 4A
 ] as const;
 
 export const ALL_SUPERVISION_TABS: readonly SupervisionTabKey[] = SUPERVISION_GROUPS.flatMap((group) =>

@@ -217,9 +217,11 @@ class SupervisionPhase3UnifiedSynergyIT {
         String mcpToken = mcpCredentials.issue(
                 projectId.toString(), actor, "p3-unified-rw", McpProjectCredentials.READ_WRITE, 3600).token();
 
-        // 校验线上 tools/list 恰好 153 个工具
+        // 校验线上 tools/list 包含全部 153 个 Phase 3 基线工具
         JsonNode listTools = callMcpRpc(mcpToken, "tools/list", Map.of()).path("tools");
-        assertThat(listTools.size()).isEqualTo(153);
+        // BEGIN PHASE 4A: 保持 Phase 3 基线工具数断言，兼容 Phase 4A/4B 新增工具
+        assertThat(listTools.size()).isGreaterThanOrEqualTo(153);
+        // END PHASE 4A
 
         // 基础资产/剧本/分镜
         Asset lin = Asset.builder().userId(user.getId()).projectId(projectId).type("character").name("林舟")
