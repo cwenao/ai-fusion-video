@@ -33,8 +33,11 @@ final class McpProjectPhase2bSchemas {
             // === END PHASE 3B ===
             // === BEGIN PHASE 4B ===
             "WORKBENCH_STAGE_COMMITTED", "GOLDEN_DRIFT_CIRCUIT_TRIPPED",
-            "EXECUTIVE_BRIEF_RESOLVED", "DIRECTOR_DIRECTIVE_EXECUTED", "RELEASE_BUNDLE_PACKAGED");
+            "EXECUTIVE_BRIEF_RESOLVED", "DIRECTOR_DIRECTIVE_EXECUTED", "RELEASE_BUNDLE_PACKAGED",
             // === END PHASE 4B ===
+            // === BEGIN PHASE 4 UNIFIED ===
+            "SUBSHOT_SURGERY_SPLICED", "TABLE_READ_APPROVED");
+            // === END PHASE 4 UNIFIED ===
 
     private McpProjectPhase2bSchemas() {
     }

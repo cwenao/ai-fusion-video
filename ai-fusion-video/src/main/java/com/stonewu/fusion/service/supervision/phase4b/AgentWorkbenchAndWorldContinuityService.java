@@ -2,20 +2,26 @@ package com.stonewu.fusion.service.supervision.phase4b;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.AestheticMemoryEntity;
 import com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity;
 import com.stonewu.fusion.entity.supervision.phase2a.VlmCriticReportEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.ShotRecipeEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.AutonomyGovernancePolicyEntity;
+import com.stonewu.fusion.entity.supervision.phase4a.ShotReferencePackEntity;
+import com.stonewu.fusion.entity.supervision.phase4a.TableReadSessionEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.AgentWorkbenchSessionEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.DeadEndMemoryEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.GoldenDriftAuditEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.WorldStateSnapshotEntity;
+import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.supervision.AestheticMemoryMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.VlmCriticReportMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ShotRecipeMapper;
 import com.stonewu.fusion.mapper.supervision.phase3b.AutonomyGovernancePolicyMapper;
+import com.stonewu.fusion.mapper.supervision.phase4a.ShotReferencePackMapper;
+import com.stonewu.fusion.mapper.supervision.phase4a.TableReadSessionMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.AgentWorkbenchSessionMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.DeadEndMemoryMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.GoldenDriftAuditMapper;
@@ -26,6 +32,7 @@ import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.CanonicalTargetKey;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
+import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
@@ -155,6 +162,10 @@ public class AgentWorkbenchAndWorldContinuityService {
     private final ShotRecipeMapper shotRecipeMapper;
     private final AestheticMemoryMapper aestheticMemoryMapper;
     private final VlmCriticReportMapper vlmCriticMapper;
+    private final StoryboardItemMapper storyboardItemMapper;
+    private final ShotReferencePackMapper shotRefPackMapper;
+    private final TableReadSessionMapper tableReadSessionMapper;
+    private final ReleasePackagerAndRetentionFlywheelService releaseRetentionService;
     private final TargetLeaseService leaseService;
     private final TargetGovernanceService governanceService;
     private final ReactiveEventOutboxService eventOutboxService;
@@ -175,6 +186,10 @@ public class AgentWorkbenchAndWorldContinuityService {
             ObjectProvider<ShotRecipeMapper> shotRecipeMapperProvider,
             ObjectProvider<AestheticMemoryMapper> aestheticMemoryMapperProvider,
             ObjectProvider<VlmCriticReportMapper> vlmCriticMapperProvider,
+            ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+            ObjectProvider<ShotReferencePackMapper> shotRefPackMapperProvider,
+            ObjectProvider<TableReadSessionMapper> tableReadSessionMapperProvider,
+            ObjectProvider<ReleasePackagerAndRetentionFlywheelService> releaseRetentionServiceProvider,
             TargetLeaseService leaseService,
             TargetGovernanceService governanceService,
             ReactiveEventOutboxService eventOutboxService,
@@ -192,6 +207,10 @@ public class AgentWorkbenchAndWorldContinuityService {
         this.shotRecipeMapper = getIfAvailable(shotRecipeMapperProvider);
         this.aestheticMemoryMapper = getIfAvailable(aestheticMemoryMapperProvider);
         this.vlmCriticMapper = getIfAvailable(vlmCriticMapperProvider);
+        this.storyboardItemMapper = getIfAvailable(storyboardItemMapperProvider);
+        this.shotRefPackMapper = getIfAvailable(shotRefPackMapperProvider);
+        this.tableReadSessionMapper = getIfAvailable(tableReadSessionMapperProvider);
+        this.releaseRetentionService = getIfAvailable(releaseRetentionServiceProvider);
         this.leaseService = leaseService;
         this.governanceService = governanceService;
         this.eventOutboxService = eventOutboxService;
@@ -500,6 +519,8 @@ public class AgentWorkbenchAndWorldContinuityService {
                 projectId, req.entityKey());
         String entityKey = ref.canonicalKey();
         int episodeNo = req.episodeNo();
+        validateOptionalOwnedVariant(projectId, req.entryActiveVariantId(), "entryActiveVariantId");
+        validateOptionalOwnedVariant(projectId, req.variantSwitch(), "variantSwitch");
 
         // 若本集 ENTRY 尚未建立，冷启动初始化 ENTRY（优先承接上一集 EXIT）
         WorldStateSnapshotEntity entry = lockOrCreateSnapshot(projectId, episodeNo, "ENTRY", entityKey);
@@ -969,20 +990,118 @@ public class AgentWorkbenchAndWorldContinuityService {
         }
         ctx.put("aestheticHighlights", aestheticRules);
 
-        // 按字符预算确定性裁剪非关键摘要，确保始终保留死胡同避坑指令
+        // 闭环 I：自动聚合注入 Phase 4A 机位感知参考包、前置 Table Read 审批与时长摘要、Phase 4B 防流失策略建议
+        CanonicalTargetKey.DirtyTargetRef scopeRef = CanonicalTargetKey.parse(scopeTargetKey);
+        Long resolvedEpisodeId = null;
+        if (TargetKinds.SHOT.equals(scopeRef.targetKind())) {
+            if (storyboardItemMapper != null) {
+                StoryboardItem shot = storyboardItemMapper.selectById(scopeRef.targetId());
+                if (shot != null) {
+                    resolvedEpisodeId = shot.getStoryboardEpisodeId();
+                }
+            }
+            if (shotRefPackMapper != null) {
+                ShotReferencePackEntity refPack = shotRefPackMapper.selectOne(
+                        Wrappers.<ShotReferencePackEntity>lambdaQuery()
+                                .eq(ShotReferencePackEntity::getProjectId, projectId)
+                                .eq(ShotReferencePackEntity::getShotId, scopeRef.targetId())
+                                .last("LIMIT 1"));
+                if (refPack != null) {
+                    Map<String, Object> rp = new LinkedHashMap<>();
+                    rp.put("shotId", refPack.getShotId());
+                    rp.put("cameraAzimuthDeg", refPack.getCameraAzimuthDeg());
+                    rp.put("shotScaleCode", refPack.getShotScaleCode());
+                    rp.put("readinessPassed", Integer.valueOf(1).equals(refPack.getReadinessPassed()));
+                    rp.put("photobashedHeadPlateMediaId", refPack.getPhotobashedHeadPlateMediaId());
+                    rp.put("photobashedTailPlateMediaId", refPack.getPhotobashedTailPlateMediaId());
+                    rp.put("selectedSlotBindings", refPack.getSelectedSlotBindingsJson() == null
+                            ? List.of()
+                            : json.read(refPack.getSelectedSlotBindingsJson(), MAP_TYPE_LIST));
+                    ctx.put("viewAwareRefPack", rp);
+                }
+            }
+        } else if (TargetKinds.STORYBOARD_EPISODE.equals(scopeRef.targetKind())
+                || TargetKinds.SCRIPT_EPISODE.equals(scopeRef.targetKind())) {
+            resolvedEpisodeId = scopeRef.targetId();
+        }
+
+        if (tableReadSessionMapper != null) {
+            var trQuery = Wrappers.<TableReadSessionEntity>lambdaQuery()
+                    .eq(TableReadSessionEntity::getProjectId, projectId);
+            if (resolvedEpisodeId != null) {
+                trQuery.eq(TableReadSessionEntity::getEpisodeId, resolvedEpisodeId);
+            }
+            trQuery.orderByDesc(TableReadSessionEntity::getUpdatedAt).last("LIMIT 1");
+            TableReadSessionEntity tr = tableReadSessionMapper.selectOne(trQuery);
+            if (tr != null) {
+                Map<String, Object> trSummary = new LinkedHashMap<>();
+                trSummary.put("episodeId", tr.getEpisodeId());
+                trSummary.put("lineCount", tr.getLineCount());
+                trSummary.put("totalDurationMs", tr.getTotalDurationMs());
+                trSummary.put("overlapInterruptCount", tr.getOverlapInterruptCount());
+                trSummary.put("emotionMismatchCount", tr.getEmotionMismatchCount());
+                trSummary.put("gatePassed", Integer.valueOf(1).equals(tr.getGatePassed()));
+                trSummary.put("humanApproved", Integer.valueOf(1).equals(tr.getHumanApproved()));
+                trSummary.put("renderedAudioMediaId", tr.getRenderedAudioMediaId());
+                ctx.put("tableReadReadiness", trSummary);
+            }
+        }
+
+        if (releaseRetentionService != null) {
+            ReleasePackagerAndRetentionFlywheelService.PlaybookRecommendationView playbook =
+                    releaseRetentionService.getRetentionPlaybookRecommendations(projectId, resolvedEpisodeId);
+            if (playbook.totalAnalyzedShots() == 0 && resolvedEpisodeId != null) {
+                playbook = releaseRetentionService.getRetentionPlaybookRecommendations(projectId, null);
+            }
+            if (playbook.totalAnalyzedShots() > 0) {
+                Map<String, Object> pb = new LinkedHashMap<>();
+                pb.put("totalAnalyzedShots", playbook.totalAnalyzedShots());
+                pb.put("viralHookCount", playbook.viralHookCount());
+                pb.put("dropOffSpikeCount", playbook.dropOffSpikeCount());
+                pb.put("dragZoneCount", playbook.dragZoneCount());
+                pb.put("recommendations", playbook.recommendations().stream().limit(5).toList());
+                ctx.put("retentionPlaybook", pb);
+            }
+        }
+
+        // 按字符预算确定性裁剪非关键摘要，确保始终保留死胡同避坑指令与关键门禁摘要
+        boolean trimmed = false;
         String serialized = json.write(ctx);
         if (serialized.length() > charBudget) {
             ctx.put("aestheticHighlights", List.of());
             ctx.put("topRecipes", List.of());
+            trimmed = true;
             serialized = json.write(ctx);
         }
         if (serialized.length() > charBudget) {
             ctx.put("bibleVariants", List.of());
-            ctx.put("trimmedForTokenBudget", true);
-        } else {
-            ctx.put("trimmedForTokenBudget", false);
+            if (ctx.containsKey("retentionPlaybook")) {
+                ctx.put("retentionPlaybook", Map.of("trimmed", true));
+            }
+            trimmed = true;
         }
+        ctx.put("trimmedForTokenBudget", trimmed);
         return ctx;
+    }
+
+    private static final TypeReference<List<Map<String, Object>>> MAP_TYPE_LIST = new TypeReference<>() {
+    };
+
+    private void validateOptionalOwnedVariant(Long projectId, Long variantId, String fieldName) {
+        if (variantId == null) {
+            return;
+        }
+        if (variantId <= 0) {
+            throw SupervisionException.invalid(fieldName + " 必须为正整数");
+        }
+        if (bibleVariantMapper == null) {
+            return;
+        }
+        BibleCharacterVariantEntity variant = bibleVariantMapper.selectById(variantId);
+        if (variant == null) {
+            throw SupervisionException.notFound(fieldName + " 对应的角色变体不存在: " + variantId);
+        }
+        ownershipHelper.requireProjectMatch(projectId, variant.getProjectId(), "角色变体", variantId);
     }
 
     private BufferedImage loadStillOrVideoFrame(Path file, Path subDir) throws IOException {

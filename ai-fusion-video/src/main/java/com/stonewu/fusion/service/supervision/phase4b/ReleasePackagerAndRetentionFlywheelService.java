@@ -48,6 +48,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -532,6 +533,12 @@ public class ReleasePackagerAndRetentionFlywheelService {
             }
         }
 
+        // 严格串行锁：先锁定当前遥测曲线行，保证同一 (telemetryId, shotId) 重复归因绝对幂等
+        curve = telemetryMapper.selectForUpdate(projectId, curve.getEpisodeId(), curve.getPlatformProfile());
+        if (curve == null) {
+            throw SupervisionException.notFound("留存曲线不存在或已被删除");
+        }
+
         List<TimecodeBucket> buckets = readBuckets(curve.getTimecodeBucketsJson());
         if (buckets.isEmpty()) {
             return List.of();
@@ -552,12 +559,44 @@ public class ReleasePackagerAndRetentionFlywheelService {
             }
         }
 
-        // 清空该曲线的旧归因记录后重新写入确定性归因结果
-        attributionMapper.delete(Wrappers.<RetentionShotAttributionEntity>lambdaQuery()
-                .eq(RetentionShotAttributionEntity::getProjectId, projectId)
-                .eq(RetentionShotAttributionEntity::getTelemetryId, curve.getId()));
-
+        // 读取该曲线上次已应用的归因记录，用于计算净差值（严禁重复叠加双倍权重）
+        List<RetentionShotAttributionEntity> previousRows = attributionMapper.selectList(
+                Wrappers.<RetentionShotAttributionEntity>lambdaQuery()
+                        .eq(RetentionShotAttributionEntity::getProjectId, projectId)
+                        .eq(RetentionShotAttributionEntity::getTelemetryId, curve.getId()));
         boolean writeBack = Boolean.TRUE.equals(req.writeBackRecipeWeights());
+        boolean hasAppliedBaseline = previousRows.stream().anyMatch(prev ->
+                prev.getLinkedRecipeId() != null
+                        && prev.getRecipeWeightDelta() != null
+                        && Math.abs(prev.getRecipeWeightDelta().doubleValue()) > 1e-9);
+        boolean persistRows = writeBack || !hasAppliedBaseline;
+        TreeMap<Long, RecipeDeltaAcc> recipeAdjustments = new TreeMap<>();
+        if (writeBack) {
+            for (RetentionShotAttributionEntity prev : previousRows) {
+                Long prevRecipeId = prev.getLinkedRecipeId();
+                double prevDelta = prev.getRecipeWeightDelta() == null
+                        ? 0.0
+                        : prev.getRecipeWeightDelta().doubleValue();
+                if (prevRecipeId != null && Math.abs(prevDelta) > 1e-9) {
+                    ownershipHelper.requireOwnedOrGlobalRecipe(projectId, prevRecipeId);
+                    RecipeDeltaAcc acc = recipeAdjustments.computeIfAbsent(prevRecipeId, k -> new RecipeDeltaAcc());
+                    acc.scoreDelta -= prevDelta;
+                    if (prevDelta > 0.0) {
+                        acc.approvedDelta -= 1;
+                    } else {
+                        acc.rejectedDelta -= 1;
+                    }
+                }
+            }
+        }
+
+        // 仅在允许落库时替换旧归因记录；若已有已反写权重基线而本次为 writeBack=false 预演，保留基线以免破坏后续幂等回滚
+        if (persistRows) {
+            attributionMapper.delete(Wrappers.<RetentionShotAttributionEntity>lambdaQuery()
+                    .eq(RetentionShotAttributionEntity::getProjectId, projectId)
+                    .eq(RetentionShotAttributionEntity::getTelemetryId, curve.getId()));
+        }
+
         List<RetentionShotAttributionEntity> saved = new ArrayList<>();
         LocalDateTime now = LocalDateTime.now();
 
@@ -567,42 +606,39 @@ public class ReleasePackagerAndRetentionFlywheelService {
             double deltaPct = Phase4bSafeZoneAndRetentionHelper.round4(endPct - startPct);
 
             String attrClass;
-            double weightDelta;
+            double computedWeightDelta;
             String recommendation;
             if (window.startMs() < 5000L && deltaPct >= -2.0) {
                 attrClass = "VIRAL_HOOK_PEAK";
-                weightDelta = 0.08;
+                computedWeightDelta = 0.08;
                 recommendation = "黄金开场高留存镜头，建议沉淀为项目标准 Hook 配方并优先复用。";
             } else if (deltaPct <= -8.0) {
                 attrClass = "DROP_OFF_SPIKE";
-                weightDelta = -0.10;
+                computedWeightDelta = -0.10;
                 recommendation = "明显掉人断崖（" + deltaPct + "%），建议收紧时长、前置冲突或改用 S 级强动态运镜。";
             } else if (deltaPct >= 0.0) {
                 attrClass = "HIGH_HOLD";
-                weightDelta = 0.05;
+                computedWeightDelta = 0.05;
                 recommendation = "高留存承接镜头，保持当前节奏密度与情绪衔接。";
             } else {
                 attrClass = "DRAG_ZONE";
-                weightDelta = -0.04;
+                computedWeightDelta = -0.04;
                 recommendation = "轻微流失拖拽区（" + deltaPct + "%），建议插入动作反打或压缩纯对白停顿。";
             }
 
             Long linkedRecipeId = explicitBindings.get(window.shotId());
             String linkedBeatType = beatTypeByShot.get(window.shotId());
+            double appliedDelta = (writeBack && linkedRecipeId != null && shotRecipeMapper != null)
+                    ? computedWeightDelta
+                    : 0.0;
 
-            if (writeBack && linkedRecipeId != null && shotRecipeMapper != null) {
-                ShotRecipeEntity recipe = shotRecipeMapper.selectByIdForUpdate(linkedRecipeId);
-                if (recipe != null) {
-                    if (weightDelta > 0) {
-                        recipe.setApprovedCount((recipe.getApprovedCount() == null ? 0 : recipe.getApprovedCount()) + 1);
-                    } else {
-                        recipe.setRejectedCount((recipe.getRejectedCount() == null ? 0 : recipe.getRejectedCount()) + 1);
-                    }
-                    double curScore = recipe.getWinRateScore() == null ? 0.5 : recipe.getWinRateScore().doubleValue();
-                    double nextScore = Phase4bSafeZoneAndRetentionHelper.clamp01(curScore + weightDelta);
-                    recipe.setWinRateScore(BigDecimal.valueOf(nextScore).setScale(4, RoundingMode.HALF_UP));
-                    recipe.setUpdateTime(now);
-                    shotRecipeMapper.updateById(recipe);
+            if (appliedDelta != 0.0) {
+                RecipeDeltaAcc acc = recipeAdjustments.computeIfAbsent(linkedRecipeId, k -> new RecipeDeltaAcc());
+                acc.scoreDelta += appliedDelta;
+                if (appliedDelta > 0.0) {
+                    acc.approvedDelta += 1;
+                } else {
+                    acc.rejectedDelta += 1;
                 }
             }
 
@@ -617,14 +653,47 @@ public class ReleasePackagerAndRetentionFlywheelService {
                     .attributionClass(attrClass)
                     .linkedBeatType(linkedBeatType)
                     .linkedRecipeId(linkedRecipeId)
-                    .recipeWeightDelta(Phase4bSafeZoneAndRetentionHelper.bd4(weightDelta))
+                    .recipeWeightDelta(Phase4bSafeZoneAndRetentionHelper.bd4(appliedDelta))
                     .playbookRecommendation(recommendation)
                     .createdAt(now)
                     .build();
-            attributionMapper.insert(row);
+            if (persistRows) {
+                attributionMapper.insert(row);
+            }
             saved.add(row);
         }
+
+        // 闭环 L：按 recipeId ASC 顺序应用净差值反写 ShotRecipe 商业权重（重复执行净差值为 0，杜绝双倍叠加与死锁）
+        if (writeBack && shotRecipeMapper != null) {
+            for (Map.Entry<Long, RecipeDeltaAcc> entry : recipeAdjustments.entrySet()) {
+                RecipeDeltaAcc acc = entry.getValue();
+                if (Math.abs(acc.scoreDelta) <= 1e-9 && acc.approvedDelta == 0 && acc.rejectedDelta == 0) {
+                    continue;
+                }
+                ShotRecipeEntity recipe = shotRecipeMapper.selectByIdForUpdate(entry.getKey());
+                if (recipe == null) {
+                    continue;
+                }
+                int nextApproved = Math.max(0,
+                        (recipe.getApprovedCount() == null ? 0 : recipe.getApprovedCount()) + acc.approvedDelta);
+                int nextRejected = Math.max(0,
+                        (recipe.getRejectedCount() == null ? 0 : recipe.getRejectedCount()) + acc.rejectedDelta);
+                double curScore = recipe.getWinRateScore() == null ? 0.5 : recipe.getWinRateScore().doubleValue();
+                double nextScore = Phase4bSafeZoneAndRetentionHelper.clamp01(curScore + acc.scoreDelta);
+                recipe.setApprovedCount(nextApproved);
+                recipe.setRejectedCount(nextRejected);
+                recipe.setWinRateScore(BigDecimal.valueOf(nextScore).setScale(4, RoundingMode.HALF_UP));
+                recipe.setUpdateTime(now);
+                shotRecipeMapper.updateById(recipe);
+            }
+        }
         return saved.stream().map(this::toAttributionView).toList();
+    }
+
+    private static final class RecipeDeltaAcc {
+        double scoreDelta;
+        int approvedDelta;
+        int rejectedDelta;
     }
 
     public PlaybookRecommendationView getRetentionPlaybookRecommendations(Long projectId, Long episodeId) {

@@ -241,7 +241,10 @@ class McpProjectPhase4bSupervision {
                         ? node.get("bgmDuckingDb").doubleValue() : null,
                 node.path("lutPreset").asText(null),
                 node.path("motionPreset").asText(null),
-                node.path("setShotTier").asText(null));
+                node.path("setShotTier").asText(null),
+                node.path("panelLayout").asText(null),
+                node.path("speedlineStyle").asText(null),
+                node.path("acousticSpacePreset").asText(null));
     }
 
     private List<ReleasePackagerAndRetentionFlywheelService.TimecodeBucket> readBuckets(JsonNode node) {

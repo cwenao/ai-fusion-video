@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.asset.Asset;
+import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity;
 import com.stonewu.fusion.entity.supervision.phase2a.BibleSceneRigEntity;
@@ -12,16 +13,23 @@ import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.ScaleLineupBoardEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.ShotReferencePackEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.VisualAnchorMatrixEntity;
+import com.stonewu.fusion.entity.supervision.phase4b.WorldStateSnapshotEntity;
+import com.stonewu.fusion.mapper.asset.AssetMapper;
+import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.ScaleLineupBoardMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.ShotReferencePackMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.VisualAnchorMatrixMapper;
+import com.stonewu.fusion.mapper.supervision.phase4b.WorldStateSnapshotMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.media.model.MediaResource;
+import com.stonewu.fusion.service.supervision.CanonicalTargetKey;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -56,6 +64,8 @@ public class TurnaroundAnchorAndRefPackerService {
     };
     private static final TypeReference<List<SlotBinding>> SLOT_BINDING_LIST = new TypeReference<>() {
     };
+    private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
+    };
     private static final TypeReference<List<Phase4aMediaCompositorHelper.AntiBleedZone>> ZONE_LIST =
             new TypeReference<>() {
             };
@@ -63,11 +73,41 @@ public class TurnaroundAnchorAndRefPackerService {
     private final VisualAnchorMatrixMapper anchorMapper;
     private final ScaleLineupBoardMapper lineupMapper;
     private final ShotReferencePackMapper refPackMapper;
+    private final WorldStateSnapshotMapper worldStateMapper;
+    private final StoryboardEpisodeMapper storyboardEpisodeMapper;
+    private final AssetMapper assetMapper;
     private final Phase4aOwnershipHelper ownership;
     private final Phase2aManagedMediaHelper mediaHelper;
     private final Phase4aMediaCompositorHelper compositor;
     private final PlatformTransactionManager transactionManager;
     private final CanvasJson json;
+
+    @Autowired
+    public TurnaroundAnchorAndRefPackerService(
+            VisualAnchorMatrixMapper anchorMapper,
+            ScaleLineupBoardMapper lineupMapper,
+            ShotReferencePackMapper refPackMapper,
+            ObjectProvider<WorldStateSnapshotMapper> worldStateMapperProvider,
+            ObjectProvider<StoryboardEpisodeMapper> storyboardEpisodeMapperProvider,
+            ObjectProvider<AssetMapper> assetMapperProvider,
+            Phase4aOwnershipHelper ownership,
+            Phase2aManagedMediaHelper mediaHelper,
+            Phase4aMediaCompositorHelper compositor,
+            PlatformTransactionManager transactionManager,
+            CanvasJson json) {
+        this.anchorMapper = anchorMapper;
+        this.lineupMapper = lineupMapper;
+        this.refPackMapper = refPackMapper;
+        this.worldStateMapper = worldStateMapperProvider == null ? null : worldStateMapperProvider.getIfAvailable();
+        this.storyboardEpisodeMapper = storyboardEpisodeMapperProvider == null
+                ? null : storyboardEpisodeMapperProvider.getIfAvailable();
+        this.assetMapper = assetMapperProvider == null ? null : assetMapperProvider.getIfAvailable();
+        this.ownership = ownership;
+        this.mediaHelper = mediaHelper;
+        this.compositor = compositor;
+        this.transactionManager = transactionManager;
+        this.json = json;
+    }
 
     public TurnaroundAnchorAndRefPackerService(
             VisualAnchorMatrixMapper anchorMapper,
@@ -81,6 +121,9 @@ public class TurnaroundAnchorAndRefPackerService {
         this.anchorMapper = anchorMapper;
         this.lineupMapper = lineupMapper;
         this.refPackMapper = refPackMapper;
+        this.worldStateMapper = null;
+        this.storyboardEpisodeMapper = null;
+        this.assetMapper = null;
         this.ownership = ownership;
         this.mediaHelper = mediaHelper;
         this.compositor = compositor;
@@ -517,8 +560,26 @@ public class TurnaroundAnchorAndRefPackerService {
                 ? req.colorTempTag().trim()
                 : (sceneRig == null ? null : sceneRig.getColorTempTag());
 
+        // 闭环 I：只读读取该集 World-State ENTRY（或最新已结算 EXIT）快照，未显式强制覆盖时纳入变体与道具优选
+        List<WorldStateSnapshotEntity> worldStates = loadWorldStateForShot(projectId, shot);
+        boolean usedWorldStateVariant = false;
+        boolean usedWorldStateProps = false;
         List<ActorRefInput> resolvedActors = resolveActorsForRefPack(projectId, req, blocking);
-        List<Long> propIds = req.propAssetIds() == null ? List.of() : req.propAssetIds();
+        if ((req.actors() == null || req.actors().isEmpty()) && !worldStates.isEmpty()) {
+            List<ActorRefInput> applied = applyWorldStateVariants(projectId, resolvedActors, worldStates);
+            if (applied != null) {
+                resolvedActors = applied;
+                usedWorldStateVariant = true;
+            }
+        }
+        List<Long> propIds = req.propAssetIds() == null ? new ArrayList<>() : new ArrayList<>(req.propAssetIds());
+        if (propIds.isEmpty() && !worldStates.isEmpty()) {
+            List<Long> derivedProps = derivePropIdsFromWorldState(projectId, worldStates);
+            if (!derivedProps.isEmpty()) {
+                propIds.addAll(derivedProps);
+                usedWorldStateProps = true;
+            }
+        }
         for (Long propId : propIds) {
             ownership.requireOwnedAsset(projectId, propId, "propAsset");
         }
@@ -556,9 +617,13 @@ public class TurnaroundAnchorAndRefPackerService {
             }
             if (chosenMedia != null) {
                 double screenX = a.screenXRatio() != null
-                        ? clamp(a.screenXRatio(), 0.12, 0.88)
+                        ? boundedDouble(a.screenXRatio(), 0.05, 0.95, "screenXRatio")
                         : (resolvedActors.size() == 1 ? 0.5 : 0.25 + (0.5 * i / Math.max(1, resolvedActors.size() - 1)));
-                double depthScale = a.depthScale() != null ? clamp(a.depthScale(), 0.55, 1.25) : 1.0;
+                screenX = clamp(screenX, 0.12, 0.88);
+                double depthScale = a.depthScale() != null
+                        ? boundedDouble(a.depthScale(), 0.4, 1.5, "depthScale")
+                        : 1.0;
+                depthScale = clamp(depthScale, 0.55, 1.25);
                 double heightCm = matrix.getHeightCm() == null ? 172.0 : matrix.getHeightCm().doubleValue();
                 candidateBindings.add(new SlotBinding(
                         "CHARACTER_VARIANT", a.characterVariantId(), label, actualSlot, chosenMedia,
@@ -598,10 +663,21 @@ public class TurnaroundAnchorAndRefPackerService {
         if (selected.isEmpty()) {
             missingNotes.add("未选中任何有效定妆参考槽位");
         }
+        String worldStateNote = "";
+        if (usedWorldStateVariant || usedWorldStateProps) {
+            List<String> parts = new ArrayList<>();
+            if (usedWorldStateVariant) {
+                parts.add("activeVariantId");
+            }
+            if (usedWorldStateProps) {
+                parts.add("propInventory");
+            }
+            worldStateNote = "（已自动联动世界状态: " + String.join("+", parts) + "）";
+        }
         String diagnosis = missingNotes.isEmpty()
                 ? "机位方位角 " + round1(camAzimuth) + "° (" + scaleCode + (shotTier == null ? "" : "/" + shotTier)
-                + ") 全部锚点就绪，已锁定 " + selected.size() + "/" + maxBudget + " 槽位"
-                : String.join("；", missingNotes);
+                + ") 全部锚点就绪，已锁定 " + selected.size() + "/" + maxBudget + " 槽位" + worldStateNote
+                : String.join("；", missingNotes) + worldStateNote;
 
         // 事务外真实合成首帧与尾帧实拍级锚定板
         List<Path> tempFiles = new ArrayList<>();
@@ -788,6 +864,129 @@ public class TurnaroundAnchorAndRefPackerService {
             }
         }
         return derived;
+    }
+
+    private List<WorldStateSnapshotEntity> loadWorldStateForShot(Long projectId, StoryboardItem shot) {
+        if (worldStateMapper == null || shot == null) {
+            return List.of();
+        }
+        Integer episodeNo = null;
+        if (storyboardEpisodeMapper != null && shot.getStoryboardEpisodeId() != null) {
+            StoryboardEpisode ep = storyboardEpisodeMapper.selectById(shot.getStoryboardEpisodeId());
+            if (ep != null) {
+                episodeNo = ep.getEpisodeNumber();
+            }
+        }
+        if (episodeNo != null && episodeNo > 0) {
+            List<WorldStateSnapshotEntity> entry = worldStateMapper.selectList(
+                    Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
+                            .eq(WorldStateSnapshotEntity::getProjectId, projectId)
+                            .eq(WorldStateSnapshotEntity::getEpisodeNo, episodeNo)
+                            .eq(WorldStateSnapshotEntity::getBoundaryType, "ENTRY")
+                            .orderByAsc(WorldStateSnapshotEntity::getEntityKey));
+            if (entry != null && !entry.isEmpty()) {
+                return entry;
+            }
+            List<WorldStateSnapshotEntity> prevExits = worldStateMapper.selectList(
+                    Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
+                            .eq(WorldStateSnapshotEntity::getProjectId, projectId)
+                            .le(WorldStateSnapshotEntity::getEpisodeNo, episodeNo)
+                            .eq(WorldStateSnapshotEntity::getBoundaryType, "EXIT")
+                            .orderByDesc(WorldStateSnapshotEntity::getEpisodeNo)
+                            .orderByAsc(WorldStateSnapshotEntity::getEntityKey));
+            if (prevExits != null && !prevExits.isEmpty()) {
+                int latestEp = prevExits.getFirst().getEpisodeNo();
+                return prevExits.stream()
+                        .filter(s -> Objects.equals(s.getEpisodeNo(), latestEp))
+                        .toList();
+            }
+        }
+        List<WorldStateSnapshotEntity> latest = worldStateMapper.selectList(
+                Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
+                        .eq(WorldStateSnapshotEntity::getProjectId, projectId)
+                        .orderByDesc(WorldStateSnapshotEntity::getEpisodeNo)
+                        .orderByAsc(WorldStateSnapshotEntity::getEntityKey)
+                        .last("LIMIT 10"));
+        return latest == null ? List.of() : latest;
+    }
+
+    private List<ActorRefInput> applyWorldStateVariants(Long projectId,
+                                                        List<ActorRefInput> derivedActors,
+                                                        List<WorldStateSnapshotEntity> snapshots) {
+        Map<Long, Long> variantByAssetId = new LinkedHashMap<>();
+        List<Long> fallbackVariants = new ArrayList<>();
+        for (WorldStateSnapshotEntity snap : snapshots) {
+            Long vid = snap.getActiveVariantId();
+            if (vid == null || vid <= 0) {
+                continue;
+            }
+            BibleCharacterVariantEntity variant = ownership.requireOwnedCharacterVariant(projectId, vid);
+            if (variant != null && variant.getCharacterAssetId() != null) {
+                variantByAssetId.putIfAbsent(variant.getCharacterAssetId(), vid);
+            }
+            if (!fallbackVariants.contains(vid)) {
+                fallbackVariants.add(vid);
+            }
+        }
+        if (fallbackVariants.isEmpty()) {
+            return null;
+        }
+        if (derivedActors.isEmpty()) {
+            List<ActorRefInput> fromWorld = new ArrayList<>();
+            for (Long vid : fallbackVariants) {
+                fromWorld.add(new ActorRefInput(vid, null, 0.0, null, null));
+            }
+            return fromWorld;
+        }
+        boolean changed = false;
+        List<ActorRefInput> updated = new ArrayList<>(derivedActors.size());
+        for (ActorRefInput actorInput : derivedActors) {
+            BibleCharacterVariantEntity currentVar =
+                    ownership.requireOwnedCharacterVariant(projectId, actorInput.characterVariantId());
+            Long charAssetId = currentVar == null ? null : currentVar.getCharacterAssetId();
+            Long worldVariantId = charAssetId == null ? null : variantByAssetId.get(charAssetId);
+            if (worldVariantId != null && !worldVariantId.equals(actorInput.characterVariantId())) {
+                updated.add(new ActorRefInput(
+                        worldVariantId, actorInput.label(), actorInput.facingDeg(),
+                        actorInput.screenXRatio(), actorInput.depthScale()));
+                changed = true;
+            } else {
+                updated.add(actorInput);
+            }
+        }
+        return changed ? updated : null;
+    }
+
+    private List<Long> derivePropIdsFromWorldState(Long projectId, List<WorldStateSnapshotEntity> snapshots) {
+        if (assetMapper == null) {
+            return List.of();
+        }
+        List<String> propNames = new ArrayList<>();
+        for (WorldStateSnapshotEntity snap : snapshots) {
+            if (!hasText(snap.getPropInventoryJson())) {
+                continue;
+            }
+            List<String> parsed = json.read(snap.getPropInventoryJson(), STRING_LIST);
+            if (parsed != null) {
+                for (String name : parsed) {
+                    if (hasText(name) && !propNames.contains(name.trim())) {
+                        propNames.add(name.trim());
+                    }
+                }
+            }
+        }
+        if (propNames.isEmpty()) {
+            return List.of();
+        }
+        List<Asset> props = assetMapper.selectList(Wrappers.<Asset>lambdaQuery()
+                .eq(Asset::getProjectId, projectId)
+                .eq(Asset::getType, "prop")
+                .in(Asset::getName, propNames)
+                .orderByAsc(Asset::getId));
+        if (props == null || props.isEmpty()) {
+            return List.of();
+        }
+        return props.stream().map(Asset::getId).toList();
     }
 
     private double deriveCameraAzimuthFromBlocking(StageBlockingPlanEntity blocking) {

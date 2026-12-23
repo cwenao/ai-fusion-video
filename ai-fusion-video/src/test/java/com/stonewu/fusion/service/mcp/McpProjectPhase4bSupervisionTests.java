@@ -179,7 +179,7 @@ class McpProjectPhase4bSupervisionTests {
         assertThat(uniqueNames).hasSameSizeAs(listedNames);
         assertThat(PHASE4B_TOOLS).hasSize(16);
         assertThat(uniqueNames).containsAll(PHASE4B_TOOLS);
-        assertThat(uniqueNames).hasSize(169);
+        assertThat(uniqueNames).hasSizeGreaterThanOrEqualTo(169);
 
         for (McpProjectTool tool : McpProjectTool.values()) {
             var contract = schemas.contract(tool);

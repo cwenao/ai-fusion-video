@@ -14,7 +14,10 @@ import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
+import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -30,8 +33,11 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -66,6 +72,8 @@ public class SubShotSurgeryAndMangaFxService {
     private final SubShotSurgeryPlanMapper surgeryMapper;
     private final MangaFxLayerSpecMapper fxMapper;
     private final StoryboardItemMapper storyboardItemMapper;
+    private final AnimaticAndTimelineService animaticAndTimelineService;
+    private final ReactiveEventOutboxService eventOutboxService;
     private final Phase4aOwnershipHelper ownership;
     private final Phase2aManagedMediaHelper mediaHelper;
     private final Phase4aMediaCompositorHelper compositor;
@@ -77,6 +85,8 @@ public class SubShotSurgeryAndMangaFxService {
             SubShotSurgeryPlanMapper surgeryMapper,
             MangaFxLayerSpecMapper fxMapper,
             ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
+            ObjectProvider<AnimaticAndTimelineService> animaticAndTimelineServiceProvider,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxServiceProvider,
             Phase4aOwnershipHelper ownership,
             Phase2aManagedMediaHelper mediaHelper,
             Phase4aMediaCompositorHelper compositor,
@@ -86,6 +96,10 @@ public class SubShotSurgeryAndMangaFxService {
         this.fxMapper = fxMapper;
         this.storyboardItemMapper = storyboardItemMapperProvider == null
                 ? null : storyboardItemMapperProvider.getIfAvailable();
+        this.animaticAndTimelineService = animaticAndTimelineServiceProvider == null
+                ? null : animaticAndTimelineServiceProvider.getIfAvailable();
+        this.eventOutboxService = eventOutboxServiceProvider == null
+                ? null : eventOutboxServiceProvider.getIfAvailable();
         this.ownership = ownership;
         this.mediaHelper = mediaHelper;
         this.compositor = compositor;
@@ -105,6 +119,8 @@ public class SubShotSurgeryAndMangaFxService {
         this.surgeryMapper = surgeryMapper;
         this.fxMapper = fxMapper;
         this.storyboardItemMapper = storyboardItemMapper;
+        this.animaticAndTimelineService = null;
+        this.eventOutboxService = null;
         this.ownership = ownership;
         this.mediaHelper = mediaHelper;
         this.compositor = compositor;
@@ -144,8 +160,17 @@ public class SubShotSurgeryAndMangaFxService {
             String bridgeClipMediaId,
             Double speedFactor,
             Boolean applyToShot,
+            Boolean applyToTimeline,
             String holderId,
             String overrideToken) {
+        public SurgerySpliceRequest(
+                String bridgeClipMediaId,
+                Double speedFactor,
+                Boolean applyToShot,
+                String holderId,
+                String overrideToken) {
+            this(bridgeClipMediaId, speedFactor, applyToShot, false, holderId, overrideToken);
+        }
     }
 
     public record MangaFxSpecUpsertRequest(
@@ -306,8 +331,10 @@ public class SubShotSurgeryAndMangaFxService {
             throw SupervisionException.invalid("speedFactor 必须在 [0.5, 2.0] 范围内");
         }
         boolean applyToShot = req != null && Boolean.TRUE.equals(req.applyToShot());
+        boolean applyToTimeline = req != null && Boolean.TRUE.equals(req.applyToTimeline());
+        boolean writeProtected = applyToShot || applyToTimeline;
         ownership.verifyControlledWriteAllowedWithoutConsume(
-                projectId, TargetKinds.SHOT, plan.getShotId(), applyToShot, applyToShot,
+                projectId, TargetKinds.SHOT, plan.getShotId(), writeProtected, writeProtected,
                 req == null ? null : req.holderId(), req == null ? null : req.overrideToken(), humanAction);
 
         List<Phase4aMediaCompositorHelper.TimeRangeMs> keepRanges = json.read(plan.getKeepRangesJson(), RANGE_LIST);
@@ -361,7 +388,7 @@ public class SubShotSurgeryAndMangaFxService {
 
         return inTx(() -> {
             ownership.requireControlledWriteAllowed(
-                    projectId, TargetKinds.SHOT, plan.getShotId(), applyToShot, applyToShot,
+                    projectId, TargetKinds.SHOT, plan.getShotId(), writeProtected, writeProtected,
                     req == null ? null : req.holderId(), req == null ? null : req.overrideToken(), humanAction);
             SubShotSurgeryPlanEntity locked = surgeryMapper.selectByIdForUpdate(projectId, planId);
             if (locked == null) {
@@ -369,16 +396,46 @@ public class SubShotSurgeryAndMangaFxService {
             }
             locked.setBridgeClipMediaId(bridgeMediaId);
             locked.setSplicedOutputMediaId(splicedMediaId);
-            locked.setStatus(applyToShot ? "APPLIED" : "SPLICED");
+            locked.setStatus(writeProtected ? "APPLIED" : "SPLICED");
             locked.setDiagnosisNote(probeNote);
             locked.setUpdatedAt(LocalDateTime.now());
             surgeryMapper.updateById(locked);
-            if (applyToShot && storyboardItemMapper != null) {
+            Long episodeId = null;
+            if (storyboardItemMapper != null) {
                 StoryboardItem shot = storyboardItemMapper.selectById(locked.getShotId());
                 if (shot != null) {
-                    shot.setVideoUrl(MediaReference.of(splicedMediaId));
-                    storyboardItemMapper.updateById(shot);
+                    episodeId = shot.getStoryboardEpisodeId();
+                    if (applyToShot) {
+                        shot.setVideoUrl(MediaReference.of(splicedMediaId));
+                        storyboardItemMapper.updateById(shot);
+                    }
                 }
+            }
+            Long timelineManifestId = null;
+            Integer timelineVersion = null;
+            if (applyToTimeline && animaticAndTimelineService != null) {
+                AnimaticAndTimelineService.HotSwapResult swapped = animaticAndTimelineService.refreshShotMediaOnTimeline(
+                        projectId, episodeId, locked.getShotId(), splicedMediaId, null,
+                        actor == null ? null : actor.userId(), humanAction);
+                timelineManifestId = swapped.manifestId();
+                timelineVersion = swapped.manifestVersion();
+            }
+            if (writeProtected && eventOutboxService != null) {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("mode", "SUBSHOT_SURGERY_SPLICE");
+                payload.put("planId", locked.getId());
+                payload.put("shotId", locked.getShotId());
+                payload.put("splicedOutputMediaId", splicedMediaId);
+                payload.put("surgeryStrategy", locked.getSurgeryStrategy());
+                payload.put("appliedToShot", applyToShot);
+                payload.put("appliedToTimeline", applyToTimeline);
+                payload.put("timelineManifestId", timelineManifestId);
+                payload.put("timelineVersion", timelineVersion);
+                payload.put("savedComputePct", locked.getSavedComputePct());
+                payload.put("actorId", actor == null ? null : actor.userId());
+                eventOutboxService.publishEvent(
+                        projectId, null, Phase2bEventTypes.SUBSHOT_SURGERY_SPLICED,
+                        "subshotSurgeryPlan", locked.getId(), payload);
             }
             return toSurgeryView(locked);
         });
@@ -505,6 +562,9 @@ public class SubShotSurgeryAndMangaFxService {
             int width = req.width() != null ? req.width() : (probe.width() != null && probe.width() >= 320 ? probe.width() : 640);
             int height = req.height() != null ? req.height() : (probe.height() != null && probe.height() >= 180 ? probe.height() : 360);
             int fps = req.fps() != null ? req.fps() : 24;
+            if (width < 320 || width > 1920 || height < 180 || height > 1080 || fps < 12 || fps > 60) {
+                throw SupervisionException.invalid("width 须在 [320,1920]、height 须在 [180,1080]、fps 须在 [12,60]");
+            }
 
             Path outMp4 = Files.createTempFile("afv-p4a-fx-out-", ".mp4");
             tempFiles.add(outMp4);
@@ -538,20 +598,158 @@ public class SubShotSurgeryAndMangaFxService {
                 throw SupervisionException.notFound("漫剧动效配置不存在");
             }
             locked.setRenderedFxMediaId(renderedMediaId);
+            Long timelineManifestId = null;
+            Integer timelineVersion = null;
             if (apply) {
                 locked.setAppliedToTimeline(1);
+                Long episodeId = null;
                 if (storyboardItemMapper != null) {
                     StoryboardItem s = storyboardItemMapper.selectById(locked.getShotId());
                     if (s != null) {
+                        episodeId = s.getStoryboardEpisodeId();
                         s.setVideoUrl(MediaReference.of(renderedMediaId));
                         storyboardItemMapper.updateById(s);
                     }
+                }
+                if (animaticAndTimelineService != null && containsShotOnTimeline(projectId, episodeId, locked.getShotId())) {
+                    AnimaticAndTimelineService.HotSwapResult swapped = animaticAndTimelineService.refreshShotMediaOnTimeline(
+                            projectId, episodeId, locked.getShotId(), renderedMediaId, null,
+                            actor == null ? null : actor.userId(), humanAction);
+                    timelineManifestId = swapped.manifestId();
+                    timelineVersion = swapped.manifestVersion();
+                }
+                if (eventOutboxService != null) {
+                    Map<String, Object> payload = new LinkedHashMap<>();
+                    payload.put("mode", "MANGA_FX_RENDER");
+                    payload.put("specId", locked.getId());
+                    payload.put("shotId", locked.getShotId());
+                    payload.put("renderedFxMediaId", renderedMediaId);
+                    payload.put("panelLayout", locked.getPanelLayout());
+                    payload.put("moodLutPreset", locked.getMoodLutPreset());
+                    payload.put("appliedToTimeline", true);
+                    payload.put("timelineManifestId", timelineManifestId);
+                    payload.put("timelineVersion", timelineVersion);
+                    payload.put("actorId", actor == null ? null : actor.userId());
+                    eventOutboxService.publishEvent(
+                            projectId, null, Phase2bEventTypes.SUBSHOT_SURGERY_SPLICED,
+                            "mangaFxSpec", locked.getId(), payload);
                 }
             }
             locked.setUpdatedAt(LocalDateTime.now());
             fxMapper.updateById(locked);
             return toMangaFxView(locked);
         });
+    }
+
+    /**
+     * 闭环 J：供总导演 10 秒拍板简报（OPTION_A_SALVAGE）在既有事务内零 FFmpeg I/O 创建/关联 L1.5 手术计划。
+     */
+    public Long createOrLinkSalvagePlanInCurrentTx(Long projectId, Long shotId, String sourceVideoMediaId,
+                                                   long estimatedDurationMs, String diagnosisNote) {
+        ownership.requireProjectId(projectId);
+        ownership.requireOwnedShot(projectId, shotId);
+        String verifiedMedia = ownership.verifyRequiredManagedMedia(projectId, sourceVideoMediaId, "sourceVideoMediaId");
+        SubShotSurgeryPlanEntity existing = surgeryMapper.selectOne(Wrappers.<SubShotSurgeryPlanEntity>lambdaQuery()
+                .eq(SubShotSurgeryPlanEntity::getProjectId, projectId)
+                .eq(SubShotSurgeryPlanEntity::getShotId, shotId)
+                .eq(SubShotSurgeryPlanEntity::getSourceVideoMediaId, verifiedMedia)
+                .in(SubShotSurgeryPlanEntity::getStatus, List.of("PLANNED", "ANCHOR_EXTRACTED"))
+                .orderByDesc(SubShotSurgeryPlanEntity::getId)
+                .last("LIMIT 1"));
+        if (existing != null) {
+            return existing.getId();
+        }
+        long durMs = Math.max(1000L, estimatedDurationMs);
+        long splitMs = Math.max(500L, Math.round(durMs * 0.70));
+        if (splitMs >= durMs) {
+            splitMs = durMs - 1L;
+        }
+        List<Phase4aMediaCompositorHelper.TimeRangeMs> keep = List.of(
+                new Phase4aMediaCompositorHelper.TimeRangeMs(0L, splitMs));
+        List<Phase4aMediaCompositorHelper.TimeRangeMs> defect = List.of(
+                new Phase4aMediaCompositorHelper.TimeRangeMs(splitMs, durMs));
+        double savedPct = Math.min(100.0, Math.round((splitMs * 10000.0) / durMs) / 100.0);
+        LocalDateTime now = LocalDateTime.now();
+        SubShotSurgeryPlanEntity created = SubShotSurgeryPlanEntity.builder()
+                .projectId(projectId)
+                .shotId(shotId)
+                .sourceVideoMediaId(verifiedMedia)
+                .keepRangesJson(json.write(keep))
+                .defectRangesJson(json.write(defect))
+                .surgeryStrategy("TAIL_BRIDGE_GEN")
+                .savedComputePct(dec(savedPct, 2))
+                .status("PLANNED")
+                .diagnosisNote(hasText(diagnosisNote) ? diagnosisNote.trim() : "十秒拍板简报自动派发 L1.5 亚镜头抢救计划")
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        surgeryMapper.insert(created);
+        return created.getId();
+    }
+
+    /**
+     * 闭环 K：供全局导演手令在已锁 afv_target_governance 的当前事务内批量 upsert 漫剧 LUT/分格/速度线预设并重置应用态。
+     * 冷启动懒初始化严格走 REQUIRES_NEW + insertIgnoreIfAbsent。
+     */
+    public MangaFxSpecView upsertMangaFxSpecFromDirective(Long projectId, Long shotId,
+                                                         String panelLayout, String speedlineStyle,
+                                                         String moodLutPreset) {
+        ownership.requireProjectId(projectId);
+        ownership.requireOwnedShot(projectId, shotId);
+        String layout = hasText(panelLayout)
+                ? normalizeEnum(panelLayout, VALID_PANEL_LAYOUTS, "FULL", "panelLayout") : null;
+        String speedline = hasText(speedlineStyle)
+                ? normalizeEnum(speedlineStyle, VALID_SPEEDLINES, "NONE", "speedlineStyle") : null;
+        String lut = hasText(moodLutPreset)
+                ? normalizeEnum(moodLutPreset, VALID_MOOD_LUTS, "NONE", "moodLutPreset") : null;
+        if (layout == null && speedline == null && lut == null) {
+            return null;
+        }
+        ensureMangaFxRowExists(projectId, shotId);
+        MangaFxLayerSpecEntity locked = fxMapper.selectForUpdate(projectId, shotId);
+        if (locked == null) {
+            throw SupervisionException.notFound("漫剧动效配置初始化失败");
+        }
+        if (layout != null) {
+            locked.setPanelLayout(layout);
+        }
+        if (speedline != null) {
+            locked.setSpeedlineStyle(speedline);
+        }
+        if (lut != null) {
+            locked.setMoodLutPreset(lut);
+        }
+        locked.setAppliedToTimeline(0);
+        locked.setUpdatedAt(LocalDateTime.now());
+        fxMapper.updateById(locked);
+        return toMangaFxView(locked);
+    }
+
+    public static boolean isValidPanelLayout(String raw) {
+        return raw != null && VALID_PANEL_LAYOUTS.contains(raw.trim().toUpperCase(Locale.ROOT));
+    }
+
+    public static boolean isValidSpeedlineStyle(String raw) {
+        return raw != null && VALID_SPEEDLINES.contains(raw.trim().toUpperCase(Locale.ROOT));
+    }
+
+    public static boolean isValidMoodLutPreset(String raw) {
+        return raw != null && VALID_MOOD_LUTS.contains(raw.trim().toUpperCase(Locale.ROOT));
+    }
+
+    private boolean containsShotOnTimeline(Long projectId, Long episodeId, Long shotId) {
+        if (animaticAndTimelineService == null) {
+            return false;
+        }
+        List<AnimaticAndTimelineService.TimelineManifestView> manifests =
+                animaticAndTimelineService.listTimelineManifests(projectId, episodeId);
+        for (AnimaticAndTimelineService.TimelineManifestView manifest : manifests) {
+            if (manifest.videoClips() != null
+                    && manifest.videoClips().stream().anyMatch(c -> Objects.equals(c.shotId(), shotId))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public List<Phase4aMediaCompositorHelper.TimeRangeMs> validateRanges(

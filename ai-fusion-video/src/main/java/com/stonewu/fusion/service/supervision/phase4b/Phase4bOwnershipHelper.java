@@ -256,14 +256,22 @@ public class Phase4bOwnershipHelper {
         if (directiveMapper == null) {
             throw SupervisionException.notFound("导演手令 " + directiveCode + " 不存在");
         }
-        DirectorDirectiveEntity entity = directiveMapper.selectOne(
+        String code = directiveCode.trim();
+        DirectorDirectiveEntity owned = directiveMapper.selectOne(
                 Wrappers.<DirectorDirectiveEntity>lambdaQuery()
-                        .eq(DirectorDirectiveEntity::getDirectiveCode, directiveCode.trim()));
-        if (entity == null) {
-            throw SupervisionException.notFound("导演手令 " + directiveCode + " 不存在");
+                        .eq(DirectorDirectiveEntity::getProjectId, projectId)
+                        .eq(DirectorDirectiveEntity::getDirectiveCode, code));
+        if (owned != null) {
+            return owned;
         }
-        requireProjectMatch(projectId, entity.getProjectId(), "导演手令", directiveCode);
-        return entity;
+        DirectorDirectiveEntity other = directiveMapper.selectOne(
+                Wrappers.<DirectorDirectiveEntity>lambdaQuery()
+                        .eq(DirectorDirectiveEntity::getDirectiveCode, code)
+                        .last("LIMIT 1"));
+        if (other != null) {
+            requireProjectMatch(projectId, other.getProjectId(), "导演手令", code);
+        }
+        throw SupervisionException.notFound("导演手令 " + directiveCode + " 不存在");
     }
 
     public ReleasePackageBundleEntity requireOwnedBundle(Long projectId, Long bundleId) {

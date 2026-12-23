@@ -309,6 +309,7 @@ class Phase4aSupervisionServicesTests {
         when(scoreMapper.selectForUpdate(PROJECT_A, 501L, 0)).thenReturn(existingScore);
         TableReadSessionEntity approvedSession = TableReadSessionEntity.builder()
                 .id(1L).projectId(PROJECT_A).episodeId(301L).gatePassed(1).humanApproved(1).build();
+        when(sessionMapper.selectOne(any())).thenReturn(approvedSession);
         when(sessionMapper.selectForUpdate(PROJECT_A, 301L)).thenReturn(approvedSession);
 
         var updated = vocalService.upsertVocalActingScore(PROJECT_A,

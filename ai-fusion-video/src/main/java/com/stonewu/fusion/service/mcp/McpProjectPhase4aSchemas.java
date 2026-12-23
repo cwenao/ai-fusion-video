@@ -117,6 +117,7 @@ final class McpProjectPhase4aSchemas {
                 params.put("bridgeClipMediaId", MEDIA_ID);
                 params.put("speedFactor", Map.of("type", "number", "minimum", 0.5, "maximum", 2.0));
                 params.put("applyToShot", BOOLEAN);
+                params.put("applyToTimeline", BOOLEAN);
                 return true;
             }
             case MANGA_FX_SPEC_UPSERT -> {

@@ -16,6 +16,10 @@ import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
+import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -28,7 +32,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -60,11 +66,35 @@ public class VocalProsodyAndAcousticService {
     private final VocalActingScoreMapper scoreMapper;
     private final SceneAcousticRigMapper acousticMapper;
     private final TableReadSessionMapper sessionMapper;
+    private final ReactiveEventOutboxService eventOutboxService;
     private final Phase4aOwnershipHelper ownership;
     private final Phase2aManagedMediaHelper mediaHelper;
     private final Phase4aMediaCompositorHelper compositor;
     private final PlatformTransactionManager transactionManager;
     private final CanvasJson json;
+
+    @Autowired
+    public VocalProsodyAndAcousticService(
+            VocalActingScoreMapper scoreMapper,
+            SceneAcousticRigMapper acousticMapper,
+            TableReadSessionMapper sessionMapper,
+            ObjectProvider<ReactiveEventOutboxService> eventOutboxServiceProvider,
+            Phase4aOwnershipHelper ownership,
+            Phase2aManagedMediaHelper mediaHelper,
+            Phase4aMediaCompositorHelper compositor,
+            PlatformTransactionManager transactionManager,
+            CanvasJson json) {
+        this.scoreMapper = scoreMapper;
+        this.acousticMapper = acousticMapper;
+        this.sessionMapper = sessionMapper;
+        this.eventOutboxService = eventOutboxServiceProvider == null
+                ? null : eventOutboxServiceProvider.getIfAvailable();
+        this.ownership = ownership;
+        this.mediaHelper = mediaHelper;
+        this.compositor = compositor;
+        this.transactionManager = transactionManager;
+        this.json = json;
+    }
 
     public VocalProsodyAndAcousticService(
             VocalActingScoreMapper scoreMapper,
@@ -78,6 +108,7 @@ public class VocalProsodyAndAcousticService {
         this.scoreMapper = scoreMapper;
         this.acousticMapper = acousticMapper;
         this.sessionMapper = sessionMapper;
+        this.eventOutboxService = null;
         this.ownership = ownership;
         this.mediaHelper = mediaHelper;
         this.compositor = compositor;
@@ -463,15 +494,21 @@ public class VocalProsodyAndAcousticService {
                 }
             }
             if (episodeId != null) {
-                TableReadSessionEntity session = sessionMapper.selectForUpdate(projectId, episodeId);
-                if (session != null) {
-                    session.setEmotionMismatchCount(finalMismatches);
-                    if (finalMismatches > 0) {
-                        session.setGatePassed(0);
-                        session.setHumanApproved(0);
+                TableReadSessionEntity existing = sessionMapper.selectOne(
+                        Wrappers.<TableReadSessionEntity>lambdaQuery()
+                                .eq(TableReadSessionEntity::getProjectId, projectId)
+                                .eq(TableReadSessionEntity::getEpisodeId, episodeId));
+                if (existing != null) {
+                    TableReadSessionEntity session = sessionMapper.selectForUpdate(projectId, episodeId);
+                    if (session != null) {
+                        session.setEmotionMismatchCount(finalMismatches);
+                        if (finalMismatches > 0) {
+                            session.setGatePassed(0);
+                            session.setHumanApproved(0);
+                        }
+                        session.setUpdatedAt(LocalDateTime.now());
+                        sessionMapper.updateById(session);
                     }
-                    session.setUpdatedAt(LocalDateTime.now());
-                    sessionMapper.updateById(session);
                 }
             }
             return null;
@@ -630,6 +667,9 @@ public class VocalProsodyAndAcousticService {
             }
             int w = req.width() == null ? 640 : req.width();
             int h = req.height() == null ? 360 : req.height();
+            if (w < 320 || w > 1920 || h < 180 || h > 1080) {
+                throw SupervisionException.invalid("width 须在 [320,1920]、height 须在 [180,1080]");
+            }
             compositor.renderTableReadMix(clips, outAudio, outVideo, w, h);
 
             Phase2aManagedMediaHelper.ProbeSummary mixProbe = mediaHelper.probeFile(outAudio);
@@ -660,7 +700,11 @@ public class VocalProsodyAndAcousticService {
             ownership.requireControlledWriteAllowed(
                     projectId, epKind, req.episodeId(), false, false,
                     req.holderId(), req.overrideToken(), humanAction);
-            for (VocalActingScoreEntity s : scores) {
+            // 严格按 (shotId ASC, lineIndex ASC) 加行锁，杜绝并发 renderTableRead AB-BA 死锁
+            List<VocalActingScoreEntity> lockOrdered = new ArrayList<>(scores);
+            lockOrdered.sort(Comparator.comparing(VocalActingScoreEntity::getShotId)
+                    .thenComparing(VocalActingScoreEntity::getLineIndex));
+            for (VocalActingScoreEntity s : lockOrdered) {
                 String procId = processedMediaIds.get(s.getId());
                 if (procId != null) {
                     VocalActingScoreEntity ls = scoreMapper.selectForUpdate(projectId, s.getShotId(), s.getLineIndex());
@@ -731,6 +775,19 @@ public class VocalProsodyAndAcousticService {
             locked.setApprovedAt(LocalDateTime.now());
             locked.setUpdatedAt(LocalDateTime.now());
             sessionMapper.updateById(locked);
+            if (eventOutboxService != null) {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("sessionId", locked.getId());
+                payload.put("episodeId", locked.getEpisodeId());
+                payload.put("renderedAudioMediaId", locked.getRenderedAudioMediaId());
+                payload.put("totalDurationMs", locked.getTotalDurationMs());
+                payload.put("lineCount", locked.getLineCount());
+                payload.put("approvedBy", actorId);
+                payload.put("approvedNote", locked.getApprovedNote());
+                eventOutboxService.publishEvent(
+                        projectId, null, Phase2bEventTypes.TABLE_READ_APPROVED,
+                        "tableReadSession", locked.getId(), payload);
+            }
             return toSessionView(locked);
         });
     }
@@ -774,7 +831,37 @@ public class VocalProsodyAndAcousticService {
         return null;
     }
 
+    /**
+     * 闭环 K：供全局导演手令批量更新场次声学空间预设（冷启动先 REQUIRES_NEW + insertIgnoreIfAbsent）。
+     */
+    public SceneAcousticRigView upsertSceneAcousticPresetFromDirective(Long projectId, Long sceneId, String spacePreset) {
+        ownership.requireProjectId(projectId);
+        ownership.requireOwnedSceneAndResolveTargetKind(projectId, sceneId);
+        String preset = normalizeEnum(spacePreset, VALID_SPACE_PRESETS, "DRY_STUDIO", "spacePreset");
+        ensureAcousticRowExists(projectId, sceneId);
+        SceneAcousticRigEntity locked = acousticMapper.selectForUpdate(projectId, sceneId);
+        if (locked == null) {
+            throw SupervisionException.notFound("场次声学配置初始化失败");
+        }
+        locked.setSpacePreset(preset);
+        locked.setReverbWetRatio(dec(defaultWetForPreset(preset), 3));
+        locked.setUpdatedAt(LocalDateTime.now());
+        acousticMapper.updateById(locked);
+        return toAcousticView(locked);
+    }
+
+    public static boolean isValidSpacePreset(String raw) {
+        return raw != null && VALID_SPACE_PRESETS.contains(raw.trim().toUpperCase(Locale.ROOT));
+    }
+
     private void invalidateTableReadSession(Long projectId, Long episodeId) {
+        TableReadSessionEntity existing = sessionMapper.selectOne(
+                Wrappers.<TableReadSessionEntity>lambdaQuery()
+                        .eq(TableReadSessionEntity::getProjectId, projectId)
+                        .eq(TableReadSessionEntity::getEpisodeId, episodeId));
+        if (existing == null) {
+            return;
+        }
         TableReadSessionEntity session = sessionMapper.selectForUpdate(projectId, episodeId);
         if (session != null) {
             session.setGatePassed(0);

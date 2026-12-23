@@ -36,6 +36,8 @@ import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import com.stonewu.fusion.service.supervision.phase4a.SubShotSurgeryAndMangaFxService;
+import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -82,6 +84,9 @@ public class ExecutiveBriefAndDirectiveService {
     private static final Pattern DUCKING_DB_PATTERN = Pattern.compile("(?:闪避|BGM(?:音量)?|音量)\\s*(-?\\d+(?:\\.\\d+)?)\\s*d[bB]");
     private static final Pattern LUT_PATTERN = Pattern.compile("(?:绑定LUT|LUT|情绪滤镜)[:：]\\s*([^;；。\n]+)");
     private static final Pattern MOTION_PATTERN = Pattern.compile("(?:动效|运镜预设)[:：]\\s*([^;；。\n]+)");
+    private static final Pattern PANEL_LAYOUT_PATTERN = Pattern.compile("(?:分格布局|分格)[:：]\\s*([A-Za-z0-9_]+)");
+    private static final Pattern SPEEDLINE_PATTERN = Pattern.compile("(?:速度线)[:：]\\s*([A-Za-z0-9_]+)");
+    private static final Pattern ACOUSTIC_PRESET_PATTERN = Pattern.compile("(?:声学空间|声学预设|声学)[:：]\\s*([A-Za-z0-9_]+)");
     private static final Pattern SCENE_CODE_PATTERN = Pattern.compile("场次[:：]\\s*([A-Za-z0-9_-]+)");
     private static final Pattern EMOTION_PATTERN = Pattern.compile("情绪[:：]\\s*([^;；,，。\n]+)");
     private static final Pattern CHARACTER_PATTERN = Pattern.compile("角色[:：]\\s*([^;；,，。\n]+)");
@@ -101,6 +106,8 @@ public class ExecutiveBriefAndDirectiveService {
     private final BudgetObservabilityService budgetService;
     private final ImpactLineageService lineageService;
     private final ReactiveEventOutboxService eventOutboxService;
+    private final SubShotSurgeryAndMangaFxService surgeryFxService;
+    private final VocalProsodyAndAcousticService vocalAcousticService;
     private final Phase4bOwnershipHelper ownershipHelper;
     private final PlatformTransactionManager transactionManager;
     private final CanvasJson json;
@@ -122,6 +129,8 @@ public class ExecutiveBriefAndDirectiveService {
             BudgetObservabilityService budgetService,
             ImpactLineageService lineageService,
             ReactiveEventOutboxService eventOutboxService,
+            ObjectProvider<SubShotSurgeryAndMangaFxService> surgeryFxServiceProvider,
+            ObjectProvider<VocalProsodyAndAcousticService> vocalAcousticServiceProvider,
             Phase4bOwnershipHelper ownershipHelper,
             PlatformTransactionManager transactionManager,
             CanvasJson json) {
@@ -140,9 +149,37 @@ public class ExecutiveBriefAndDirectiveService {
         this.budgetService = budgetService;
         this.lineageService = lineageService;
         this.eventOutboxService = eventOutboxService;
+        this.surgeryFxService = getIfAvailable(surgeryFxServiceProvider);
+        this.vocalAcousticService = getIfAvailable(vocalAcousticServiceProvider);
         this.ownershipHelper = ownershipHelper;
         this.transactionManager = transactionManager;
         this.json = json;
+    }
+
+    public ExecutiveBriefAndDirectiveService(
+            ExecutiveDecisionBriefMapper briefMapper,
+            DirectorDirectiveMapper directiveMapper,
+            DeadEndMemoryMapper deadEndMapper,
+            ObjectProvider<ModelCapabilityProfileMapper> modelProfileMapperProvider,
+            ObjectProvider<ShotTierRoutingPlanMapper> routingPlanMapperProvider,
+            ObjectProvider<SoundscapeEpisodeMixPlanMapper> mixPlanMapperProvider,
+            TargetGovernanceMapper governanceMapper,
+            StoryboardItemMapper storyboardItemMapper,
+            ObjectProvider<RepairPinpointAnnotationMapper> annotationMapperProvider,
+            ObjectProvider<RepairPrescriptionMapper> prescriptionMapperProvider,
+            DecisionInboxService decisionInboxService,
+            TargetGovernanceService governanceService,
+            BudgetObservabilityService budgetService,
+            ImpactLineageService lineageService,
+            ReactiveEventOutboxService eventOutboxService,
+            Phase4bOwnershipHelper ownershipHelper,
+            PlatformTransactionManager transactionManager,
+            CanvasJson json) {
+        this(briefMapper, directiveMapper, deadEndMapper, modelProfileMapperProvider,
+                routingPlanMapperProvider, mixPlanMapperProvider, governanceMapper, storyboardItemMapper,
+                annotationMapperProvider, prescriptionMapperProvider, decisionInboxService, governanceService,
+                budgetService, lineageService, eventOutboxService, null, null,
+                ownershipHelper, transactionManager, json);
     }
 
     public record OptionCard(
@@ -183,7 +220,15 @@ public class ExecutiveBriefAndDirectiveService {
             ExecutiveBriefView brief,
             DecisionInboxService.DecisionView decision,
             Long createdPrescriptionId,
-            String overrideToken) {
+            String overrideToken,
+            Long surgeryPlanId) {
+        public ChooseOptionResult(
+                ExecutiveBriefView brief,
+                DecisionInboxService.DecisionView decision,
+                Long createdPrescriptionId,
+                String overrideToken) {
+            this(brief, decision, createdPrescriptionId, overrideToken, null);
+        }
     }
 
     public record ScopeSelector(
@@ -201,7 +246,20 @@ public class ExecutiveBriefAndDirectiveService {
             Double bgmDuckingDb,
             String lutPreset,
             String motionPreset,
-            String setShotTier) {
+            String setShotTier,
+            String panelLayout,
+            String speedlineStyle,
+            String acousticSpacePreset) {
+        public PatchActions(
+                Double maxDurationSec,
+                String appendNegativeGuard,
+                Double bgmDuckingDb,
+                String lutPreset,
+                String motionPreset,
+                String setShotTier) {
+            this(maxDurationSec, appendNegativeGuard, bgmDuckingDb, lutPreset, motionPreset,
+                    setShotTier, null, null, null);
+        }
     }
 
     public record DryRunDirectiveRequest(
@@ -435,6 +493,24 @@ public class ExecutiveBriefAndDirectiveService {
             createdPrescriptionId = rx.getId();
         }
 
+        // 闭环 J：选定 OPTION_A_SALVAGE 且目标镜头存在有效媒体时，同事务自动创建/关联 L1.5 亚镜头微创手术计划
+        Long surgeryPlanId = null;
+        if (OPTION_SALVAGE.equals(chosen)
+                && TargetKinds.SHOT.equals(decision.getTargetKind())
+                && decision.getTargetId() != null
+                && surgeryFxService != null) {
+            StoryboardItem shot = ownershipHelper.findOwnedShot(projectId, decision.getTargetId());
+            String sourceMediaCandidate = extractSalvageMediaCandidate(projectId, decision, shot);
+            if (sourceMediaCandidate != null) {
+                long estDurationMs = shot != null && shot.getDuration() != null
+                        && shot.getDuration().doubleValue() > 0.0
+                        ? Math.round(shot.getDuration().doubleValue() * 1000.0)
+                        : 4000L;
+                surgeryPlanId = surgeryFxService.createOrLinkSalvagePlanInCurrentTx(
+                        projectId, decision.getTargetId(), sourceMediaCandidate, estDurationMs, note);
+            }
+        }
+
         LocalDateTime now = LocalDateTime.now();
         brief.setSelectedOptionCode(chosen);
         brief.setResolvedBy(actorId);
@@ -448,13 +524,14 @@ public class ExecutiveBriefAndDirectiveService {
         payload.put("targetKey", brief.getTargetKey());
         payload.put("selectedOptionCode", chosen);
         payload.put("createdPrescriptionId", createdPrescriptionId);
+        payload.put("surgeryPlanId", surgeryPlanId);
         payload.put("hasOverrideToken", overrideToken != null && !overrideToken.isBlank());
         payload.put("actorId", actorId);
         eventOutboxService.publishEvent(
                 projectId, null, Phase2bEventTypes.EXECUTIVE_BRIEF_RESOLVED,
                 "executiveDecisionBrief", brief.getId(), payload);
 
-        return new ChooseOptionResult(toBriefView(brief), decidedView, createdPrescriptionId, overrideToken);
+        return new ChooseOptionResult(toBriefView(brief), decidedView, createdPrescriptionId, overrideToken, surgeryPlanId);
     }
 
     public List<ExecutiveBriefView> listExecutiveBriefs(Long projectId) {
@@ -494,6 +571,23 @@ public class ExecutiveBriefAndDirectiveService {
             String tier = mergedActions.setShotTier().trim().toUpperCase(Locale.ROOT);
             if (!Set.of("S_HERO", "A_CORE", "B_TRANSITION").contains(tier)) {
                 throw SupervisionException.invalid("不支持的镜头分级: " + mergedActions.setShotTier());
+            }
+        }
+        if (mergedActions.panelLayout() != null && !mergedActions.panelLayout().isBlank()
+                && !SubShotSurgeryAndMangaFxService.isValidPanelLayout(mergedActions.panelLayout())) {
+            throw SupervisionException.invalid("不支持的分格布局: " + mergedActions.panelLayout());
+        }
+        if (mergedActions.speedlineStyle() != null && !mergedActions.speedlineStyle().isBlank()
+                && !SubShotSurgeryAndMangaFxService.isValidSpeedlineStyle(mergedActions.speedlineStyle())) {
+            throw SupervisionException.invalid("不支持的速度线风格: " + mergedActions.speedlineStyle());
+        }
+        if (mergedActions.acousticSpacePreset() != null && !mergedActions.acousticSpacePreset().isBlank()
+                && !VocalProsodyAndAcousticService.isValidSpacePreset(mergedActions.acousticSpacePreset())) {
+            throw SupervisionException.invalid("不支持的声学空间预设: " + mergedActions.acousticSpacePreset());
+        }
+        if (mergedSelector.explicitShotIds() != null && !mergedSelector.explicitShotIds().isEmpty()) {
+            for (Long shotId : mergedSelector.explicitShotIds()) {
+                ownershipHelper.findOwnedShot(projectId, shotId);
             }
         }
 
@@ -647,6 +741,15 @@ public class ExecutiveBriefAndDirectiveService {
                 : null;
         LocalDateTime now = LocalDateTime.now();
         Set<Long> touchedEpisodeIds = new LinkedHashSet<>();
+        Set<Long> touchedSceneIds = new LinkedHashSet<>();
+        int mangaFxUpdatedCount = 0;
+        int acousticRigUpdatedCount = 0;
+        String resolvedLutForFx = resolveValidMangaLut(actions.lutPreset());
+        String resolvedLayoutForFx = resolveValidPanelLayout(actions.panelLayout(), actions.motionPreset());
+        String resolvedSpeedlineForFx = resolveValidSpeedline(actions.speedlineStyle(), actions.motionPreset());
+        boolean hasMangaFxDirective = resolvedLutForFx != null
+                || resolvedLayoutForFx != null
+                || resolvedSpeedlineForFx != null;
 
         for (Long shotId : sortedShotIds) {
             StoryboardItem shot = storyboardItemMapper.selectById(shotId);
@@ -655,6 +758,9 @@ public class ExecutiveBriefAndDirectiveService {
             }
             if (shot.getStoryboardEpisodeId() != null) {
                 touchedEpisodeIds.add(shot.getStoryboardEpisodeId());
+            }
+            if (shot.getStoryboardSceneId() != null) {
+                touchedSceneIds.add(shot.getStoryboardSceneId());
             }
             boolean shotUpdated = false;
             if (actions.maxDurationSec() != null) {
@@ -674,7 +780,8 @@ public class ExecutiveBriefAndDirectiveService {
                 }
             }
             if ((actions.lutPreset() != null && !actions.lutPreset().isBlank())
-                    || (actions.motionPreset() != null && !actions.motionPreset().isBlank())) {
+                    || (actions.motionPreset() != null && !actions.motionPreset().isBlank())
+                    || batchOverrideToken != null) {
                 Map<String, Object> custom = (shot.getCustomData() == null || shot.getCustomData().isBlank())
                         ? new LinkedHashMap<>()
                         : new LinkedHashMap<>(json.read(shot.getCustomData(), MAP_TYPE));
@@ -684,6 +791,9 @@ public class ExecutiveBriefAndDirectiveService {
                 if (actions.motionPreset() != null && !actions.motionPreset().isBlank()) {
                     custom.put("directorMotionPreset", actions.motionPreset().trim());
                 }
+                if (batchOverrideToken != null) {
+                    custom.put("batchOverrideToken", batchOverrideToken);
+                }
                 custom.put("directiveCode", entity.getDirectiveCode());
                 shot.setCustomData(json.write(custom));
                 shotUpdated = true;
@@ -691,6 +801,14 @@ public class ExecutiveBriefAndDirectiveService {
             if (shotUpdated) {
                 shot.setVersion((shot.getVersion() == null ? 0 : shot.getVersion()) + 1);
                 storyboardItemMapper.updateById(shot);
+            }
+
+            // 闭环 K：跨阶段联动 Phase 4A 批量 upsert afv_manga_fx_layer_spec 并标脏待重渲染
+            if (hasMangaFxDirective && surgeryFxService != null) {
+                if (surgeryFxService.upsertMangaFxSpecFromDirective(
+                        projectId, shotId, resolvedLayoutForFx, resolvedSpeedlineForFx, resolvedLutForFx) != null) {
+                    mangaFxUpdatedCount++;
+                }
             }
 
             if (actions.setShotTier() != null && !actions.setShotTier().isBlank() && routingPlanMapper != null) {
@@ -709,6 +827,18 @@ public class ExecutiveBriefAndDirectiveService {
                 lineageService.propagateDirty(
                         projectId, TargetKinds.SHOT, shotId,
                         "导演手令 " + entity.getDirectiveCode() + " 批量修订触发下游标脏", actorId);
+            }
+        }
+
+        // 闭环 K：命中声学预设指令时按 sceneId ASC 联动 Phase 4A 场次声学预设
+        if (actions.acousticSpacePreset() != null && !actions.acousticSpacePreset().isBlank()
+                && vocalAcousticService != null && !touchedSceneIds.isEmpty()) {
+            List<Long> sortedSceneIds = touchedSceneIds.stream().sorted().toList();
+            for (Long sceneId : sortedSceneIds) {
+                if (vocalAcousticService.upsertSceneAcousticPresetFromDirective(
+                        projectId, sceneId, actions.acousticSpacePreset()) != null) {
+                    acousticRigUpdatedCount++;
+                }
             }
         }
 
@@ -741,6 +871,8 @@ public class ExecutiveBriefAndDirectiveService {
         payload.put("matchedCount", sortedShotIds.size());
         payload.put("lockedTargetBreakCount", lockedCount);
         payload.put("batchOverrideToken", batchOverrideToken);
+        payload.put("mangaFxUpdatedCount", mangaFxUpdatedCount);
+        payload.put("acousticRigUpdatedCount", acousticRigUpdatedCount);
         payload.put("estimatedCreditsCost", entity.getEstimatedCreditsCost());
         payload.put("estimatedDurationDeltaMs", entity.getEstimatedDurationDeltaMs());
         payload.put("executionNote", req.executionNote() == null ? "" : req.executionNote().trim());
@@ -871,7 +1003,57 @@ public class ExecutiveBriefAndDirectiveService {
                 setTier = "B_TRANSITION";
             }
         }
-        return new PatchActions(maxDur, negGuard, duckDb, lut, motion, setTier);
+        String panelLayout = explicit == null ? null : explicit.panelLayout();
+        if ((panelLayout == null || panelLayout.isBlank()) && !rawText.isBlank()) {
+            Matcher m = PANEL_LAYOUT_PATTERN.matcher(rawText);
+            if (m.find()) {
+                panelLayout = m.group(1).trim().toUpperCase(Locale.ROOT);
+            } else {
+                for (String preset : List.of("DUAL_DIAGONAL_CLASH", "TRIPLE_STEP_ZOOM", "INSET_REACTION_PIP")) {
+                    if (rawText.contains(preset)) {
+                        panelLayout = preset;
+                        break;
+                    }
+                }
+            }
+        }
+        String speedlineStyle = explicit == null ? null : explicit.speedlineStyle();
+        if ((speedlineStyle == null || speedlineStyle.isBlank()) && !rawText.isBlank()) {
+            Matcher m = SPEEDLINE_PATTERN.matcher(rawText);
+            if (m.find()) {
+                speedlineStyle = m.group(1).trim().toUpperCase(Locale.ROOT);
+            } else if (rawText.contains("RADIAL_FOCUS") || rawText.contains("放射速度线")) {
+                speedlineStyle = "RADIAL_FOCUS";
+            } else if (rawText.contains("DIRECTIONAL_RUSH") || rawText.contains("斜向速度线")) {
+                speedlineStyle = "DIRECTIONAL_RUSH";
+            }
+        }
+        if ((lut == null || lut.isBlank()) && !rawText.isBlank()) {
+            for (String preset : List.of("MEMORY_DESAT_COOL", "AWAKEN_CRIMSON_CONTRAST", "DREAM_SOFT_BLOOM")) {
+                if (rawText.contains(preset)) {
+                    lut = preset;
+                    break;
+                }
+            }
+        }
+        String acousticPreset = explicit == null ? null : explicit.acousticSpacePreset();
+        if ((acousticPreset == null || acousticPreset.isBlank()) && !rawText.isBlank()) {
+            Matcher m = ACOUSTIC_PRESET_PATTERN.matcher(rawText);
+            if (m.find()) {
+                acousticPreset = m.group(1).trim().toUpperCase(Locale.ROOT);
+            } else {
+                for (String preset : List.of(
+                        "GRAND_HALL", "CAVE_ECHO", "INNER_OS_ETHEREAL",
+                        "TELEPATHY_BANDPASS", "SMALL_ROOM", "OUTDOOR_OPEN", "DRY_STUDIO")) {
+                    if (rawText.contains(preset)) {
+                        acousticPreset = preset;
+                        break;
+                    }
+                }
+            }
+        }
+        return new PatchActions(maxDur, negGuard, duckDb, lut, motion, setTier,
+                panelLayout, speedlineStyle, acousticPreset);
     }
 
     private boolean hasAnyAction(PatchActions actions) {
@@ -880,7 +1062,68 @@ public class ExecutiveBriefAndDirectiveService {
                 || actions.bgmDuckingDb() != null
                 || (actions.lutPreset() != null && !actions.lutPreset().isBlank())
                 || (actions.motionPreset() != null && !actions.motionPreset().isBlank())
-                || (actions.setShotTier() != null && !actions.setShotTier().isBlank());
+                || (actions.setShotTier() != null && !actions.setShotTier().isBlank())
+                || (actions.panelLayout() != null && !actions.panelLayout().isBlank())
+                || (actions.speedlineStyle() != null && !actions.speedlineStyle().isBlank())
+                || (actions.acousticSpacePreset() != null && !actions.acousticSpacePreset().isBlank());
+    }
+
+    private String extractSalvageMediaCandidate(Long projectId, DecisionInboxEntity decision, StoryboardItem shot) {
+        if (decision.getEvidenceJson() != null && !decision.getEvidenceJson().isBlank()) {
+            Map<String, Object> evidence = json.read(decision.getEvidenceJson(), MAP_TYPE);
+            if (evidence != null) {
+                for (String key : List.of("sourceVideoMediaId", "videoMediaId", "mediaResourceId")) {
+                    Object raw = evidence.get(key);
+                    if (raw instanceof String s && !s.isBlank()) {
+                        return ownershipHelper.validateOptionalMedia(projectId, s);
+                    }
+                }
+            }
+        }
+        if (shot != null && shot.getVideoUrl() != null && !shot.getVideoUrl().isBlank()) {
+            return ownershipHelper.validateOptionalMedia(projectId, shot.getVideoUrl());
+        }
+        return null;
+    }
+
+    private String resolveValidMangaLut(String rawLut) {
+        if (rawLut == null || rawLut.isBlank()) {
+            return null;
+        }
+        String norm = rawLut.trim().toUpperCase(Locale.ROOT);
+        return SubShotSurgeryAndMangaFxService.isValidMoodLutPreset(norm) ? norm : null;
+    }
+
+    private String resolveValidPanelLayout(String rawLayout, String rawMotion) {
+        if (rawLayout != null && !rawLayout.isBlank()) {
+            String norm = rawLayout.trim().toUpperCase(Locale.ROOT);
+            if (SubShotSurgeryAndMangaFxService.isValidPanelLayout(norm)) {
+                return norm;
+            }
+        }
+        if (rawMotion != null && !rawMotion.isBlank()) {
+            String norm = rawMotion.trim().toUpperCase(Locale.ROOT);
+            if (SubShotSurgeryAndMangaFxService.isValidPanelLayout(norm)) {
+                return norm;
+            }
+        }
+        return null;
+    }
+
+    private String resolveValidSpeedline(String rawSpeedline, String rawMotion) {
+        if (rawSpeedline != null && !rawSpeedline.isBlank()) {
+            String norm = rawSpeedline.trim().toUpperCase(Locale.ROOT);
+            if (SubShotSurgeryAndMangaFxService.isValidSpeedlineStyle(norm)) {
+                return norm;
+            }
+        }
+        if (rawMotion != null && !rawMotion.isBlank()) {
+            String norm = rawMotion.trim().toUpperCase(Locale.ROOT);
+            if (SubShotSurgeryAndMangaFxService.isValidSpeedlineStyle(norm)) {
+                return norm;
+            }
+        }
+        return null;
     }
 
     private boolean matchesSelector(StoryboardItem shot, ScopeSelector selector, ShotTierRoutingPlanEntity plan) {

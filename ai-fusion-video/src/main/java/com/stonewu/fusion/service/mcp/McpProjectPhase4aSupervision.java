@@ -134,6 +134,7 @@ class McpProjectPhase4aSupervision {
                         optText(args, "bridgeClipMediaId"),
                         optDouble(args, "speedFactor"),
                         optBool(args, "applyToShot"),
+                        optBool(args, "applyToTimeline"),
                         optText(args, "holderId"),
                         optText(args, "overrideToken"));
                 return json.object(Map.of("plan",

@@ -35,6 +35,10 @@ public final class Phase2bEventTypes {
     public static final String DIRECTOR_DIRECTIVE_EXECUTED = "DIRECTOR_DIRECTIVE_EXECUTED";
     public static final String RELEASE_BUNDLE_PACKAGED = "RELEASE_BUNDLE_PACKAGED";
     // === END PHASE 4B ===
+    // === BEGIN PHASE 4 UNIFIED ===
+    public static final String SUBSHOT_SURGERY_SPLICED = "SUBSHOT_SURGERY_SPLICED";
+    public static final String TABLE_READ_APPROVED = "TABLE_READ_APPROVED";
+    // === END PHASE 4 UNIFIED ===
 
     public static final Set<String> ALL = Set.of(
             RUN_STAGE_UPDATED,
@@ -62,8 +66,12 @@ public final class Phase2bEventTypes {
             GOLDEN_DRIFT_CIRCUIT_TRIPPED,
             EXECUTIVE_BRIEF_RESOLVED,
             DIRECTOR_DIRECTIVE_EXECUTED,
-            RELEASE_BUNDLE_PACKAGED);
+            RELEASE_BUNDLE_PACKAGED,
             // === END PHASE 4B ===
+            // === BEGIN PHASE 4 UNIFIED ===
+            SUBSHOT_SURGERY_SPLICED,
+            TABLE_READ_APPROVED);
+            // === END PHASE 4 UNIFIED ===
 
     private Phase2bEventTypes() {
     }
