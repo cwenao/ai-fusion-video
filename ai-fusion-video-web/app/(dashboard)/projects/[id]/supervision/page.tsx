@@ -12,10 +12,12 @@ import {
   Film,
   GitBranch,
   Inbox,
+  Layers,
   Loader2,
   Mic2,
   Network,
   RefreshCw,
+  Scissors,
   ScrollText,
   ShieldCheck,
   Sparkles,
@@ -65,6 +67,11 @@ import { PerformanceSoundscapeMasteringPanel } from "./_components/PerformanceSo
 import { ModelTierCapabilityRouterPanel } from "./_components/ModelTierCapabilityRouterPanel";
 import { ShowrunnerScreeningAutonomyPanel } from "./_components/ShowrunnerScreeningAutonomyPanel";
 import { SeasonBatchDagSimulatorPanel } from "./_components/SeasonBatchDagSimulatorPanel";
+// BEGIN PHASE 4A
+import { TurnaroundAnchorMatrixPanel } from "./_components/TurnaroundAnchorMatrixPanel";
+import { SubShotMangaFxStudioPanel } from "./_components/SubShotMangaFxStudioPanel";
+import { VocalProsodyAcousticPanel } from "./_components/VocalProsodyAcousticPanel";
+// END PHASE 4A
 
 function renderTabIcon(tab: SupervisionTabKey) {
   switch (tab) {
@@ -100,6 +107,14 @@ function renderTabIcon(tab: SupervisionTabKey) {
       return <Cpu className="size-4" />;
     case "season-dag":
       return <Network className="size-4" />;
+    // BEGIN PHASE 4A
+    case "phase4a-anchors":
+      return <Layers className="size-4" />;
+    case "phase4a-surgery-mangafx":
+      return <Scissors className="size-4" />;
+    case "phase4a-vocal-acoustics":
+      return <Mic2 className="size-4" />;
+    // END PHASE 4A
   }
 }
 
@@ -409,6 +424,20 @@ export default function ProjectSupervisionPage() {
             <TabsContent value="season-dag">
               <SeasonBatchDagSimulatorPanel projectId={projectId} />
             </TabsContent>
+
+            {/* BEGIN PHASE 4A */}
+            <TabsContent value="phase4a-anchors">
+              <TurnaroundAnchorMatrixPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="phase4a-surgery-mangafx">
+              <SubShotMangaFxStudioPanel projectId={projectId} />
+            </TabsContent>
+
+            <TabsContent value="phase4a-vocal-acoustics">
+              <VocalProsodyAcousticPanel projectId={projectId} />
+            </TabsContent>
+            {/* END PHASE 4A */}
           </Tabs>
         )}
       </motion.div>

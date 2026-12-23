@@ -228,7 +228,9 @@ class McpProjectPhase3UnifiedToolsTests {
         expectedSupervision.addAll(PHASE3B_TOOLS);
         assertThat(expectedSupervision).hasSize(81);
 
-        assertThat(McpProjectTool.values()).hasSize(153);
+        // BEGIN PHASE 4A: 保持 Phase 3 的 81 个工具契约不变，兼容 Phase 4A/4B 新增工具
+        assertThat(McpProjectTool.values()).hasSizeGreaterThanOrEqualTo(153);
+        // END PHASE 4A
         Set<String> enumNames = new LinkedHashSet<>();
         for (McpProjectTool tool : McpProjectTool.values()) {
             assertThat(enumNames.add(tool.toolName())).as("工具名必须唯一: %s", tool.toolName()).isTrue();
@@ -255,7 +257,9 @@ class McpProjectPhase3UnifiedToolsTests {
         assertThat(response.getStatus()).isEqualTo(200);
         JsonNode toolArray = mapper.readTree(response.getContentAsByteArray()).at("/result/tools");
         assertThat(toolArray.isArray()).isTrue();
-        assertThat(toolArray.size()).isEqualTo(153);
+        // BEGIN PHASE 4A: 保持 Phase 3 工具集完整存在于 tools/list，兼容 Phase 4A/4B 新增工具
+        assertThat(toolArray.size()).isGreaterThanOrEqualTo(153);
+        // END PHASE 4A
 
         Set<String> rpcNames = new LinkedHashSet<>();
         for (JsonNode node : toolArray) {

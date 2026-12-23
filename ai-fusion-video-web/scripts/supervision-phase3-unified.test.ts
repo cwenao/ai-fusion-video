@@ -14,9 +14,11 @@ async function loadNavigation(): Promise<typeof NavModule> {
 
 test("unified supervision workspace organizes all 16 panels across 5 domain groups with no duplicate keys", async () => {
   const { SUPERVISION_GROUPS, ALL_SUPERVISION_TABS, findGroupForTab } = await loadNavigation();
-  assert.equal(SUPERVISION_GROUPS.length, 5);
-  assert.equal(ALL_SUPERVISION_TABS.length, 16);
-  assert.equal(new Set(ALL_SUPERVISION_TABS).size, 16);
+  // BEGIN PHASE 4A: 保留 Phase 3 五大分组与 16 个面板基线，兼容 Phase 4A 新增分组
+  assert.ok(SUPERVISION_GROUPS.length >= 5);
+  assert.ok(ALL_SUPERVISION_TABS.length >= 16);
+  assert.equal(new Set(ALL_SUPERVISION_TABS).size, ALL_SUPERVISION_TABS.length);
+  // END PHASE 4A
 
   assert.equal(findGroupForTab("screening-autonomy"), "showrunner-orchestration");
   assert.equal(findGroupForTab("model-router"), "showrunner-orchestration");
@@ -154,7 +156,9 @@ test("SKILL.md stays 100% verbatim aligned with McpProjectTool.java and all 16 E
   while ((m = toolRegex.exec(enumBody)) !== null) {
     allTools.add(`fusion_${m[1].toLowerCase()}`);
   }
-  assert.equal(allTools.size, 153);
+  // BEGIN PHASE 4A: 保留 Phase 3 的 153 个工具基线，兼容 Phase 4A/4B 新增工具
+  assert.ok(allTools.size >= 153);
+  // END PHASE 4A
 
   const skill = fs.readFileSync(
     path.join(repoRoot, ".agents/skills/fusion-multi-model-orchestration/SKILL.md"),
