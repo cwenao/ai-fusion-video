@@ -71,6 +71,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import com.stonewu.fusion.config.ConfigSecurityConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -218,6 +219,10 @@ class ResourceCommandIT {
         context.registerBean(ResourceAgentFence.class, () -> fence);
         context.registerBean(ResourceReadRepository.class, () -> resources);
         context.registerBean(RedisConnectionFactory.class, () -> new LettuceConnectionFactory(REDIS.getHost(), REDIS.getMappedPort(6379)));
+        context.getEnvironment().setActiveProfiles("test");
+        context.registerBean(TransactionTemplate.class,
+                () -> new TransactionTemplate(context.getBean(PlatformTransactionManager.class)));
+        context.register(ConfigSecurityConfiguration.class);
         context.register(SystemConfigService.class, PresetArtStyleResourceResolver.class);
         context.register(CacheConfig.class, CanvasJson.class, CanvasDocumentRepository.class, CanvasAccessRepository.class,
                 CanvasAccessPolicy.class, CanvasGraphRepository.class, CanvasJournalRepository.class, CanvasSnapshotCache.class,

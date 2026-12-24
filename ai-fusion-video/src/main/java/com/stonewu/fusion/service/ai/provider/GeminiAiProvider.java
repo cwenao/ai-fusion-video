@@ -45,6 +45,11 @@ public class GeminiAiProvider extends AbstractAiProvider {
     public ChatModel createChatModel(AiProviderContext context) {
         requireApiKey(context.getApiKey(), "Gemini");
 
+        // 旧版 Spring AI 的 Google 客户端不支持注入 HTTP 守卫。自定义网关走下方 AgentScope 适配器。
+        if (StrUtil.isNotBlank(context.getBaseUrl())
+                && !"https://generativelanguage.googleapis.com".equals(normalizeBaseUrl(context.getBaseUrl()))) {
+            throw new BusinessException(400, "自定义 Gemini 地址请使用 AgentScope 模型连接");
+        }
         GoogleGenAiChatOptions.Builder optionsBuilder = GoogleGenAiChatOptions.builder()
                 .model(context.getModelName());
         applyDouble(context.getConfig(), "temperature", optionsBuilder::temperature);
@@ -65,9 +70,10 @@ public class GeminiAiProvider extends AbstractAiProvider {
         requireApiKey(context.getApiKey(), "Gemini");
         GenerateOptions defaultOptions = buildGeminiGenerateOptions(context);
 
-        if (context.isSingleRequest()) {
+        if (context.isSingleRequest() || StrUtil.isNotBlank(context.getBaseUrl())) {
             return new SingleRequestGeminiModel(
-                    new GenerationHttpApiClient(context.getApiKey(), httpOptions(context), context.getApiConfig()),
+                    new GenerationHttpApiClient(context.getApiKey(), httpOptions(context), context.getApiConfig(),
+                            context.isSingleRequest()),
                     context.getModelName(), defaultOptions);
         }
 

@@ -1,7 +1,6 @@
 package com.stonewu.fusion.service.ai.provider;
 
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.json.JSONUtil;
 import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.api.gax.httpjson.InstantiatingHttpJsonChannelProvider;
 import com.google.auth.oauth2.GoogleCredentials;
@@ -68,9 +67,10 @@ public class VertexAiProvider extends AbstractAiProvider {
             applyDouble(context.getConfig(), "temperature", options::temperature);
             var builder = Client.builder().vertexAI(true).apiKey(context.getApiKey());
             var api = context.getApiConfig();
-            if (AiProxySupport.isEnabled(api)) {
+            var route = AiProxySupport.agentScopeProxyConfig(api);
+            if (route != null) {
                 var proxy = ProxyOptions.builder().type("socks5".equals(api.getProxyType()) ? "SOCKS" : "HTTP")
-                        .host(api.getProxyHost()).port(api.getProxyPort());
+                        .host(route.getHost()).port(route.getPort());
                 if (StrUtil.isNotBlank(api.getProxyUsername())) {
                     proxy.username(api.getProxyUsername()).password(api.getProxyPassword());
                 }
@@ -193,18 +193,11 @@ public class VertexAiProvider extends AbstractAiProvider {
         try (var response = AiProxySupport.okHttpClient(CATALOG_CLIENT, apiConfig).newCall(request.build()).execute()) {
             String body = response.body() == null ? "" : response.body().string();
             if (!response.isSuccessful()) {
-                String message = response.message();
-                if (JSONUtil.isTypeJSONObject(body)) {
-                    var error = JSONUtil.parseObj(body).getJSONObject("error");
-                    if (error != null) {
-                        message = error.getStr("message", message);
-                    }
-                }
-                throw new BusinessException("获取 Google 模型目录失败：HTTP " + response.code() + " " + message);
+                throw new BusinessException(502, "获取 Google 模型目录失败，请检查连接配置，HTTP " + response.code());
             }
             return body;
         } catch (IOException failure) {
-            throw new BusinessException("Google 模型目录连接失败，请检查网络或 API 配置中的代理：" + failure.getMessage());
+            throw new BusinessException("Google 模型目录连接失败，请检查网络或 API 配置中的代理");
         }
     }
 
@@ -221,6 +214,14 @@ public class VertexAiProvider extends AbstractAiProvider {
     }
 
     private String getLocation(AiProviderContext context) {
+        String location = configuredLocation(context);
+        if (!location.matches("[a-z0-9-]+")) {
+            throw new BusinessException(400, "请填写有效的 Vertex AI 区域");
+        }
+        return location;
+    }
+
+    private String configuredLocation(AiProviderContext context) {
         String location = getStr(context.getConfig(), "location", null);
         if (StrUtil.isNotBlank(location)) {
             return location;

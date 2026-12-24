@@ -16,6 +16,10 @@ public final class ProviderConfigurationFingerprint {
         var fields = json.object(api);
         fields.remove(List.of("name", "remark", "status", "createTime", "updateTime", "creator", "updater", "deleted",
                 "modelId"));
+        // API 实体不向 Jackson 暴露凭据，但连接摘要必须继续检测凭据变化，并保持旧快照的字段集合。
+        fields.put("apiKey", api.getApiKey());
+        fields.put("appSecret", api.getAppSecret());
+        fields.put("proxyPassword", api.getProxyPassword());
         return json.hash(fields);
     }
 }

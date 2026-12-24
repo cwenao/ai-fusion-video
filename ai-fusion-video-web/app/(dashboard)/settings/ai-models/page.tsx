@@ -97,7 +97,6 @@ export default function AiModelsPage() {
   const [fetchModelsDialogOpen, setFetchModelsDialogOpen] = useState(false);
   const [fetchModelsConfig, setFetchModelsConfig] = useState<ApiConfig | null>(null);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
-  const [exportIncludeSecrets, setExportIncludeSecrets] = useState(false);
   const [workflowManagerConfig, setWorkflowManagerConfig] = useState<ApiConfig | null>(null);
 
   // 运行时交互状态
@@ -417,9 +416,9 @@ export default function AiModelsPage() {
     });
   };
 
-  const handleExport = (includeSecrets: boolean) => {
-    exportAiModelsConfigFile(configs, models, includeSecrets);
-    toast.success(includeSecrets ? "配置已导出（含密钥）" : "配置已导出");
+  const handleExport = () => {
+    exportAiModelsConfigFile(configs, models);
+    toast.success("配置已导出");
     setExportDialogOpen(false);
   };
 
@@ -506,7 +505,6 @@ export default function AiModelsPage() {
           importInputRef={importInputRef}
           onImportFile={(file) => void handleImport(file)}
           onOpenExport={() => {
-            setExportIncludeSecrets(false);
             setExportDialogOpen(true);
           }}
           onOpenCreateConfig={openCreateConfig}
@@ -696,8 +694,6 @@ export default function AiModelsPage() {
       <ExportConfigDialog
         open={exportDialogOpen}
         onOpenChange={setExportDialogOpen}
-        includeSecrets={exportIncludeSecrets}
-        onIncludeSecretsChange={setExportIncludeSecrets}
         onExport={handleExport}
       />
 

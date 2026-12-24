@@ -253,8 +253,10 @@ class GenerationSingleRequestTests {
         config.setProxyUsername("proxy-user");
         config.setProxyPassword("proxy-pass");
         var proxied = AiProxySupport.okHttpClient(client(), config);
-        var request = paidRequest().newBuilder().url("http://provider.invalid/paid").build();
-        try (var response = proxied.newCall(request).execute()) { assertThat(response.code()).isEqualTo(200); }
+        var request = paidRequest().newBuilder().url("http://192.0.2.1/paid").build();
+        try (var response = proxied.newCall(request).execute()) {
+            assertThat(response.code()).isEqualTo(200);
+        }
         assertThat(received).hasSize(1);
         assertThat(received.getFirst().proxyAuthorization()).isEqualTo("Basic cHJveHktdXNlcjpwcm94eS1wYXNz");
         assertThat(received.getFirst().authorization()).isNull();

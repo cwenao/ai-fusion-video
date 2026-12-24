@@ -33,7 +33,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import com.stonewu.fusion.config.ConfigSecurityConfiguration;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.context.support.TestPropertySourceUtils;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
@@ -124,12 +126,16 @@ class ProviderSetupFlowIT {
         context.registerBean(GenerationModelCapabilityService.class, () -> new GenerationModelCapabilityService(
                 context.getBean(AiModelMetadataResolver.class), context.getBean(ModelPresetService.class)));
         MybatisTestSupport.register(context, source, ApiConfigMapper.class, AiModelMapper.class);
+        context.getEnvironment().setActiveProfiles("test");
+        context.register(ConfigSecurityConfiguration.class);
         context.register(ProviderCatalogService.class, ModelPresetService.class, ApiConfigService.class,
                 AiModelMetadataResolver.class, AiModelService.class, MetasoModelDiscovery.class, ApixoModelDiscovery.class, PresetModelDiscovery.class,
                 ProviderDiscoveryService.class, ProviderSetupWriter.class, ProviderSetupService.class,
                 ProviderCatalogController.class);
-        context.refresh();
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        TestPropertySourceUtils.addInlinedPropertiesToEnvironment(context,
+                "afv.security.outbound.allowlist=127.0.0.1:" + server.getAddress().getPort());
+        context.refresh();
         server.createContext("/api/minimax/v2/credits/balance", exchange -> {
             REQUESTS.incrementAndGet();
             byte[] body = "{\"balance\":20}".getBytes(StandardCharsets.UTF_8);

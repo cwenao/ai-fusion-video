@@ -11,6 +11,8 @@ import com.stonewu.fusion.service.system.PresetArtStyleResourceResolver;
 import com.stonewu.fusion.service.system.SystemConfigService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import com.stonewu.fusion.common.security.crypto.CredentialCipher;
+import org.springframework.transaction.support.TransactionOperations;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -190,7 +192,8 @@ class CodexLoginServiceTests {
             saved.set(call.getArgument(0));
             return 1;
         });
-        var settings = new SystemConfigService(mapper, new PresetArtStyleResourceResolver(), null);
+        var settings = new SystemConfigService(mapper, new PresetArtStyleResourceResolver(), null,
+                new CredentialCipher("", false), TransactionOperations.withoutTransaction());
         runtime = new CodexCliRuntime(settings::isLocalAgentEnabled, cli.toString(), home);
         service = new CodexLoginService(runtime, new ObjectMapper());
         try (var context = new AnnotationConfigApplicationContext()) {
@@ -201,14 +204,14 @@ class CodexLoginServiceTests {
             var controller = context.getBean(SystemConfigController.class);
             var enable = Map.of("local_agent_enabled", "true");
             signIn(23L, "USER");
-            assertThatThrownBy(() -> controller.save(enable)).isInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(() -> controller.save(enable, List.of())).isInstanceOf(AccessDeniedException.class);
             assertThat(runtime.discover().status()).isEqualTo("disabled");
             signIn(11L, "ADMIN");
-            controller.save(enable);
+            controller.save(enable, List.of());
             assertThat(runtime.discover().status()).isEqualTo("login_required");
             var code = service.start();
             long pid = Long.parseLong(Files.readString(home.resolve("pid")).trim());
-            controller.save(Map.of("local_agent_enabled", "false"));
+            controller.save(Map.of("local_agent_enabled", "false"), List.of());
             assertThat(ProcessHandle.of(pid).filter(ProcessHandle::isAlive)).isEmpty();
             assertThat(service.status(code.loginId()).status()).isEqualTo("canceled");
             assertThatThrownBy(service::start).isInstanceOf(BusinessException.class).hasMessageContaining("通用设置");

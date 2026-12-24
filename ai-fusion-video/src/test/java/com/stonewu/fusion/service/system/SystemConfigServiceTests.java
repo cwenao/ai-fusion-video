@@ -3,6 +3,8 @@ package com.stonewu.fusion.service.system;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.system.SystemConfig;
 import com.stonewu.fusion.mapper.system.SystemConfigMapper;
+import com.stonewu.fusion.common.security.crypto.CredentialCipher;
+import org.springframework.transaction.support.TransactionOperations;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -20,7 +22,8 @@ class SystemConfigServiceTests {
 
     private final SystemConfigMapper systemConfigMapper = mock(SystemConfigMapper.class);
     private final PresetArtStyleResourceResolver presetResolver = mock(PresetArtStyleResourceResolver.class);
-    private final SystemConfigService service = new SystemConfigService(systemConfigMapper, presetResolver, null);
+    private final SystemConfigService service = new SystemConfigService(systemConfigMapper, presetResolver, null,
+                new CredentialCipher("", false), TransactionOperations.withoutTransaction());
 
     /** 未保存时默认关闭，部署预开启只决定初值。网页关闭后不能因重启再次开启。 */
     @Test
@@ -30,7 +33,8 @@ class SystemConfigServiceTests {
             assertThat(agent.getConfigValue()).isEqualTo("false");
             assertThat(agent.isReadOnly()).isFalse();
         });
-        var enabled = new SystemConfigService(systemConfigMapper, presetResolver, true);
+        var enabled = new SystemConfigService(systemConfigMapper, presetResolver, true,
+                new CredentialCipher("", false), TransactionOperations.withoutTransaction());
         assertThat(enabled.isLocalAgentEnabled()).isTrue();
         var saved = SystemConfig.builder().configKey("local_agent_enabled").configValue("false").build();
         when(systemConfigMapper.selectOne(any())).thenReturn(saved);
@@ -45,7 +49,8 @@ class SystemConfigServiceTests {
     /** 强制禁用必须压过数据库中原有的开启状态，并且不能让页面绕过部署限制。 */
     @Test
     void deploymentOffLocksLocalAgentEvenIfPreviouslyEnabled() {
-        var locked = new SystemConfigService(systemConfigMapper, presetResolver, false);
+        var locked = new SystemConfigService(systemConfigMapper, presetResolver, false,
+                new CredentialCipher("", false), TransactionOperations.withoutTransaction());
         var saved = SystemConfig.builder().configKey("local_agent_enabled").configValue("true").build();
         when(systemConfigMapper.selectList(any())).thenReturn(List.of(saved));
         assertThat(locked.getAll()).singleElement().satisfies(agent -> {
@@ -81,7 +86,7 @@ class SystemConfigServiceTests {
     void resolvesRelativeMediaAgainstExplicitResourceBaseUrl() {
         when(presetResolver.isPresetArtStylePath("/media/reference.png")).thenReturn(false);
         when(systemConfigMapper.selectOne(any())).thenReturn(
-                SystemConfig.builder().configValue("https://api.example.com").build());
+                SystemConfig.builder().configKey("resource_base_url").configValue("https://api.example.com").build());
 
         assertThat(service.resolvePublicUrl("/media/reference.png"))
                 .isEqualTo("https://api.example.com/media/reference.png");

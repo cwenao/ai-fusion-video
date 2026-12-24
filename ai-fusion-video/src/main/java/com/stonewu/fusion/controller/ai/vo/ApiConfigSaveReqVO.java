@@ -3,6 +3,7 @@ package com.stonewu.fusion.controller.ai.vo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
+import lombok.ToString;
 
 @Schema(description = "API配置保存请求")
 @Data
@@ -21,10 +22,16 @@ public class ApiConfigSaveReqVO {
     private String proxyHost;
     private Integer proxyPort;
     private String proxyUsername;
+    @ToString.Exclude
     private String proxyPassword;
+    private boolean clearProxyPassword;
+    @ToString.Exclude
     private String apiKey;
+    private boolean clearApiKey;
     private String appId;
+    @ToString.Exclude
     private String appSecret;
+    private boolean clearAppSecret;
     private Long modelId;
     private Integer status;
     private String remark;

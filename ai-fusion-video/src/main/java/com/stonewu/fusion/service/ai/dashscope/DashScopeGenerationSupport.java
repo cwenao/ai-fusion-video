@@ -12,6 +12,7 @@ import com.stonewu.fusion.enums.ai.AiModelTypeEnum;
 import com.stonewu.fusion.service.storage.StorageConfigService;
 import lombok.RequiredArgsConstructor;
 import okhttp3.OkHttpClient;
+import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
 import okhttp3.Request;
 import okhttp3.Response;
 import org.springframework.stereotype.Component;
@@ -47,7 +48,7 @@ public class DashScopeGenerationSupport {
             .connectTimeout(1, TimeUnit.MINUTES)
             .readTimeout(25, TimeUnit.MINUTES)
             .writeTimeout(60, TimeUnit.SECONDS)
-            .followRedirects(true)
+            .followRedirects(false)
             .build();
 
     public static String resolveCompatibleBaseUrl(String baseUrl) {
@@ -249,7 +250,7 @@ public class DashScopeGenerationSupport {
                 .get()
                 .addHeader("Accept", "image/*,video/*,audio/*,*/*;q=0.8")
                 .build();
-        try (Response response = downloadHttpClient.newCall(request).execute()) {
+        try (Response response = AiProxySupport.okHttpClient(downloadHttpClient, null).newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) {
                 throw new BusinessException("下载参考媒体失败: HTTP " + response.code() + " url=" + sourceUrl);
             }

@@ -19,8 +19,12 @@ public final class GenerationHttpApiClient extends HttpApiClient {
     private final OkHttpClient single;
 
     public GenerationHttpApiClient(String key, HttpOptions options, ApiConfig api) {
+        this(key, options, api, true);
+    }
+
+    public GenerationHttpApiClient(String key, HttpOptions options, ApiConfig api, boolean singleRequest) {
         super(Optional.of(key), Optional.of(options), Optional.empty());
-        single = SingleRequestModelSupport.client(api);
+        single = SingleRequestModelSupport.transportClient(api, singleRequest);
     }
 
     public GenerationHttpApiClient(String project, String location, GoogleCredentials credentials,

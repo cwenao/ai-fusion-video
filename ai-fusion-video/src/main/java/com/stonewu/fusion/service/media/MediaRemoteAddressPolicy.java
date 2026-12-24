@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.media;
 
 import com.stonewu.fusion.service.media.model.MediaException;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import okhttp3.Dns;
 import okhttp3.HttpUrl;
 import org.springframework.stereotype.Component;
@@ -12,14 +13,14 @@ import java.util.List;
 
 @Component
 public class MediaRemoteAddressPolicy {
-    private final Dns dns;
+    private final OutboundPolicy publicOnly;
 
     public MediaRemoteAddressPolicy() {
         this(Dns.SYSTEM);
     }
 
     MediaRemoteAddressPolicy(Dns dns) {
-        this.dns = dns;
+        this.publicOnly = new OutboundPolicy("", dns::lookup);
     }
 
     public record Target(URI uri, String host, List<InetAddress> addresses) {
@@ -30,35 +31,26 @@ public class MediaRemoteAddressPolicy {
     }
 
     public Target resolve(URI uri) throws UnknownHostException {
-        String scheme = uri.getScheme();
-        String host = uri.getHost();
-        if ((!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) || host == null
-                || uri.getRawUserInfo() != null || uri.getRawFragment() != null || uri.getRawAuthority().contains("%")
-                || uri.getPort() == 0 || uri.getPort() > 65535) {
+        OutboundPolicy.Target target;
+        try {
+            target = publicOnly.resolve(uri.toString());
+        } catch (OutboundPolicy.Denied invalid) {
             throw denied();
         }
-        String lookup = HttpUrl.get(uri.toString()).host();
-        List<InetAddress> addresses = List.copyOf(dns.lookup(lookup));
-        if (addresses.isEmpty() || addresses.stream().anyMatch(this::restricted)) {
+        if (target.addresses().stream().anyMatch(this::restricted)) {
             throw denied();
         }
-        return new Target(uri, lookup, addresses);
+        return new Target(uri, HttpUrl.get(uri.toString()).host(), target.addresses());
     }
 
+    // 普通媒体导入始终只走公网，还需排除文档和过渡地址。
     private boolean restricted(InetAddress address) {
-        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
-                || address.isSiteLocalAddress() || address.isMulticastAddress()) {
-            return true;
-        }
         byte[] bytes = address.getAddress();
         int a = bytes[0] & 255;
         int b = bytes[1] & 255;
         if (bytes.length == 4) {
             int c = bytes[2] & 255;
-            return a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && b >= 64 && b <= 127)
-                    || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31)
-                    || (a == 192 && b == 168) || (a == 192 && b == 0 && (c == 0 || c == 2))
-                    || (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100)))
+            return (a == 192 && b == 0 && c == 2) || (a == 198 && b == 51 && c == 100)
                     || (a == 203 && b == 0 && c == 113);
         }
         // 只接受全球单播，排除可能内嵌私网 IPv4 的过渡地址与文档地址。

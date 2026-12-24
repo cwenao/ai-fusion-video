@@ -1,10 +1,17 @@
 package com.stonewu.fusion.service.ai.proxy;
 
 import cn.hutool.core.util.StrUtil;
+import com.google.api.client.http.HttpTransport;
 import com.google.api.client.http.javanet.ConnectionFactory;
 import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.auth.http.HttpTransportFactory;
 import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.common.security.ssrf.OutboundAddressResolver;
+import com.stonewu.fusion.common.security.ssrf.OutboundHttp;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
+import com.stonewu.fusion.service.generation.transport.GenerationHttpRequestFactory;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import io.agentscope.core.model.transport.HttpTransportConfig;
 import io.agentscope.core.model.transport.OkHttpTransport;
@@ -13,8 +20,6 @@ import io.agentscope.core.model.transport.ProxyType;
 import io.netty.channel.ChannelOption;
 import okhttp3.OkHttpClient;
 import org.springframework.http.client.ClientHttpRequestFactory;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -23,10 +28,14 @@ import reactor.netty.resources.ConnectionProvider;
 import reactor.netty.transport.ProxyProvider;
 
 import java.io.IOException;
-import java.net.*;
-import java.net.http.HttpClient.Builder;
+import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.URL;
 import java.time.Duration;
 import java.util.Locale;
+import java.util.Base64;
+import java.nio.charset.StandardCharsets;
 
 /**
  * AI 提供商出站代理工具。
@@ -69,7 +78,12 @@ public final class AiProxySupport {
         return settings == null ? null : settings.toJavaProxy();
     }
 
+    public static OkHttpClient.Builder providerBuilder(ApiConfig config) {
+        return applyToOkHttp(new OkHttpClient.Builder(), config);
+    }
+
     public static OkHttpClient.Builder applyToOkHttp(OkHttpClient.Builder builder, ApiConfig apiConfig) {
+        OutboundHttp.guard(builder, policy(apiConfig));
         ProxySettings settings = resolveNullable(apiConfig);
         if (settings != null) {
             builder.proxy(settings.toJavaProxy());
@@ -100,27 +114,20 @@ public final class AiProxySupport {
     }
 
     public static OkHttpClient okHttpClient(OkHttpClient baseClient, ApiConfig apiConfig) {
-        if (!isEnabled(apiConfig)) {
-            return baseClient;
-        }
         return applyToOkHttp(baseClient.newBuilder(), apiConfig).build();
     }
 
     public static ClientHttpRequestFactory createRequestFactory(ApiConfig apiConfig,
                                                                 int connectTimeoutMillis,
                                                                 int readTimeoutMillis) {
-        ProxySettings settings = resolveNullable(apiConfig);
-        if (settings != null && settings.hasHttpCredentials()) {
-            return createJdkRequestFactory(settings, connectTimeoutMillis, readTimeoutMillis);
-        }
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(connectTimeoutMillis);
-        requestFactory.setReadTimeout(readTimeoutMillis);
-        Proxy proxy = settings == null ? null : settings.toJavaProxy();
-        if (proxy != null) {
-            requestFactory.setProxy(proxy);
-        }
-        return requestFactory;
+        var client = providerBuilder(apiConfig)
+                .connectTimeout(Duration.ofMillis(connectTimeoutMillis))
+                .readTimeout(Duration.ofMillis(readTimeoutMillis)).build();
+        return new GenerationHttpRequestFactory(client);
+    }
+
+    private static OutboundPolicy policy(ApiConfig config) {
+        return config == null ? ApiConfig.DEFAULT_POLICY : config.getOutboundPolicy();
     }
 
     public static RestClient.Builder restClientBuilder(ApiConfig apiConfig,
@@ -141,12 +148,16 @@ public final class AiProxySupport {
                 .evictInBackground(Duration.ofSeconds(30))
                 .build();
         HttpClient httpClient = HttpClient.create(provider)
+                .resolver(new OutboundAddressResolver(policy(apiConfig)))
                 .compress(true)
                 .keepAlive(true)
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 60 * 1000)
                 .responseTimeout(responseTimeout);
         httpClient = applyToReactorNetty(httpClient, apiConfig);
-        return WebClient.builder().clientConnector(new ReactorClientHttpConnector(httpClient));
+        return WebClient.builder().clientConnector(new ReactorClientHttpConnector(httpClient.followRedirect(false)))
+                .filter((request, next) -> Mono.fromCallable(() -> policy(apiConfig).resolve(request.url().toString()))
+                        .subscribeOn(Schedulers.boundedElastic())
+                        .flatMap(checked -> next.exchange(request)));
     }
 
     public static HttpClient applyToReactorNetty(HttpClient httpClient, ApiConfig apiConfig) {
@@ -167,15 +178,12 @@ public final class AiProxySupport {
     }
 
     public static HttpTransportFactory googleHttpTransportFactory(ApiConfig apiConfig) {
-        ProxySettings settings = resolveNullable(apiConfig);
-        if (settings == null) {
-            return null;
-        }
-        return () -> googleHttpTransport(settings);
+        return () -> googleHttpTransport(apiConfig);
     }
 
-    public static com.google.api.client.http.HttpTransport googleHttpTransport(ApiConfig apiConfig) {
-        return googleHttpTransport(resolveNullable(apiConfig));
+    public static HttpTransport googleHttpTransport(ApiConfig apiConfig) {
+        return new NetHttpTransport.Builder().setConnectionFactory(
+                new ProxyConnectionFactory(resolveNullable(apiConfig), policy(apiConfig))).build();
     }
 
     public static ProxyConfig agentScopeProxyConfig(ApiConfig apiConfig) {
@@ -195,50 +203,16 @@ public final class AiProxySupport {
     }
 
     public static io.agentscope.core.model.transport.HttpTransport agentScopeHttpTransport(ApiConfig apiConfig) {
-        ProxyConfig proxyConfig = agentScopeProxyConfig(apiConfig);
-        HttpTransportConfig.Builder transportBuilder = HttpTransportConfig.builder()
-                .connectTimeout(Duration.ofMinutes(1))
-                .readTimeout(Duration.ofMinutes(25))
-                .writeTimeout(Duration.ofSeconds(60));
-        if (proxyConfig != null) {
-            transportBuilder.proxy(proxyConfig);
+        var transport = HttpTransportConfig.builder().connectTimeout(Duration.ofMinutes(1))
+                .readTimeout(Duration.ofMinutes(25)).writeTimeout(Duration.ofMinutes(1));
+        var proxy = agentScopeProxyConfig(apiConfig);
+        if (proxy != null) {
+            transport.proxy(proxy);
         }
-        HttpTransportConfig transportConfig = transportBuilder.build();
-        return OkHttpTransport.builder().config(transportConfig).build();
-    }
-
-    private static com.google.api.client.http.HttpTransport googleHttpTransport(ProxySettings settings) {
-        NetHttpTransport.Builder builder = new NetHttpTransport.Builder();
-        if (settings != null) {
-            if (settings.hasHttpCredentials()) {
-                builder.setConnectionFactory(new ProxyConnectionFactory(settings));
-            } else {
-                builder.setProxy(settings.toJavaProxy());
-            }
-        }
-        return builder.build();
-    }
-
-    private static ClientHttpRequestFactory createJdkRequestFactory(ProxySettings settings,
-                                                                    int connectTimeoutMillis,
-                                                                    int readTimeoutMillis) {
-        Builder httpClientBuilder = java.net.http.HttpClient.newBuilder()
-                .connectTimeout(Duration.ofMillis(connectTimeoutMillis))
-                .proxy(ProxySelector.of(new InetSocketAddress(settings.host(), settings.port())));
-        if (settings.hasCredentials()) {
-            httpClientBuilder.authenticator(new Authenticator() {
-                @Override
-                protected PasswordAuthentication getPasswordAuthentication() {
-                    if (getRequestorType() != RequestorType.PROXY) {
-                        return null;
-                    }
-                    return new PasswordAuthentication(settings.username(), settings.passwordOrEmpty().toCharArray());
-                }
-            });
-        }
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClientBuilder.build());
-        requestFactory.setReadTimeout(readTimeoutMillis);
-        return requestFactory;
+        var client = providerBuilder(apiConfig)
+                .connectTimeout(Duration.ofMinutes(1)).readTimeout(Duration.ofMinutes(25))
+                .writeTimeout(Duration.ofMinutes(1)).build();
+        return new OkHttpTransport(client, transport.build());
     }
 
     private static ProxySettings resolveNullable(ApiConfig apiConfig) {
@@ -259,11 +233,17 @@ public final class AiProxySupport {
         if (port == null || port <= 0 || port > 65535) {
             throw new BusinessException("启用代理时代理端口必须在 1-65535 之间");
         }
-        return new ProxySettings(type, apiConfig.getProxyHost().trim(), port,
+        var target = policy(apiConfig).proxy(apiConfig.getProxyHost().trim(), port);
+        return new ProxySettings(type, target.addresses().getFirst().getHostAddress(), port,
                 StrUtil.trim(apiConfig.getProxyUsername()), apiConfig.getProxyPassword());
     }
 
     private record ProxySettings(String type, String host, int port, String username, String password) {
+
+        @Override
+        public String toString() {
+            return "ProxySettings[redacted]";
+        }
 
         private boolean hasCredentials() {
             return StrUtil.isNotBlank(username);
@@ -279,8 +259,8 @@ public final class AiProxySupport {
 
         private String basicProxyAuthorization() {
             String credentials = username + ":" + passwordOrEmpty();
-            return "Basic " + java.util.Base64.getEncoder()
-                    .encodeToString(credentials.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+            return "Basic " + Base64.getEncoder()
+                    .encodeToString(credentials.getBytes(StandardCharsets.ISO_8859_1));
         }
 
         private Proxy toJavaProxy() {
@@ -297,18 +277,15 @@ public final class AiProxySupport {
         }
     }
 
-    private static final class ProxyConnectionFactory implements ConnectionFactory {
-
-        private final ProxySettings settings;
-
-        private ProxyConnectionFactory(ProxySettings settings) {
-            this.settings = settings;
-        }
+    private record ProxyConnectionFactory(ProxySettings settings, OutboundPolicy policy) implements ConnectionFactory {
 
         @Override
         public HttpURLConnection openConnection(URL url) throws IOException, ClassCastException {
-            HttpURLConnection connection = (HttpURLConnection) url.openConnection(settings.toJavaProxy());
-            if (settings.hasHttpCredentials()) {
+            policy.resolve(url.toString());
+            Proxy proxy = settings == null ? Proxy.NO_PROXY : settings.toJavaProxy();
+            HttpURLConnection connection = (HttpURLConnection) url.openConnection(proxy);
+            connection.setInstanceFollowRedirects(false);
+            if (settings != null && settings.hasHttpCredentials()) {
                 connection.setRequestProperty("Proxy-Authorization", settings.basicProxyAuthorization());
             }
             return connection;

@@ -226,8 +226,7 @@ public class ReferenceImageTransportService {
         if (isHttpUrl(source)) {
             Request request = new Request.Builder().url(source).get()
                     .addHeader("Accept", "image/*,*/*;q=0.8").build();
-            OkHttpClient client = apiConfig == null
-                    ? httpClient : AiProxySupport.okHttpClient(httpClient, apiConfig);
+            OkHttpClient client = AiProxySupport.okHttpClient(httpClient, apiConfig);
             try (Response response = client.newCall(request).execute()) {
                 if (!response.isSuccessful() || response.body() == null) {
                     throw new BusinessException("下载参考图失败: HTTP " + response.code());

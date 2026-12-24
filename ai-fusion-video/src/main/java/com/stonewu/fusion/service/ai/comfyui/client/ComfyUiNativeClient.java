@@ -59,7 +59,7 @@ public class ComfyUiNativeClient {
                     && errorResponse.isObject()
                     && "Job not found".equals(errorResponse.path("error").asText());
         } catch (IOException e) {
-            throw remoteError("检测 Jobs API", e);
+            throw remoteError("检测 Jobs API");
         }
         if (!jobsApiSupported) {
             throw new BusinessException(400,
@@ -227,7 +227,7 @@ public class ComfyUiNativeClient {
         Path tempFile = null;
         try (Response response = client(apiConfig).newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                throw httpError("下载工作流输出", response, readJsonBody(response));
+                throw httpError("下载工作流输出", response);
             }
             ResponseBody body = response.body();
             if (body == null) {
@@ -257,7 +257,7 @@ public class ComfyUiNativeClient {
                     // Preserve the original transfer error.
                 }
             }
-            throw remoteError("下载工作流输出", e);
+            throw remoteError("下载工作流输出");
         } catch (RuntimeException e) {
             if (tempFile != null) {
                 try {
@@ -293,7 +293,7 @@ public class ComfyUiNativeClient {
         try (Response response = client(apiConfig).newCall(request).execute()) {
             String body = readJsonBody(response);
             if (response.code() != expectedStatus) {
-                throw httpError(operation, response, body);
+                throw httpError(operation, response);
             }
             if (body.isBlank()) {
                 throw new BusinessException(502, "ComfyUI " + operation + "响应为空");
@@ -302,7 +302,7 @@ public class ComfyUiNativeClient {
         } catch (JsonProcessingException e) {
             throw new BusinessException(502, "ComfyUI " + operation + "返回了无效 JSON");
         } catch (IOException e) {
-            throw remoteError(operation, e);
+            throw remoteError(operation);
         }
     }
 
@@ -333,15 +333,14 @@ public class ComfyUiNativeClient {
                 StandardCharsets.UTF_8);
     }
 
-    private BusinessException httpError(String operation, Response response, String body) {
-        String detail = body == null || body.isBlank() ? "" : ": " + truncate(body, 2000);
+    private BusinessException httpError(String operation, Response response) {
         return new BusinessException(502,
-                "ComfyUI " + operation + "失败，HTTP " + response.code() + detail);
+                "ComfyUI " + operation + "失败，HTTP " + response.code());
     }
 
-    private BusinessException remoteError(String operation, IOException error) {
+    private BusinessException remoteError(String operation) {
         return new BusinessException(502,
-                "ComfyUI " + operation + "请求异常: " + StrUtil.blankToDefault(error.getMessage(), "I/O error"));
+                "ComfyUI " + operation + "请求异常，请检查网络和服务状态");
     }
 
     private String requiredText(JsonNode node, String field, String message) {
@@ -476,9 +475,5 @@ public class ComfyUiNativeClient {
 
     private String encodeQuery(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
-    }
-
-    private String truncate(String value, int maxLength) {
-        return value.length() <= maxLength ? value : value.substring(0, maxLength) + "…";
     }
 }

@@ -15,6 +15,7 @@ export interface SystemConfigItem {
   configKey: string;
   configValue: string;
   readOnly: boolean;
+  hasSecret: boolean;
 }
 
 export const emptyConfigs: SystemConfigs = {
@@ -34,6 +35,9 @@ export const emptyConfigs: SystemConfigs = {
 export function changedSettings(current: SystemConfigs, original: SystemConfigs) {
   const changes: Record<string, string> = {};
   for (const key of Object.keys(current) as (keyof SystemConfigs)[]) {
+    if (key === "mail_password" && (!current[key].trim() || current[key].trim() === "****")) {
+      continue;
+    }
     if (current[key] !== original[key]) {
       changes[key] = String(current[key]);
     }

@@ -18,6 +18,8 @@ import { VersionSettings } from "./_components/version-settings";
 export default function GeneralSettingsPage() {
   const currentUser = useAuthStore((state) => state.user);
   const isAdmin = currentUser?.roles?.includes("admin") ?? false;
+  const [hasMailPassword, setHasMailPassword] = useState(false);
+  const [clearMailPassword, setClearMailPassword] = useState(false);
   const [configs, setConfigs] = useState(emptyConfigs);
   const [original, setOriginal] = useState(emptyConfigs);
   const [localAgentLocked, setLocalAgentLocked] = useState(false);
@@ -47,6 +49,8 @@ export default function GeneralSettingsPage() {
           throw new Error("无法读取本地 Agent 发现设置，请检查后端版本并重试");
         }
         setLocalAgentLocked(agent.readOnly);
+        setHasMailPassword(!!configResult.find((item) => item.configKey === "mail_password")?.hasSecret);
+        setClearMailPassword(false);
         const map: Record<string, string> = {};
         configResult.forEach((c) => {
           map[c.configKey] = c.configValue || "";
@@ -59,7 +63,7 @@ export default function GeneralSettingsPage() {
           mail_smtp_host: map.mail_smtp_host || "",
           mail_smtp_port: map.mail_smtp_port || "",
           mail_username: map.mail_username || "",
-          mail_password: map.mail_password || "",
+          mail_password: "",
           mail_ssl: map.mail_ssl === "true",
           mail_from: map.mail_from || "",
         };
@@ -112,7 +116,10 @@ export default function GeneralSettingsPage() {
     resource_base_url: normalizePublicUrl(configs.resource_base_url),
   };
   const changes = changedSettings(normalizedConfigs, original);
-  const hasChanges = Object.keys(changes).length > 0;
+  if (clearMailPassword) {
+    delete changes.mail_password;
+  }
+  const hasChanges = clearMailPassword || Object.keys(changes).length > 0;
 
   const handleSave = async () => {
     if (!isAdmin || loadingConfigs || configError || saving || !hasChanges) {
@@ -133,12 +140,17 @@ export default function GeneralSettingsPage() {
     setSaveError(null);
     setSaving(true);
     try {
-      await http.put("/api/system/config", changes);
+      await http.put("/api/system/config", changes, {
+        params: clearMailPassword ? { clearSecrets: "mail_password" } : undefined,
+      });
       if ("local_agent_enabled" in changes) {
         invalidateAssistantModels();
       }
-      setConfigs(normalizedConfigs);
-      setOriginal(normalizedConfigs);
+      setHasMailPassword(!clearMailPassword && (hasMailPassword || !!changes.mail_password));
+      setClearMailPassword(false);
+      const saved = { ...normalizedConfigs, mail_password: "" };
+      setConfigs(saved);
+      setOriginal(saved);
       toast.success("通用设置已保存");
     } catch (err) {
       setSaveError(getApiErrorMessage(err));
@@ -199,6 +211,9 @@ export default function GeneralSettingsPage() {
       ) : (
         <>
           <GeneralConfigurationForm
+            hasMailPassword={hasMailPassword}
+            clearMailPassword={clearMailPassword}
+            setClearMailPassword={setClearMailPassword}
             configs={configs}
             setConfigs={setConfigs}
             isAdmin={isAdmin}

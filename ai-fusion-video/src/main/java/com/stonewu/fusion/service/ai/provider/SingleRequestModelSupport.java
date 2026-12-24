@@ -37,6 +37,15 @@ public final class SingleRequestModelSupport {
         return AiProxySupport.applyToOkHttp(builder, api).build();
     }
 
+    /** 自定义端点必须使用受控客户端，常规多轮对话允许多个独立调用。 */
+    public static OkHttpClient transportClient(ApiConfig api, boolean singleRequest) {
+        if (singleRequest) {
+            return client(api);
+        }
+        return AiProxySupport.providerBuilder(api).connectTimeout(Duration.ofMinutes(1))
+                .readTimeout(Duration.ofMinutes(25)).writeTimeout(Duration.ofMinutes(1)).build();
+    }
+
     public static HttpTransport transport(AiProviderContext context) {
         if (!context.isSingleRequest()) {
             return AiProxySupport.agentScopeHttpTransport(context.getApiConfig());

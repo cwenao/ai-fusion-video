@@ -56,6 +56,7 @@ public class ProviderMediaFetcher {
             throw MediaException.invalid("供应商媒体地址无效");
         }
         long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(10);
+        boolean providerResult = allowAuthorization;
         for (int hop = 0; hop <= 5; hop++) {
             if (uri.getHost() == null || uri.getRawUserInfo() != null || uri.getRawFragment() != null
                     || (!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme()))) {
@@ -63,8 +64,10 @@ public class ProviderMediaFetcher {
             }
             boolean authorized = allowAuthorization && ProviderMediaAuthorization.shouldAuthorize(uri.toString(),
                     config, defaultUrl(config));
-            // 配置中的实际提供商允许使用其指定网络位置；其他目标必须是公共地址。
-            var target = authorized ? null : addresses.resolve(uri);
+            // 无密钥的本地提供商也必须命中部署白名单，跨源下载与用户导入仍限于公网。
+            boolean providerOrigin = providerResult && ProviderMediaAuthorization.sameOrigin(
+                    uri.toString(), config, defaultUrl(config));
+            var target = providerOrigin ? null : addresses.resolve(uri);
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) {
                 throw new IOException("供应商媒体下载超时");

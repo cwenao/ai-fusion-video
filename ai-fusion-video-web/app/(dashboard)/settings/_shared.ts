@@ -38,14 +38,6 @@ export const settingsTypography = {
   metric: "text-lg font-semibold tracking-tight text-foreground tabular-nums",
 } as const;
 
-// ---------- 密钥脱敏 ----------
-
-export function maskSecret(value: string | null | undefined): string {
-  if (!value) return "未设置";
-  if (value.length <= 8) return "••••••••";
-  return value.slice(0, 4) + "••••" + value.slice(-4);
-}
-
 // ---------- 平台动态字段描述 ----------
 
 export interface PlatformField {

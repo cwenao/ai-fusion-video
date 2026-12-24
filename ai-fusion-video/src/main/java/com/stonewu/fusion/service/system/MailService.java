@@ -3,6 +3,7 @@ package com.stonewu.fusion.service.system;
 import cn.hutool.core.util.StrUtil;
 import com.stonewu.fusion.common.BusinessException;
 import jakarta.mail.internet.MimeMessage;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
@@ -21,6 +22,7 @@ import java.util.Properties;
 public class MailService {
 
     private final SystemConfigService systemConfigService;
+    private final OutboundPolicy outbound;
 
     /**
      * 发送 HTML 邮件
@@ -49,6 +51,7 @@ public class MailService {
             throw new BusinessException(400, "邮件服务端口配置不正确，必须为数字");
         }
 
+        outbound.proxy(host, port);
         boolean ssl = Boolean.parseBoolean(sslStr);
 
         JavaMailSenderImpl mailSender = new JavaMailSenderImpl();
@@ -83,8 +86,8 @@ public class MailService {
             mailSender.send(message);
             log.info("邮件已成功发送至: {}", to);
         } catch (Exception e) {
-            log.error("邮件发送失败, 收件人: {}", to, e);
-            throw new BusinessException(500, "发送邮件失败: " + e.getMessage());
+            log.error("邮件发送失败，异常类型为 {}", e.getClass().getSimpleName());
+            throw new BusinessException(500, "发送邮件失败，请检查邮件服务器和授权码");
         }
     }
 }

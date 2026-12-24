@@ -13,7 +13,11 @@ public final class ProviderMediaAuthorization {
     }
 
     public static boolean shouldAuthorize(String mediaUrl, ApiConfig config, String defaultApiUrl) {
-        if (config == null || StrUtil.isBlank(config.getApiKey())) {
+        return config != null && StrUtil.isNotBlank(config.getApiKey()) && sameOrigin(mediaUrl, config, defaultApiUrl);
+    }
+
+    public static boolean sameOrigin(String mediaUrl, ApiConfig config, String defaultApiUrl) {
+        if (config == null) {
             return false;
         }
         String apiUrl = StrUtil.isNotBlank(config.getApiUrl()) ? config.getApiUrl() : defaultApiUrl;

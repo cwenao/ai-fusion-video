@@ -49,7 +49,7 @@ public class GoogleFlowReverseApiClient {
             .connectTimeout(1, TimeUnit.MINUTES)
             .readTimeout(25, TimeUnit.MINUTES)
             .writeTimeout(60, TimeUnit.SECONDS)
-            .followRedirects(true)
+            .followRedirects(false)
             .build();
 
     public Supplier<CompletionResult> prepare(String prompt, String modelCode, List<String> imageUrls,
@@ -74,8 +74,7 @@ public class GoogleFlowReverseApiClient {
                 }
             };
         } catch (IOException e) {
-            log.error("[GoogleFlowReverseApi] 请求失败: model={}", modelCode, e);
-            throw new BusinessException("GoogleFlowReverseApi 请求失败: " + e.getMessage());
+            throw new BusinessException(502, "GoogleFlowReverseApi 请求失败，请检查模型配置");
         }
     }
 
@@ -115,10 +114,7 @@ public class GoogleFlowReverseApiClient {
     private CompletionResult executeStreamingRequest(OkHttpClient client, Request request) throws IOException {
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                String errorBody = response.body() != null ? response.body().string() : "";
-                throw new BusinessException(
-                        "GoogleFlowReverseApi 请求失败: HTTP " + response.code() + " " + extractErrorMessage(
-                                errorBody));
+                throw new BusinessException(502, "GoogleFlowReverseApi 请求失败，HTTP " + response.code());
             }
             if (response.body() == null) {
                 throw new BusinessException("GoogleFlowReverseApi 响应体为空");
@@ -150,9 +146,7 @@ public class GoogleFlowReverseApiClient {
 
                 JsonNode payload = OBJECT_MAPPER.readTree(eventPayload);
                 if (payload.has("error")) {
-                    JsonNode error = payload.get("error");
-                    throw new BusinessException("GoogleFlowReverseApi 生成失败: " + textOf(error.get("message"),
-                            textOf(error.get("detail"), "未知错误")));
+                    throw new BusinessException(502, "GoogleFlowReverseApi 生成失败，请检查模型配置");
                 }
 
                 requestId = textOf(payload.get("id"), requestId);
@@ -228,7 +222,7 @@ public class GoogleFlowReverseApiClient {
                 .get()
                 .addHeader("Accept", "image/*,*/*;q=0.8")
                 .build();
-        try (Response response = downloadHttpClient.newCall(request).execute()) {
+        try (Response response = AiProxySupport.okHttpClient(downloadHttpClient, null).newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) {
                 throw new BusinessException("下载参考图失败: HTTP " + response.code() + " url=" + sourceUrl);
             }
@@ -270,22 +264,6 @@ public class GoogleFlowReverseApiClient {
             return "image/gif";
         }
         return "image/png";
-    }
-
-    private String extractErrorMessage(String errorBody) {
-        if (StrUtil.isBlank(errorBody)) {
-            return "请求失败";
-        }
-        try {
-            JsonNode root = OBJECT_MAPPER.readTree(errorBody);
-            JsonNode error = root.get("error");
-            if (error != null) {
-                return textOf(error.get("message"), textOf(error.get("detail"), errorBody));
-            }
-            return textOf(root.get("detail"), errorBody);
-        } catch (Exception ignored) {
-            return errorBody;
-        }
     }
 
     private String textOf(JsonNode node, String fallback) {
