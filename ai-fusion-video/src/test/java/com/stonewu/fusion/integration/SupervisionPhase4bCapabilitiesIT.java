@@ -265,6 +265,11 @@ class SupervisionPhase4bCapabilitiesIT {
                 Map.of("stageCode", "VIDEO_PROMPT", "scopeTargetKey", "SHOT:" + shot1.getId(),
                         "holderId", "worker-a", "tokenBudget", 2400));
         long sessionId = checkout.path("data").path("id").asLong();
+        String sessionsPath = "/api/projects/" + projectId + "/supervision/phase4b/workbench/sessions?holderId=";
+        var sessions = restGet(jwt, sessionsPath + "worker-a").path("data");
+        assertThat(sessions.at("/0/leaseIds")).isEqualTo(checkout.at("/data/leaseIds"));
+        assertThat(sessions.findValue("leaseTokens")).isNull();
+        assertThat(restGet(jwt, sessionsPath + "worker-b").path("data").size()).isZero();
         assertThat(checkout.path("data").path("curatedToolNames").size()).isBetween(6, 10);
         assertThat(checkout.path("data").path("compressedContext").path("deadEndAvoidances").size()).isGreaterThan(0);
 
@@ -278,11 +283,11 @@ class SupervisionPhase4bCapabilitiesIT {
         // 未完成核对单提交必须被拦截
         HttpResponse<String> gateFailResp = rawPost(jwt,
                 "/api/projects/" + projectId + "/supervision/phase4b/workbench/commit",
-                Map.of("sessionId", sessionId, "holderId", "worker-a", "completedGateCodes", List.of("PROMPT_8DIM_COMPLETE")));
+                Map.of("sessionId", sessionId, "holderId", "worker-a", "leaseTokens", checkout.at("/data/leaseTokens"), "completedGateCodes", List.of("PROMPT_8DIM_COMPLETE")));
         assertThat(gateFailResp.statusCode()).isEqualTo(409);
 
         JsonNode committed = restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4b/workbench/commit",
-                Map.of("sessionId", sessionId, "holderId", "worker-a",
+                Map.of("sessionId", sessionId, "holderId", "worker-a", "leaseTokens", checkout.at("/data/leaseTokens"),
                         "completedGateCodes", List.of("PROMPT_8DIM_COMPLETE", "DEAD_END_CHECKED")));
         assertThat(committed.path("data").path("sessionStatus").asText()).isEqualTo("COMMITTED");
 

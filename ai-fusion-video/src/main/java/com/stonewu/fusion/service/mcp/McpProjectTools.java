@@ -18,6 +18,7 @@ import com.stonewu.fusion.service.resource.model.*;
 import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -230,7 +231,11 @@ class McpProjectTools {
         String requestId = null;
         ObjectNode args = json.object(arguments == null ? Map.of() : arguments);
         try {
-            McpProjectToolSchemas.validate(schemas.contract(tool).validator(), args, "arguments");
+            var contract = schemas.contract(tool);
+            if (tool.ordinal() >= McpProjectTool.GOVERNANCE_STATE_GET.ordinal()) {
+                McpSupervisionArguments.omitOptionalNulls(args, contract.definition());
+            }
+            McpProjectToolSchemas.validate(contract.validator(), args, "arguments");
             projectId = id(args, "projectId");
             var target = credentials.authorizeProject(grant, projectId, tool.write);
             if (tool == McpProjectTool.TOURNAMENT_RESOLVE || tool == McpProjectTool.AUTONOMY_POLICY_UPSERT
@@ -245,8 +250,14 @@ class McpProjectTools {
                     args.has("holderId") ? args.path("holderId").asText(null) : null,
                     args.has("dispatchId") ? args.path("dispatchId").asText(null) : null,
                     args.has("overrideToken") ? args.path("overrideToken").asText(null) : null,
-                    false);
-            var outcome = SupervisionRequestContext.runWith(scope, () -> execute(tool, target, args, key));
+                    false, McpSupervisionArguments.proofs(args), false);
+            String receiptHolder = switch (tool) {
+                case GOVERNANCE_LEASE_ACQUIRE, GOVERNANCE_LEASE_RENEW, GOVERNANCE_LEASE_RELEASE,
+                     WORKBENCH_CHECKOUT, WORKBENCH_COMMIT_STAGE -> scope.holderId();
+                default -> null;
+            };
+            var outcome = PrincipalScope.runWith(target.principal(), receiptHolder,
+                    () -> SupervisionRequestContext.runWith(scope, () -> execute(tool, target, args, key)));
             var output = json.object(Map.of("ok", true, "data", outcome.data()));
             String commandId = null;
             if (tool.write) {

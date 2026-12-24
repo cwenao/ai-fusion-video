@@ -5,6 +5,7 @@ import com.stonewu.fusion.entity.project.McpProjectCredential;
 import com.stonewu.fusion.mapper.project.McpProjectCredentialMapper;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -48,6 +49,9 @@ public class McpProjectCredentials {
     }
 
     record ProjectGrant(String credentialId, long projectId, CanvasActor actor, String scope) {
+        ExecutionPrincipal principal() {
+            return new ExecutionPrincipal(actor.userId(), actor.teamId(), credentialId);
+        }
     }
 
     public record Metadata(String credentialId, String projectId, String userId, String teamId, String label,
@@ -168,6 +172,14 @@ public class McpProjectCredentials {
             throw McpProjectFailure.unauthorized();
         }
         return new Grant(id, row.getProjectId(), new CanvasActor(row.getUserId(), row.getTeamId()), row.getScope());
+    }
+
+    public void recheckPrincipal(String id, long projectId, CanvasActor actor, boolean write) {
+        var row = active(id);
+        if (row.getUserId() != actor.userId() || !Objects.equals(row.getTeamId(), actor.teamId())) {
+            throw McpProjectFailure.denied();
+        }
+        requireProject(new Grant(id, row.getProjectId(), actor, row.getScope()), projectId, write);
     }
 
     public void requireDelegation(String id, long projectId, CanvasActor actor) {

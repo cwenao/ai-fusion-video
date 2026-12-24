@@ -293,18 +293,15 @@ class SupervisionPhase3UnifiedSynergyIT {
         assertThat(idorBatch.statusCode()).isEqualTo(403);
 
         // 租约拦截：其他持有者占锁时 composeKeyframeAnchorPair(syncToPromptSpec=true) 拒绝覆盖
-        leaseService.acquire(projectId, List.of(new TargetLeaseService.LeaseTarget(TargetKinds.SHOT, shot1.getId())),
-                "other-worker", "d-1", 120, "占用测试");
+        var acquired = SupervisionTestActor.as(user.getId(), () -> leaseService.acquire(projectId, List.of(new TargetLeaseService.LeaseTarget(TargetKinds.SHOT, shot1.getId())),
+                "other-worker", "d-1", 120, "占用测试"));
         HttpResponse<String> leaseConflict = postJson(
                 "/api/projects/" + projectId + "/supervision/phase3a/stage-blocking/compose-keyframes", jwt,
                 Map.of("shotId", shot1.getId(), "firstKeyframeMediaId", kf1, "lastKeyframeMediaId", kf2,
                         "syncToPromptSpec", true, "holderId", "intruder"));
         assertThat(leaseConflict.statusCode()).isEqualTo(409);
         // 清理租约
-        var activeLeases = leaseService.listActive(projectId, TargetKinds.SHOT, shot1.getId());
-        for (var l : activeLeases) {
-            leaseService.release(projectId, l.leaseToken(), "other-worker", false);
-        }
+        SupervisionTestActor.as(user.getId(), () -> leaseService.release(projectId, acquired.getFirst().leaseToken(), "other-worker"));
 
         // ==================== 闭环 E：叙事切片 + 2.5D 舞台走位 + 口型护栏 -> ContextPack -> 8维编译 -> FLF/S_HERO 路由 ====================
         bibleService.upsertCharacterVariant(projectId, new SeriesBibleService.CharacterVariantUpsertRequest(

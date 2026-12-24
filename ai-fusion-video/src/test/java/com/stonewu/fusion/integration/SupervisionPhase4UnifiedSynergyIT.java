@@ -458,7 +458,7 @@ class SupervisionPhase4UnifiedSynergyIT {
         // 释放租约以免影响后续闭环
         restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4b/workbench/commit",
                 Map.of("sessionId", wb.path("data").path("id").asLong(),
-                        "holderId", "worker-loop-i",
+                        "holderId", "worker-loop-i", "leaseTokens", wb.at("/data/leaseTokens"),
                         "abort", true, "commitNote", "释放供闭环 J/K 验收"));
 
         // ==================== 闭环 J：OPTION_A_SALVAGE -> 自动派生 L1.5 计划 -> 缝合热替换时间线 ====================
@@ -774,12 +774,12 @@ class SupervisionPhase4UnifiedSynergyIT {
         assertThat(toctouFail.statusCode()).isEqualTo(409);
         assertThat(toctouFail.body()).contains("LOCKED_TARGET_OVERRIDE_REQUIRED");
 
-        var shotLease = leaseService.acquire(projectId,
+        var shotLease = SupervisionTestActor.as(owner.getId(), () -> leaseService.acquire(projectId,
                 List.of(new TargetLeaseService.LeaseTarget(TargetKinds.SHOT, shot1.getId())),
-                "other-lease-holder", "disp-x", 300, "test").getFirst();
+                "other-lease-holder", "disp-x", 300, "test")).getFirst();
         assertThat(rawPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
                 Map.of("directiveCode", "dir-toctou", "confirmBreakLocks", true)).statusCode()).isEqualTo(409);
-        leaseService.release(projectId, shotLease.leaseToken(), "other-lease-holder", false);
+        SupervisionTestActor.as(owner.getId(), () -> leaseService.release(projectId, shotLease.leaseToken(), "other-lease-holder"));
         JsonNode execOk = restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
                 Map.of("directiveCode", "dir-toctou", "confirmBreakLocks", true));
         assertThat(execOk.path("data").path("lockedTargetBreakCount").asInt()).isEqualTo(1);
@@ -979,16 +979,16 @@ class SupervisionPhase4UnifiedSynergyIT {
         assertThat(shotRecipeMapper.selectById(globalRecipe.getId()).getWinRateScore())
                 .isEqualByComparingTo("0.5000");
 
-        var epLease = leaseService.acquire(projectId,
+        var epLease = SupervisionTestActor.as(owner.getId(), () -> leaseService.acquire(projectId,
                 List.of(new TargetLeaseService.LeaseTarget(TargetKinds.STORYBOARD_EPISODE, ep1.getId())),
-                "ep-holder", "disp-ep", 300, "test").getFirst();
+                "ep-holder", "disp-ep", 300, "test")).getFirst();
         assertThat(rawPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/retention/telemetry",
                 Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",
                         "sampleViews", 12000, "hook3sRetentionRate", 0.81, "completionRate", 0.46,
                         "paywallConversionRate", 0.10,
                         "timecodeBuckets", List.of(Map.of("startMs", 0, "endMs", 4000, "retentionPct", 81))))
                 .statusCode()).isEqualTo(409);
-        leaseService.release(projectId, epLease.leaseToken(), "ep-holder", false);
+        SupervisionTestActor.as(owner.getId(), () -> leaseService.release(projectId, epLease.leaseToken(), "ep-holder"));
 
         // [P2-NEW-1] 父级分集/场次锁稿（镜头仍为 DRAFT）必须计入 dryRun 与 execute 实时锁数；0 命中 bgmDuckingDb 绝不覆写混音计划
         StoryboardScene scene2 = StoryboardScene.builder().storyboardId(board.getId())
@@ -1067,14 +1067,14 @@ class SupervisionPhase4UnifiedSynergyIT {
 
         governanceService.transition(projectId, TargetKinds.STORYBOARD_EPISODE, ep1.getId(),
                 null, TargetGovernanceState.DRAFT, owner.getId(), "解锁分集", null, true);
-        var szLease = leaseService.acquire(projectId,
+        var szLease = SupervisionTestActor.as(owner.getId(), () -> leaseService.acquire(projectId,
                 List.of(new TargetLeaseService.LeaseTarget(TargetKinds.STORYBOARD_EPISODE, ep1.getId())),
-                "sz-holder", "disp-sz", 300, "test").getFirst();
+                "sz-holder", "disp-sz", 300, "test")).getFirst();
         assertThat(rawPost(ownerJwt,
                 "/api/projects/" + projectId + "/supervision/phase4b/release/safe-zone-precheck",
                 Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",
                         "masterVideoMediaId", portraitId)).statusCode()).isEqualTo(409);
-        leaseService.release(projectId, szLease.leaseToken(), "sz-holder", false);
+        SupervisionTestActor.as(owner.getId(), () -> leaseService.release(projectId, szLease.leaseToken(), "sz-holder"));
     }
 
     private String intake(Path file, String name, String mime, String reqKey, Long projectId, CanvasActor actor)

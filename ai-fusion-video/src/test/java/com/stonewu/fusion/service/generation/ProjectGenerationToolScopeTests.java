@@ -56,6 +56,6 @@ class ProjectGenerationToolScopeTests {
     }
 
     private ProjectGenerationScope videoScope(boolean regenerate) {
-        return new ProjectGenerationScope(11L, ProjectMediaPipeline.VIDEO, 25L, List.of(31L), regenerate, "request");
+        return new ProjectGenerationScope(11L, ProjectMediaPipeline.VIDEO, 25L, List.of(31L), regenerate, "request", "web:u:1:t:0");
     }
 }

@@ -27,7 +27,7 @@ export interface WorkbenchSessionView {
   stageCode: WorkbenchStageCode;
   scopeTargetKey: string;
   holderId: string;
-  leaseTokens: string[];
+  leaseIds: number[];
   curatedToolNames: string[];
   gateChecklist: string[];
   tokenBudget: number;
@@ -36,6 +36,10 @@ export interface WorkbenchSessionView {
   checkedOutAt: string;
   committedAt: string | null;
   updatedAt: string;
+}
+
+export interface WorkbenchCheckoutReceipt extends WorkbenchSessionView {
+  leaseTokens: string[];
 }
 
 export interface WorldStateSnapshotView {
@@ -259,13 +263,14 @@ export const supervisionPhase4bApi = {
       leaseTtlSeconds?: number;
     },
   ) {
-    return http.post<never, WorkbenchSessionView>(`${base(projectId)}/workbench/checkout`, body);
+    return http.post<never, WorkbenchCheckoutReceipt>(`${base(projectId)}/workbench/checkout`, body);
   },
 
   commitWorkbench(
     projectId: number,
     body: {
       sessionId: number;
+      leaseTokens: string[];
       holderId: string;
       completedGateCodes?: string[];
       abort?: boolean;
@@ -275,9 +280,9 @@ export const supervisionPhase4bApi = {
     return http.post<never, WorkbenchSessionView>(`${base(projectId)}/workbench/commit`, body);
   },
 
-  listWorkbenchSessions(projectId: number, status?: string) {
+  listWorkbenchSessions(projectId: number, holderId: string, status?: string) {
     return http.get<never, WorkbenchSessionView[]>(`${base(projectId)}/workbench/sessions`, {
-      params: status ? { status } : undefined,
+      params: { holderId, status },
     });
   },
 

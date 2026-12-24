@@ -1,9 +1,5 @@
 package com.stonewu.fusion.service.mcp;
 
-import com.stonewu.fusion.service.storyboard.VideoEditGuard;
-
-import com.stonewu.fusion.service.storyboard.retake.RetakeOperation;
-import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -11,8 +7,8 @@ import com.stonewu.fusion.controller.ai.vo.AiChatReqVO;
 import com.stonewu.fusion.entity.ai.AgentRun;
 import com.stonewu.fusion.mapper.project.McpProjectCredentialMapper;
 import com.stonewu.fusion.repository.ai.AgentRunRepository;
-import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.repository.media.MediaResourceRepository.Row;
+import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.repository.resource.AssetReadRepository;
 import com.stonewu.fusion.repository.resource.ResourceReadRepository;
 import com.stonewu.fusion.repository.resource.StoryboardReadRepository;
@@ -34,12 +30,19 @@ import com.stonewu.fusion.service.media.model.MediaResource;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.ResourceQueryService;
 import com.stonewu.fusion.service.resource.StoryboardResourceQueryService;
-import com.stonewu.fusion.service.storyboard.dto.ShotVideoChange;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import com.stonewu.fusion.service.resource.model.ResourceCommandReceipt;
-import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
 import com.stonewu.fusion.service.resource.model.ResourceHeader;
+import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
 import com.stonewu.fusion.service.resource.model.ResourceSnapshot;
+import com.stonewu.fusion.service.storyboard.VideoEditGuard;
+import com.stonewu.fusion.service.storyboard.dto.ShotVideoChange;
+import com.stonewu.fusion.service.storyboard.retake.RetakeOperation;
+import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
+import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
+import com.stonewu.fusion.service.supervision.IdempotencyLedgerService;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService;
+import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.service.system.SystemConfigService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -53,6 +56,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import static com.stonewu.fusion.service.canvas.model.CanvasValueType.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -86,10 +90,15 @@ class McpProjectGenerationTests {
         var media = new McpProjectMedia(mediaRows, mock(MediaAccessPolicy.class), mock(MediaIntakeService.class),
                 credentials, json, settings);
         var videos = new McpProjectVideos(resources, boards, media, queries, json, mock(VideoEditGuard.class));
-        var generation = new McpProjectGeneration(pipelines, runs, resources, videos, json);
+        var idempotencyLedger = mock(IdempotencyLedgerService.class);
+        var generation = new McpProjectGeneration(pipelines, runs, resources, videos, json,
+                mock(TargetGovernanceService.class), mock(TargetLeaseService.class),
+                idempotencyLedger, mock(BudgetObservabilityService.class));
         var projects = new McpProjectResources(rows, boards, mock(AssetReadRepository.class), resources, schemas, media, json);
         var tools = new McpProjectTools(credentials, schemas, projects, media, generation,
                 videos, retakes, commands, json, mock(McpProjectProduction.class));
+        when(idempotencyLedger.executeIdempotent(any(), any(), any(), any(), any(), any()))
+                .thenAnswer(call -> call.<Supplier<IdempotencyLedgerService.LedgerResult>>getArgument(5).get());
         endpoint = new McpProjectEndpoint(tools, schemas);
     }
 
@@ -207,8 +216,10 @@ class McpProjectGenerationTests {
         var changed = new HashMap<String, Object>(args);
         changed.put("imageModelId", "8");
         assertThat(call(writer, tool, changed).at("/error/code").asText()).isEqualTo("REQUEST_CONFLICT");
-        assertThat(call(reader, "fusion_generation_get", Map.of("projectId", "11", "runId", runId))
+        assertThat(call(writer, "fusion_generation_get", Map.of("projectId", "11", "runId", runId))
                 .path("data")).isEqualTo(result.path("data"));
+        assertThat(call(reader, "fusion_generation_get", Map.of("projectId", "11", "runId", runId))
+                .at("/error/code").asText()).isEqualTo("RESOURCE_NOT_FOUND");
         var otherTeam = new Grant("other", PROJECT, new CanvasActor(actor.userId(), 9L), McpProjectCredentials.READ);
         assertThat(call(otherTeam, "fusion_generation_get", Map.of("projectId", "11", "runId", runId))
                 .at("/error/code").asText()).isEqualTo("RESOURCE_NOT_FOUND");

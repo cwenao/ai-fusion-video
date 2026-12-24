@@ -18,6 +18,7 @@ import java.time.LocalDateTime;
 public class TargetLeaseEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private String principalKey;
     private Long projectId;
     private String targetKind;
     private Long targetId;

@@ -240,6 +240,11 @@ class McpProjectToolSchemas {
         if (tool.write) {
             params.put("requestId", pattern(REQUEST_PATTERN));
             required.add("requestId");
+            if (tool != McpProjectTool.PRODUCTION_PLAN && tool != McpProjectTool.PRODUCTION_EXECUTE
+                    && tool != McpProjectTool.PRODUCTION_PROPOSE && tool != McpProjectTool.EDITOR_CAMERA_SUGGEST) {
+                params.put("leaseTokens", array(SHORT_TOKEN, 0, 500));
+                params.put("leaseToken", SHORT_TOKEN);
+            }
         }
         // === BEGIN PHASE 2B ===
         if (McpProjectPhase2bSchemas.handles(tool)) {

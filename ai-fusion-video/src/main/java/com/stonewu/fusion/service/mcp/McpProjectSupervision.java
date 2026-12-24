@@ -22,7 +22,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 
 import static com.stonewu.fusion.service.mcp.McpProjectValues.id;
 
@@ -55,10 +54,10 @@ class McpProjectSupervision {
                 var leases = leaseService.listActive(projectId, targetKind, targetId);
                 yield json.object(Map.of("governance", snapshot, "activeLeases", leases));
             }
-            case GOVERNANCE_STATE_TRANSITION -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case GOVERNANCE_STATE_TRANSITION -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
                 String targetKind = args.path("targetKind").asText();
                 long targetId = id(args, "targetId");
-                Integer expectedVersion = args.has("expectedVersion") ? args.path("expectedVersion").intValue() : null;
+                Integer expectedVersion = args.hasNonNull("expectedVersion") ? args.path("expectedVersion").intValue() : null;
                 TargetGovernanceState next = TargetGovernanceState.parse(args.path("targetState").asText());
                 String reason = args.path("reason").asText(null);
                 String overrideToken = args.path("overrideToken").asText(null);
@@ -68,7 +67,7 @@ class McpProjectSupervision {
                         projectId, targetKind, targetId, expectedVersion, next, actorId, reason, overrideToken, false);
                 return json.object(Map.of("governance", snapshot));
             });
-            case GOVERNANCE_LEASE_ACQUIRE -> {
+            case GOVERNANCE_LEASE_ACQUIRE -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
                 List<TargetLeaseService.LeaseTarget> targets = new ArrayList<>();
                 for (JsonNode node : args.path("targets")) {
                     targets.add(new TargetLeaseService.LeaseTarget(
@@ -77,45 +76,44 @@ class McpProjectSupervision {
                 }
                 String holderId = args.path("holderId").asText();
                 String dispatchId = args.path("dispatchId").asText(null);
-                Integer ttlSeconds = args.has("ttlSeconds") ? args.path("ttlSeconds").intValue() : null;
+                Integer ttlSeconds = args.hasNonNull("ttlSeconds") ? args.path("ttlSeconds").intValue() : null;
                 String purpose = args.path("purpose").asText(null);
                 var acquired = leaseService.acquire(projectId, targets, holderId, dispatchId, ttlSeconds, purpose);
-                yield json.object(Map.of("leases", acquired));
-            }
-            case GOVERNANCE_LEASE_RENEW -> {
+                return json.object(Map.of("leases", acquired));
+            });
+            case GOVERNANCE_LEASE_RENEW -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
                 var renewed = leaseService.renew(
                         projectId,
                         args.path("leaseToken").asText(),
                         args.path("holderId").asText(null),
-                        args.has("ttlSeconds") ? args.path("ttlSeconds").intValue() : null);
-                yield json.object(Map.of("lease", renewed));
-            }
-            case GOVERNANCE_LEASE_RELEASE -> {
+                        args.hasNonNull("ttlSeconds") ? args.path("ttlSeconds").intValue() : null);
+                return json.object(Map.of("lease", renewed));
+            });
+            case GOVERNANCE_LEASE_RELEASE -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
                 var released = leaseService.release(
                         projectId,
                         args.path("leaseToken").asText(),
-                        args.path("holderId").asText(null),
-                        false);
-                yield json.object(Map.of("lease", released));
-            }
+                        args.path("holderId").asText(null));
+                return json.object(Map.of("lease", released));
+            });
             case GOVERNANCE_LEASE_LIST -> {
-                String targetKind = args.has("targetKind") ? args.path("targetKind").asText() : null;
-                Long targetId = args.has("targetId") ? id(args, "targetId") : null;
+                String targetKind = args.hasNonNull("targetKind") ? args.path("targetKind").asText() : null;
+                Long targetId = args.hasNonNull("targetId") ? id(args, "targetId") : null;
                 var leases = leaseService.listActive(projectId, targetKind, targetId);
                 yield json.object(Map.of("leases", leases));
             }
             case GOVERNANCE_GATE_CHECK -> {
-                Long episodeId = args.has("episodeId") ? id(args, "episodeId") : null;
+                Long episodeId = args.hasNonNull("episodeId") ? id(args, "episodeId") : null;
                 boolean requireMedia = args.path("requireMediaReady").asBoolean(false);
                 var report = gateService.evaluate(projectId, episodeId, requireMedia);
                 yield json.object(report);
             }
-            case MEDIA_PRECHECK_RUN -> {
+            case MEDIA_PRECHECK_RUN -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
                 String targetKind = args.path("targetKind").asText();
                 long targetId = id(args, "targetId");
                 String mediaResourceId = args.path("mediaResourceId").asText(null);
                 String mediaUrl = args.path("mediaUrl").asText(null);
-                Double expectedDurationSec = args.has("expectedDurationSec")
+                Double expectedDurationSec = args.hasNonNull("expectedDurationSec")
                         ? args.path("expectedDurationSec").asDouble() : null;
                 String expectedDialogue = args.path("expectedDialogue").asText(null);
                 String recognizedSubtitle = args.path("recognizedSubtitleText").asText(null);
@@ -124,8 +122,8 @@ class McpProjectSupervision {
                         projectId, targetKind, targetId, mediaResourceId, mediaUrl,
                         expectedDurationSec, expectedDialogue, recognizedSubtitle, expectAudio, actorId);
                 var report = precheckService.runPrecheck(req, grant.actor());
-                yield json.object(report);
-            }
+                return json.object(report);
+            });
             case MEDIA_PRECHECK_GET -> {
                 String targetKind = args.path("targetKind").asText();
                 long targetId = id(args, "targetId");
@@ -135,16 +133,16 @@ class McpProjectSupervision {
                 result.put("report", report);
                 yield json.object(result);
             }
-            case DECISION_SUBMIT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case DECISION_SUBMIT -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
                 List<Long> targetIds = null;
-                if (args.has("targetIds")) {
+                if (args.hasNonNull("targetIds")) {
                     targetIds = new ArrayList<>();
                     for (JsonNode n : args.path("targetIds")) {
                         targetIds.add(McpProjectValues.parseId(n, "targetIds"));
                     }
                 }
                 Map<String, Object> evidence = new LinkedHashMap<>();
-                if (args.has("evidence") && args.get("evidence").isObject()) {
+                if (args.hasNonNull("evidence") && args.get("evidence").isObject()) {
                     args.get("evidence").fields().forEachRemaining(entry -> evidence.put(entry.getKey(), entry.getValue()));
                 }
                 var req = new DecisionInboxService.SubmitDecisionRequest(
@@ -152,12 +150,12 @@ class McpProjectSupervision {
                         args.path("category").asText(),
                         args.path("title").asText(),
                         args.path("summary").asText(null),
-                        args.has("targetKind") ? args.path("targetKind").asText() : null,
-                        args.has("targetId") ? id(args, "targetId") : null,
+                        args.hasNonNull("targetKind") ? args.path("targetKind").asText() : null,
+                        args.hasNonNull("targetId") ? id(args, "targetId") : null,
                         targetIds,
                         evidence,
                         args.path("requesterRole").asText("AGENT"),
-                        args.has("requestedBudgetUnits") ? args.path("requestedBudgetUnits").intValue() : null,
+                        args.hasNonNull("requestedBudgetUnits") ? args.path("requestedBudgetUnits").intValue() : null,
                         args.path("enforceGateCheck").asBoolean(false));
                 var created = decisionService.submit(projectId, req, actorId);
                 return json.object(Map.of("decision", created));
@@ -173,8 +171,8 @@ class McpProjectSupervision {
                 var item = decisionService.get(projectId, decisionId);
                 yield json.object(Map.of("decision", item));
             }
-            case LINEAGE_SYNC -> {
-                if (args.has("edges")) {
+            case LINEAGE_SYNC -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
+                if (args.hasNonNull("edges")) {
                     for (JsonNode edge : args.path("edges")) {
                         lineageService.addEdge(
                                 projectId,
@@ -186,8 +184,8 @@ class McpProjectSupervision {
                     }
                 }
                 var synced = lineageService.syncFromProject(projectId);
-                yield json.object(Map.of("edgeCount", synced.size(), "edges", synced));
-            }
+                return json.object(Map.of("edgeCount", synced.size(), "edges", synced));
+            });
             case LINEAGE_MANIFEST_GET -> {
                 var manifest = lineageService.getMinimalRerunManifest(projectId);
                 yield json.object(manifest);
@@ -202,17 +200,5 @@ class McpProjectSupervision {
             }
             default -> throw new IllegalStateException("未处理的监督工具: " + tool);
         };
-    }
-
-    private ObjectNode executeIdempotent(long projectId, long actorId, String operationCode, ObjectNode args,
-                                         Supplier<ObjectNode> action) {
-        String requestId = args.path("requestId").asText(null);
-        ObjectNode fingerprint = args.deepCopy();
-        fingerprint.remove("requestId");
-        var res = idempotencyLedgerService.executeIdempotent(projectId, actorId, operationCode, requestId, fingerprint,
-                () -> new IdempotencyLedgerService.LedgerResult(null, action.get(), false));
-        ObjectNode data = res.receipt().deepCopy();
-        data.put("replayed", res.replayed());
-        return data;
     }
 }

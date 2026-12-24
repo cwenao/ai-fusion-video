@@ -57,7 +57,7 @@ class ProjectVideoOutcomeTests {
         assertThat(prompts.terminalStatus()).isEqualTo(AgentRunStatus.COMPLETED);
         Map<String, Object> existing = Map.of("selectedStoryboardItemIds", List.of(31),
                 "existingStoryboardItemIds", List.of(31));
-        var scope = new ProjectGenerationScope(11, ProjectMediaPipeline.VIDEO, 24L, List.of(31L), false, "hash");
+        var scope = new ProjectGenerationScope(11, ProjectMediaPipeline.VIDEO, 24L, List.of(31L), false, "hash", "web:u:1:t:0");
         assertThat(finish("storyboard_video_gen", existing, scope, Set.of()).terminalStatus())
                 .isEqualTo(AgentRunStatus.COMPLETED);
         assertThat(finish("storyboard_video_gen", existing, null, Set.of()).terminalStatus())

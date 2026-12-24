@@ -289,6 +289,7 @@ class Phase4bSupervisionServicesTests {
                 mock(GoldenDriftAuditMapper.class),
                 mock(DeadEndMemoryMapper.class),
                 null, null, null, null, null, null, null, null, null,
+                null,
                 mock(TargetLeaseService.class),
                 mock(TargetGovernanceService.class),
                 null,

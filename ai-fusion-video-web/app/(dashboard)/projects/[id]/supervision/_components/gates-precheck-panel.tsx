@@ -39,7 +39,7 @@ export function GatesPrecheckPanel({
   onRefresh,
 }: Props) {
   const [evaluating, setEvaluating] = useState(false);
-  const [releasingToken, setReleasingToken] = useState<string | null>(null);
+  const [releasingId, setReleasingId] = useState<number | null>(null);
 
   const runGateCheck = async (requireMediaReady: boolean) => {
     try {
@@ -60,10 +60,9 @@ export function GatesPrecheckPanel({
 
   const handleReleaseLease = async (lease: LeaseView) => {
     try {
-      setReleasingToken(lease.leaseToken);
+      setReleasingId(lease.leaseId);
       await supervisionApi.releaseLease(projectId, {
-        leaseToken: lease.leaseToken,
-        holderId: lease.holderId,
+        leaseId: lease.leaseId,
         force: true,
       });
       toast.success("已释放目标写入租约");
@@ -71,7 +70,7 @@ export function GatesPrecheckPanel({
     } catch (error) {
       toastApiError(error, "释放租约失败");
     } finally {
-      setReleasingToken(null);
+      setReleasingId(null);
     }
   };
 
@@ -223,7 +222,7 @@ export function GatesPrecheckPanel({
           <div className="space-y-2">
             {leases.map((lease) => (
               <div
-                key={lease.leaseToken}
+                key={lease.leaseId}
                 className="rounded-lg border border-border/20 bg-background/70 p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
               >
                 <div className="space-y-0.5">
@@ -235,15 +234,17 @@ export function GatesPrecheckPanel({
                     {lease.purpose ? ` · 用途：${lease.purpose}` : ""}
                   </div>
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={releasingToken === lease.leaseToken}
-                  onClick={() => handleReleaseLease(lease)}
-                >
-                  <LockOpen className="size-3.5" />
-                  释放租约
-                </Button>
+                {lease.canForceRelease && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={releasingId === lease.leaseId}
+                    onClick={() => handleReleaseLease(lease)}
+                  >
+                    <LockOpen className="size-3.5" />
+                    强制释放
+                  </Button>
+                )}
               </div>
             ))}
           </div>

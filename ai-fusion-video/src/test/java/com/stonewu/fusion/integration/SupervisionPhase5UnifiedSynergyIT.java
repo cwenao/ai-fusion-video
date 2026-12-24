@@ -367,8 +367,8 @@ class SupervisionPhase5UnifiedSynergyIT extends SupervisionPhase5IntegrationSupp
         long preview = current.at("/previews/0/id").asLong();
         var box = Map.of("episodeId", f.episode(), "previewId", preview, "frameTimeMs", 750,
                 "defect", "MOMENTUM_REVERSE", "box", List.of(.1, .2, .3, .4));
-        var lease = leases.acquire(f.project(), List.of(new TargetLeaseService.LeaseTarget(
-                TargetKinds.STORYBOARD_SCENE, f.scene())), "director", "editing", 60, "调整场次").getFirst();
+        var lease = SupervisionTestActor.as(owner.getId(), () -> leases.acquire(f.project(), List.of(new TargetLeaseService.LeaseTarget(
+                TargetKinds.STORYBOARD_SCENE, f.scene())), "director", "editing", 60, "调整场次")).getFirst();
         var redline = f.url("canvas-redline/to-prescription");
         var other = fixture(user(), 1);
         projectMemberMapper.insert(ProjectMember.builder().projectId(other.project()).userId(owner.getId()).role(3).build());
@@ -377,7 +377,7 @@ class SupervisionPhase5UnifiedSynergyIT extends SupervisionPhase5IntegrationSupp
         assertThat(rawPost(token, other.url("canvas-redline/to-prescription"), foreignBox).statusCode()).isEqualTo(403);
         assertThat(rawPost(token, redline, box).statusCode()).isEqualTo(409);
         assertThat(strips.selectById(row.path("id").asLong()).getRenderedSequenceMediaId()).isNotNull();
-        leases.release(f.project(), lease.leaseToken(), "director", false);
+        SupervisionTestActor.as(owner.getId(), () -> leases.release(f.project(), lease.leaseToken(), "director"));
         var plan = restPost(token, redline, box).path("data");
         assertThat(annotations.selectById(plan.path("linkedAnnotationId").asLong()).getFrameTimestampMs()).isEqualTo(750);
         assertThat(surgeryPlanMapper.selectById(plan.path("compiledL15PlanId").asLong()).getKeepRangesJson()).contains("750");

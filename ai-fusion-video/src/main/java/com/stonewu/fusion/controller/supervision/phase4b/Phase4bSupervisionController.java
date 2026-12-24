@@ -41,7 +41,7 @@ public class Phase4bSupervisionController {
 
     @Operation(summary = "检出工序态精简 MCP 工作台并申请目标租约")
     @PostMapping("/workbench/checkout")
-    public CommonResult<AgentWorkbenchAndWorldContinuityService.WorkbenchSessionView> checkoutWorkbench(
+    public CommonResult<AgentWorkbenchAndWorldContinuityService.CheckoutReceipt> checkoutWorkbench(
             @PathVariable Long projectId,
             @RequestBody AgentWorkbenchAndWorldContinuityService.CheckoutRequest req) {
         CanvasActor actor = actors.current();
@@ -63,9 +63,9 @@ public class Phase4bSupervisionController {
     @GetMapping("/workbench/sessions")
     public CommonResult<List<AgentWorkbenchAndWorldContinuityService.WorkbenchSessionView>> listWorkbenchSessions(
             @PathVariable Long projectId,
+            @RequestParam String holderId,
             @RequestParam(required = false) String status) {
-        access.requireProject(projectId, actors.current());
-        return CommonResult.success(workbenchService.listWorkbenchSessions(projectId, status));
+        return CommonResult.success(workbenchService.listWorkbenchSessions(projectId, holderId, status));
     }
 
     @Operation(summary = "应用单集世界状态变更并计算确定性 EXIT 快照")

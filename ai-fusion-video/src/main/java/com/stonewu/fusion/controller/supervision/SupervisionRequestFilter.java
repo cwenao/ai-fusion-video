@@ -11,6 +11,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * 提取 HTTP 请求头中的租约持有者与受控覆写授权令牌，并限定在当前请求线程生命周期内生效。
@@ -28,12 +30,14 @@ public class SupervisionRequestFilter extends OncePerRequestFilter {
         String holderId = trimToNull(request.getHeader(HEADER_HOLDER_ID));
         String dispatchId = trimToNull(request.getHeader(HEADER_DISPATCH_ID));
         String overrideToken = trimToNull(request.getHeader(HEADER_OVERRIDE_TOKEN));
-        if (holderId == null && dispatchId == null && overrideToken == null) {
+        String proof = trimToNull(request.getHeader("X-Fusion-Lease-Token"));
+        List<String> tokens = proof == null ? List.of() : Arrays.stream(proof.split(",")).map(String::trim).toList();
+        if (holderId == null && dispatchId == null && overrideToken == null && tokens.isEmpty()) {
             filterChain.doFilter(request, response);
             return;
         }
         SupervisionRequestContext.Scope scope = new SupervisionRequestContext.Scope(
-                holderId, dispatchId, overrideToken, false);
+                holderId, dispatchId, overrideToken, false, tokens, false);
         try {
             SupervisionRequestContext.runWith(scope, () -> {
                 try {

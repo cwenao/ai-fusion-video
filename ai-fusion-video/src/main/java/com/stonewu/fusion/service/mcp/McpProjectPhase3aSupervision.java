@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 
 import static com.stonewu.fusion.service.mcp.McpProjectValues.id;
 
@@ -41,9 +40,9 @@ class McpProjectPhase3aSupervision {
         long projectId = grant.projectId();
         long actorId = grant.actor().userId();
         return switch (tool) {
-            case NARRATIVE_CONTRACT_UPSERT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case NARRATIVE_CONTRACT_UPSERT -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 List<NarrativeBeatEpistemicService.EmotionalArcNode> arc = new ArrayList<>();
-                if (args.has("emotionalArc") && args.get("emotionalArc").isArray()) {
+                if (args.hasNonNull("emotionalArc") && args.get("emotionalArc").isArray()) {
                     for (JsonNode n : args.get("emotionalArc")) {
                         arc.add(new NarrativeBeatEpistemicService.EmotionalArcNode(
                                 n.path("atSec").asDouble(),
@@ -62,12 +61,12 @@ class McpProjectPhase3aSupervision {
                         args.path("cliffhangerType").asText(null),
                         optInt(args, "cliffhangerPayoffEpisode"),
                         optBool(args, "isFinale"),
-                        args.has("emotionalArc") ? arc : null,
+                        args.hasNonNull("emotionalArc") ? arc : null,
                         optInt(args, "expectedVersion"));
                 return json.object(Map.of("contract",
                         narrativeService.upsertEpisodeContract(projectId, req, actorId, false)));
             });
-            case NARRATIVE_BEAT_UPSERT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case NARRATIVE_BEAT_UPSERT -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new NarrativeBeatEpistemicService.BeatNodeUpsertRequest(
                         args.path("episodeNumber").intValue(),
                         optId(args, "sceneId"),
@@ -86,7 +85,7 @@ class McpProjectPhase3aSupervision {
                 return json.object(Map.of("beat",
                         narrativeService.upsertBeatNode(projectId, req, actorId)));
             });
-            case FORESHADOW_LEDGER_UPSERT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case FORESHADOW_LEDGER_UPSERT -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new NarrativeBeatEpistemicService.ForeshadowUpsertRequest(
                         args.path("threadCode").asText(),
                         args.path("title").asText(),
@@ -102,7 +101,7 @@ class McpProjectPhase3aSupervision {
                 return json.object(Map.of("foreshadow",
                         narrativeService.upsertForeshadow(projectId, req, actorId)));
             });
-            case EPISTEMIC_STATE_UPSERT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case EPISTEMIC_STATE_UPSERT -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new NarrativeBeatEpistemicService.EpistemicStateUpsertRequest(
                         args.path("factCode").asText(),
                         args.path("factStatement").asText(),
@@ -126,7 +125,7 @@ class McpProjectPhase3aSupervision {
                     result.put("seasonHeartbeat", narrativeService.getSeasonHeartbeatMap(projectId));
                 }
                 if (Boolean.TRUE.equals(optBool(args, "includeContextSlice")) && ep != null) {
-                    int beatOrder = args.has("beatOrder") ? args.path("beatOrder").intValue() : 1;
+                    int beatOrder = args.hasNonNull("beatOrder") ? args.path("beatOrder").intValue() : 1;
                     result.put("contextSlice", narrativeService.getNarrativeContextSlice(
                             projectId, ep, beatOrder,
                             readLongList(args.path("characterAssetIds"), "characterAssetIds"),
@@ -134,7 +133,7 @@ class McpProjectPhase3aSupervision {
                 }
                 yield json.object(result);
             }
-            case STAGE_BLOCKING_UPSERT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case STAGE_BLOCKING_UPSERT -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 JsonNode cam = args.path("camera");
                 var cameraRig = new SpatialStageBlockingService.CameraRigInput(
                         cam.path("camX").asDouble(),
@@ -176,7 +175,7 @@ class McpProjectPhase3aSupervision {
             case STAGE_BLOCKING_VALIDATE_SCENE -> json.object(
                     stageBlockingService.validateSceneSpatialContinuity(
                             projectId, id(args, "sceneId"), optDouble(args, "maxStepMeters"), false));
-            case STAGE_KEYFRAME_PAIR_COMPOSE -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case STAGE_KEYFRAME_PAIR_COMPOSE -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new SpatialStageBlockingService.ComposeKeyframePairRequest(
                         id(args, "shotId"),
                         args.path("firstKeyframeMediaId").asText(null),
@@ -189,8 +188,8 @@ class McpProjectPhase3aSupervision {
             });
             case STAGE_BLOCKING_GET -> json.object(
                     stageBlockingService.getBlockingDetail(projectId, id(args, "shotId")));
-            case PERFORMANCE_DIALOGUE_ROUTE -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
-                Map<String, Object> prosody = args.has("prosodyMarkers") && args.get("prosodyMarkers").isObject()
+            case PERFORMANCE_DIALOGUE_ROUTE -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
+                Map<String, Object> prosody = args.hasNonNull("prosodyMarkers") && args.get("prosodyMarkers").isObject()
                         ? json.read(args.get("prosodyMarkers").toString(), MAP_TYPE)
                         : Map.of();
                 var req = new PerformanceSoundscapeMasteringService.DialogueRouteRequest(
@@ -209,7 +208,7 @@ class McpProjectPhase3aSupervision {
                 return json.object(Map.of("dialogueTrack",
                         soundscapeService.routeDialoguePerformance(projectId, req, actorId, false)));
             });
-            case PERFORMANCE_LIPSYNC_VERIFY -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case PERFORMANCE_LIPSYNC_VERIFY -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new PerformanceSoundscapeMasteringService.LipsyncVerifyRequest(
                         id(args, "shotId"),
                         args.path("dialogueAudioMediaId").asText(null),
@@ -217,7 +216,7 @@ class McpProjectPhase3aSupervision {
                 return json.object(Map.of("dialogueTrack",
                         soundscapeService.verifyLipsyncPerformance(projectId, req, grant.actor())));
             });
-            case SOUNDSCAPE_CUE_REGISTER -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case SOUNDSCAPE_CUE_REGISTER -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new PerformanceSoundscapeMasteringService.SoundscapeCueRegisterRequest(
                         args.path("cueCode").asText(),
                         args.path("category").asText(),
@@ -237,9 +236,9 @@ class McpProjectPhase3aSupervision {
                             projectId,
                             args.path("category").asText(null),
                             args.path("moodKeyword").asText(null))));
-            case SOUNDSCAPE_MIX_PLAN_UPSERT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case SOUNDSCAPE_MIX_PLAN_UPSERT -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 List<PerformanceSoundscapeMasteringService.BgmSegment> bgmSegments = new ArrayList<>();
-                if (args.has("bgmSegments") && args.get("bgmSegments").isArray()) {
+                if (args.hasNonNull("bgmSegments") && args.get("bgmSegments").isArray()) {
                     for (JsonNode n : args.get("bgmSegments")) {
                         bgmSegments.add(new PerformanceSoundscapeMasteringService.BgmSegment(
                                 id(n, "cueId"),
@@ -251,7 +250,7 @@ class McpProjectPhase3aSupervision {
                     }
                 }
                 List<PerformanceSoundscapeMasteringService.SfxEvent> sfxEvents = new ArrayList<>();
-                if (args.has("sfxEvents") && args.get("sfxEvents").isArray()) {
+                if (args.hasNonNull("sfxEvents") && args.get("sfxEvents").isArray()) {
                     for (JsonNode n : args.get("sfxEvents")) {
                         sfxEvents.add(new PerformanceSoundscapeMasteringService.SfxEvent(
                                 id(n, "cueId"),
@@ -273,7 +272,7 @@ class McpProjectPhase3aSupervision {
                 return json.object(Map.of("mixPlan",
                         soundscapeService.upsertEpisodeMixPlan(projectId, req, actorId)));
             });
-            case EPISODE_MASTER_RENDER -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case EPISODE_MASTER_RENDER -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new PerformanceSoundscapeMasteringService.MasterRenderRequest(
                         id(args, "episodeId"),
                         optId(args, "mixPlanId"),
@@ -288,18 +287,6 @@ class McpProjectPhase3aSupervision {
             });
             default -> throw new IllegalStateException("未处理的 Phase 3A 工具: " + tool);
         };
-    }
-
-    private ObjectNode executeIdempotent(long projectId, long actorId, String operationCode, ObjectNode args,
-                                         Supplier<ObjectNode> action) {
-        String requestId = args.path("requestId").asText(null);
-        ObjectNode fingerprint = args.deepCopy();
-        fingerprint.remove("requestId");
-        var res = idempotencyLedger.executeIdempotent(projectId, actorId, operationCode, requestId, fingerprint,
-                () -> new IdempotencyLedgerService.LedgerResult(null, action.get(), false));
-        ObjectNode data = res.receipt().deepCopy();
-        data.put("replayed", res.replayed());
-        return data;
     }
 
     private List<String> readStringList(JsonNode arr) {
@@ -323,28 +310,28 @@ class McpProjectPhase3aSupervision {
     }
 
     private Long optId(JsonNode node, String field) {
-        if (node == null || !node.has(field) || node.get(field).isNull()) {
+        if (node == null || !node.hasNonNull(field)) {
             return null;
         }
         return McpProjectValues.parseId(node.get(field), field);
     }
 
     private Integer optInt(JsonNode node, String field) {
-        if (node == null || !node.has(field) || node.get(field).isNull()) {
+        if (node == null || !node.hasNonNull(field)) {
             return null;
         }
         return node.get(field).intValue();
     }
 
     private Double optDouble(JsonNode node, String field) {
-        if (node == null || !node.has(field) || node.get(field).isNull()) {
+        if (node == null || !node.hasNonNull(field)) {
             return null;
         }
         return node.get(field).asDouble();
     }
 
     private Boolean optBool(JsonNode node, String field) {
-        if (node == null || !node.has(field) || node.get(field).isNull()) {
+        if (node == null || !node.hasNonNull(field)) {
             return null;
         }
         return node.get(field).asBoolean();
