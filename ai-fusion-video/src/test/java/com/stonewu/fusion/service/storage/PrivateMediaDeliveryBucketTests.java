@@ -56,7 +56,7 @@ class PrivateMediaDeliveryBucketTests {
     private static final String KEY = PREFIX + "fixture";
     private static final String REGION_ORIGIN = "https://tos-cn-shanghai.volces.com";
     private static final String CUSTOM_ORIGIN = "https://delivery.example.test";
-    private final ObjectStorageConfigResolver resolver = new ObjectStorageConfigResolver(new StorageProviderRegistry());
+    private final ObjectStorageConfigResolver resolver = TestStorageResolver.create();
 
     @Test
     void writesPrivateEncryptedTosObjectsWithObjectLevelExpiryAndInlineMetadata() {
@@ -126,11 +126,14 @@ class PrivateMediaDeliveryBucketTests {
     @Test
     void signsTosGetForBothTheRegionalBucketAndTheBoundCustomDomain() {
         var settings = StorageConfig.builder().type("s3").provider(StorageProviderRegistry.VOLCENGINE_TOS)
-                .bucketName(BUCKET).region("cn-shanghai").accessKey("fixture-ak").secretKey("fixture-sk").build();
+                .bucketName(BUCKET).region("cn-shanghai")
+                .accessKey(TestStorageResolver.CIPHER.write("fixture-ak"))
+                .secretKey(TestStorageResolver.CIPHER.write("fixture-sk")).build();
         var clients = new ObjectStorageClients(mock(S3ClientFactory.class));
         try {
             var regional = URI.create(clients.forPrivateMediaDelivery(resolver.resolve(settings))
                     .signRead(KEY, PrivateMediaDeliveryBucket.LINK_LIFETIME, null));
+            assertThat(regional.getQuery()).contains("X-Tos-Credential=fixture-ak/").doesNotContain("enc:", "fixture-sk");
             assertThat(regional.getScheme()).isEqualTo("https");
             assertThat(regional.getHost()).isEqualTo(BUCKET + ".tos-cn-shanghai.volces.com");
             assertThat(regional.getPath()).isEqualTo("/" + KEY);

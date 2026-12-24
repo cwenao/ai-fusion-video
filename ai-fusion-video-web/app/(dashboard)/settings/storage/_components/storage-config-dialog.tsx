@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useUnsavedDialog } from "@/components/settings/use-unsaved-dialog";
+import { StoredCredential } from "../../stored-credential";
+import { storageCredentialPayload } from "@/lib/settings/form-validation";
 import { storageUpdatePayload } from "@/lib/settings/storage-form";
 import { Cloud, Loader2, Eye, EyeOff, TestTube2, Settings2, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
@@ -60,7 +62,7 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
           provider,
           endpoint: editingConfig.endpoint || "",
           bucketName: editingConfig.bucketName || "",
-          accessKey: editingConfig.accessKey || "",
+          accessKey: "",
           secretKey: "",
           region: editingConfig.region || "",
           basePath: editingConfig.basePath || "",
@@ -114,6 +116,8 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
         bucketName: "",
         accessKey: "",
         secretKey: "",
+        clearAccessKey: undefined,
+        clearSecretKey: undefined,
         region: "",
         customDomain: "",
         options: undefined,
@@ -188,9 +192,9 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
     setSaving(true);
     try {
       if (editingConfig) {
-        await storageConfigApi.update(storageUpdatePayload(form, original));
+        await storageConfigApi.update(storageUpdatePayload(storageCredentialPayload(form), original));
       } else {
-        await storageConfigApi.create(form);
+        await storageConfigApi.create(storageCredentialPayload(form));
       }
       onSaved();
       onOpenChange(false);
@@ -208,7 +212,7 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
     }
     setTesting(true);
     try {
-      const result = await storageConfigApi.test(form);
+      const result = await storageConfigApi.test(storageCredentialPayload(form));
       if (result.success) {
         toast.success(result.message || "存储连接正常", {
           description: result.publicUrl,
@@ -248,9 +252,12 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 overflow-y-auto min-h-0 px-1 py-1 -mx-1">
+        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-2">
+          {!isS3 && (editingConfig?.hasAccessKey || editingConfig?.hasSecretKey) && (
+            <p className="text-sm text-destructive">保存为本地存储后，将清空访问密钥。</p>
+          )}
           {/* 配置名称 */}
-          <div className="space-y-1.5">
+          <div className="flex min-w-0 flex-col gap-2">
             <Label htmlFor="storage-name" className="text-xs text-muted-foreground">配置名称</Label>
             <Input
               placeholder="例如：本地存储 / 阿里云 OSS"
@@ -261,7 +268,7 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
           </div>
 
           {/* 存储类型 */}
-          <div className="space-y-1.5">
+          <div className="flex min-w-0 flex-col gap-2">
             <Label className="text-xs text-muted-foreground">存储类型</Label>
             <Select
               value={form.type || "local"}
@@ -287,7 +294,7 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
           </div>
 
           {isS3 && (
-            <div className="space-y-1.5">
+            <div className="flex min-w-0 flex-col gap-2">
               <Label className="text-xs text-muted-foreground">厂商</Label>
               <Select
                 value={form.provider || "generic_s3"}
@@ -317,7 +324,7 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
           )}
 
           {!isS3 ? (
-            <div className="space-y-1.5">
+            <div className="flex min-w-0 flex-col gap-2">
               <Label htmlFor="storage-basePath" className="text-xs text-muted-foreground">
                 存储路径<span className="text-destructive ml-0.5">*</span>
               </Label>
@@ -331,7 +338,7 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
           ) : (
             <>
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
+                <div className="flex min-w-0 flex-col gap-2">
                   <Label htmlFor="storage-region" className="text-xs text-muted-foreground">
                     地域 (Region){isTos && <span className="text-destructive ml-0.5">*</span>}
                   </Label>
@@ -351,7 +358,7 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
                     </p>
                   )}
                 </div>
-                <div className="space-y-1.5">
+                <div className="flex min-w-0 flex-col gap-2">
                   <Label htmlFor="storage-bucketName" className="text-xs text-muted-foreground">
                     存储桶名称 (Bucket)<span className="text-destructive ml-0.5">*</span>
                   </Label>
@@ -364,7 +371,7 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="flex min-w-0 flex-col gap-2">
                 <div className="flex items-center justify-between gap-3">
                   <Label htmlFor="storage-endpoint" className="text-xs text-muted-foreground">
                     访问端点 (Endpoint){providerOption.endpointRequired && <span className="text-destructive ml-0.5">*</span>}
@@ -398,50 +405,50 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="storage-accessKey" className="text-xs text-muted-foreground">
-                    访问密钥 ID (Access Key)<span className="text-destructive ml-0.5">*</span>
-                  </Label>
-                  <div className="relative">
-                    <Input id="storage-accessKey"
-                      type={showSecrets.accessKey ? "text" : "password"}
-                      placeholder="请输入 Access Key ID"
-                      value={form.accessKey || ""}
-                      onChange={e => updateField("accessKey", e.target.value)}
-                      className="text-sm pr-9"
-                    />
-                    <button
-                      type="button"
-                      aria-label={showSecrets.accessKey ? "隐藏访问密钥 ID" : "显示访问密钥 ID"}
-                      onClick={() => setShowSecrets(prev => ({ ...prev, accessKey: !prev.accessKey }))}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                    >
-                      {showSecrets.accessKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    </button>
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="storage-secretKey" className="text-xs text-muted-foreground">
-                    访问密钥 Secret (Secret Key){!editingConfig && <span className="text-destructive ml-0.5">*</span>}
-                  </Label>
-                  <div className="relative">
-                    <Input id="storage-secretKey"
-                      type={showSecrets.secretKey ? "text" : "password"}
-                      placeholder={editingConfig ? "留空则保留原值" : "请输入 Secret Access Key"}
-                      value={form.secretKey || ""}
-                      onChange={e => updateField("secretKey", e.target.value)}
-                      className="text-sm pr-9"
-                    />
-                    <button
-                      type="button"
-                      aria-label={showSecrets.secretKey ? "隐藏访问密钥 Secret" : "显示访问密钥 Secret"}
-                      onClick={() => setShowSecrets(prev => ({ ...prev, secretKey: !prev.secretKey }))}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                    >
-                      {showSecrets.secretKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    </button>
-                  </div>
-                </div>
+                {(["accessKey", "secretKey"] as const).map(key => {
+                  const access = key === "accessKey";
+                  const label = access ? "访问密钥 ID" : "访问密钥 Secret";
+                  const configured = access ? editingConfig?.hasAccessKey : editingConfig?.hasSecretKey;
+                  const clearKey = access ? "clearAccessKey" : "clearSecretKey";
+                  const disabled = saving || testing || form[clearKey];
+                  return (
+                    <div key={key} className="flex min-w-0 flex-col gap-2">
+                      <Label htmlFor={`storage-${key}`} className="text-xs text-muted-foreground">
+                        {label}
+                      </Label>
+                      <div className="relative">
+                        <Input
+                          id={`storage-${key}`}
+                          type={showSecrets[key] ? "text" : "password"}
+                          autoComplete="new-password"
+                          placeholder={configured ? "留空保留" : `请输入${label}`}
+                          disabled={disabled}
+                          value={form[clearKey] ? "" : form[key] || ""}
+                          onChange={e => updateField(key, e.target.value)}
+                          className="pr-9 text-sm"
+                        />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={disabled}
+                          aria-label={`${showSecrets[key] ? "隐藏" : "显示"}${label}`}
+                          aria-pressed={!!showSecrets[key]}
+                          onClick={() => setShowSecrets(prev => ({ ...prev, [key]: !prev[key] }))}
+                          className="absolute right-1 top-1/2 -translate-y-1/2"
+                        >
+                          {showSecrets[key] ? <EyeOff /> : <Eye />}
+                        </Button>
+                      </div>
+                      <StoredCredential
+                        configured={configured}
+                        clear={form[clearKey]}
+                        disabled={saving || testing}
+                        onClear={clear => updateField(clearKey, clear || undefined)}
+                      />
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="rounded-lg border border-border/40 bg-muted/15">
@@ -467,7 +474,7 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
                 {showAdvanced && (
                   <div className="space-y-3 border-t border-border/40 p-3">
                     <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="space-y-1.5">
+                      <div className="flex min-w-0 flex-col gap-2">
                         <Label htmlFor="storage-basePath" className="text-xs text-muted-foreground">对象路径前缀</Label>
                         <Input id="storage-basePath"
                           placeholder="ai-fusion/（可选）"
@@ -476,7 +483,7 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
                           className="text-sm"
                         />
                       </div>
-                      <div className="space-y-1.5">
+                      <div className="flex min-w-0 flex-col gap-2">
                         <Label htmlFor="storage-customDomain" className="text-xs text-muted-foreground">公开域名/CDN</Label>
                         <Input id="storage-customDomain"
                           placeholder="https://cdn.example.com（可选）"
@@ -504,7 +511,7 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
                             />
                           </label>
                         </div>
-                        <div className="space-y-1.5">
+                        <div className="flex min-w-0 flex-col gap-2">
                           <Label htmlFor="storage-signingRegion" className="text-xs text-muted-foreground">签名地域 (Signing Region)</Label>
                           <Input id="storage-signingRegion"
                             placeholder={form.region || providerOption.defaultRegion || "us-east-1"}
@@ -522,7 +529,7 @@ export function StorageConfigDialog({ open, onOpenChange, editingConfig, isFirst
           )}
 
           {/* 备注 */}
-          <div className="space-y-1.5">
+          <div className="flex min-w-0 flex-col gap-2">
             <Label htmlFor="storage-remark" className="text-xs text-muted-foreground">备注</Label>
             <Input id="storage-remark"
               placeholder="可选备注信息"

@@ -151,6 +151,8 @@ export interface EventSubscriptionView {
   projectId: number;
   subscriberName: string;
   targetUrl: string;
+  secretKey?: string | null;
+  hasSecretKey: boolean;
   eventTypes: Phase2bEventType[];
   active: boolean;
   timeoutMs: number;

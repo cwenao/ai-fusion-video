@@ -39,14 +39,14 @@ class StorageConnectionTestServiceTests {
 
         S3ClientFactory factory = mock(S3ClientFactory.class);
         S3Client s3Client = mock(S3Client.class);
-        when(factory.getClient(any())).thenReturn(s3Client);
+        when(factory.buildClient(any())).thenReturn(s3Client);
         when(s3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
                 .thenReturn(PutObjectResponse.builder().build());
 
         StorageConnectionTestService service = new StorageConnectionTestService(
-                new ObjectStorageConfigResolver(new StorageProviderRegistry()),
+                TestStorageResolver.create(),
                 new ObjectStorageClients(factory),
-                new StorageUrlResolver()
+                new StorageUrlResolver(), TestStorageResolver.POLICY
         );
         StorageConfig config = StorageConfig.builder()
                 .type("s3")
@@ -75,14 +75,14 @@ class StorageConnectionTestServiceTests {
 
         S3ClientFactory factory = mock(S3ClientFactory.class);
         S3Client s3Client = mock(S3Client.class);
-        when(factory.getClient(any())).thenReturn(s3Client);
+        when(factory.buildClient(any())).thenReturn(s3Client);
         when(s3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
                 .thenReturn(PutObjectResponse.builder().build());
 
         StorageConnectionTestService service = new StorageConnectionTestService(
-                new ObjectStorageConfigResolver(new StorageProviderRegistry()),
+                TestStorageResolver.create(),
                 new ObjectStorageClients(factory),
-                new StorageUrlResolver()
+                new StorageUrlResolver(), TestStorageResolver.POLICY
         );
         StorageConfig config = StorageConfig.builder()
                 .type("s3")

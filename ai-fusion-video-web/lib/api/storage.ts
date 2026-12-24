@@ -11,8 +11,10 @@ export interface StorageConfig {
   provider?: string;
   endpoint?: string;
   bucketName?: string;
-  accessKey?: string;
-  secretKey?: string;
+  accessKey?: string | null;
+  secretKey?: string | null;
+  hasAccessKey: boolean;
+  hasSecretKey: boolean;
   region?: string;
   basePath?: string;
   customDomain?: string;
@@ -33,6 +35,8 @@ export interface StorageConfigSaveReq {
   bucketName?: string;
   accessKey?: string;
   secretKey?: string;
+  clearAccessKey?: boolean;
+  clearSecretKey?: boolean;
   region?: string;
   basePath?: string;
   customDomain?: string;

@@ -3,10 +3,12 @@ package com.stonewu.fusion.entity.supervision.phase2b;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 import java.time.LocalDateTime;
 
@@ -21,6 +23,8 @@ public class EventSubscriptionEntity {
     private Long projectId;
     private String subscriberName;
     private String targetUrl;
+    @ToString.Exclude
+    @JsonIgnore
     private String secretKey;
     private String eventTypesJson;
     private Integer active;
