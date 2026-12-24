@@ -41,7 +41,7 @@ class McpProjectPhase2bSupervision {
     private final IdempotencyLedgerService idempotencyLedgerService;
     private final CanvasJson json;
 
-    ObjectNode execute(McpProjectTool tool, ProjectGrant grant, ObjectNode args, String key) {
+    ObjectNode execute(McpProjectTool tool, ProjectGrant grant, ObjectNode args, boolean canInvalidateProtected) {
         long projectId = grant.projectId();
         long actorId = grant.actor().userId();
         return switch (tool) {
@@ -118,7 +118,9 @@ class McpProjectPhase2bSupervision {
                         args.has("upstreamSourceId") ? id(args, "upstreamSourceId") : null,
                         args.has("autoApplyL1ToTimeline") ? args.path("autoApplyL1ToTimeline").asBoolean() : Boolean.FALSE,
                         args.has("timelineManifestId") ? id(args, "timelineManifestId") : null);
-                var prescription = repairRouterService.annotateAndCompile(projectId, req, actorId);
+                // 允许管理员将下游置为待复核，不授予 MCP 直接覆写已锁时间线的权限。
+                var prescription = repairRouterService.annotateAndCompile(
+                        projectId, req, actorId, false, canInvalidateProtected);
                 return json.object(Map.of("prescription", prescription));
             });
             case REPAIR_PRESCRIPTION_LIST -> {

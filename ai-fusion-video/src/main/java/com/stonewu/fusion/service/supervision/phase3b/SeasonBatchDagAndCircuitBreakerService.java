@@ -695,6 +695,12 @@ public class SeasonBatchDagAndCircuitBreakerService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public CircuitEventView tripCircuitBreaker(Long projectId, Long batchId, TripCircuitRequest req, Long actorId) {
+        return tripCircuitBreaker(projectId, batchId, req, actorId, false);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public CircuitEventView tripCircuitBreaker(Long projectId, Long batchId, TripCircuitRequest req, Long actorId,
+                                                boolean humanAction) {
         if (req == null || req.dirtyTargetId() == null) {
             throw SupervisionException.invalid("dirtyTargetId 不能为空");
         }
@@ -709,7 +715,8 @@ public class SeasonBatchDagAndCircuitBreakerService {
         // 先无锁预检批次存在性与项目归属，再严格按全局锁序先锁 afv_target_governance
         ownershipHelper.requireOwnedBatch(projectId, batchId);
         if (req.markTargetDirty() == null || Boolean.TRUE.equals(req.markTargetDirty())) {
-            governanceService.markDirty(projectId, dirtyKind, req.dirtyTargetId(), dirtyKind, req.dirtyTargetId(), reason);
+            governanceService.markDirty(projectId, dirtyKind, req.dirtyTargetId(), dirtyKind, req.dirtyTargetId(),
+                    reason, humanAction);
         }
 
         // 确定性锁序：batch -> nodes -> circuit_event

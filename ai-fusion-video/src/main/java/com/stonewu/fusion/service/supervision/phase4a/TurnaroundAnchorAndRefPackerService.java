@@ -25,6 +25,7 @@ import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.media.model.MediaResource;
 import com.stonewu.fusion.service.supervision.CanonicalTargetKey;
+import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
@@ -301,6 +302,9 @@ public class TurnaroundAnchorAndRefPackerService {
         if (req == null) {
             throw SupervisionException.invalid("请求体不能为空");
         }
+        if (Boolean.TRUE.equals(req.lockBaseline())) {
+            SupervisionApproval.requireManager(humanAction);
+        }
         String targetKind = normalizeTargetKind(req.targetKind());
         Long govAssetId = resolveGovernanceKeyForTarget(projectId, targetKind, req.targetId());
 
@@ -435,6 +439,9 @@ public class TurnaroundAnchorAndRefPackerService {
         }
         if (req.members() == null || req.members().isEmpty() || req.members().size() > 12) {
             throw SupervisionException.invalid("members 数量须在 1..12 之间");
+        }
+        if (Boolean.TRUE.equals(req.lockBoard())) {
+            SupervisionApproval.requireManager(humanAction);
         }
         String boardCode = req.boardCode().trim();
         if (boardCode.length() > 64) {

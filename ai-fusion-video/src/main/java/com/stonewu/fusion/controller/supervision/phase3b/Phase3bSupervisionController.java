@@ -4,6 +4,7 @@ import com.stonewu.fusion.common.CommonResult;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.CanvasActorResolver;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.phase3b.AutonomyPolicyAndScreeningService;
 import com.stonewu.fusion.service.supervision.phase3b.ModelTierCapabilityRouterService;
 import com.stonewu.fusion.service.supervision.phase3b.SeasonBatchDagAndCircuitBreakerService;
@@ -120,7 +121,7 @@ public class Phase3bSupervisionController {
     public CommonResult<AutonomyPolicyAndScreeningService.PolicyView> upsertAutonomyPolicy(
             @PathVariable Long projectId,
             @RequestBody AutonomyPolicyAndScreeningService.UpsertPolicyRequest req) {
-        access.requireProjectEditor(projectId, actors.current());
+        SupervisionApproval.requireManager(access.canManageProject(projectId, actors.current()));
         return CommonResult.success(autonomyService.upsertPolicy(projectId, req));
     }
 
@@ -130,7 +131,11 @@ public class Phase3bSupervisionController {
             @PathVariable Long projectId,
             @RequestBody AutonomyPolicyAndScreeningService.EvaluateAutonomyRequest req) {
         CanvasActor actor = actors.current();
-        access.requireProjectEditor(projectId, actor);
+        if (req.rawVlmScore() != null) {
+            SupervisionApproval.requireManager(access.canManageProject(projectId, actor));
+        } else {
+            access.requireProjectEditor(projectId, actor);
+        }
         return CommonResult.success(autonomyService.evaluateAutonomyGate(projectId, req, actor.userId()));
     }
 
@@ -275,7 +280,8 @@ public class Phase3bSupervisionController {
             @RequestBody SeasonBatchDagAndCircuitBreakerService.TripCircuitRequest req) {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
-        return CommonResult.success(seasonDagService.tripCircuitBreaker(projectId, batchId, req, actor.userId()));
+        return CommonResult.success(seasonDagService.tripCircuitBreaker(projectId, batchId, req, actor.userId(),
+                access.canManageProject(projectId, actor)));
     }
 
     @Operation(summary = "校验脏资产已恢复清洁后解冻跨集熔断节点")

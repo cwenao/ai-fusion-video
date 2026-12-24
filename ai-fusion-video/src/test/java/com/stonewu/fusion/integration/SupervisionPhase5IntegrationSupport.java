@@ -289,10 +289,14 @@ abstract class SupervisionPhase5IntegrationSupport {
     }
 
     HttpResponse<String> rawPost(String jwt, String path, Object body) throws Exception {
+        return rawRequest(jwt, "POST", path, body);
+    }
+
+    HttpResponse<String> rawRequest(String jwt, String method, String path, Object body) throws Exception {
         HttpRequest req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwt)
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
+                .method(method, HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
                 .build();
         return http.send(req, HttpResponse.BodyHandlers.ofString());
     }

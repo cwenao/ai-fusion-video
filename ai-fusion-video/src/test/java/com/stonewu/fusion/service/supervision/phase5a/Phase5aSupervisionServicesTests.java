@@ -2,9 +2,11 @@ package com.stonewu.fusion.service.supervision.phase5a;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.*;
+import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.phase5a.EpisodeScriptIrEntity;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 
+import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -15,6 +17,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class Phase5aSupervisionServicesTests {
+    @Test
+    void hitStopAndTriageUseTheGeneratedClipWhenPresentAndOtherwiseTheBoundVideo() {
+        var shot = StoryboardItem.builder().generatedVideoUrl("media://generated").build();
+        assertThat(Phase2aManagedMediaHelper.shotVideoReference(shot)).isEqualTo("media://generated");
+        shot.setVideoUrl("media://bound");
+        assertThat(Phase2aManagedMediaHelper.shotVideoReference(shot)).isEqualTo("media://generated");
+        shot.setGeneratedVideoUrl("  ");
+        assertThat(Phase2aManagedMediaHelper.shotVideoReference(shot)).isEqualTo("media://bound");
+        shot.setGeneratedVideoUrl(null);
+        assertThat(Phase2aManagedMediaHelper.shotVideoReference(shot)).isEqualTo("media://bound");
+    }
+
     @Test
     void budgetsDeduplicateAcrossBlocksWhileUnshootableProseAndStaticSpeechStillBlock() {
         var asset = new AssetDeclaration("prop", "剑");

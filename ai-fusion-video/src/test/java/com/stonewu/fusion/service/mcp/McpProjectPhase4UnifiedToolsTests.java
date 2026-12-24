@@ -135,7 +135,7 @@ class McpProjectPhase4UnifiedToolsTests {
                 mock(McpProjectProduction.class), mock(McpProjectSupervision.class),
                 mock(McpProjectPhase2aSupervision.class), mock(McpProjectPhase2bSupervision.class),
                 mock(McpProjectPhase3aSupervision.class), mock(McpProjectPhase3bSupervision.class),
-                phase4a, phase4b);
+                phase4a, phase4b, null, null);
         endpoint = new McpProjectEndpoint(tools, schemas);
     }
 

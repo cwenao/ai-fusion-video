@@ -179,6 +179,9 @@ public class TargetGovernanceService {
                                          Integer expectedVersion, TargetGovernanceState nextState,
                                          Long actorId, String reason, String overrideToken,
                                          boolean humanAction) {
+        if (nextState.isProtected()) {
+            SupervisionApproval.requireManager(humanAction);
+        }
         String normalized = TargetKinds.normalize(targetKind);
         TargetGovernanceEntity entity = lockRowForUpdate(projectId, normalized, targetId);
         int currentVersion = entity.getVersion() == null ? 0 : entity.getVersion();
@@ -189,7 +192,7 @@ public class TargetGovernanceService {
         if (!currentState.canTransitionTo(nextState)) {
             throw SupervisionException.invalid("不允许从状态 " + currentState + " 流转到 " + nextState);
         }
-        if (currentState.isProtected() && !humanAction && nextState != TargetGovernanceState.LOCKED) {
+        if (currentState.isProtected() && !humanAction) {
             consumeOverrideOrThrow(projectId, normalized, targetId, currentState.name(), overrideToken);
         }
         LocalDateTime now = LocalDateTime.now();
@@ -221,9 +224,13 @@ public class TargetGovernanceService {
 
     @Transactional(rollbackFor = Exception.class)
     public GovernanceSnapshot markDirty(Long projectId, String targetKind, Long targetId,
-                                        String sourceKind, Long sourceId, String reason) {
+                                        String sourceKind, Long sourceId, String reason,
+                                        boolean canInvalidateProtected) {
         String normalized = TargetKinds.normalize(targetKind);
         TargetGovernanceEntity entity = lockRowForUpdate(projectId, normalized, targetId);
+        if (TargetGovernanceState.parse(entity.getState()).isProtected()) {
+            SupervisionApproval.requireManager(canInvalidateProtected);
+        }
         int currentVersion = entity.getVersion() == null ? 0 : entity.getVersion();
         entity.setState(TargetGovernanceState.DIRTY.name());
         entity.setDirtyReason(reason);
@@ -241,6 +248,10 @@ public class TargetGovernanceService {
                                                     boolean passed, List<String> defectCodes, String note) {
         String normalized = TargetKinds.normalize(targetKind);
         TargetGovernanceEntity entity = lockRowForUpdate(projectId, normalized, targetId);
+        // 复检可以留下技术报告，但不撤销已完成的签收或锁稿。
+        if (TargetGovernanceState.parse(entity.getState()).isProtected()) {
+            return toSnapshot(entity);
+        }
         int currentVersion = entity.getVersion() == null ? 0 : entity.getVersion();
         entity.setRevisionCount((entity.getRevisionCount() == null ? 0 : entity.getRevisionCount()) + 1);
         if (passed) {

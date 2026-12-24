@@ -6,6 +6,7 @@ import com.stonewu.fusion.entity.supervision.phase2b.EventDeliveryLogEntity;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.CanvasActorResolver;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.phase2b.ProductionRunRuntimeService;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
@@ -68,7 +69,7 @@ public class Phase2bSupervisionController {
     public CommonResult<VariantTournamentService.BudgetPoolStatus> updateBudgetPools(
             @PathVariable Long projectId,
             @RequestBody VariantTournamentService.UpdateBudgetPoolsRequest req) {
-        access.requireProjectEditor(projectId, actors.current());
+        SupervisionApproval.requireManager(access.canManageProject(projectId, actors.current()));
         return CommonResult.success(tournamentService.updateBudgetPools(projectId, req));
     }
 
@@ -129,7 +130,7 @@ public class Phase2bSupervisionController {
             @PathVariable Long sessionId,
             @RequestBody VariantTournamentService.ResolveTournamentRequest req) {
         CanvasActor actor = actors.current();
-        access.requireProjectEditor(projectId, actor);
+        SupervisionApproval.requireManager(access.canManageProject(projectId, actor));
         return CommonResult.success(tournamentService.resolveSession(projectId, sessionId, req, actor.userId()));
     }
 

@@ -31,6 +31,7 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.CanonicalTargetKey;
+import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
@@ -562,12 +563,21 @@ public class AgentWorkbenchAndWorldContinuityService {
         if (req == null || req.episodeNo() == null || req.episodeNo() <= 0) {
             throw SupervisionException.invalid("episodeNo 必须为正整数");
         }
+        if (Boolean.TRUE.equals(req.lockExitSnapshot())) {
+            SupervisionApproval.requireManager(humanAction);
+        }
         CanonicalTargetKey.DirtyTargetRef ref = ownershipHelper.validateCanonicalTargetOwnership(
                 projectId, req.entityKey());
         String entityKey = ref.canonicalKey();
         int episodeNo = req.episodeNo();
         validateOptionalOwnedVariant(projectId, req.entryActiveVariantId(), "entryActiveVariantId");
         validateOptionalOwnedVariant(projectId, req.variantSwitch(), "variantSwitch");
+        var entryProps = normalizeSortedList(req.entryProps());
+        var acquired = normalizeSortedList(req.propAcquire());
+        var lost = normalizeSortedList(req.propLose());
+        Stream.of(entryProps, acquired, lost).flatMap(List::stream).distinct()
+                .filter(prop -> prop.startsWith("ASSET:"))
+                .forEach(prop -> ownershipHelper.validateCanonicalTargetOwnership(projectId, prop));
 
         String effHolderId = (req.holderId() != null && !req.holderId().isBlank())
                 ? req.holderId().trim()
@@ -633,7 +643,7 @@ public class AgentWorkbenchAndWorldContinuityService {
                     entry.setInjuryStateTag(normalizeInjuryTag(req.entryInjuryStateTag()));
                 }
                 if (req.entryProps() != null) {
-                    entry.setPropInventoryJson(json.write(normalizeSortedList(req.entryProps())));
+                    entry.setPropInventoryJson(json.write(entryProps));
                 }
                 if (req.entryTimelineMarker() != null) {
                     entry.setTimelineMarker(trimOrNull(req.entryTimelineMarker()));
@@ -678,20 +688,8 @@ public class AgentWorkbenchAndWorldContinuityService {
                     ? normalizeInjuryTag(req.injuryUpdate())
                     : normalizeInjuryTag(entry.getInjuryStateTag());
             TreeSet<String> nextProps = new TreeSet<>(readSortedStringList(entry.getPropInventoryJson()));
-            if (req.propAcquire() != null) {
-                for (String p : req.propAcquire()) {
-                    if (p != null && !p.isBlank()) {
-                        nextProps.add(p.trim());
-                    }
-                }
-            }
-            if (req.propLose() != null) {
-                for (String p : req.propLose()) {
-                    if (p != null && !p.isBlank()) {
-                        nextProps.remove(p.trim());
-                    }
-                }
-            }
+            nextProps.addAll(acquired);
+            nextProps.removeAll(lost);
             TreeMap<String, Integer> nextTension = new TreeMap<>(readSortedIntMap(entry.getRelationshipTensionJson()));
             if (req.relationshipDelta() != null) {
                 for (Map.Entry<String, Integer> delta : req.relationshipDelta().entrySet()) {
@@ -1333,7 +1331,7 @@ public class AgentWorkbenchAndWorldContinuityService {
         TreeSet<String> sorted = new TreeSet<>();
         for (String item : input) {
             if (item != null && !item.isBlank()) {
-                sorted.add(item.trim());
+                sorted.add(CanonicalTargetKey.normalizeProp(item));
             }
         }
         return new ArrayList<>(sorted);
@@ -1348,9 +1346,7 @@ public class AgentWorkbenchAndWorldContinuityService {
     }
 
     private List<String> readSortedStringList(String rawJson) {
-        List<String> parsed = new ArrayList<>(readStringList(rawJson));
-        Collections.sort(parsed);
-        return parsed;
+        return normalizeSortedList(readStringList(rawJson));
     }
 
     private Map<String, Integer> readSortedIntMap(String rawJson) {

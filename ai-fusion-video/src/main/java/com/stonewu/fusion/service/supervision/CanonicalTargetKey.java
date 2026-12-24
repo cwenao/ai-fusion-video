@@ -85,6 +85,19 @@ public final class CanonicalTargetKey {
         return new DirtyTargetRef(kindPart, id);
     }
 
+    /** 道具列表同时包含自由文本和资产引用。只规范化资产键，保留普通道具名称的大小写。 */
+    public static String normalizeProp(String raw) {
+        String item = raw.trim();
+        if (!item.regionMatches(true, 0, "ASSET:", 0, 6)) {
+            return item;
+        }
+        String canonical = parse(item).canonicalKey();
+        if (!canonical.equalsIgnoreCase(item)) {
+            throw SupervisionException.invalid("请核对道具的资产编号");
+        }
+        return canonical;
+    }
+
     public static boolean isCrossEpisodeTrackableKind(String targetKind) {
         String normalized = normalizeKind(targetKind);
         return TargetKinds.ASSET.equals(normalized)

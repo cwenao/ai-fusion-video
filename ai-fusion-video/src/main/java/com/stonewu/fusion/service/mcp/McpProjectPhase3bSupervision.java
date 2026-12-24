@@ -39,7 +39,7 @@ class McpProjectPhase3bSupervision {
     private final IdempotencyLedgerService idempotencyLedgerService;
     private final CanvasJson json;
 
-    ObjectNode execute(McpProjectTool tool, ProjectGrant grant, ObjectNode args, String key) {
+    ObjectNode execute(McpProjectTool tool, ProjectGrant grant, ObjectNode args, boolean canInvalidateProtected) {
         long projectId = grant.projectId();
         long actorId = grant.actor().userId();
         return switch (tool) {
@@ -186,7 +186,8 @@ class McpProjectPhase3bSupervision {
                         id(args, "dirtyTargetId"),
                         args.path("reason").asText(null),
                         args.has("markTargetDirty") ? args.path("markTargetDirty").asBoolean() : Boolean.TRUE);
-                var event = seasonDagService.tripCircuitBreaker(projectId, id(args, "batchId"), req, actorId);
+                var event = seasonDagService.tripCircuitBreaker(
+                        projectId, id(args, "batchId"), req, actorId, canInvalidateProtected);
                 return json.object(Map.of("circuitEvent", event));
             });
             case SEASON_CIRCUIT_RECOVER -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {

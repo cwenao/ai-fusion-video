@@ -66,7 +66,9 @@ test("supervision page mounts all 3 independent Phase 3B panels with managed can
     "utf8",
   );
   assert.match(screeningSource, /<SafeImage\b/);
-  assert.match(screeningSource, /<ManagedVideo\b/);
+  assert.match(screeningSource, /playbackRef = managedPreviewReference\(workspace\?\.activePlaybackMediaId\)/);
+  assert.match(screeningSource, /playbackRef && \([\s\S]*?<ManagedVideo\b[^>]*src=\{playbackRef\}[^>]*controls/);
+  assert.match(screeningSource, /<CandidatePreview\b[^>]*source=\{previewCandidateRef\}/);
   assert.doesNotMatch(screeningSource, /\/api\/media-content\//);
 });
 
@@ -106,4 +108,17 @@ test("Phase 3B pure helpers calculate savings, win rate, timecode, episode parsi
   assert.equal(matrix.frozenCount, 1);
   assert.equal(matrix.readyCount, 1);
 
+});
+
+test("screening previews keep the timeline separate from the first distinct managed candidate", async () => {
+  const { screeningCandidateMediaId } = await loadHelpers();
+  const { managedPreviewReference } = await import(new URL("../lib/supervision-media.ts", import.meta.url).href);
+  const timeline = "ec759d38-8307-43ef-a4b0-58d5de6b4f04";
+  const other = "b15bb25a-dd31-438f-ae8c-b475aa235e26";
+  const same = [{ candidates: [{ mediaResourceId: null }, { mediaResourceId: ` ${timeline} ` }] }];
+  assert.equal(managedPreviewReference(timeline), `media://${timeline}`);
+  assert.equal(screeningCandidateMediaId(timeline, same), null);
+  assert.equal(screeningCandidateMediaId(null, same), timeline);
+  const candidate = screeningCandidateMediaId(timeline, [...same, { candidates: [{ mediaResourceId: other }] }]);
+  assert.equal(managedPreviewReference(candidate), `media://${other}`);
 });

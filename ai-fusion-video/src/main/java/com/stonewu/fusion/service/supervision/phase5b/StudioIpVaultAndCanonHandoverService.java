@@ -21,6 +21,7 @@ import com.stonewu.fusion.service.supervision.phase5b.Phase5bOwnershipHelper.Key
 import com.stonewu.fusion.service.supervision.phase5b.Phase5bOwnershipHelper.StudioOwner;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -171,7 +172,10 @@ public class StudioIpVaultAndCanonHandoverService {
         return row;
     }
 
-    @CacheEvict(value = "phase2bFlywheelMetrics", key = "#target")
+    @Caching(evict = {
+            @CacheEvict(value = "phase2bFlywheelMetrics", key = "#target"),
+            @CacheEvict(value = "supervisionPhase2aBible", key = "#target")
+    })
     public StudioCanonLineageEntity forkVaultItemToProject(long target, Fork req, CanvasActor actor) {
         MediaIoBoundary.requireOutsideTransaction();
         var row = item(id(target), id(req.vaultItemId()), actor);
@@ -220,7 +224,10 @@ public class StudioIpVaultAndCanonHandoverService {
         });
     }
 
-    @CacheEvict(value = "phase2bFlywheelMetrics", key = "#target")
+    @Caching(evict = {
+            @CacheEvict(value = "phase2bFlywheelMetrics", key = "#target"),
+            @CacheEvict(value = "supervisionPhase2aBible", key = "#target")
+    })
     public StudioCanonLineageEntity executeSeasonCanonHandover(long target, Handover req, CanvasActor actor) {
         MediaIoBoundary.requireOutsideTransaction();
         long source = id(req.sourceProjectId());

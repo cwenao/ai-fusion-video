@@ -33,6 +33,7 @@ import com.stonewu.fusion.service.mcp.McpProjectCredentials;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.supervision.MediaPrecheckService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.phase2a.SeriesBibleService;
 import com.stonewu.fusion.service.supervision.phase4b.AgentWorkbenchAndWorldContinuityService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,6 +53,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import org.springframework.data.redis.cache.RedisCacheManager;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -60,6 +62,43 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
     TeamMapper teams;
     @Autowired
     TeamMemberMapper members;
+    @Autowired
+    SeriesBibleService bible;
+    @Autowired
+    RedisCacheManager redis;
+
+    private JsonNode contextVariants(String credential, Fixture target) throws Exception {
+        var reply = callMcpRpc(credential, "tools/call", Map.of("name", "fusion_context_pack_get",
+                "arguments", Map.of("projectId", String.valueOf(target.project()), "episodeId", String.valueOf(target.episode()))));
+        assertThat(reply.at("/structuredContent/ok").asBoolean()).as(reply.toString()).isTrue();
+        return reply.at("/structuredContent/data/activeCharacterVariants");
+    }
+
+    private String warmBible(Fixture source, Fixture target, CanvasActor actor) throws Exception {
+        var credential = mcpCredentials.issue(String.valueOf(target.project()), actor, "context",
+                McpProjectCredentials.READ, 3600).token();
+        assertThat(bible.listCharacterVariants(target.project(), null, null, null)).isEmpty();
+        assertThat(contextVariants(credential, target)).isEmpty();
+        // 同类内部调用绕过 Spring 缓存代理，显式预热并确认 Redis 中确实存在两个项目的键。
+        assertThat(bible.listAllCharacterVariants(source.project())).isNotEmpty();
+        assertThat(bible.listAllCharacterVariants(target.project())).isEmpty();
+        var cache = redis.getCache("supervisionPhase2aBible");
+        assertThat(cache.get(target.project())).isNotNull();
+        assertThat(cache.get(source.project())).isNotNull();
+        return credential;
+    }
+
+    private void verifyBible(Fixture source, Fixture target, String credential, long variant) throws Exception {
+        var cache = redis.getCache("supervisionPhase2aBible");
+        assertThat(cache.get(target.project())).isNull();
+        assertThat(cache.get(source.project())).isNotNull();
+        assertThat(bible.listAllCharacterVariants(target.project())).extracting(SeriesBibleService.CharacterVariantView::id)
+                .containsExactly(variant);
+        assertThat(bible.listCharacterVariants(target.project(), null, 1, 1))
+                .extracting(SeriesBibleService.CharacterVariantView::id).containsExactly(variant);
+        assertThat(contextVariants(credential, target).at("/0/id").asLong()).isEqualTo(variant);
+    }
+
 
     @Test
     void realMediaAndDirectorDecisionsUseMeasuredTimeAndNeverSpend() throws Exception {
@@ -76,6 +115,17 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
                 "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:v", "libx264",
                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path.toString()), 60);
         String media = intake(path, "moving.mp4", "video/mp4", "triage-source", f.project(), actor);
+        var protectedProject = fixture(owner, 2);
+        var protectedShot = emptyShot(protectedProject);
+        lock(protectedProject, TargetKinds.SHOT, protectedShot.getId(), owner);
+        var protectedClip = intake(path, "copy.mp4", "video/mp4", "locked-source", protectedProject.project(), actor);
+        projectMemberMapper.insert(ProjectMember.builder().projectId(protectedProject.project()).userId(editor.getId()).role(3).build());
+        var check = restPost(jwt(editor), "/api/supervision/projects/" + protectedProject.project() + "/prechecks/run",
+                Map.of("targetKind", "shot", "targetId", protectedShot.getId(), "mediaResourceId", protectedClip));
+        assertThat(check.at("/data/governanceState").asText()).isEqualTo("LOCKED");
+        assertThat(governanceService.getSnapshot(protectedProject.project(), TargetKinds.SHOT, protectedShot.getId()).state())
+                .isEqualTo("LOCKED");
+
         var green = shot(f, 1, media);
         var amber = shot(f, 2, media);
         // 未完成口型核验的真实初始形态，不能用 0–0 作为红灯时间窗。
@@ -280,10 +330,32 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
         assetMapper.insert(prop);
         String old = "ASSET:" + prop.getId();
         String key = "STORYBOARD_SCENE:" + source.scene();
-        workbenchService.applyWorldStateDelta(source.project(), new AgentWorkbenchAndWorldContinuityService.WorldStateDeltaRequest(
-                6, key, "山门", null, "HEALTHY", List.of(old, "信"), "清晨", null, "HEALTHY",
-                List.of(), List.of(), "山门", Map.of(), "日间", true), owner.getId(), true);
+        String lower = "asset:" + prop.getId();
+        var exit = workbenchService.applyWorldStateDelta(source.project(),
+                new AgentWorkbenchAndWorldContinuityService.WorldStateDeltaRequest(
+                        6, key, "山门", null, "HEALTHY", List.of(lower, "信"), "清晨", null, "HEALTHY",
+                        List.of(old), List.of(), "山门", Map.of(), "日间", true), owner.getId(), true);
+        assertThat(exit.propInventory()).containsExactlyInAnyOrder(old, "信");
         lock(source, TargetKinds.STORYBOARD_EPISODE, source.episode(), owner);
+
+        // 历史离场记录可能含小写键。先验证跨项目引用被拒，再验证同项目引用重映射。
+        var foreignProp = Asset.builder().projectId(personal.project()).userId(owner.getId()).type("prop").name("私钥匙")
+                .ownerType(1).ownerId(owner.getId()).build();
+        assetMapper.insert(foreignProp);
+        String foreignKey = "asset:" + foreignProp.getId();
+        var forbidden = rawPost(token, "/api/projects/" + source.project() + "/supervision/phase4b/world-state/delta",
+                Map.of("episodeNo", 6, "entityKey", key, "propAcquire", List.of(foreignKey)));
+        assertThat(forbidden.statusCode()).isEqualTo(403);
+        var legacy = states.selectById(exit.id());
+        legacy.setPropInventoryJson(mapper.writeValueAsString(List.of(foreignKey, "信")));
+        states.updateById(legacy);
+        var denied = rawPost(readToken, target.url("season-canon/handover"), Map.of("sourceProjectId", source.project(),
+                "sourceFinalEpisodeId", source.episode(), "targetEntryEpisodeId", target.episode(),
+                "targetBindings", Map.of(key, "STORYBOARD_SCENE:" + target.scene())));
+        assertThat(denied.statusCode()).isEqualTo(403);
+        assertThat(denied.body()).contains("ACCESS_DENIED");
+        legacy.setPropInventoryJson(mapper.writeValueAsString(List.of(lower, "信")));
+        states.updateById(legacy);
         var handover = restPost(readToken, target.url("season-canon/handover"), Map.of("sourceProjectId", source.project(),
                 "sourceFinalEpisodeId", source.episode(), "targetEntryEpisodeId", target.episode(),
                 "targetBindings", Map.of(key, "STORYBOARD_SCENE:" + target.scene()))).path("data");
@@ -398,6 +470,7 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
         assertThat(countEvents(b.project(), "SEASON_CANON_HANDOVER_COMPLETED")).isZero();
         assertThat(studio.overview(b.project(), null, actor).lineage()).isEmpty();
         golden.deleteById(existing.getId());
+        String context = warmBible(a, b, actor);
         var audit = restPost(token, path, request).path("data");
         assertThat(audit.path("lineageKind").asText()).isEqualTo("SEASON_CANON_HANDOVER");
         var entry = states.selectOne(Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
@@ -406,6 +479,7 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
         assertThat(entry.getEpisodeNo()).isEqualTo(1);
         assertThat(entry.getEntityKey()).isNotEqualTo(key);
         assertThat(entry.getActiveVariantId()).isNotEqualTo(variant.getId());
+        verifyBible(a, b, context, entry.getActiveVariantId());
         assertThat(variantMapper.selectById(entry.getActiveVariantId()).getAppearanceTraits()).isEqualTo("左臂绷带");
         assertThat(entry.getInjuryStateTag()).isEqualTo("INJURED");
         assertThat(entry.getPropInventoryJson()).contains("剑", "钥匙");
@@ -499,9 +573,11 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
         lock(a, TargetKinds.ASSET, hero.getId(), owner);
         var item = studio.promote(a.project(), new Promote(Category.CHARACTER_ANCHOR_MATRIX, look.getId(),
                 "character", "蓝衣", List.of()), actor);
+        String context = warmBible(a, b, actor);
         var audit = studio.forkVaultItemToProject(b.project(), new Fork(item.id(), next.getId(), targetShot.getId(), null), actor);
         var created = mapper.readTree(audit.getInheritedManifestJson()).path("created");
         var clone = anchors.selectById(created.path("anchorMatrixId").asLong());
+        verifyBible(a, b, context, clone.getTargetId());
         assertThat(clone.getFrontMediaId()).isNotEqualTo(portrait);
         assertThat(clone.getSide3qMediaId()).isEqualTo(clone.getFrontMediaId());
         assertThat(variantMapper.selectById(clone.getTargetId()).getCharacterAssetId()).isEqualTo(next.getId());

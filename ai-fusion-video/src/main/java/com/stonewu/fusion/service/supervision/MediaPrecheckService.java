@@ -460,6 +460,9 @@ public class MediaPrecheckService {
                 : "技术预检拦截：" + String.join(", ", analysis.defectCodes());
         TargetGovernanceService.GovernanceSnapshot gov = governanceService.recordPrecheckOutcome(
                 req.projectId(), normalizedKind, req.targetId(), analysis.passed(), analysis.defectCodes(), note);
+        if (TargetGovernanceState.parse(gov.state()).isProtected()) {
+            return toReport(entity, gov.state());
+        }
 
         reviewEventMapper.insert(TargetReviewEventEntity.builder()
                 .projectId(req.projectId())

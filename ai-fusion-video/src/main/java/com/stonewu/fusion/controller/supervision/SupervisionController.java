@@ -14,6 +14,7 @@ import com.stonewu.fusion.service.supervision.DeterministicGateService;
 import com.stonewu.fusion.service.supervision.ImpactLineageService;
 import com.stonewu.fusion.service.supervision.MediaPrecheckService;
 import com.stonewu.fusion.service.supervision.PartialSignOffService;
+import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
@@ -262,7 +263,7 @@ public class SupervisionController {
             @PathVariable Long decisionId,
             @RequestBody DecisionInboxService.DecideRequest req) {
         CanvasActor actor = actors.current();
-        access.requireProjectEditor(projectId, actor);
+        SupervisionApproval.requireManager(access.canManageProject(projectId, actor));
         return CommonResult.success(decisionService.decide(projectId, decisionId, req, actor.userId()));
     }
 
@@ -294,7 +295,7 @@ public class SupervisionController {
             @PathVariable Long projectId,
             @RequestBody PartialSignOffService.BatchSignOffRequest req) {
         CanvasActor actor = actors.current();
-        access.requireProjectEditor(projectId, actor);
+        SupervisionApproval.requireManager(access.canManageProject(projectId, actor));
         return CommonResult.success(signOffService.batchSignOff(projectId, req, actor.userId()));
     }
 
@@ -341,7 +342,8 @@ public class SupervisionController {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
         return CommonResult.success(lineageService.propagateDirty(
-                projectId, req.sourceKind(), req.sourceId(), req.reason(), actor.userId()));
+                projectId, req.sourceKind(), req.sourceId(), req.reason(), actor.userId(),
+                access.canManageProject(projectId, actor)));
     }
 
     @Operation(summary = "获取最小重跑清单（REJECTED + DIRTY + PRECHECK_FAILED）")
@@ -443,7 +445,7 @@ public class SupervisionController {
     public CommonResult<BudgetObservabilityService.BudgetStatus> updateBudget(
             @PathVariable Long projectId,
             @RequestBody BudgetUpdateReq req) {
-        access.requireProjectEditor(projectId, actors.current());
+        SupervisionApproval.requireManager(access.canManageProject(projectId, actors.current()));
         return CommonResult.success(budgetService.updateBudgetConfig(
                 projectId,
                 req.maxComputeUnits(),
