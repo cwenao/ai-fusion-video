@@ -1,7 +1,7 @@
 package com.stonewu.fusion.service.ai.provider;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.stonewu.fusion.entity.ai.AiModel;
-import com.stonewu.fusion.entity.ai.ApiConfig;
 import io.agentscope.core.model.ChatModelBase;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.transport.OkHttpTransport;
@@ -25,7 +25,7 @@ class DashScopeAiProviderTests {
                 .modelName("qwen-plus")
                 .model(AiModel.builder().supportReasoning(true).build())
                 .config(Map.of("temperature", 0.4, "topP", 0.7))
-                .apiConfig(ApiConfig.builder()
+                .apiConfig(LocalProvider.builder()
                         .proxyType("http")
                         .proxyHost("127.0.0.1")
                         .proxyPort(7890)

@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.transport;
 
+import com.stonewu.fusion.support.LocalProvider;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -95,7 +97,7 @@ class GenerationSingleRequestTests {
         server.createContext("/", this::handle);
         server.start();
         base = "http://127.0.0.1:" + server.getAddress().getPort();
-        config = ApiConfig.builder().apiUrl(base).apiKey("test-api-key").build();
+        config = LocalProvider.builder().apiUrl(base).apiKey("test-api-key").build();
     }
 
     @AfterEach void stop() { server.stop(0); }
@@ -226,12 +228,12 @@ class GenerationSingleRequestTests {
         assertThat(received).hasSize(1).allMatch(value -> value.method().equals("GET"));
     }
 
-    @Test void googleFlowReferenceFailureHappensDuringPreparationWithoutGenerationPost() {
-        responseCode = 404;
+    @Test
+    void googleFlowRejectsLoopbackReferenceBeforeDownloadOrGenerationPost() {
         var flow = new GoogleFlowReverseApiClient(mock(StorageConfigService.class), mock(PresetArtStyleResourceResolver.class));
         assertThatThrownBy(() -> flow.prepare("original", "image-model", List.of(base + "/missing.png"), config))
-                .isInstanceOf(RuntimeException.class);
-        assertThat(received).hasSize(1).allMatch(value -> value.method().equals("GET") && value.authorization() == null);
+                .isInstanceOf(OutboundPolicy.Denied.class);
+        assertThat(received).isEmpty();
     }
 
     @Test void vertexCredentialFailureIsDetectedBeforeARequestCanBeSubmitted() {
@@ -253,8 +255,10 @@ class GenerationSingleRequestTests {
         config.setProxyUsername("proxy-user");
         config.setProxyPassword("proxy-pass");
         var proxied = AiProxySupport.okHttpClient(client(), config);
-        var request = paidRequest().newBuilder().url("http://provider.invalid/paid").build();
-        try (var response = proxied.newCall(request).execute()) { assertThat(response.code()).isEqualTo(200); }
+        var request = paidRequest().newBuilder().url("http://192.0.2.1/paid").build();
+        try (var response = proxied.newCall(request).execute()) {
+            assertThat(response.code()).isEqualTo(200);
+        }
         assertThat(received).hasSize(1);
         assertThat(received.getFirst().proxyAuthorization()).isEqualTo("Basic cHJveHktdXNlcjpwcm94eS1wYXNz");
         assertThat(received.getFirst().authorization()).isNull();

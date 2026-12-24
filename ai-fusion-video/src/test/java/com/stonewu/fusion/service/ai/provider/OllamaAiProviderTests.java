@@ -1,6 +1,6 @@
 package com.stonewu.fusion.service.ai.provider;
 
-import com.stonewu.fusion.entity.ai.ApiConfig;
+import com.stonewu.fusion.support.LocalProvider;
 import io.agentscope.core.model.ChatModelBase;
 import io.agentscope.core.model.transport.OkHttpTransport;
 import io.agentscope.extensions.model.ollama.OllamaChatModel;
@@ -22,7 +22,7 @@ class OllamaAiProviderTests {
                 .baseUrl("http://localhost:11434")
                 .modelName("qwen3:8b")
                 .config(Map.of("temperature", 0.5, "topP", 0.6))
-                .apiConfig(ApiConfig.builder()
+                .apiConfig(LocalProvider.builder()
                         .proxyType("socks5")
                         .proxyHost("127.0.0.1")
                         .proxyPort(1080)

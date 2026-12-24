@@ -16,6 +16,7 @@ import { comfyUiWorkflowApi } from "@/lib/api/comfyui-workflow";
 import type { ProviderDefinition } from "@/lib/api/provider-catalog";
 import {
   apiConfigIssue,
+  credentialPayload,
   type ConfigIssue,
 } from "@/lib/settings/form-validation";
 import { Badge } from "@/components/ui/badge";
@@ -52,6 +53,7 @@ import { ProviderVendorIcon } from "@/components/dashboard/model-vendor-icon";
 import { getPlatformFields } from "../../_shared";
 import { getProtocolOptionsForModelType } from "./model-config-support";
 import { ProviderPresetPicker } from "./provider-preset-picker";
+import { StoredCredential } from "../../stored-credential";
 import { ApiProxySettings } from "./api-proxy-settings";
 
 export interface ApiConfigDialogProps {
@@ -154,10 +156,10 @@ export function ApiConfigDialog({
         proxyHost: editingConfig.proxyHost || "",
         proxyPort: editingConfig.proxyPort ?? undefined,
         proxyUsername: editingConfig.proxyUsername || "",
-        proxyPassword: editingConfig.proxyPassword || "",
-        apiKey: editingConfig.apiKey || "",
+        proxyPassword: "",
+        apiKey: "",
         appId: editingConfig.appId || "",
-        appSecret: editingConfig.appSecret || "",
+        appSecret: "",
         status: editingConfig.status,
         remark: editingConfig.remark || "",
       });
@@ -191,7 +193,7 @@ export function ApiConfigDialog({
       !!editingConfig
       && !editingRequiresKey
       && editingConfig.platform === "openai_compatible"
-      && !editingConfig.apiKey;
+      && !editingConfig.hasApiKey;
     setNoKey(keylessInitial);
     setOriginalNoKey(keylessInitial);
     setTestingConnection(false);
@@ -206,7 +208,7 @@ export function ApiConfigDialog({
   };
 
   const handleSave = async () => {
-    const invalid = apiConfigIssue(form, fields, noKey);
+    const invalid = apiConfigIssue(form, fields, noKey, editingConfig);
     if (invalid) {
       setIssue(invalid);
       if (invalid.field.startsWith("api-proxy-")) {
@@ -221,17 +223,14 @@ export function ApiConfigDialog({
     setSaving(true);
     try {
       const proxyEnabled = Boolean(form.proxyType && form.proxyType !== "none");
-      const payload: ApiConfigSaveReq = {
+      const payload = credentialPayload({
         ...form,
-        apiKey:
-          noKey && form.platform === "openai_compatible" ? "" : form.apiKey,
         proxyType: proxyEnabled ? form.proxyType : "none",
         proxyHost: proxyEnabled ? form.proxyHost?.trim() : "",
         proxyPort: proxyEnabled ? form.proxyPort : undefined,
         proxyUsername: proxyEnabled ? form.proxyUsername?.trim() : "",
-        proxyPassword:
-          proxyEnabled && form.proxyUsername?.trim() ? form.proxyPassword : "",
-      };
+        proxyPassword: proxyEnabled ? form.proxyPassword : undefined,
+      }, noKey, originalNoKey);
       const configId = editingConfig
         ? (await apiConfigApi.update(payload), editingConfig.id)
         : await apiConfigApi.create(payload);
@@ -300,7 +299,6 @@ export function ApiConfigDialog({
         description: `版本 ${result.version || "未知"}，Jobs API ${result.jobsApiSupported ? "可用" : "不可用"}`,
       });
     } catch (err) {
-      console.error("检测 ComfyUI 连接失败:", err);
       toastApiError(err, "检测 ComfyUI 连接失败");
     } finally {
       setTestingConnection(false);
@@ -538,6 +536,8 @@ export function ApiConfigDialog({
                           event.target.value,
                         )
                       }
+                      disabled={saving || (field.key === "appSecret" && form.clearAppSecret)}
+                      autoComplete="off"
                       spellCheck={false}
                       className="max-h-60 min-h-28 resize-none overflow-auto break-all whitespace-pre-wrap font-mono text-xs leading-relaxed"
                     />
@@ -545,10 +545,13 @@ export function ApiConfigDialog({
                     <Input
                       disabled={
                         saving
+                        || (field.key === "appSecret" && form.clearAppSecret)
+                        || (field.key === "apiKey" && form.clearApiKey)
                         || (field.key === "apiKey"
                           && noKey
                           && form.platform === "openai_compatible")
                       }
+                      autoComplete={field.type === "password" ? "new-password" : "off"}
                       type={
                         field.type === "password" && !showSecrets[field.key]
                           ? "password"
@@ -593,6 +596,22 @@ export function ApiConfigDialog({
                     </button>
                   )}
                 </div>
+                {field.key === "apiKey" && (
+                  <StoredCredential
+                    configured={editingConfig?.hasApiKey}
+                    clear={form.clearApiKey || noKey}
+                    onClear={field.required || noKey ? undefined : (clear) => updateField("clearApiKey", clear)}
+                    disabled={saving}
+                  />
+                )}
+                {field.key === "appSecret" && (
+                  <StoredCredential
+                    configured={editingConfig?.hasAppSecret}
+                    clear={form.clearAppSecret}
+                    onClear={field.required ? undefined : (clear) => updateField("clearAppSecret", clear)}
+                    disabled={saving}
+                  />
+                )}
                 {field.helperText && (
                   <p className="text-xs leading-relaxed text-muted-foreground">
                     {field.helperText}
@@ -608,7 +627,7 @@ export function ApiConfigDialog({
                   启用此配置
                 </Label>
                 <p className="text-xs text-muted-foreground">
-                  {editingRequiresKey && !editingConfig?.apiKey
+                  {editingRequiresKey && !editingConfig?.hasApiKey
                     ? "填写密钥并启用后，即可使用已导入的模型。"
                     : "停用后保留所有模型设置，仅暂停调用此连接。"}
                 </p>
@@ -728,6 +747,8 @@ export function ApiConfigDialog({
             )}
 
             <ApiProxySettings
+              hasPassword={editingConfig?.hasProxyPassword}
+              saving={saving}
               form={form}
               issue={issue}
               open={proxyOpen}

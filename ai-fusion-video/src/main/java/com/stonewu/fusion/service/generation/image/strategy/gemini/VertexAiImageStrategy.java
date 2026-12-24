@@ -25,11 +25,8 @@ import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
 import org.springframework.stereotype.Component;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -48,7 +45,6 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public class VertexAiImageStrategy implements ImageGenerationStrategy {
 
-    private static final String VERTEX_AI_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private final ImageGenerationService imageGenerationService;
@@ -105,15 +101,14 @@ public class VertexAiImageStrategy implements ImageGenerationStrategy {
                     .post(RequestBody.create(requestBody, MediaType.get("application/json")))
                     .build();
 
-        } catch (IOException e) {
-            throw new IllegalArgumentException("Vertex AI 身份准备失败: " + e.getMessage(), e);
+        } catch (IOException | BusinessException invalid) {
+            throw new IllegalArgumentException("Vertex AI 身份准备失败，请检查服务账号配置和 OAuth 连接");
         }
         OkHttpClient client = AiProxySupport.okHttpClient(okHttpClient, apiConfig);
         return new PreparedGenerationCall(GenerationPreparedRequest.ordinary(), () -> {
             try (Response response = client.newCall(request).execute()) {
                 if (!response.isSuccessful()) {
-                    String errorBody = response.body() != null ? response.body().string() : "unknown";
-                    throw new RuntimeException("Vertex AI 请求失败: HTTP " + response.code() + " - " + errorBody);
+                    throw new BusinessException(502, "Vertex AI 请求失败，HTTP " + response.code());
                 }
 
                 String responseBody = response.body().string();
@@ -219,13 +214,7 @@ public class VertexAiImageStrategy implements ImageGenerationStrategy {
             throw new RuntimeException("Vertex AI 配置缺少服务账号 JSON Key（appSecret 字段）");
         }
 
-        var transportFactory = AiProxySupport.googleHttpTransportFactory(apiConfig);
-        GoogleCredentials credentials = (transportFactory == null
-                ? GoogleCredentials.fromStream(
-                new ByteArrayInputStream(apiConfig.getAppSecret().getBytes(StandardCharsets.UTF_8)))
-                : GoogleCredentials.fromStream(
-                new ByteArrayInputStream(apiConfig.getAppSecret().getBytes(StandardCharsets.UTF_8)), transportFactory))
-                .createScoped(Collections.singletonList(VERTEX_AI_SCOPE));
+        GoogleCredentials credentials = VertexAiAuthentication.credentials(apiConfig);
         credentials.refreshIfExpired();
         return credentials.getAccessToken().getTokenValue();
     }

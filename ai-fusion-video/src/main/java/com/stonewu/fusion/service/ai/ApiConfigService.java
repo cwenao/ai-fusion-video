@@ -6,6 +6,9 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.common.PageResult;
+import com.stonewu.fusion.common.security.crypto.CredentialCipher;
+import com.stonewu.fusion.service.system.ConfigSecrets;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.mapper.ai.AiModelMapper;
@@ -19,22 +22,40 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
 public class ApiConfigService {
 
     private final ApiConfigMapper apiConfigMapper;
+    private final PlatformTransactionManager transactions;
+    private final CredentialCipher cipher;
+    private final OutboundPolicy outbound;
     private final ObjectProvider<ChatModelFactory> chatModelFactoryProvider;
     private final ProviderCatalogService providerCatalog;
     private final AiModelMapper aiModelMapper;
 
     @CacheEvict(value = "episodeBgmConfig", allEntries = true)
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public Long createApiConfig(ApiConfig apiConfig) {
+        var stored = prepareForInsert(apiConfig);
+        apiConfigMapper.insert(stored);
+        apiConfig.setId(stored.getId());
+        return stored.getId();
+    }
+
+    /** 在快速配置的短事务之前完成 DNS 校验与加密，连接指纹仍使用内部明文。 */
+    public ApiConfig prepareForInsert(ApiConfig apiConfig) {
+        apiConfig.setApiKey(ConfigSecrets.validate(apiConfig.getApiKey(), "API 密钥", 512));
+        apiConfig.setAppSecret(ConfigSecrets.validate(apiConfig.getAppSecret(), "应用密钥", 65535));
+        apiConfig.setProxyPassword(ConfigSecrets.validate(apiConfig.getProxyPassword(), "代理密码", 255));
         normalizeProviderBinding(apiConfig);
         applyPlatformDefaults(apiConfig);
         if (apiConfig.getAutoAppendV1Path() == null) {
@@ -43,15 +64,18 @@ public class ApiConfigService {
         apiConfig.setTextProtocol(normalizeProtocol(apiConfig.getTextProtocol()));
         apiConfig.setImageProtocol(normalizeProtocol(apiConfig.getImageProtocol()));
         apiConfig.setVideoProtocol(normalizeProtocol(apiConfig.getVideoProtocol()));
+        validateConnection(apiConfig);
         apiConfig.setApiUrl(normalizeApiUrl(apiConfig.getPlatform(), apiConfig.getApiUrl()));
         normalizeProxyConfig(apiConfig);
         CodexLocalAgent.validateConfig(apiConfig);
-        apiConfigMapper.insert(apiConfig);
-        return apiConfig.getId();
+        return apiConfig.toBuilder()
+                .apiKey(cipher.write(apiConfig.getApiKey()))
+                .appSecret(cipher.write(apiConfig.getAppSecret()))
+                .proxyPassword(cipher.write(apiConfig.getProxyPassword())).build();
     }
 
     @CacheEvict(value = "episodeBgmConfig", allEntries = true)
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public void updateApiConfig(Long id, String name, String platform, String providerId,
                                 String textProtocol, String imageProtocol, String videoProtocol,
                                 String apiUrl,
@@ -59,8 +83,17 @@ public class ApiConfigService {
                                 String proxyType, String proxyHost, Integer proxyPort,
                                 String proxyUsername, String proxyPassword,
                                 String apiKey, String appId, String appSecret,
-                                Long modelId, Integer status, String remark) {
-        ApiConfig config = apiConfigMapper.selectById(id);
+                                Long modelId, Integer status, String remark,
+                                boolean clearApiKey, boolean clearAppSecret, boolean clearProxyPassword) {
+        apiKey = ConfigSecrets.validate(apiKey, "API 密钥", 512);
+        appSecret = ConfigSecrets.validate(appSecret, "应用密钥", 65535);
+        proxyPassword = ConfigSecrets.validate(proxyPassword, "代理密码", 255);
+        if (clearApiKey && apiKey != null || clearAppSecret && appSecret != null
+                || clearProxyPassword && proxyPassword != null) {
+            throw new BusinessException(400, "清空凭据时不能同时填写新值");
+        }
+        ApiConfig original = apiConfigMapper.selectById(id);
+        ApiConfig config = decode(original);
         if (config == null) {
             throw new BusinessException(404, "API配置不存在");
         }
@@ -84,7 +117,7 @@ public class ApiConfigService {
             config.setVideoProtocol(normalizeProtocol(videoProtocol));
         }
         if (apiUrl != null) {
-            config.setApiUrl(normalizeApiUrl(effectivePlatform, apiUrl));
+            config.setApiUrl(apiUrl.trim());
         }
         if (autoAppendV1Path != null) {
             config.setAutoAppendV1Path(autoAppendV1Path);
@@ -101,16 +134,16 @@ public class ApiConfigService {
         if (proxyUsername != null) {
             config.setProxyUsername(proxyUsername);
         }
-        if (proxyPassword != null) {
+        if (proxyPassword != null || clearProxyPassword || StrUtil.isBlank(config.getProxyUsername())) {
             config.setProxyPassword(proxyPassword);
         }
-        if (apiKey != null) {
+        if (apiKey != null || clearApiKey) {
             config.setApiKey(apiKey);
         }
         if (appId != null) {
             config.setAppId(appId);
         }
-        if (appSecret != null) {
+        if (appSecret != null || clearAppSecret) {
             config.setAppSecret(appSecret);
         }
         if (modelId != null) {
@@ -125,11 +158,28 @@ public class ApiConfigService {
         applyPlatformDefaults(config);
         normalizeProviderBinding(config);
         normalizeProxyConfig(config);
+        boolean dropProxyPassword = clearProxyPassword || config.getProxyType() == null
+                || config.getProxyUsername() == null;
+        validateConnection(config);
+        config.setApiUrl(normalizeApiUrl(effectivePlatform, config.getApiUrl()));
         CodexLocalAgent.validateConfig(config);
-        for (var model : aiModelMapper.selectList(new LambdaQueryWrapper<AiModel>().eq(AiModel::getApiConfigId, id))) {
-            providerCatalog.validateProtocol(config, model.getModelProtocol());
-        }
-        apiConfigMapper.updateById(config);
+        // 留空列不进入 SET，避免并发修改名称时覆盖另一位管理员刚更新的密钥。
+        config.setApiKey(apiKey == null ? null : cipher.write(config.getApiKey()));
+        config.setAppSecret(appSecret == null ? null : cipher.write(config.getAppSecret()));
+        config.setProxyPassword(proxyPassword == null ? null : cipher.write(config.getProxyPassword()));
+        new TransactionTemplate(transactions).executeWithoutResult(statusValue -> {
+            if (!original.equals(apiConfigMapper.selectByIdForUpdate(id))) {
+                throw new BusinessException(409, "API 配置已变化，请重新加载后保存");
+            }
+            for (var model : aiModelMapper.selectList(new LambdaQueryWrapper<AiModel>().eq(AiModel::getApiConfigId, id))) {
+                providerCatalog.validateProtocol(config, model.getModelProtocol());
+            }
+            apiConfigMapper.update(config, new LambdaUpdateWrapper<ApiConfig>()
+                    .eq(ApiConfig::getId, id)
+                    .set(clearApiKey, ApiConfig::getApiKey, null)
+                    .set(clearAppSecret, ApiConfig::getAppSecret, null)
+                    .set(dropProxyPassword, ApiConfig::getProxyPassword, null));
+        });
         evictModelCaches();
     }
 
@@ -145,7 +195,47 @@ public class ApiConfigService {
     }
 
     public ApiConfig getById(Long id) {
-        return apiConfigMapper.selectById(id);
+        return decode(apiConfigMapper.selectById(id));
+    }
+
+    public ApiConfig decode(ApiConfig row) {
+        if (row == null) {
+            return null;
+        }
+        var result = row.toBuilder().outboundPolicy(outbound).apiKey(cipher.read(row.getApiKey()))
+                .appSecret(cipher.read(row.getAppSecret()))
+                .proxyPassword(cipher.read(row.getProxyPassword())).build();
+        result.setCreateTime(row.getCreateTime());
+        result.setUpdateTime(row.getUpdateTime());
+        result.setDeleted(row.getDeleted());
+        return result;
+    }
+
+    public void validateConnection(ApiConfig config) {
+        config.setOutboundPolicy(outbound);
+        String platform = normalizedPlatform(config.getPlatform());
+        String url = StrUtil.trim(config.getApiUrl());
+        if (StrUtil.isBlank(url)
+                && ("comfyui".equals(platform) || "ollama".equals(platform) || "googleflowreverseapi".equals(platform))) {
+            url = getPlatformDefaultApiUrl(platform);
+        }
+        if (StrUtil.isNotBlank(url)) {
+            boolean region = ("vertex_ai".equals(platform) || VertexAiAuthentication.API_KEY_PLATFORM.equals(platform))
+                    && url.matches("[a-z0-9-]+");
+            if (!region) {
+                if (url.contains("?")) {
+                    throw new BusinessException(400, "API 地址不能包含查询参数");
+                }
+                outbound.resolve(url);
+            }
+        }
+        if (AiProxySupport.isSupportedProxyType(config.getProxyType())) {
+            Integer port = config.getProxyPort();
+            if (StrUtil.isBlank(config.getProxyHost()) || port == null) {
+                throw new BusinessException(400, "请填写代理地址和端口");
+            }
+            outbound.proxy(config.getProxyHost().trim(), port);
+        }
     }
 
     public void validateModelType(ApiConfig config, Integer modelType) {
@@ -168,11 +258,11 @@ public class ApiConfigService {
                 .eq(platform != null, ApiConfig::getPlatform, platform)
                 .eq(status != null, ApiConfig::getStatus, status)
                 .orderByDesc(ApiConfig::getId);
-        return PageResult.of(apiConfigMapper.selectPage(new Page<>(pageNo, pageSize), wrapper));
+        return PageResult.of(apiConfigMapper.selectPage(new Page<>(pageNo, pageSize), wrapper)).map(this::decode);
     }
 
     public List<ApiConfig> getEnabledList() {
-        return apiConfigMapper.selectList(new LambdaQueryWrapper<ApiConfig>().eq(ApiConfig::getStatus, 1));
+        return apiConfigMapper.selectList(new LambdaQueryWrapper<ApiConfig>().eq(ApiConfig::getStatus, 1)).stream().map(this::decode).toList();
     }
 
     /**
@@ -181,7 +271,7 @@ public class ApiConfigService {
     public List<ApiConfig> getListByPlatform(String platform) {
         return apiConfigMapper.selectList(new LambdaQueryWrapper<ApiConfig>()
                 .eq(ApiConfig::getStatus, 1)
-                .eq(ApiConfig::getPlatform, platform));
+                .eq(ApiConfig::getPlatform, platform)).stream().map(this::decode).toList();
     }
 
     /**
@@ -190,7 +280,7 @@ public class ApiConfigService {
     public List<ApiConfig> getListByPlatforms(List<String> platforms) {
         return apiConfigMapper.selectList(new LambdaQueryWrapper<ApiConfig>()
                 .eq(ApiConfig::getStatus, 1)
-                .in(ApiConfig::getPlatform, platforms));
+                .in(ApiConfig::getPlatform, platforms)).stream().map(this::decode).toList();
     }
 
     private String normalizeApiUrl(String platform, String apiUrl) {
@@ -235,7 +325,7 @@ public class ApiConfigService {
         String proxyUsername = StrUtil.trim(config.getProxyUsername());
         if (StrUtil.isBlank(proxyUsername)) {
             if (StrUtil.isNotBlank(config.getProxyPassword())) {
-                throw new BusinessException("启用代理认证时代理用户名不能为空");
+                throw new BusinessException(400, "启用代理认证时代理用户名不能为空");
             }
             config.setProxyUsername(null);
             config.setProxyPassword(null);
@@ -258,16 +348,17 @@ public class ApiConfigService {
         return apiUrl.trim().replaceAll("/+$", "");
     }
 
+    private static String normalizedPlatform(String platform) {
+        return platform == null ? "" : platform.strip().toLowerCase(Locale.ROOT);
+    }
+
     private String getPlatformDefaultApiUrl(String platform) {
-        if (StrUtil.isBlank(platform)) {
-            return null;
-        }
-        return switch (platform) {
+        return switch (normalizedPlatform(platform)) {
             case "openai_compatible", "openai" -> "https://api.openai.com";
             case "newapi" -> "https://docs.newapi.ai";
             case "volcengine" -> "https://ark.cn-beijing.volces.com";
             case "vertex_ai" -> "us-central1";
-            case "GoogleFlowReverseApi" -> "http://localhost:8000";
+            case "googleflowreverseapi" -> "http://localhost:8000";
             case "dashscope" -> "https://dashscope.aliyuncs.com";
             case "anthropic" -> "https://api.anthropic.com";
             case "ollama" -> "http://localhost:11434";

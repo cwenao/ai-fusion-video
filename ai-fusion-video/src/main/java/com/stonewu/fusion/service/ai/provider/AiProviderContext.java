@@ -4,6 +4,7 @@ import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import lombok.Builder;
 import lombok.Value;
+import lombok.ToString;
 
 import java.util.Map;
 
@@ -23,6 +24,7 @@ public class AiProviderContext {
 
     String platform;
 
+    @ToString.Exclude
     String apiKey;
 
     String baseUrl;

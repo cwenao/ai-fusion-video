@@ -133,3 +133,40 @@ test("Renaming a storage config does not submit unchanged empty location or cred
   const s3 = { ...original, type: "s3", customDomain: "https://cdn.example.com" };
   assert.deepEqual(storage.exports.storageUpdatePayload({ ...s3, customDomain: "" }, s3), { id: 1, name: "旧名称", customDomain: "" });
 });
+
+test("编辑已保存的凭据只提交替换值或明确的清空指令，连接测试保留配置编号", () => {
+  const { credentialPayload, storedCredentialHint } = load("../lib/settings/form-validation.ts");
+  const saved = { id: 42, hasApiKey: true, hasProxyPassword: true, hasAppSecret: true };
+  const form = { id: 42, name: "rename", platform: "openai_compatible", apiKey: " ", appSecret: "", proxyPassword: "" };
+  assert.equal(apiConfigIssue(form, cloudFields, false, saved), null);
+  assert.equal(storedCredentialHint(true, false), "已配置（****），留空保留");
+  assert.equal(storedCredentialHint(true, true), "保存后清空");
+  const submit = (patch) => JSON.parse(JSON.stringify(credentialPayload({ ...form, ...patch }, false)));
+  assert.deepEqual(submit({}), { id: 42, name: "rename", platform: "openai_compatible" });
+  assert.equal(submit({ apiKey: "new-key" }).apiKey, "new-key");
+  assert.equal(submit({ clearProxyPassword: true }).clearProxyPassword, true);
+  assert.equal(submit({ clearAppSecret: true }).clearAppSecret, true);
+  assert.equal(submit({ apiKey: "****" }).apiKey, undefined);
+  assert.equal(credentialPayload(form, true).clearApiKey, true);
+  assert.equal(credentialPayload(form, true, true).clearApiKey, undefined);
+});
+
+test("邮件密码留空不提交，输入新密码才替换", () => {
+  assert.deepEqual(changedSettings({ ...emptyConfigs, mail_password: " " }, emptyConfigs), {});
+  assert.deepEqual(changedSettings({ ...emptyConfigs, mail_password: "replacement" }, emptyConfigs),
+    { mail_password: "replacement" });
+});
+
+test("关闭代理或取消认证清空旧密码，保留用户名时不改密文", () => {
+  const { credentialPayload } = load("../lib/settings/form-validation.ts");
+  const saved = { hasProxyPassword: true };
+  const config = { id: 5, name: "代理", proxyType: "http", proxyHost: "node", proxyPort: 8188 };
+  const noUser = { ...config, proxyUsername: " " };
+  assert.equal(apiConfigIssue(noUser, [], false, saved), null);
+  assert.equal(credentialPayload(noUser, false).clearProxyPassword, true);
+  const disabled = credentialPayload({ ...config, proxyType: "none", proxyPassword: "draft" }, false);
+  assert.equal(disabled.clearProxyPassword, true);
+  assert.equal(disabled.proxyPassword, undefined);
+  assert.equal(credentialPayload({ ...config, proxyUsername: "user" }, false).clearProxyPassword, undefined);
+  assert.equal(apiConfigIssue({ ...noUser, proxyPassword: "new" }, [], false, saved)?.field, "api-proxy-user");
+});

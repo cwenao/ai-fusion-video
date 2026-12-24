@@ -7,6 +7,8 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.stonewu.fusion.common.BaseEntity;
 import lombok.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 
 /**
  * API 配置实体
@@ -18,7 +20,7 @@ import lombok.*;
 @Data
 @EqualsAndHashCode(callSuper = true)
 @ToString(callSuper = true)
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class ApiConfig extends BaseEntity {
@@ -33,6 +35,14 @@ public class ApiConfig extends BaseEntity {
      * 配置名称
      */
     private String name;
+
+    /** 服务端附加的部署策略，不由数据库或请求提供。 */
+    @TableField(exist = false)
+    @JsonIgnore
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    @Builder.Default
+    private OutboundPolicy outboundPolicy = OutboundPolicy.PUBLIC_ONLY;
 
     /** 内置提供商身份，与接入鉴权类型和模型协议分别维护。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
@@ -114,12 +124,15 @@ public class ApiConfig extends BaseEntity {
     /**
      * 出站代理认证密码
      */
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    @ToString.Exclude
+    @JsonIgnore
     private String proxyPassword;
 
     /**
      * API 密钥
      */
+    @ToString.Exclude
+    @JsonIgnore
     private String apiKey;
 
     /**
@@ -130,6 +143,8 @@ public class ApiConfig extends BaseEntity {
     /**
      * 应用密钥（部分平台需要）
      */
+    @ToString.Exclude
+    @JsonIgnore
     private String appSecret;
 
     /**

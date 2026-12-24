@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.video.strategy.agnes;
 
+import com.stonewu.fusion.support.LocalProvider;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.stonewu.fusion.common.BusinessException;
@@ -66,7 +67,7 @@ class Agnes25VideoProtocolTests {
         server.start();
         try {
             AiModel model = model(true);
-            ApiConfig config = ApiConfig.builder().id(7L).platform("openai_compatible")
+            ApiConfig config = LocalProvider.builder().id(7L).platform("openai_compatible")
                     .apiUrl("http://localhost:" + server.getAddress().getPort() + "/v1")
                     .apiKey("test-key").build();
             ApiConfigService configs = mock(ApiConfigService.class);

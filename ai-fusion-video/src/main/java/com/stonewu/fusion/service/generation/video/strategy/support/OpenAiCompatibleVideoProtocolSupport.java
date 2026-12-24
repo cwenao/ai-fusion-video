@@ -11,7 +11,7 @@ import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.generation.VideoTask;
 import com.stonewu.fusion.entity.storage.StorageConfig;
-import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
+import com.stonewu.fusion.common.security.ssrf.OutboundHttp;
 import com.stonewu.fusion.service.storage.StorageConfigService;
 import com.stonewu.fusion.service.system.PresetArtStyleResourceResolver;
 import lombok.RequiredArgsConstructor;
@@ -79,7 +79,7 @@ public class OpenAiCompatibleVideoProtocolSupport {
         if (StrUtil.isNotBlank(referenceImageUrl)) {
             BinaryResource resource;
             try {
-                resource = loadBinaryResource(referenceImageUrl, context.apiConfig());
+                resource = loadBinaryResource(referenceImageUrl);
             } catch (IOException e) {
                 throw new BusinessException("加载 OpenAI 视频参考图失败: " + e.getMessage());
             }
@@ -438,7 +438,7 @@ public class OpenAiCompatibleVideoProtocolSupport {
         return defaultDimensionsByRatio(task.getRatio());
     }
 
-    public BinaryResource loadBinaryResource(String sourceUrl, ApiConfig apiConfig) throws IOException {
+    private BinaryResource loadBinaryResource(String sourceUrl) throws IOException {
         if (StrUtil.isBlank(sourceUrl)) {
             throw new BusinessException("OpenAI 视频参考图地址为空");
         }
@@ -464,10 +464,10 @@ public class OpenAiCompatibleVideoProtocolSupport {
                     .get()
                     .addHeader("Accept", "image/*,*/*;q=0.8")
                     .build();
-            OkHttpClient client = AiProxySupport.okHttpClient(resourceHttpClient, apiConfig);
+            OkHttpClient client = OutboundHttp.publicResourceClient(resourceHttpClient);
             try (Response response = client.newCall(request).execute()) {
                 if (!response.isSuccessful() || response.body() == null) {
-                    throw new BusinessException("下载视频参考图失败: HTTP " + response.code() + " url=" + trimmed);
+                    throw new BusinessException("下载视频参考图失败: HTTP " + response.code());
                 }
                 String mimeType = normalizeImageMimeType(response.header("Content-Type"), trimmed);
                 return new BinaryResource(response.body().bytes(), mimeType, extensionFromImageMimeType(mimeType));

@@ -70,6 +70,7 @@ class ComfyUiWorkflowTestWiringIT {
             [{"nodeId":"2","mediaType":"image","role":"primary"}]
             """;
     @DynamicPropertySource static void properties(DynamicPropertyRegistry p) {
+        p.add("afv.security.outbound.allowlist", () -> "localhost:" + PROVIDER.getAddress().getPort());
         p.add("spring.datasource.url", MYSQL::getJdbcUrl);
         p.add("spring.datasource.username", MYSQL::getUsername);
         p.add("spring.datasource.password", MYSQL::getPassword);

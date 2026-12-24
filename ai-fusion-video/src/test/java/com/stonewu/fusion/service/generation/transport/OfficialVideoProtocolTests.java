@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.transport;
 
+import com.stonewu.fusion.support.LocalProvider;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.stonewu.fusion.entity.ai.AiModel;
@@ -65,7 +66,7 @@ class OfficialVideoProtocolTests {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", this::handle);
         server.start();
-        api = ApiConfig.builder().apiUrl("http://127.0.0.1:" + server.getAddress().getPort())
+        api = LocalProvider.builder().apiUrl("http://127.0.0.1:" + server.getAddress().getPort())
                 .apiKey("contract-test-only").build();
     }
 

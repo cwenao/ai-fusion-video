@@ -2,6 +2,7 @@
 
 import type { Dispatch, SetStateAction } from "react";
 import { ChevronRight, Eye, EyeOff } from "lucide-react";
+import { StoredCredential } from "../../stored-credential";
 import { cn } from "@/lib/utils";
 import type { ApiConfigSaveReq } from "@/lib/api/ai-model";
 import type { ConfigIssue } from "@/lib/settings/form-validation";
@@ -34,6 +35,8 @@ const PROXY_TYPE_OPTIONS = [
 
 interface ApiProxySettingsProps {
   form: ApiConfigSaveReq;
+  hasPassword?: boolean;
+  saving: boolean;
   issue: ConfigIssue | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -47,6 +50,8 @@ interface ApiProxySettingsProps {
 
 export function ApiProxySettings({
   form,
+  hasPassword,
+  saving,
   issue,
   open,
   onOpenChange,
@@ -93,6 +98,9 @@ export function ApiProxySettings({
                   updateField("proxyPort", undefined);
                   updateField("proxyUsername", "");
                   updateField("proxyPassword", "");
+                  updateField("clearProxyPassword", true);
+                } else if (!proxyEnabled) {
+                  updateField("clearProxyPassword", undefined);
                 }
               }}
               items={PROXY_TYPE_OPTIONS.map((option) => ({
@@ -184,6 +192,8 @@ export function ApiProxySettings({
                     <Input
                       id="api-proxy-password"
                       type={showSecrets.proxyPassword ? "text" : "password"}
+                      disabled={saving || form.clearProxyPassword}
+                      autoComplete="new-password"
                       placeholder="可选"
                       value={form.proxyPassword || ""}
                       onChange={(event) => updateField("proxyPassword", event.target.value)}
@@ -208,6 +218,12 @@ export function ApiProxySettings({
                       )}
                     </button>
                   </div>
+                  <StoredCredential
+                    configured={hasPassword}
+                    clear={form.clearProxyPassword || !form.proxyUsername?.trim()}
+                    onClear={form.proxyUsername?.trim() ? (clear) => updateField("clearProxyPassword", clear) : undefined}
+                    disabled={saving}
+                  />
                 </div>
               </div>
             </div>

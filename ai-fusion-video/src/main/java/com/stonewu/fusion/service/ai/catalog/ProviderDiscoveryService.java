@@ -2,6 +2,7 @@ package com.stonewu.fusion.service.ai.catalog;
 
 import cn.hutool.core.util.StrUtil;
 import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.service.system.ConfigSecrets;
 import com.stonewu.fusion.controller.ai.vo.ApiConfigSaveReqVO;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.ai.ApiConfigService;
@@ -40,6 +41,7 @@ public class ProviderDiscoveryService {
 
     public ApiConfig resolveConfiguration(ApiConfigSaveReqVO request) {
         ProviderDefinition provider = catalog.require(request.getProviderId());
+        String input = ConfigSecrets.validate(request.getApiKey(), "API 密钥", 512);
         ApiConfig saved = null;
         if (request.getId() != null) {
             saved = configs.getById(request.getId());
@@ -52,12 +54,12 @@ public class ProviderDiscoveryService {
             if (!Integer.valueOf(1).equals(saved.getStatus())) {
                 throw new BusinessException(400, "请先启用此 API 配置，再添加模型");
             }
-            if ((request.getApiKey() != null && !request.getApiKey().trim().equals(saved.getApiKey()))
+            if ((input != null && !input.trim().equals(saved.getApiKey()))
                     || (request.getApiUrl() != null && !request.getApiUrl().trim().equals(saved.getApiUrl()))) {
                 throw new BusinessException(400, "请先在编辑 API 配置中保存连接变更，再添加模型");
             }
         }
-        String key = request.getApiKey() == null && saved != null ? saved.getApiKey() : request.getApiKey();
+        String key = input == null && saved != null ? saved.getApiKey() : input;
         if (StrUtil.isBlank(key)) {
             throw new BusinessException(400, "请填写 API Key");
         }
@@ -75,6 +77,7 @@ public class ProviderDiscoveryService {
             config.setProxyUsername(saved.getProxyUsername());
             config.setProxyPassword(saved.getProxyPassword());
         }
+        configs.validateConnection(config);
         return config;
     }
 }

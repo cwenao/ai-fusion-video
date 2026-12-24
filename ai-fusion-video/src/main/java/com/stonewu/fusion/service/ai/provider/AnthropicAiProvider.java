@@ -67,7 +67,7 @@ public class AnthropicAiProvider extends AbstractAiProvider {
         requireApiKey(context.getApiKey(), "Anthropic");
         GenerateOptions defaultOptions = buildReasoningOptions(context);
         String rootBaseUrl = resolveRootBaseUrl(context.getBaseUrl());
-        if (context.isSingleRequest()) {
+        if (context.isSingleRequest() || !"https://api.anthropic.com".equals(rootBaseUrl)) {
             return new SingleRequestAnthropicModel(context, rootBaseUrl,
                     GenerateOptions.mergeOptions(defaultOptions, buildGeminiGenerateOptions(context)));
         }

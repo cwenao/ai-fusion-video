@@ -1,6 +1,7 @@
 "use client";
 
 import type { Dispatch, SetStateAction } from "react";
+import { StoredCredential } from "../../stored-credential";
 import { Globe, Mail } from "lucide-react";
 import { motion } from "framer-motion";
 import { Switch } from "@/components/ui/switch";
@@ -10,6 +11,9 @@ import { isLocalOrPrivateUrl, type SystemConfigs } from "./general-settings-type
 
 interface GeneralConfigurationFormProps {
   configs: SystemConfigs;
+  hasMailPassword: boolean;
+  clearMailPassword: boolean;
+  setClearMailPassword: (value: boolean) => void;
   setConfigs: Dispatch<SetStateAction<SystemConfigs>>;
   isAdmin: boolean;
   saving: boolean;
@@ -19,6 +23,7 @@ interface GeneralConfigurationFormProps {
 }
 
 export function GeneralConfigurationForm({
+  hasMailPassword, clearMailPassword, setClearMailPassword,
   configs, setConfigs, isAdmin, saving, localAgentLocked, separatePublicOrigins, setSeparatePublicOrigins,
 }: GeneralConfigurationFormProps) {
   return (<>
@@ -209,13 +214,20 @@ export function GeneralConfigurationForm({
                 <label htmlFor="mail_password" className="block text-xs text-muted-foreground font-medium">发件箱密码/授权码</label>
                 <Input id="mail_password"
                   type="password"
-                  disabled={!isAdmin || saving}
+                  autoComplete="new-password"
+                  disabled={!isAdmin || saving || clearMailPassword}
                   value={configs.mail_password}
                   onChange={(e) =>
                     setConfigs((prev) => ({ ...prev, mail_password: e.target.value }))
                   }
-                  placeholder="••••••••••••••••"
+                  placeholder="输入新密码或授权码"
                   className="h-11 px-4"
+                />
+                <StoredCredential
+                  configured={hasMailPassword}
+                  clear={clearMailPassword}
+                  onClear={setClearMailPassword}
+                  disabled={!isAdmin || saving}
                 />
               </div>
 

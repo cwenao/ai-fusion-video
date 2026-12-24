@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openai.client.OpenAIClient;
 import com.openai.client.OpenAIClientImpl;
 import com.openai.client.okhttp.OkHttpClient;
-import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.core.ClientOptions;
 import com.openai.core.JsonValue;
 import com.openai.core.http.StreamResponse;
@@ -26,7 +25,6 @@ import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
-import java.net.Proxy;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -142,7 +140,7 @@ public class OpenAiResponsesAgentScopeModel extends ChatModelBase {
                 sink.complete();
             } catch (Exception e) {
                 if (!sink.isCancelled()) {
-                    log.warn("OpenAI Responses 调用失败: model={}, message={}", getModelName(), e.getMessage());
+                    log.warn("OpenAI Responses 调用失败: model={}, type={}", getModelName(), e.getClass().getSimpleName());
                     sink.error(e);
                 }
             } finally {
@@ -383,21 +381,12 @@ public class OpenAiResponsesAgentScopeModel extends ChatModelBase {
                     .timeout(Duration.ofMinutes(25)).responseValidation(false)
                     .httpClient(new OkHttpClient(SingleRequestModelSupport.client(apiConfig))).build());
         }
-        OpenAIOkHttpClient.Builder builder = OpenAIOkHttpClient.builder()
-                .apiKey(apiKey)
-                .baseUrl(resolveOpenAiJavaBaseUrl())
-                .timeout(Duration.ofMinutes(25))
-                .maxRetries(2)
-                .responseValidation(false);
-
-        if (apiConfig != null) {
-            Proxy proxy = AiProxySupport.javaProxyOrNull(apiConfig);
-            if (proxy != null) {
-                builder.proxy(proxy);
-            }
-        }
-
-        return builder.build();
+        var guarded = AiProxySupport.providerBuilder(apiConfig)
+                .callTimeout(Duration.ofMinutes(25)).readTimeout(Duration.ofMinutes(25)).build();
+        return new OpenAIClientImpl(ClientOptions.builder()
+                .apiKey(apiKey).baseUrl(resolveOpenAiJavaBaseUrl()).maxRetries(2)
+                .timeout(Duration.ofMinutes(25)).responseValidation(false)
+                .httpClient(new OkHttpClient(guarded)).build());
     }
 
     private void applyGenerateOptions(ResponseCreateParams.Builder builder, GenerateOptions options) {

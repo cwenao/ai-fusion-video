@@ -10,15 +10,17 @@ import { CODEX_LOCAL_PROVIDER } from "@/lib/api/local-agent";
 export function exportAiModelsConfigFile(
   configs: readonly ApiConfig[],
   models: readonly AiModel[],
-  includeSecrets: boolean,
 ): void {
   const exportedConfigs = configs
     .filter((config) => config.providerId !== CODEX_LOCAL_PROVIDER)
     .map((config) => ({
       ...config,
-      ...(includeSecrets
-        ? {}
-        : { apiKey: undefined, appSecret: undefined, proxyPassword: undefined }),
+      apiKey: undefined,
+      appSecret: undefined,
+      proxyPassword: undefined,
+      hasApiKey: undefined,
+      hasAppSecret: undefined,
+      hasProxyPassword: undefined,
     }));
   const payload = {
     version: 1,

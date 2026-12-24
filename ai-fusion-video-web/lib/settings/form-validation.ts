@@ -1,4 +1,4 @@
-import type { ApiConfigSaveReq } from "@/lib/api/ai-model";
+import type { ApiConfig, ApiConfigSaveReq } from "@/lib/api/ai-model";
 
 export interface ConfigIssue { field: string; message: string }
 
@@ -14,7 +14,41 @@ export function httpAddressIssue(value: string, label: string): string | null {
   return `${label}需填写完整的 http:// 或 https:// 地址，鉴权信息请放在专用字段。`;
 }
 
-export function apiConfigIssue(form: ApiConfigSaveReq, fields: { key: string; label: string; required?: boolean }[], noKey: boolean): ConfigIssue | null {
+export function storedCredentialHint(configured: boolean, clear: boolean) {
+  if (clear) {
+    return "保存后清空";
+  }
+  return configured ? "已配置（****），留空保留" : "";
+}
+
+function newCredential(value?: string) {
+  return value?.trim() && value.trim() !== "****" ? value : undefined;
+}
+
+export function credentialPayload(
+  form: ApiConfigSaveReq,
+  noKey: boolean,
+  originalNoKey = false,
+): ApiConfigSaveReq {
+  const keyless = noKey && form.platform === "openai_compatible";
+  const dropProxyPassword = form.clearProxyPassword
+    || (!!form.id && (form.proxyType === "none" || form.proxyUsername?.trim() === ""));
+  return {
+    ...form,
+    clearApiKey: (keyless && !originalNoKey && !!form.id) || form.clearApiKey,
+    apiKey: keyless || form.clearApiKey ? undefined : newCredential(form.apiKey),
+    appSecret: form.clearAppSecret ? undefined : newCredential(form.appSecret),
+    clearProxyPassword: dropProxyPassword || undefined,
+    proxyPassword: dropProxyPassword ? undefined : newCredential(form.proxyPassword),
+  };
+}
+
+export function apiConfigIssue(
+  form: ApiConfigSaveReq,
+  fields: { key: string; label: string; required?: boolean }[],
+  noKey: boolean,
+  stored?: ApiConfig | null,
+): ConfigIssue | null {
   if (!form.name.trim()) {
     return { field: "api-config-name", message: "请填写配置名称。" };
   }
@@ -23,7 +57,9 @@ export function apiConfigIssue(form: ApiConfigSaveReq, fields: { key: string; la
     return { field: "api-field-apiUrl", message: "无需密钥的服务需填写具体的 API 地址。" };
   }
   for (const field of fields) {
-    if (field.required && !(field.key === "apiKey" && noKey && form.platform === "openai_compatible") && !String(values[field.key] ?? "").trim()) {
+    const retained = (field.key === "apiKey" && stored?.hasApiKey && !form.clearApiKey)
+      || (field.key === "appSecret" && stored?.hasAppSecret && !form.clearAppSecret);
+    if (field.required && !retained && !(field.key === "apiKey" && noKey && form.platform === "openai_compatible") && !String(values[field.key] ?? "").trim()) {
       return { field: `api-field-${field.key}`, message: `请填写${field.label}。` };
     }
   }
@@ -40,7 +76,7 @@ export function apiConfigIssue(form: ApiConfigSaveReq, fields: { key: string; la
     if (!Number.isInteger(form.proxyPort) || !form.proxyPort || form.proxyPort < 1 || form.proxyPort > 65535) {
       return { field: "api-proxy-port", message: "代理端口需为 1–65535 的整数。" };
     }
-    if (form.proxyPassword && !form.proxyUsername?.trim()) {
+    if (newCredential(form.proxyPassword) && !form.clearProxyPassword && !form.proxyUsername?.trim()) {
       return { field: "api-proxy-user", message: "填写代理密码时也需要填写代理用户名。" };
     }
   }

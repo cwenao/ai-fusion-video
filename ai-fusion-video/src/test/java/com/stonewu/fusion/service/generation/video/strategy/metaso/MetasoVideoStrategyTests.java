@@ -1,9 +1,9 @@
 package com.stonewu.fusion.service.generation.video.strategy.metaso;
 
+import com.stonewu.fusion.support.LocalProvider;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.stonewu.fusion.entity.ai.AiModel;
-import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.generation.VideoTask;
 import com.stonewu.fusion.service.ai.ModelPresetService;
 import com.stonewu.fusion.service.generation.VideoMediaRules;
@@ -113,7 +113,7 @@ class MetasoVideoStrategyTests {
             exchange.close();
         });
         server.start();
-        var api = ApiConfig.builder().apiUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/api/minimax")
+        var api = LocalProvider.builder().apiUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/api/minimax")
                 .apiKey("local-contract-key").build();
         var model = model("MiniMax-H3");
         var task = task();

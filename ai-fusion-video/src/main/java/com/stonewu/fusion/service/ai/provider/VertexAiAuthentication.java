@@ -1,7 +1,10 @@
 package com.stonewu.fusion.service.ai.provider;
 
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONUtil;
 import com.google.auth.oauth2.GoogleCredentials;
+import com.google.auth.oauth2.ServiceAccountCredentials;
+import com.google.auth.oauth2.UserCredentials;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
@@ -38,15 +41,21 @@ public final class VertexAiAuthentication {
             GoogleCredentials credentials;
             if (StrUtil.isNotBlank(json)) {
                 var input = new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8));
-                credentials = transport == null ? GoogleCredentials.fromStream(input)
-                        : GoogleCredentials.fromStream(input, transport);
+                // 只允许服务账号和已有的用户授权文件，禁止由配置文件指定外部凭据来源。
+                String type = JSONUtil.parseObj(json).getStr("type");
+                if ("service_account".equals(type)) {
+                    credentials = ServiceAccountCredentials.fromStream(input, transport);
+                } else if ("authorized_user".equals(type)) {
+                    credentials = UserCredentials.fromStream(input, transport);
+                } else {
+                    throw new BusinessException(400, "请选择 Google 服务账号或用户授权文件");
+                }
             } else {
-                credentials = transport == null ? GoogleCredentials.getApplicationDefault()
-                        : GoogleCredentials.getApplicationDefault(transport);
+                credentials = GoogleCredentials.getApplicationDefault(transport);
             }
             return credentials.createScoped(List.of(SCOPE));
-        } catch (IOException failure) {
-            throw new BusinessException("Vertex AI 凭据无法加载，请检查服务账号 JSON 或服务器的默认凭据");
+        } catch (IOException | RuntimeException failure) {
+            throw new BusinessException(400, "Vertex AI 凭据无法加载，请检查服务账号 JSON 或服务器的默认凭据");
         }
     }
 

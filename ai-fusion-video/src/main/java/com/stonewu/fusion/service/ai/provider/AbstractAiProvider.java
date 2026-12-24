@@ -26,7 +26,6 @@ import java.util.function.Consumer;
 @Slf4j
 public abstract class AbstractAiProvider implements AiProvider {
 
-    private static final int RESPONSE_PREVIEW_LENGTH = 180;
 
     private final OkHttpClient httpClient = new OkHttpClient.Builder()
             .connectTimeout(1, TimeUnit.MINUTES)
@@ -288,18 +287,14 @@ public abstract class AbstractAiProvider implements AiProvider {
 
         try (Response response = client.newCall(builder.build()).execute()) {
             if (!response.isSuccessful()) {
-                String body = response.body() != null ? response.body().string() : "";
-                log.error("[AiProvider] 请求失败: url={}, code={}, message={}, body={}",
-                        url, response.code(), response.message(), body);
-                throw new BusinessException("获取模型列表失败: HTTP " + response.code() + " " + response.message());
+                throw new BusinessException(502, "获取模型列表失败，请检查连接配置，HTTP " + response.code());
             }
             if (response.body() == null) {
                 throw new BusinessException("获取模型列表失败: 响应体为空");
             }
             return response.body().string();
         } catch (IOException e) {
-            log.error("[AiProvider] 请求异常: url={}", url, e);
-            throw new BusinessException("获取模型列表失败: " + e.getMessage());
+            throw new BusinessException(502, "获取模型列表失败，请检查网络和代理设置");
         }
     }
 
@@ -332,9 +327,7 @@ public abstract class AbstractAiProvider implements AiProvider {
                         .build());
             }
         } catch (Exception e) {
-            String responsePreview = previewResponse(json);
-            log.error("[AiProvider] 解析模型列表失败, responsePreview={}", responsePreview, e);
-            throw new BusinessException("解析模型列表响应失败，接口返回可能不是 JSON。响应预览: " + responsePreview);
+            throw new BusinessException(502, "模型列表格式不正确，请检查提供商地址");
         }
         result.sort(Comparator.comparing(RemoteModelVO::getId));
         return result;
@@ -361,9 +354,7 @@ public abstract class AbstractAiProvider implements AiProvider {
                         .build());
             }
         } catch (Exception e) {
-            String responsePreview = previewResponse(json);
-            log.error("[AiProvider] 解析 Ollama 模型列表失败, responsePreview={}", responsePreview, e);
-            throw new BusinessException("解析模型列表响应失败，接口返回可能不是 JSON。响应预览: " + responsePreview);
+            throw new BusinessException(502, "模型列表格式不正确，请检查提供商地址");
         }
         result.sort(Comparator.comparing(RemoteModelVO::getId));
         return result;
@@ -407,8 +398,6 @@ public abstract class AbstractAiProvider implements AiProvider {
                         .build());
             }
         } catch (Exception e) {
-            String responsePreview = previewResponse(json);
-            log.error("[AiProvider] 解析 Gemini 模型列表失败, responsePreview={}", responsePreview, e);
             throw new BusinessException("模型目录暂时无法读取，请重试");
         }
         List<RemoteModelVO> result = new ArrayList<>(deduplicated.values());
@@ -427,16 +416,5 @@ public abstract class AbstractAiProvider implements AiProvider {
             }
         }
         return false;
-    }
-
-    private String previewResponse(String responseBody) {
-        if (StrUtil.isBlank(responseBody)) {
-            return "<empty>";
-        }
-        String compact = responseBody.replaceAll("\\s+", " ").trim();
-        if (compact.length() <= RESPONSE_PREVIEW_LENGTH) {
-            return compact;
-        }
-        return compact.substring(0, RESPONSE_PREVIEW_LENGTH) + "...";
     }
 }

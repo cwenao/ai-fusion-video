@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.video.strategy;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.stonewu.fusion.service.generation.job.RemoteGenerationResult;
 
 import com.stonewu.fusion.service.generation.job.GenerationPreparedRequest;
@@ -129,7 +130,7 @@ class OpenAiAndAgnesVideoStrategyTests {
         server.start();
 
         AiModel model = AiModel.builder().id(10L).code("sora-2").apiConfigId(1L).build();
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
                 .platform("openai_compatible")
                 .apiUrl("http://localhost:" + server.getAddress().getPort())
                 .apiKey("test-key")
@@ -214,7 +215,7 @@ class OpenAiAndAgnesVideoStrategyTests {
             .modelProtocol("agnes")
             .config("{\"frame_rate\":24}")
             .build();
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
             .platform("openai_compatible")
             .apiUrl("http://localhost:" + server.getAddress().getPort())
             .apiKey("test-key")

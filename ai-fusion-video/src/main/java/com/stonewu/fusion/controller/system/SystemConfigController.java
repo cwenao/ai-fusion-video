@@ -38,20 +38,21 @@ public class SystemConfigController {
     @Operation(summary = "获取单个配置值")
     @GetMapping("/{key}")
     @PreAuthorize("hasRole('ADMIN') or #key == 'resource_base_url'")
-    public CommonResult<String> get(@PathVariable String key) {
-        return CommonResult.success(systemConfigService.getValue(key));
+    public CommonResult<Object> get(@PathVariable String key) {
+        return CommonResult.success(systemConfigService.adminValue(key));
     }
 
     @Operation(summary = "保存配置（批量）")
     @PutMapping
     @PreAuthorize("hasRole('ADMIN')")
-    public CommonResult<Boolean> save(@RequestBody Map<String, String> configs) {
+    public CommonResult<Boolean> save(@RequestBody Map<String, String> configs,
+                                      @RequestParam(defaultValue = "") List<String> clearSecrets) {
         configs.forEach((key, value) -> {
             if (key.startsWith("art_preset_url:") && MediaReference.managed(value)) {
                 throw new BusinessException(400, "托管画风引用请使用内置画风上传入口，不能发布任意私人素材");
             }
         });
-        systemConfigService.setValues(configs);
+        systemConfigService.saveSettings(configs, clearSecrets);
         if ("false".equals(configs.get(SystemConfigService.LOCAL_AGENT_ENABLED_KEY))) {
             events.publishEvent(new LocalAgentDisabled());
         }

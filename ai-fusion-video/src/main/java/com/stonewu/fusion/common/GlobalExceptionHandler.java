@@ -1,5 +1,6 @@
 package com.stonewu.fusion.common;
 
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.tomcat.util.http.fileupload.impl.FileCountLimitExceededException;
 import org.springframework.http.HttpStatus;
@@ -22,6 +23,12 @@ import java.io.IOException;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(OutboundPolicy.Denied.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public CommonResult<?> handleOutboundDenied(OutboundPolicy.Denied denied) {
+        return CommonResult.error(400, denied.getMessage());
+    }
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<CommonResult<?>> handleBusinessException(BusinessException e) {

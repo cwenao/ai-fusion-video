@@ -1,7 +1,7 @@
 package com.stonewu.fusion.service.generation.transport;
 
+import com.stonewu.fusion.support.LocalProvider;
 import cn.hutool.json.JSONObject;
-import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
@@ -41,7 +41,7 @@ class OfficialVideoReadTransportTests {
         server.start();
         try {
             String base = "http://127.0.0.1:" + server.getAddress().getPort();
-            var client = new OfficialVideoHttpClient(ApiConfig.builder().apiKey("fixture-key").apiUrl(base).build());
+            var client = new OfficialVideoHttpClient(LocalProvider.builder().apiKey("fixture-key").apiUrl(base).build());
             client.get(base + "/warmup");
             assertThat(client.get(base + "/read").getInt("balance")).isEqualTo(20);
             assertThat(reads).hasValue(2);

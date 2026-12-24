@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.sonilo;
 
+import com.stonewu.fusion.support.LocalProvider;
 import cn.hutool.json.JSONUtil;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.config.EpisodeBgmProperties;
@@ -42,7 +43,7 @@ class SoniloAudioClientTests {
         properties.setPollIntervalSeconds(0);
         properties.setTimeoutSeconds(10);
         // 接入与密钥来自 API 配置（platform=sonilo），不再走 yaml
-        apiConfig = ApiConfig.builder()
+        apiConfig = LocalProvider.builder()
                 .id(1L)
                 .name("Sonilo")
                 .platform(SoniloAudioClient.PLATFORM)

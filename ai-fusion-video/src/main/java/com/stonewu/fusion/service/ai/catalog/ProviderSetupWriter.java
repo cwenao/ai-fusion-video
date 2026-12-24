@@ -13,7 +13,10 @@ import com.stonewu.fusion.service.ai.ModelPresetService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.HashSet;
 import java.util.List;
@@ -30,22 +33,47 @@ public class ProviderSetupWriter {
     private final AiModelMapper modelMapper;
     private final ModelPresetService presets;
 
-    @Transactional
+    private final PlatformTransactionManager transactions;
+
+    @Transactional(propagation = Propagation.NEVER)
     @CacheEvict(value = "episodeBgmConfig", allEntries = true)
     public ProviderSetupResult save(ApiConfig config, List<ProviderModelCandidate> selected,
                                      String requestKey, String requestHash) {
-        if (config.getId() == null) {
+        boolean create = config.getId() == null;
+        ApiConfig stored;
+        if (create) {
             config.setProviderSetupKey(requestKey);
             config.setProviderSetupHash(requestHash);
-            configs.createApiConfig(config);
+            stored = configs.prepareForInsert(config);
+        } else {
+            stored = configMapper.selectById(config.getId());
+            if (stored == null) {
+                throw new BusinessException(404, "API 配置不存在");
+            }
+            requireSameConnection(configs.decode(stored), config);
         }
+        return new TransactionTemplate(transactions).execute(status -> {
+            if (create) {
+                configMapper.insert(stored);
+                config.setId(stored.getId());
+            }
+            return addModels(stored, selected);
+        });
+    }
+
+    private void requireSameConnection(ApiConfig left, ApiConfig right) {
+        if (!Objects.equals(connectionFingerprint(left), connectionFingerprint(right))) {
+            throw new BusinessException(409, "连接配置已经变化，请重新读取模型列表");
+        }
+    }
+
+    private ProviderSetupResult addModels(ApiConfig config, List<ProviderModelCandidate> selected) {
         var locked = configMapper.selectByIdForUpdate(config.getId());
         if (locked == null) {
             throw new BusinessException(404, "API 配置不存在");
         }
-        if (!Objects.equals(connectionFingerprint(locked), connectionFingerprint(config))) {
-            throw new BusinessException(409, "连接配置已经变化，请重新读取模型列表");
-        }
+        // 比较原始列值，覆盖预读完成到行锁获取之间的并发更新。
+        requireSameConnection(locked, config);
         var existing = modelMapper.selectList(new LambdaQueryWrapper<AiModel>()
                         .eq(AiModel::getApiConfigId, config.getId())).stream().map(AiModel::getCode)
                 .collect(Collectors.toCollection(HashSet::new));
@@ -89,7 +117,8 @@ public class ProviderSetupWriter {
     private String connectionFingerprint(ApiConfig config) {
         return DigestUtil.sha256Hex(String.join("\u0000", String.valueOf(config.getProviderId()),
                 String.valueOf(config.getPlatform()), String.valueOf(config.getApiUrl()),
-                String.valueOf(config.getApiKey()), String.valueOf(config.getProxyType()),
+                String.valueOf(config.getApiKey()), String.valueOf(config.getAppId()),
+                String.valueOf(config.getAppSecret()), String.valueOf(config.getProxyType()),
                 String.valueOf(config.getProxyHost()), String.valueOf(config.getProxyPort()),
                 String.valueOf(config.getProxyUsername()), String.valueOf(config.getProxyPassword()),
                 String.valueOf(config.getStatus())));

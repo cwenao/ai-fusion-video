@@ -19,10 +19,10 @@ import java.util.Map;
 /**
  * Spring SDK 与统一单次 OkHttp 传输间的适配，不依赖 Spring 已弃用的 OkHttp 工厂。
  */
-final class GenerationHttpRequestFactory implements ClientHttpRequestFactory {
+public final class GenerationHttpRequestFactory implements ClientHttpRequestFactory {
     private final OkHttpClient client;
 
-    GenerationHttpRequestFactory(OkHttpClient client) {
+    public GenerationHttpRequestFactory(OkHttpClient client) {
         this.client = client;
     }
 

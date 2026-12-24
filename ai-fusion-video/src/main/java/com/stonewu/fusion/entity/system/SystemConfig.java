@@ -33,7 +33,11 @@ public class SystemConfig extends BaseEntity {
     /**
      * 配置值
      */
+    @ToString.Exclude
     private String configValue;
+
+    @TableField(exist = false)
+    private boolean hasSecret;
 
     /**
      * 备注

@@ -38,9 +38,10 @@ final class SingleRequestAnthropicModel extends ChatModelBase implements AutoClo
             backendBuilder.apiKey(context.getApiKey());
         }
         var backend = backendBuilder.build();
+        var transport = SingleRequestModelSupport.transportClient(context.getApiConfig(), context.isSingleRequest());
         client = new AnthropicClientImpl(ClientOptions.builder()
                 .baseUrl(baseUrl).maxRetries(0).timeout(Duration.ofMinutes(25))
-                .httpClient(new OkHttpClient(SingleRequestModelSupport.client(context.getApiConfig()), backend))
+                .httpClient(new OkHttpClient(transport, backend))
                 .build());
     }
 

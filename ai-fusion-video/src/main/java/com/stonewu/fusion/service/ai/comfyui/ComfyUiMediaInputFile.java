@@ -1,8 +1,6 @@
 package com.stonewu.fusion.service.ai.comfyui;
 
 import com.stonewu.fusion.common.BusinessException;
-import com.stonewu.fusion.entity.ai.ApiConfig;
-import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
 import com.stonewu.fusion.service.ai.comfyui.client.ComfyUiUploadMediaKind;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -18,7 +16,7 @@ import java.util.Locale;
 
 /** 音视频输入经临时文件传输，避免下载和上传时各复制一份完整媒体到内存。 */
 record ComfyUiMediaInputFile(Path path, String contentType, String extension) implements AutoCloseable {
-    static ComfyUiMediaInputFile load(ApiConfig apiConfig, String source, ComfyUiUploadMediaKind kind, OkHttpClient client)
+    static ComfyUiMediaInputFile load(String source, ComfyUiUploadMediaKind kind, OkHttpClient client)
             throws IOException {
         if (source == null || source.isBlank()) {
             throw new BusinessException(400, "ComfyUI 媒体输入不能为空");
@@ -27,7 +25,7 @@ record ComfyUiMediaInputFile(Path path, String contentType, String extension) im
         if (value.startsWith("data:")) {
             return dataUri(value, kind);
         }
-        return download(apiConfig, value, kind, client);
+        return download(value, kind, client);
     }
 
     private static ComfyUiMediaInputFile dataUri(String source, ComfyUiUploadMediaKind kind) throws IOException {
@@ -61,7 +59,7 @@ record ComfyUiMediaInputFile(Path path, String contentType, String extension) im
         }
     }
 
-    private static ComfyUiMediaInputFile download(ApiConfig config, String source, ComfyUiUploadMediaKind kind,
+    private static ComfyUiMediaInputFile download(String source, ComfyUiUploadMediaKind kind,
                                                   OkHttpClient baseClient) throws IOException {
         URI uri;
         try {
@@ -74,7 +72,7 @@ record ComfyUiMediaInputFile(Path path, String contentType, String extension) im
             throw new BusinessException(400, "ComfyUI 媒体输入必须是 HTTP(S) URL 或 Data URI");
         }
         var request = new Request.Builder().url(source).header("Accept", kind.acceptHeader()).get().build();
-        try (var response = AiProxySupport.okHttpClient(baseClient, config).newCall(request).execute()) {
+        try (var response = baseClient.newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) {
                 throw new BusinessException(502, "下载 ComfyUI 输入媒体失败，HTTP " + response.code());
             }

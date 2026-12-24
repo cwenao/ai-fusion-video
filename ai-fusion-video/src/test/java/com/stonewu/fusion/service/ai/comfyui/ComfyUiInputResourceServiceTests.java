@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.comfyui;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.stonewu.fusion.common.BusinessException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -143,8 +144,9 @@ class ComfyUiInputResourceServiceTests {
                 }
             });
             String base = "http://127.0.0.1:" + server.getAddress().getPort();
-            var api = ApiConfig.builder().apiUrl(base).apiKey("test-token").build();
-            var service = new ComfyUiInputResourceService(new ComfyUiNativeClient(new ObjectMapper()));
+            var api = LocalProvider.builder().apiUrl(base).apiKey("test-token").build();
+            var service = new ComfyUiInputResourceService(new ComfyUiNativeClient(new ObjectMapper()),
+                    LocalProvider.client());
             assertThat(service.uploadMedia(api, "task", "referenceVideos", List.of(base + "/reference.mp4"), ComfyUiUploadMediaKind.VIDEO))
                     .containsExactly("inputs/uploaded.mp4");
             assertThat(sourceAuthorization.get()).isNull();

@@ -47,11 +47,19 @@ services:
 
   # ---------- 后端 ----------
   backend:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     image: stonewuu/ai-fusion-video:latest
     container_name: fusion-backend
     restart: unless-stopped
     environment:
       SPRING_PROFILES_ACTIVE: docker
+      # 全部实例使用相同密钥，先关闭加密写入完成双读升级，再统一开启。
+      AFV_CONFIG_ENCRYPTION_MASTER_KEY: ${AFV_CONFIG_ENCRYPTION_MASTER_KEY:-}
+      AFV_CONFIG_ENCRYPTION_WRITE_ENABLED: ${AFV_CONFIG_ENCRYPTION_WRITE_ENABLED:-true}
+      AFV_CONFIG_ENCRYPTION_STRICT: "true"
+      # t_4090D 宿主机服务示例 host.docker.internal:11434,host.docker.internal:8188
+      AFV_OUTBOUND_ALLOWLIST: ${AFV_OUTBOUND_ALLOWLIST:-}
       APP_TIME_ZONE: ${APP_TIME_ZONE:-Asia/Shanghai}
       MYSQL_SESSION_TIME_ZONE: ${MYSQL_SESSION_TIME_ZONE:-+08:00}
       MYSQL_HOST: mysql

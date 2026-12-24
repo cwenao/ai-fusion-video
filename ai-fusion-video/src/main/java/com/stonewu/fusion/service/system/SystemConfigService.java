@@ -3,6 +3,8 @@ package com.stonewu.fusion.service.system;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.common.security.crypto.CredentialCipher;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.stonewu.fusion.entity.system.SystemConfig;
 import com.stonewu.fusion.mapper.system.SystemConfigMapper;
 import com.stonewu.fusion.service.media.MediaReference;
@@ -11,7 +13,10 @@ import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
+import java.util.LinkedHashMap;
 
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -38,10 +43,16 @@ public class SystemConfigService {
     private final SystemConfigMapper systemConfigMapper;
     private final PresetArtStyleResourceResolver presetArtStyleResourceResolver;
     private final Boolean codexDeployment;
+    private final CredentialCipher cipher;
+    private final TransactionOperations transactions;
 
     public SystemConfigService(SystemConfigMapper systemConfigMapper,
                                PresetArtStyleResourceResolver presetArtStyleResourceResolver,
-                               @Value("${fusion.local-agent.codex.enabled:}") Boolean codexDeployment) {
+                               @Value("${fusion.local-agent.codex.enabled:}") Boolean codexDeployment,
+                               CredentialCipher cipher,
+                               TransactionOperations transactions) {
+        this.transactions = transactions;
+        this.cipher = cipher;
         this.systemConfigMapper = systemConfigMapper;
         this.presetArtStyleResourceResolver = presetArtStyleResourceResolver;
         this.codexDeployment = codexDeployment;
@@ -51,13 +62,32 @@ public class SystemConfigService {
      * 获取配置值
      */
     @Cacheable(value = "systemConfig", key = "#key", unless = "#result == null",
-            condition = "#key != '" + LOCAL_AGENT_ENABLED_KEY + "'")
+            condition = "#key != '" + LOCAL_AGENT_ENABLED_KEY + "' && !#root.target.sensitiveKey(#key)")
     public String getValue(String key) {
         if (LOCAL_AGENT_ENABLED_KEY.equals(key)) {
             return Boolean.toString(isLocalAgentEnabled());
         }
         SystemConfig config = findByKey(key);
-        return config != null ? config.getConfigValue() : null;
+        if (config == null) {
+            return null;
+        }
+        return sensitiveKey(config.getConfigKey()) ? cipher.read(config.getConfigValue()) : config.getConfigValue();
+    }
+
+    public boolean sensitiveKey(String key) {
+        return ConfigSecrets.sensitive(key);
+    }
+
+    public record SecretState(String mask, boolean hasSecret) {
+    }
+
+    public Object adminValue(String key) {
+        String value = getValue(key);
+        if (sensitiveKey(key)) {
+            String mask = ConfigSecrets.mask(value);
+            return new SecretState(mask, mask != null);
+        }
+        return value;
     }
 
     // 不把部署限制和实时开关合成的结果写入跨进程、跨重启共享的缓存。
@@ -85,7 +115,12 @@ public class SystemConfigService {
     }
 
     private SystemConfig findByKey(String key) {
-        return systemConfigMapper.selectOne(new LambdaQueryWrapper<SystemConfig>().eq(SystemConfig::getConfigKey, key));
+        var row = systemConfigMapper.selectOne(new LambdaQueryWrapper<SystemConfig>().eq(SystemConfig::getConfigKey, key));
+        // MySQL 排序规则允许大小写和重音等价，不能用别名绕过密钥判定。
+        if (row != null && !row.getConfigKey().equals(key)) {
+            throw new BusinessException(400, "请使用原始配置名称");
+        }
+        return row;
     }
 
     @Cacheable("artPresetUrls")
@@ -101,11 +136,33 @@ public class SystemConfigService {
         return urls;
     }
 
-    /** 同次保存中的任意一项无效时，也不能提前启用本地 Agent。 */
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     @CacheEvict(value = {"systemConfig", "artPresetUrls"}, allEntries = true)
     public void setValues(Map<String, String> configs) {
-        configs.forEach(this::setValue);
+        saveSettings(configs, List.of());
+    }
+
+    /** 在短事务前完成校验和加密，所有设置仍须原子落库。 */
+    @Transactional(propagation = Propagation.NEVER)
+    @CacheEvict(value = {"systemConfig", "artPresetUrls"}, allEntries = true)
+    public void saveSettings(Map<String, String> configs, List<String> clearSecrets) {
+        Map<String, String> prepared = new LinkedHashMap<>();
+        configs.forEach((key, value) -> prepare(prepared, key, value));
+        for (String key : clearSecrets) {
+            if (!sensitiveKey(key) || prepared.containsKey(key) || PromptTemplateService.ownsKey(key)) {
+                throw new BusinessException(400, "请选择要清空的凭据，不能同时填写新值");
+            }
+        }
+        transactions.executeWithoutResult(status -> {
+            for (String key : clearSecrets) {
+                SystemConfig row = findByKey(key);
+                if (row != null) {
+                    systemConfigMapper.update(null, new LambdaUpdateWrapper<SystemConfig>()
+                            .eq(SystemConfig::getId, row.getId()).set(SystemConfig::getConfigValue, null));
+                }
+            }
+            prepared.forEach(this::persist);
+        });
     }
 
     /**
@@ -116,10 +173,27 @@ public class SystemConfigService {
             @CacheEvict(value = "artPresetUrls", allEntries = true, condition = "#key.startsWith('" + PRESET_URL_PREFIX + "')")
     })
     public void setValue(String key, String value) {
+        Map<String, String> prepared = new LinkedHashMap<>();
+        prepare(prepared, key, value);
+        prepared.forEach(this::persist);
+    }
+
+    private void prepare(Map<String, String> prepared, String key, String value) {
         if (PromptTemplateService.ownsKey(key)) {
             throw new BusinessException(400, "请在提示词模板管理中保存模板");
         }
         String normalizedValue = normalizeConfigValue(key, value);
+        if (sensitiveKey(key)) {
+            String secret = ConfigSecrets.validate(value, "系统凭据", 65535);
+            if (secret == null) {
+                return;
+            }
+            normalizedValue = cipher.write(secret);
+        }
+        prepared.put(key, normalizedValue);
+    }
+
+    private void persist(String key, String normalizedValue) {
         SystemConfig existing = findByKey(key);
         if (key.regionMatches(true, 0, DEVICE_EVENT_PREFIX, 0, DEVICE_EVENT_PREFIX.length())
                 || existing != null && existing.getConfigKey().startsWith(DEVICE_EVENT_PREFIX)) {
@@ -155,6 +229,13 @@ public class SystemConfigService {
         }
         agent.setConfigValue(Boolean.toString(enabled));
         agent.setReadOnly(localAgentLocked());
+        for (var config : configs) {
+            if (sensitiveKey(config.getConfigKey())) {
+                String mask = ConfigSecrets.mask(cipher.read(config.getConfigValue()));
+                config.setConfigValue(mask);
+                config.setHasSecret(mask != null);
+            }
+        }
         return configs;
     }
 

@@ -179,6 +179,9 @@ export interface ApiConfig {
   proxyHost: string | null;
   proxyPort: number | null;
   proxyUsername: string | null;
+  hasApiKey: boolean;
+  hasAppSecret: boolean;
+  hasProxyPassword: boolean;
   proxyPassword: string | null;
   apiKey: string | null;
   appId: string | null;
@@ -205,6 +208,9 @@ export interface ApiConfigSaveReq {
   proxyHost?: string;
   proxyPort?: number;
   proxyUsername?: string;
+  clearApiKey?: boolean;
+  clearAppSecret?: boolean;
+  clearProxyPassword?: boolean;
   proxyPassword?: string;
   apiKey?: string;
   appId?: string;

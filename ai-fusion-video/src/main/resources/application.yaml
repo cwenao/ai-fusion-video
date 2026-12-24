@@ -132,3 +132,13 @@ fusion:
         enabled: ${AGENTSCOPE_MCP_ENABLED:false}
         fail-fast: true
         servers: {}
+
+# 见 .env.example 的两阶段滚动升级步骤，主密钥由 openssl rand -base64 32 生成。
+afv:
+  security:
+    config-encryption:
+      master-key: ${AFV_CONFIG_ENCRYPTION_MASTER_KEY:}
+      write-enabled: ${AFV_CONFIG_ENCRYPTION_WRITE_ENABLED:true}
+      strict: ${AFV_CONFIG_ENCRYPTION_STRICT:false}
+    outbound:
+      allowlist: ${AFV_OUTBOUND_ALLOWLIST:}

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.comfyui.client;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -34,7 +35,7 @@ class ComfyUiNativeClientTests {
     void setUp() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.start();
-        apiConfig = ApiConfig.builder()
+        apiConfig = LocalProvider.builder()
                 .apiUrl("http://127.0.0.1:" + server.getAddress().getPort())
                 .apiKey("test-token")
                 .build();

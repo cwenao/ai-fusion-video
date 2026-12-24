@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation;
 
+import com.stonewu.fusion.support.LocalProvider;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.stonewu.fusion.common.BusinessException;
@@ -51,7 +52,7 @@ class ReferenceImageTransportServiceTests {
         service = new ReferenceImageTransportService(
                 storageConfigService,
                 systemConfigService,
-                presetArtStyleResourceResolver, mock(MediaInputTransport.class));
+                presetArtStyleResourceResolver, mock(MediaInputTransport.class), LocalProvider.client());
     }
 
     @AfterEach

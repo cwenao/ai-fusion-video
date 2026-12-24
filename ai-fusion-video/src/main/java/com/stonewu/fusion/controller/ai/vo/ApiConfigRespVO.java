@@ -22,9 +22,12 @@ public class ApiConfigRespVO {
     private Integer proxyPort;
     private String proxyUsername;
     private String proxyPassword;
+    private boolean hasProxyPassword;
     private String apiKey;
+    private boolean hasApiKey;
     private String appId;
     private String appSecret;
+    private boolean hasAppSecret;
     private Long modelId;
     private Integer status;
     private String remark;

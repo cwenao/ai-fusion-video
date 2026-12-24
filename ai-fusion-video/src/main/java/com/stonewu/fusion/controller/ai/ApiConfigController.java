@@ -70,7 +70,8 @@ public class ApiConfigController {
                 reqVO.getApiUrl(), reqVO.getAutoAppendV1Path(), reqVO.getProxyType(),
                 reqVO.getProxyHost(), reqVO.getProxyPort(), reqVO.getProxyUsername(),
                 reqVO.getProxyPassword(), reqVO.getApiKey(), reqVO.getAppId(), reqVO.getAppSecret(),
-                reqVO.getModelId(), reqVO.getStatus(), reqVO.getRemark());
+                reqVO.getModelId(), reqVO.getStatus(), reqVO.getRemark(),
+                reqVO.isClearApiKey(), reqVO.isClearAppSecret(), reqVO.isClearProxyPassword());
         return success(true);
     }
 

@@ -24,7 +24,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { ProviderVendorIcon } from "@/components/dashboard/model-vendor-icon";
-import { maskSecret } from "../../_shared";
 import { SponsorNotice } from "./sponsor-notice";
 import { formatSemanticLabel, MODEL_PROTOCOL_LABELS } from "./model-config-support";
 import {
@@ -94,7 +93,7 @@ export function ApiConfigCard({
   const shouldReduceMotion = useReducedMotion();
   const displayModels = showingAllInFilter ? allModels : visibleModels;
   const isDisabled = config.status === 0;
-  const awaitingKey = Boolean(provider?.quickSetup && isDisabled && !config.apiKey?.trim());
+  const awaitingKey = Boolean(provider?.quickSetup && isDisabled && !config.hasApiKey);
   const isLocalAgent = config.providerId === CODEX_LOCAL_PROVIDER;
   const supportsRemoteList = !isLocalAgent && config.platform !== "comfyui" && config.platform !== "sonilo";
 
@@ -188,9 +187,9 @@ export function ApiConfigCard({
             {provider?.sponsored && <SponsorNotice provider={provider} />}
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              {config.apiKey && (
+              {config.hasApiKey && (
                 <span className="font-mono" title="已保存的密钥（脱敏展示）">
-                  {maskSecret(config.apiKey)}
+                  密钥已配置（****）
                 </span>
               )}
               {config.proxyType
