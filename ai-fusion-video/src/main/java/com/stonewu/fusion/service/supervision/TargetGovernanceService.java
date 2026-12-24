@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -151,10 +152,31 @@ public class TargetGovernanceService {
     /** 整批先锁规范目标键，再按数值 ID 锁镜头，避免按请求顺序交错写入。 */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public void lockTargetsForUpdate(Long projectId, List<TargetKey> targets) {
-        targets.stream().distinct().sorted(TargetKey.ORDER)
-                .forEach(key -> lockRowForUpdate(projectId, key.targetKind(), key.targetId()));
-        targets.stream().filter(key -> TargetKinds.SHOT.equals(key.targetKind()))
+        lockMutationTargets(projectId, targets, Map.of());
+    }
+
+    /** 只接收已授权资源命令的实际删除集，值表示删除前的底片锁。删除和存活目标共享同一锁序。 */
+    void lockMutationTargets(Long projectId, Collection<TargetKey> targets, Map<TargetKey, Boolean> deleted) {
+        for (TargetKey key : targets.stream().distinct().sorted(TargetKey.ORDER).toList()) {
+            if (deleted.containsKey(key)) {
+                checkDeletion(projectId, key, deleted.get(key));
+            } else {
+                lockRowForUpdate(projectId, key.targetKind(), key.targetId());
+            }
+        }
+        targets.stream().filter(key -> TargetKinds.SHOT.equals(key.targetKind()) && !deleted.containsKey(key))
                 .map(TargetKey::targetId).distinct().sorted().forEach(id -> ownership.lockOwnedShot(projectId, id));
+    }
+
+    private void checkDeletion(Long projectId, TargetKey key, boolean videoLocked) {
+        // 处理器已锁定并软删除业务行。只锁已有治理行，既不冷建也不再回写已删除镜头。
+        var row = governanceMapper.selectForUpdate(projectId, key.targetKind(), key.targetId());
+        var scope = SupervisionRequestContext.current();
+        boolean protectedState = row != null && TargetGovernanceState.parse(row.getState()).isProtected();
+        if (!scope.humanOverride() && (protectedState || videoLocked)) {
+            consumeGrant(projectId, key.targetKind(), key.targetId(),
+                    protectedState ? row.getState() : TargetGovernanceState.LOCKED.name(), scope.overrideToken());
+        }
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)

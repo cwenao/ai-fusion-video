@@ -339,6 +339,12 @@ public class ImpactLineageService {
         List<NodeKey> downstream = downstream(projectId, normalizedSource, sourceId);
         governanceService.lockTargetsForUpdate(projectId, downstream.stream()
                 .map(key -> new TargetKey(key.kind(), key.id())).toList());
+        return markDownstream(projectId, normalizedSource, sourceId, reason, actorId, canInvalidateProtected, downstream);
+    }
+
+    /** 调用方已按统一顺序锁定全部下游。复用同一份集合，避免加锁后重新展开已删除的节点。 */
+    ImpactReport markDownstream(Long projectId, String normalizedSource, Long sourceId, String reason, Long actorId,
+                                boolean canInvalidateProtected, List<NodeKey> downstream) {
         List<TargetGovernanceService.GovernanceSnapshot> marked = new ArrayList<>();
         String safeReason = (reason == null || reason.isBlank())
                 ? "上游 " + normalizedSource + " #" + sourceId + " 发生变更，需要重新核验或补拍"
