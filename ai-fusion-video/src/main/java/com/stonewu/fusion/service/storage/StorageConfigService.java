@@ -1,22 +1,23 @@
 package com.stonewu.fusion.service.storage;
 
-
-import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.common.PageResult;
+import com.stonewu.fusion.common.security.crypto.CredentialCipher;
+import com.stonewu.fusion.controller.storage.vo.StorageConfigSaveReqVO;
 import com.stonewu.fusion.entity.storage.StorageConfig;
 import com.stonewu.fusion.mapper.storage.StorageConfigMapper;
 import com.stonewu.fusion.service.media.ManagedStorageConfiguration;
+import com.stonewu.fusion.service.media.MediaIoBoundary;
+import com.stonewu.fusion.service.system.ConfigSecrets;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 
@@ -25,7 +26,6 @@ import java.util.List;
  */
 @Service
 @RequiredArgsConstructor
-@Slf4j
 public class StorageConfigService {
 
     private final StorageConfigMapper storageConfigMapper;
@@ -35,15 +35,17 @@ public class StorageConfigService {
     private final ObjectProvider<StorageConfigUpdateGuard> updateGuards;
     private final BuiltInLocalStorage builtIn;
     private final ManagedStorageConfiguration storage;
+    private final CredentialCipher cipher;
+    private final TransactionTemplate transactions;
 
-    @Cacheable(value = "storageConfig", key = "#id")
+    // 凭据行不再进入 Redis，避免滚动期缓存历史明文或命中已轮换的密钥。
     public StorageConfig getById(Long id) {
         if (Long.valueOf(BuiltInLocalStorage.CONFIG_ID).equals(id)) {
             return builtIn.configuration();
         }
         StorageConfig config = storageConfigMapper.selectById(id);
         if (config == null) {
-            throw new BusinessException("存储配置不存在: " + id);
+            throw new BusinessException(404, "存储配置不存在");
         }
         return config;
     }
@@ -51,7 +53,6 @@ public class StorageConfigService {
     /**
      * 用户尚未配置时返回代码内置的本地存储；用户配置不完整时明确报错。
      */
-    @Cacheable(value = "storageConfig", key = "'default'", unless = "#result == null")
     public StorageConfig getDefaultConfig() {
         return storage.requireDefault();
     }
@@ -79,34 +80,53 @@ public class StorageConfigService {
     }
 
     @CacheEvict(value = "storageConfig", allEntries = true)
-    @Transactional
-    public Long create(StorageConfig config) {
-        requireUserConfiguration(config.getId());
-        normalizeForSave(config);
-        storageConfigMapper.insert(config);
-        // 如果是默认配置，清除其他默认
-        if (Boolean.TRUE.equals(config.getIsDefault())) {
-            clearOtherDefaults(config.getId());
-        }
+    public Long create(StorageConfigSaveReqVO request) {
+        requireUserConfiguration(request.getId());
+        MediaIoBoundary.requireOutsideTransaction();
+        StorageConfig config = buildConfig(request, null);
+        transactions.executeWithoutResult(status -> {
+            storageConfigMapper.insert(config);
+            if (Boolean.TRUE.equals(config.getIsDefault())) {
+                clearOtherDefaults(config.getId());
+            }
+        });
         return config.getId();
     }
 
     @CacheEvict(value = "storageConfig", allEntries = true)
-    @Transactional
-    public void update(StorageConfig config) {
-        requireUserConfiguration(config.getId());
-        normalizeForSave(config);
-        StorageConfig current = storageConfigMapper.selectForUpdate(config.getId());
-        if (current == null) {
-            throw new BusinessException(404, "存储配置不存在");
+    public void update(StorageConfigSaveReqVO request) {
+        Long id = request.getId();
+        if (id == null) {
+            throw new BusinessException(400, "请选择要更新的存储配置");
         }
-        updateGuards.orderedStream().forEach(guard -> guard.assertUpdatable(current, config));
-        storageConfigMapper.updateById(config);
-        objectStorageClients.invalidate(config.getId());
-        // 如果设为默认，清除其他默认
-        if (Boolean.TRUE.equals(config.getIsDefault())) {
-            clearOtherDefaults(config.getId());
-        }
+        requireUserConfiguration(id);
+        MediaIoBoundary.requireOutsideTransaction();
+        StorageConfig snapshot = getById(id);
+        StorageConfig config = buildConfig(request, snapshot);
+        transactions.executeWithoutResult(status -> {
+            StorageConfig current = storageConfigMapper.selectForUpdate(id);
+            if (current == null) {
+                throw new BusinessException(404, "存储配置不存在");
+            }
+            if (!current.equals(snapshot)) {
+                throw new BusinessException(409, "存储配置已更改，请刷新后重试");
+            }
+            updateGuards.orderedStream().forEach(guard -> guard.assertUpdatable(current, config));
+            storageConfigMapper.update(config, new LambdaUpdateWrapper<StorageConfig>()
+                    .eq(StorageConfig::getId, id)
+                    .set(config.getAccessKey() == null, StorageConfig::getAccessKey, null)
+                    .set(config.getSecretKey() == null, StorageConfig::getSecretKey, null)
+                    .set(config.getProvider() == null, StorageConfig::getProvider, null));
+            if (Boolean.TRUE.equals(config.getIsDefault())) {
+                clearOtherDefaults(id);
+            }
+        });
+        objectStorageClients.invalidate(id);
+    }
+
+    public StorageConfig prepareTest(StorageConfigSaveReqVO request) {
+        MediaIoBoundary.requireOutsideTransaction();
+        return buildConfig(request, request.getId() == null ? null : getById(request.getId()));
     }
 
     @CacheEvict(value = "storageConfig", allEntries = true)
@@ -158,24 +178,62 @@ public class StorageConfigService {
         }
     }
 
-    private void normalizeForSave(StorageConfig config) {
-        String originalType = config.getType();
-        String type = StorageTypes.normalizeType(originalType);
-        config.setType(type);
+    private StorageConfig buildConfig(StorageConfigSaveReqVO reqVO, StorageConfig existing) {
+        String access = ConfigSecrets.validate(reqVO.getAccessKey(), "Access Key", 256);
+        String secret = ConfigSecrets.validate(reqVO.getSecretKey(), "Secret Key", 256);
+        if (reqVO.isClearAccessKey() && access != null || reqVO.isClearSecretKey() && secret != null) {
+            throw new BusinessException(400, "同一密钥不能同时填写和清空");
+        }
+        StorageConfig config = StorageConfig.builder()
+                .id(existing != null ? existing.getId() : reqVO.getId())
+                .name(valueOrExisting(reqVO.getName(), existing != null ? existing.getName() : null))
+                .type(valueOrExisting(reqVO.getType(), existing != null ? existing.getType() : null))
+                .provider(valueOrExisting(reqVO.getProvider(), existing != null ? existing.getProvider() : null))
+                .endpoint(valueOrExisting(reqVO.getEndpoint(), existing != null ? existing.getEndpoint() : null))
+                .bucketName(valueOrExisting(reqVO.getBucketName(), existing != null ? existing.getBucketName() : null))
+                .region(valueOrExisting(reqVO.getRegion(), existing != null ? existing.getRegion() : null))
+                .basePath(valueOrExisting(reqVO.getBasePath(), existing != null ? existing.getBasePath() : null))
+                .customDomain(
+                        valueOrExisting(reqVO.getCustomDomain(), existing != null ? existing.getCustomDomain() : null))
+                .isDefault(reqVO.getIsDefault() != null ? reqVO.getIsDefault()
+                        : existing != null ? existing.getIsDefault() : false)
+                .status(reqVO.getStatus() != null ? reqVO.getStatus()
+                        : existing != null ? existing.getStatus() : 1)
+                .remark(valueOrExisting(reqVO.getRemark(), existing != null ? existing.getRemark() : null))
+                .options(reqVO.getOptions() != null
+                        ? StorageConfigOptions.toJson(reqVO.getOptions())
+                        : existing != null ? existing.getOptions() : null)
+                .build();
 
-        if (StorageTypes.S3.equals(type)) {
-            String legacyProvider = StorageTypes.legacyProvider(originalType);
-            if (StrUtil.isNotBlank(legacyProvider)) {
-                config.setProvider(legacyProvider);
-            } else if (StrUtil.isBlank(config.getProvider())) {
-                config.setProvider(StorageProviderRegistry.GENERIC_S3);
-            }
-            if (StorageProviderRegistry.VOLCENGINE_TOS.equals(config.getProvider())) {
-                objectStorageConfigResolver.resolve(config);
+        if (StorageTypes.LOCAL.equals(StorageTypes.normalizeType(config.getType()))) {
+            config.setType(StorageTypes.LOCAL);
+            config.setProvider(null);
+        } else if (StorageTypes.isObjectStorage(config.getType())) {
+            config.setAccessKey(credential(access, reqVO.isClearAccessKey(),
+                    existing == null ? null : existing.getAccessKey(), "Access Key"));
+            config.setSecretKey(credential(secret, reqVO.isClearSecretKey(),
+                    existing == null ? null : existing.getSecretKey(), "Secret Key"));
+            config.setProvider(objectStorageConfigResolver.resolveProvider(config));
+            config.setType(StorageTypes.S3);
+            boolean tos = StorageProviderRegistry.VOLCENGINE_TOS.equals(config.getProvider());
+            objectStorageConfigResolver.validateForSave(config, existing == null && tos);
+            if (tos) {
                 config.setOptions("{}");
             }
-        } else if (StorageTypes.LOCAL.equals(type)) {
-            config.setProvider(null);
+        } else {
+            throw new BusinessException(400, "不支持的存储类型");
         }
+        return config;
+    }
+
+    private String credential(String value, boolean clear, String stored, String label) {
+        if (clear) {
+            return null;
+        }
+        return value == null ? ConfigSecrets.retain(cipher, stored, label, 256) : cipher.write(value);
+    }
+
+    private String valueOrExisting(String value, String existing) {
+        return value != null ? value : existing;
     }
 }

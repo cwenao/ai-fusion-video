@@ -6,8 +6,8 @@ import com.stonewu.fusion.entity.storage.StorageConfig;
 import com.stonewu.fusion.mapper.execution.ExecutionCoordinationMapper;
 import com.stonewu.fusion.mapper.media.MediaAccessTicketMapper;
 import com.stonewu.fusion.mapper.storage.StorageConfigMapper;
-import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.repository.media.MediaResourceRepository.Row;
+import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.model.MediaBlob;
 import com.stonewu.fusion.service.media.model.MediaException;
@@ -18,6 +18,7 @@ import com.stonewu.fusion.service.storage.ObjectStorageClients;
 import com.stonewu.fusion.service.storage.ObjectStorageConfigResolver;
 import com.stonewu.fusion.service.storage.PrivateMediaDeliveryBucket;
 import com.stonewu.fusion.service.storage.StorageProviderRegistry;
+import com.stonewu.fusion.service.storage.TestStorageResolver;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
@@ -42,10 +43,10 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.times;
 
 class MediaCopyLinksTests {
     private static final String ID = "20000000-0000-0000-0000-000000000001";
@@ -62,7 +63,7 @@ class MediaCopyLinksTests {
     private final StorageConfigMapper configurations = mock(StorageConfigMapper.class);
     private final ObjectStorageClients clients = mock(ObjectStorageClients.class);
     private final PrivateMediaDeliveryBucket bucket = mock(PrivateMediaDeliveryBucket.class);
-    private final ObjectStorageConfigResolver resolver = new ObjectStorageConfigResolver(new StorageProviderRegistry());
+    private final ObjectStorageConfigResolver resolver = TestStorageResolver.create();
     private final MediaCopyLinks links = new MediaCopyLinks(resources, access, tickets, blobs, configurations, resolver,
             clients, 0);
 

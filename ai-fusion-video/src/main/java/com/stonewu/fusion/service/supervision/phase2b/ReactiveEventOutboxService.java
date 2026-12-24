@@ -1,7 +1,9 @@
 package com.stonewu.fusion.service.supervision.phase2b;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.stonewu.fusion.common.security.crypto.CredentialCipher;
 import com.stonewu.fusion.entity.supervision.phase2b.EventConsumerCursorEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.EventDeliveryLogEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
@@ -13,7 +15,12 @@ import com.stonewu.fusion.mapper.supervision.phase2b.EventSubscriptionMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.system.ConfigSecrets;
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -26,10 +33,6 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -40,6 +43,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
@@ -70,7 +74,8 @@ public class ReactiveEventOutboxService {
     private final Phase2bOwnershipValidator ownershipValidator;
     private final PlatformTransactionManager transactionManager;
     private final CanvasJson json;
-    private final HttpClient httpClient;
+    private final OkHttpClient httpClient;
+    private final CredentialCipher cipher;
     private final Map<Long, CopyOnWriteArrayList<SseEmitter>> sseEmitters = new ConcurrentHashMap<>();
 
     @Autowired
@@ -82,22 +87,9 @@ public class ReactiveEventOutboxService {
             WebhookUrlValidator urlValidator,
             Phase2bOwnershipValidator ownershipValidator,
             PlatformTransactionManager transactionManager,
-            CanvasJson json) {
-        this(outboxMapper, subscriptionMapper, deliveryLogMapper, cursorMapper,
-                urlValidator, ownershipValidator, transactionManager, json,
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
-    }
-
-    public ReactiveEventOutboxService(
-            EventOutboxMapper outboxMapper,
-            EventSubscriptionMapper subscriptionMapper,
-            EventDeliveryLogMapper deliveryLogMapper,
-            EventConsumerCursorMapper cursorMapper,
-            WebhookUrlValidator urlValidator,
-            Phase2bOwnershipValidator ownershipValidator,
-            PlatformTransactionManager transactionManager,
             CanvasJson json,
-            HttpClient httpClient) {
+            CredentialCipher cipher) {
+        this.cipher = cipher;
         this.outboxMapper = outboxMapper;
         this.subscriptionMapper = subscriptionMapper;
         this.deliveryLogMapper = deliveryLogMapper;
@@ -106,17 +98,21 @@ public class ReactiveEventOutboxService {
         this.ownershipValidator = ownershipValidator;
         this.transactionManager = transactionManager;
         this.json = json;
-        this.httpClient = httpClient;
+        this.httpClient = urlValidator.client();
     }
 
     public record UpsertSubscriptionRequest(
             String subscriberName,
             String targetUrl,
-            String secretKey,
+            @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String secretKey,
             List<String> eventTypes,
             Boolean active,
             Integer timeoutMs,
             Integer maxRetries) {
+        @Override
+        public String toString() {
+            return "UpsertSubscriptionRequest[subscriberName=" + subscriberName + "]";
+        }
     }
 
     public record SubscriptionView(
@@ -124,6 +120,8 @@ public class ReactiveEventOutboxService {
             Long projectId,
             String subscriberName,
             String targetUrl,
+            String secretKey,
+            boolean hasSecretKey,
             List<String> eventTypes,
             boolean active,
             int timeoutMs,
@@ -199,11 +197,12 @@ public class ReactiveEventOutboxService {
         return view;
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public SubscriptionView upsertSubscription(Long projectId, UpsertSubscriptionRequest req, Long actorId) {
         if (req == null || req.subscriberName() == null || req.subscriberName().isBlank()) {
             throw SupervisionException.invalid("订阅方名称不能为空");
         }
+        MediaIoBoundary.requireOutsideTransaction();
+        String secret = ConfigSecrets.validate(req.secretKey(), "Webhook 签名密钥", 255);
         URI validated = urlValidator.validateAndNormalize(req.targetUrl());
         List<String> normalizedTypes = new ArrayList<>();
         if (req.eventTypes() != null) {
@@ -225,25 +224,30 @@ public class ReactiveEventOutboxService {
         LocalDateTime now = LocalDateTime.now();
         if (existing != null) {
             existing.setTargetUrl(validated.toString());
-            if (req.secretKey() != null && !req.secretKey().isBlank()) {
-                existing.setSecretKey(req.secretKey().trim());
-            }
+            String previous = existing.getSecretKey();
+            existing.setSecretKey(secret == null ? ConfigSecrets.retain(cipher, previous, "Webhook 签名密钥", 255)
+                    : cipher.write(secret));
             existing.setEventTypesJson(json.write(normalizedTypes));
             existing.setActive(active ? 1 : 0);
             existing.setTimeoutMs(timeoutMs);
             existing.setMaxRetries(maxRetries);
             existing.setUpdateTime(now);
-            subscriptionMapper.updateById(existing);
+            int changed = subscriptionMapper.update(existing, Wrappers.<EventSubscriptionEntity>lambdaUpdate()
+                    .eq(EventSubscriptionEntity::getId, existing.getId())
+                    .eq(EventSubscriptionEntity::getSecretKey, previous));
+            if (changed != 1) {
+                throw new SupervisionException(409, "VERSION_CONFLICT", "订阅密钥已更新，请刷新后重试", Map.of());
+            }
             return toSubscriptionView(existing);
         }
-        String secret = (req.secretKey() == null || req.secretKey().isBlank())
-                ? "whsec_" + UUID.randomUUID().toString().replace("-", "")
-                : req.secretKey().trim();
+        if (secret == null) {
+            throw SupervisionException.invalid("请填写 Webhook 签名密钥");
+        }
         EventSubscriptionEntity created = EventSubscriptionEntity.builder()
                 .projectId(projectId)
                 .subscriberName(name)
                 .targetUrl(validated.toString())
-                .secretKey(secret)
+                .secretKey(cipher.write(secret))
                 .eventTypesJson(json.write(normalizedTypes))
                 .active(active ? 1 : 0)
                 .timeoutMs(timeoutMs)
@@ -391,7 +395,7 @@ public class ReactiveEventOutboxService {
         try {
             dispatchPendingBatch("scheduler-" + Thread.currentThread().threadId(), 20);
         } catch (RuntimeException ex) {
-            log.warn("Event Outbox 定时投递轮次异常: {}", ex.getMessage());
+            log.warn("Event Outbox 定时投递轮次异常: {}", ex.getClass().getSimpleName());
         }
     }
 
@@ -501,38 +505,38 @@ public class ReactiveEventOutboxService {
             long startNanos = System.nanoTime();
             try {
                 URI targetUri = urlValidator.validateAndNormalize(sub.getTargetUrl());
-                String signature = WebhookUrlValidator.signHmacSha256(sub.getSecretKey(), envelopeJson);
+                String signature = WebhookUrlValidator.signHmacSha256(cipher.read(sub.getSecretKey()), envelopeJson);
                 int timeoutMs = sub.getTimeoutMs() == null ? 5000 : sub.getTimeoutMs();
-                HttpRequest request = HttpRequest.newBuilder(targetUri)
-                        .timeout(Duration.ofMillis(timeoutMs))
-                        .header("Content-Type", "application/json; charset=UTF-8")
+                Request request = new Request.Builder().url(targetUri.toString())
                         .header(HEADER_EVENT, event.getEventType())
                         .header(HEADER_DELIVERY_ID, deliveryId)
                         .header(HEADER_SIGNATURE, signature)
-                        .POST(HttpRequest.BodyPublishers.ofString(envelopeJson, StandardCharsets.UTF_8))
+                        .post(RequestBody.create(envelopeJson, MediaType.get("application/json; charset=utf-8")))
                         .build();
-                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                var call = httpClient.newCall(request);
+                call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS);
+                // 审计只记录状态，避免接收端回显敏感内容。
+                int code;
+                try (var response = call.execute()) {
+                    code = response.code();
+                }
                 int durationMs = (int) Duration.ofNanos(System.nanoTime() - startNanos).toMillis();
-                String snippet = truncate(response.body(), 450);
-                if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                if (code >= 200 && code < 300) {
                     attemptLogs.add(new DeliveryAttemptRecord(
                             sub.getId(), deliveryId, sub.getTargetUrl(), nextAttemptNo,
-                            "SUCCESS", response.statusCode(), snippet, null, durationMs));
+                            "SUCCESS", code, null, null, durationMs));
                 } else {
                     allSucceeded = false;
-                    lastErr = "HTTP " + response.statusCode() + ": " + snippet;
+                    lastErr = "HTTP " + code;
                     String logStatus = nextAttemptNo >= effectiveMaxAttempts ? "DEAD_LETTER" : "FAILED";
                     attemptLogs.add(new DeliveryAttemptRecord(
                             sub.getId(), deliveryId, sub.getTargetUrl(), nextAttemptNo,
-                            logStatus, response.statusCode(), snippet, truncate(lastErr, 450), durationMs));
+                            logStatus, code, null, lastErr, durationMs));
                 }
             } catch (Exception ex) {
-                if (ex instanceof InterruptedException) {
-                    Thread.currentThread().interrupt();
-                }
                 allSucceeded = false;
                 int durationMs = (int) Duration.ofNanos(System.nanoTime() - startNanos).toMillis();
-                lastErr = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+                lastErr = "Webhook 投递失败，请检查接收地址和签名配置";
                 String logStatus = nextAttemptNo >= effectiveMaxAttempts ? "DEAD_LETTER" : "FAILED";
                 attemptLogs.add(new DeliveryAttemptRecord(
                         sub.getId(), deliveryId, sub.getTargetUrl(), nextAttemptNo,
@@ -679,11 +683,14 @@ public class ReactiveEventOutboxService {
         List<String> types = (entity.getEventTypesJson() == null || entity.getEventTypesJson().isBlank())
                 ? List.of()
                 : json.read(entity.getEventTypesJson(), STRING_LIST);
+        String masked = ConfigSecrets.mask(entity.getSecretKey());
         return new SubscriptionView(
                 entity.getId(),
                 entity.getProjectId(),
                 entity.getSubscriberName(),
                 entity.getTargetUrl(),
+                masked,
+                masked != null,
                 types == null ? List.of() : types,
                 entity.getActive() != null && entity.getActive() == 1,
                 entity.getTimeoutMs() == null ? 5000 : entity.getTimeoutMs(),

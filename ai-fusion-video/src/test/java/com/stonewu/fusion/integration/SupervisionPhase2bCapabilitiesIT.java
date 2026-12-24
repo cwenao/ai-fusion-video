@@ -265,6 +265,9 @@ class SupervisionPhase2bCapabilitiesIT {
                     "secretKey", webhookSecret,
                     "maxRetries", 2));
             assertThat(subCreated.at("/ok").asBoolean()).isTrue();
+            assertThat(subCreated.toString()).doesNotContain(webhookSecret, "enc:");
+            assertThat(subCreated.at("/data/subscription/secretKey").asText()).isEqualTo("****");
+            assertThat(subCreated.at("/data/subscription/hasSecretKey").asBoolean()).isTrue();
 
             // =========================================================================
             // 2. 模块 2B-1：多变体赛马、双预算池与跨候选特征融合拍板

@@ -49,7 +49,7 @@ public class S3ClientFactory {
         clients.clear();
     }
 
-    private S3Client buildClient(ResolvedObjectStorageConfig config) {
+    S3Client buildClient(ResolvedObjectStorageConfig config) {
         AwsBasicCredentials credentials = AwsBasicCredentials.create(config.accessKey(), config.secretKey());
 
         S3ClientBuilder builder = S3Client.builder()
@@ -89,7 +89,7 @@ public class S3ClientFactory {
         try {
             client.close();
         } catch (Exception e) {
-            log.warn("[S3ClientFactory] 关闭 S3 client 失败: {}", e.getMessage());
+            log.warn("[S3ClientFactory] 关闭 S3 client 失败: {}", e.getClass().getSimpleName());
         }
     }
 
@@ -98,12 +98,16 @@ public class S3ClientFactory {
             String provider,
             String endpoint,
             String signingRegion,
-            String accessKey,
-            int secretHash,
+            String credentialFingerprint,
             boolean pathStyleAccessEnabled,
             boolean chunkedEncodingEnabled,
             String checksumCalculation
     ) {
+        @Override
+        public String toString() {
+            return "ClientCacheKey[configId=" + configId + "]";
+        }
+
         static ClientCacheKey of(ResolvedObjectStorageConfig config) {
             Long configId = config.source() != null ? config.source().getId() : null;
             return new ClientCacheKey(
@@ -111,8 +115,7 @@ public class S3ClientFactory {
                     config.provider(),
                     config.endpoint(),
                     config.signingRegion(),
-                    config.accessKey(),
-                    Objects.hashCode(config.secretKey()),
+                    config.credentialFingerprint(),
                     config.pathStyleAccessEnabled(),
                     config.chunkedEncodingEnabled(),
                     config.checksumCalculation()

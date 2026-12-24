@@ -120,7 +120,7 @@ public class ObjectStorageClients {
 
     private TOSV2 tosClient(ResolvedObjectStorageConfig config, String endpoint) {
         var key = new TosClientKey(config.source().getId(), endpoint, config.region(),
-                config.accessKey(), config.secretKey());
+                config.credentialFingerprint());
         return tosClients.computeIfAbsent(key, ignored -> newTosClient(config, endpoint));
     }
 
@@ -133,7 +133,10 @@ public class ObjectStorageClients {
                 closeTosClient(client);
             }
         }
-        return action.apply(forConfig(config));
+        // 临时测试凭据不能进入长期客户端缓存。
+        try (var client = s3Clients.buildClient(config)) {
+            return action.apply(new S3ObjectStorageClient(client, config.bucketName(), false));
+        }
     }
 
     public void invalidate(Long configId) {
@@ -161,10 +164,14 @@ public class ObjectStorageClients {
         try {
             client.close();
         } catch (IOException failure) {
-            log.warn("关闭 TOS 客户端失败", failure);
+            log.warn("关闭 TOS 客户端失败: {}", failure.getClass().getSimpleName());
         }
     }
 
-    private record TosClientKey(Long configId, String endpoint, String region, String accessKey, String secretKey) {
+    private record TosClientKey(Long configId, String endpoint, String region, String credentialFingerprint) {
+        @Override
+        public String toString() {
+            return "TosClientKey[configId=" + configId + "]";
+        }
     }
 }

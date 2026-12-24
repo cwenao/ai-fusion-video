@@ -57,6 +57,7 @@ class CanvasProjectForkIT {
     static final Path FILES=Path.of("target","canvas-project-fork-"+UUID.randomUUID()).toAbsolutePath();
     static final AtomicLong IDS=new AtomicLong(260000);
     @DynamicPropertySource static void properties(DynamicPropertyRegistry properties) {
+        properties.add("afv.security.outbound.allowlist", () -> S3.getHost() + ":" + S3.getMappedPort(9000));
         properties.add("spring.datasource.url",MYSQL::getJdbcUrl); properties.add("spring.datasource.username",MYSQL::getUsername); properties.add("spring.datasource.password",MYSQL::getPassword);
         properties.add("spring.data.redis.host",REDIS::getHost); properties.add("spring.data.redis.port",()->REDIS.getMappedPort(6379)); properties.add("spring.data.redis.password",()->"");
         properties.add("app.storage.local-base-path",FILES::toString); properties.add("app.agent-workspace.local-base-path",()->FILES.resolve("workspace").toString());

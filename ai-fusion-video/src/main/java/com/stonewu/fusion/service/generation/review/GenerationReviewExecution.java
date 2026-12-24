@@ -6,6 +6,7 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.generation.GenerationExecutionContexts;
 import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.generation.job.GenerationJobRepository;
+import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.media.MediaResourceQueries;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import io.agentscope.core.message.ContentBlock;
@@ -17,8 +18,6 @@ import io.agentscope.core.message.VideoBlock;
 import io.agentscope.core.model.GenerateOptions;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -55,8 +54,9 @@ public class GenerationReviewExecution {
     private final GenerationContentReviewJobs jobs;
     private final CanvasJson json;
 
-    @Transactional(propagation = Propagation.NEVER)
     public Result review(GenerationContentReviewEntity job) throws IOException {
+        // 不创建空事务同步作用域，读取对象存储和调用审查模型时不能占用数据库连接。
+        MediaIoBoundary.requireOutsideTransaction();
         var submission = submissions.submission(job.getSubmissionId());
         var actor = submission.context().actor();
         access.requireRead(submission.kind(), submission.taskId(), actor);

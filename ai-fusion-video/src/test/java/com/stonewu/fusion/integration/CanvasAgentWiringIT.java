@@ -150,6 +150,9 @@ class CanvasAgentWiringIT {
     static final Path FILES = Path.of("target", "canvas-agent-" + UUID.randomUUID()).toAbsolutePath();
     static final AtomicLong IDS = new AtomicLong(47000);
     @DynamicPropertySource static void properties(DynamicPropertyRegistry p) {
+        // 隔离的 MinIO 与本用例启动的本地模型服务。
+        p.add("afv.security.outbound.allowlist", () -> S3.getHost() + ":" + S3.getMappedPort(9000)
+                + ",127.0.0.1");
         p.add("spring.datasource.url", MYSQL::getJdbcUrl); p.add("spring.datasource.username", MYSQL::getUsername); p.add("spring.datasource.password", MYSQL::getPassword);
         p.add("spring.data.redis.host", REDIS::getHost); p.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379)); p.add("spring.data.redis.password", () -> "");
         p.add("app.storage.local-base-path", FILES::toString); p.add("app.agent-workspace.local-base-path", () -> FILES.resolve("workspace").toString());

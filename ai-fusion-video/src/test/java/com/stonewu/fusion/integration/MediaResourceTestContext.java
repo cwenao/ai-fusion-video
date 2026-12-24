@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.common.security.crypto.CredentialCipher;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import com.stonewu.fusion.service.production.StageBaselines;
 
 import com.stonewu.fusion.service.storyboard.VideoEditGuard;
@@ -240,6 +242,8 @@ abstract class MediaResourceTestContext {
         context.registerBean(ObjectMapper.class, () -> mapper);
         context.registerBean(ValidatorFactory.class, Validation::buildDefaultValidatorFactory);
         context.registerBean(Validator.class, () -> context.getBean(ValidatorFactory.class).getValidator());
+        context.registerBean(CredentialCipher.class, () -> new CredentialCipher("", false));
+        context.registerBean(OutboundPolicy.class, () -> new OutboundPolicy(S3.getHost() + ":" + S3.getMappedPort(9000)));
         context.registerBean(StorageConfigMapper.class, () -> storageMapper);
         context.registerBean(BuiltInLocalStorage.class, () -> new BuiltInLocalStorage(directory.toString()));
         context.registerBean(MediaResourceRepository.class, () -> repository);

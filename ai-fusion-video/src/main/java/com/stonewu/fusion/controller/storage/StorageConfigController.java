@@ -1,13 +1,11 @@
 package com.stonewu.fusion.controller.storage;
 
-import cn.hutool.core.util.StrUtil;
 import com.stonewu.fusion.common.CommonResult;
 import com.stonewu.fusion.controller.storage.vo.StorageConfigRespVO;
 import com.stonewu.fusion.controller.storage.vo.StorageConfigSaveReqVO;
 import com.stonewu.fusion.controller.storage.vo.StorageConfigTestRespVO;
 import com.stonewu.fusion.convert.storage.StorageConfigConvert;
 import com.stonewu.fusion.entity.storage.StorageConfig;
-import com.stonewu.fusion.service.storage.StorageConfigOptions;
 import com.stonewu.fusion.service.storage.StorageConfigService;
 import com.stonewu.fusion.service.storage.BuiltInLocalStorage;
 import com.stonewu.fusion.service.storage.StorageConnectionTestResult;
@@ -41,16 +39,14 @@ public class StorageConfigController {
     @Operation(summary = "创建存储配置")
     @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<Long> create(@Valid @RequestBody StorageConfigSaveReqVO reqVO) {
-        StorageConfig config = buildConfig(reqVO, null);
-        return success(storageConfigService.create(config));
+        return success(storageConfigService.create(reqVO));
     }
 
     @PutMapping("/update")
     @Operation(summary = "更新存储配置")
     @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<Boolean> update(@Valid @RequestBody StorageConfigSaveReqVO reqVO) {
-        StorageConfig config = buildConfig(reqVO, storageConfigService.getById(reqVO.getId()));
-        storageConfigService.update(config);
+        storageConfigService.update(reqVO);
         return success(true);
     }
 
@@ -99,54 +95,8 @@ public class StorageConfigController {
     @Operation(summary = "测试存储配置")
     @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<StorageConfigTestRespVO> test(@Valid @RequestBody StorageConfigSaveReqVO reqVO) {
-        StorageConfig existing = reqVO.getId() != null ? storageConfigService.getById(reqVO.getId()) : null;
-        StorageConfig config = buildConfig(reqVO, existing);
+        StorageConfig config = storageConfigService.prepareTest(reqVO);
         StorageConnectionTestResult result = storageConnectionTestService.test(config);
         return success(new StorageConfigTestRespVO(result.success(), result.message(), result.publicUrl()));
-    }
-
-    private StorageConfig buildConfig(StorageConfigSaveReqVO reqVO, StorageConfig existing) {
-        StorageConfig.StorageConfigBuilder builder = StorageConfig.builder()
-                .id(existing != null ? existing.getId() : reqVO.getId())
-                .name(valueOrExisting(reqVO.getName(), existing != null ? existing.getName() : null))
-                .type(valueOrExisting(reqVO.getType(), existing != null ? existing.getType() : null))
-                .provider(valueOrExisting(reqVO.getProvider(), existing != null ? existing.getProvider() : null))
-                .endpoint(valueOrExisting(reqVO.getEndpoint(), existing != null ? existing.getEndpoint() : null))
-                .bucketName(valueOrExisting(reqVO.getBucketName(), existing != null ? existing.getBucketName() : null))
-                .region(valueOrExisting(reqVO.getRegion(), existing != null ? existing.getRegion() : null))
-                .basePath(valueOrExisting(reqVO.getBasePath(), existing != null ? existing.getBasePath() : null))
-                .customDomain(
-                        valueOrExisting(reqVO.getCustomDomain(), existing != null ? existing.getCustomDomain() : null))
-                .isDefault(reqVO.getIsDefault() != null ? reqVO.getIsDefault()
-                        : existing != null ? existing.getIsDefault() : false)
-                .status(reqVO.getStatus() != null ? reqVO.getStatus()
-                        : existing != null ? existing.getStatus() : 1)
-                .remark(valueOrExisting(reqVO.getRemark(), existing != null ? existing.getRemark() : null))
-                .options(reqVO.getOptions() != null
-                        ? StorageConfigOptions.toJson(reqVO.getOptions())
-                        : existing != null ? existing.getOptions() : null);
-
-        String accessKey = reqVO.getAccessKey();
-        if (existing != null && (StrUtil.isBlank(accessKey) || isMaskedCredential(accessKey))) {
-            accessKey = existing.getAccessKey();
-        }
-
-        String secretKey = reqVO.getSecretKey();
-        if (existing != null && StrUtil.isBlank(secretKey)) {
-            secretKey = existing.getSecretKey();
-        }
-
-        return builder
-                .accessKey(accessKey)
-                .secretKey(secretKey)
-                .build();
-    }
-
-    private String valueOrExisting(String value, String existing) {
-        return value != null ? value : existing;
-    }
-
-    private boolean isMaskedCredential(String value) {
-        return value != null && value.contains("****");
     }
 }

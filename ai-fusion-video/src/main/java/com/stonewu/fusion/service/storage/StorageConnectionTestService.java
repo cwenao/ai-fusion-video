@@ -2,8 +2,10 @@ package com.stonewu.fusion.service.storage;
 
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
+import com.stonewu.fusion.common.security.ssrf.OutboundHttp;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import com.stonewu.fusion.entity.storage.StorageConfig;
-import lombok.RequiredArgsConstructor;
+import com.stonewu.fusion.service.media.MediaIoBoundary;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -21,7 +23,6 @@ import java.util.concurrent.TimeUnit;
  * Tests storage configuration without changing application state.
  */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class StorageConnectionTestService {
 
@@ -31,13 +32,21 @@ public class StorageConnectionTestService {
     private final ObjectStorageClients clients;
     private final StorageUrlResolver storageUrlResolver;
 
-    private final OkHttpClient httpClient = new OkHttpClient.Builder()
-            .connectTimeout(1, TimeUnit.MINUTES)
-            .readTimeout(25, TimeUnit.MINUTES)
-            .followRedirects(true)
-            .build();
+    private final OkHttpClient httpClient;
+
+    public StorageConnectionTestService(ObjectStorageConfigResolver configResolver, ObjectStorageClients clients,
+                                        StorageUrlResolver storageUrlResolver, OutboundPolicy outbound) {
+        this.configResolver = configResolver;
+        this.clients = clients;
+        this.storageUrlResolver = storageUrlResolver;
+        this.httpClient = OutboundHttp.guard(new OkHttpClient.Builder(), outbound)
+                .connectTimeout(1, TimeUnit.MINUTES)
+                .readTimeout(25, TimeUnit.MINUTES)
+                .build();
+    }
 
     public StorageConnectionTestResult test(StorageConfig config) {
+        MediaIoBoundary.requireOutsideTransaction();
         String type = StorageTypes.normalizeType(config.getType());
         if (StorageTypes.LOCAL.equals(type)) {
             return testLocal(config);
@@ -70,7 +79,7 @@ public class StorageConnectionTestService {
         try {
             return clients.withProbeClient(resolved, client -> probe(resolved, client));
         } catch (RuntimeException failure) {
-            return StorageConnectionTestResult.failure("对象存储测试失败: " + failure.getMessage(), null);
+            return StorageConnectionTestResult.failure("对象存储测试失败，请检查端点、密钥和存储桶权限", null);
         }
     }
 
@@ -88,12 +97,12 @@ public class StorageConnectionTestService {
             }
             return StorageConnectionTestResult.success("对象存储上传与公开访问均正常", publicUrl);
         } catch (Exception e) {
-            return StorageConnectionTestResult.failure("对象存储测试失败: " + e.getMessage(), publicUrl);
+            return StorageConnectionTestResult.failure("对象存储测试失败，请检查端点、密钥和存储桶权限", null);
         } finally {
             try {
                 client.delete(objectKey);
             } catch (Exception e) {
-                log.warn("[StorageTest] 删除健康检查对象失败: key={}, error={}", objectKey, e.getMessage());
+                log.warn("[StorageTest] 删除健康检查对象失败: key={}, error={}", objectKey, e.getClass().getSimpleName());
             }
         }
     }

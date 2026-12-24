@@ -19,6 +19,8 @@ public class StorageConfigRespVO {
     private String bucketName;
     private String accessKey;
     private String secretKey;
+    private boolean hasAccessKey;
+    private boolean hasSecretKey;
     private String region;
     private String basePath;
     private String customDomain;

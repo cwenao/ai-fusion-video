@@ -22,6 +22,7 @@ import {
   type OutboxEventView,
   type ProductionRunView,
 } from "@/lib/api/supervision-phase2b";
+import { newCredential, storedCredentialHint } from "@/lib/settings/form-validation";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import { STAGE_STATUS_META } from "@/lib/supervision-phase2b-helpers";
 import { formatDateTime } from "./supervision-badges";
@@ -111,9 +112,16 @@ export function AgentRuntimeEventBusPanel({ projectId }: Props) {
     }
   };
 
+  const subscription = subscriptions.find(sub => sub.subscriberName.toLowerCase() === subName.trim().toLowerCase());
+
   const handleUpsertSubscription = async () => {
     if (!subName.trim() || !subUrl.trim()) {
       toast.error("请填写订阅方名称与 Webhook URL");
+      return;
+    }
+    const secretKey = newCredential(subSecret);
+    if (!secretKey && !subscription?.hasSecretKey) {
+      toast.error("请填写 Webhook 签名密钥");
       return;
     }
     try {
@@ -121,10 +129,13 @@ export function AgentRuntimeEventBusPanel({ projectId }: Props) {
       await supervisionPhase2bApi.upsertEventSubscription(projectId, {
         subscriberName: subName.trim(),
         targetUrl: subUrl.trim(),
-        secretKey: subSecret.trim() || undefined,
-        active: true,
+        secretKey,
+        active: subscription?.active ?? true,
+        eventTypes: subscription?.eventTypes,
+        timeoutMs: subscription?.timeoutMs,
+        maxRetries: subscription?.maxRetries,
       });
-      toast.success("Webhook 事件订阅已保存（已通过 SSRF 安全校验）");
+      toast.success("Webhook 事件订阅已保存");
       setSubName("");
       setSubUrl("");
       setSubSecret("");
@@ -353,13 +364,19 @@ export function AgentRuntimeEventBusPanel({ projectId }: Props) {
               />
             </div>
             <div className="flex min-w-0 flex-col gap-2">
-              <Label htmlFor="sub-secret">HMAC-SHA256 密钥（留空自动生成）</Label>
+              <Label htmlFor="sub-secret">HMAC-SHA256 签名密钥</Label>
               <Input
                 id="sub-secret"
-                placeholder="whsec_..."
+                type="password"
+                autoComplete="new-password"
+                disabled={savingSub}
+                placeholder={subscription?.hasSecretKey ? "留空保留" : "请输入签名密钥"}
                 value={subSecret}
                 onChange={(e) => setSubSecret(e.target.value)}
               />
+              {subscription?.hasSecretKey && (
+                <span className="text-xs text-muted-foreground">{storedCredentialHint(true, false)}</span>
+              )}
             </div>
             <Button onClick={handleUpsertSubscription} disabled={savingSub}>
               保存 Webhook 订阅
@@ -372,12 +389,23 @@ export function AgentRuntimeEventBusPanel({ projectId }: Props) {
                 className="rounded-lg border border-border/20 bg-background/70 p-2.5 text-xs space-y-1"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-medium">{sub.subscriberName}</span>
+                  <Button
+                    variant="link"
+                    disabled={savingSub}
+                    onClick={() => {
+                      setSubName(sub.subscriberName);
+                      setSubUrl(sub.targetUrl);
+                      setSubSecret("");
+                    }}
+                  >
+                    {sub.subscriberName}
+                  </Button>
                   <Badge variant={sub.active ? "default" : "outline"}>
                     {sub.active ? "已启用" : "已停用"}
                   </Badge>
                 </div>
                 <div className="truncate text-muted-foreground">{sub.targetUrl}</div>
+                <div className="text-muted-foreground">{sub.hasSecretKey ? "签名密钥已配置" : "未配置签名密钥"}</div>
               </div>
             ))}
           </div>

@@ -103,6 +103,9 @@ class CanvasRunWiringIT {
     static final byte[] PNG = png();
     static final HttpServer PROVIDER = provider();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry p) {
+        // 隔离的 MinIO 与本用例启动的本地模型服务。
+        p.add("afv.security.outbound.allowlist", () -> S3.getHost() + ":" + S3.getMappedPort(9000)
+                + ",127.0.0.1,localhost:" + PROVIDER.getAddress().getPort());
         p.add("spring.datasource.url", MYSQL::getJdbcUrl);
         p.add("spring.datasource.username", MYSQL::getUsername);
         p.add("spring.datasource.password", MYSQL::getPassword);

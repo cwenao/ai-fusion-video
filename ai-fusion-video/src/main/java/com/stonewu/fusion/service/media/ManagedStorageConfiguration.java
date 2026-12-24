@@ -76,7 +76,7 @@ public class ManagedStorageConfiguration {
             }
         } else if (StorageTypes.isObjectStorage(backend)) {
             try {
-                objectStorage.resolve(config);
+                objectStorage.validate(config);
             } catch (BusinessException | IllegalArgumentException invalid) {
                 throw MediaException.storageConfiguration("默认对象存储配置不完整，请检查存储设置");
             }

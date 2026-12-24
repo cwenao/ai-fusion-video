@@ -9,7 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class StorageConfigConvertTests {
 
     @Test
-    void masksAccessKeyAndHidesSecretKey() {
+    void masksBothCredentialsWithoutRevealingPrefixesOrSuffixes() {
         StorageConfig config = StorageConfig.builder()
                 .name("oss")
                 .type("s3")
@@ -30,8 +30,8 @@ class StorageConfigConvertTests {
         assertThat(respVO.getProvider()).isEqualTo("aliyun_oss");
         assertThat(respVO.getEndpoint()).isEqualTo("https://s3.oss-cn-hangzhou.aliyuncs.com");
         assertThat(respVO.getBucketName()).isEqualTo("media-bucket");
-        assertThat(respVO.getAccessKey()).isEqualTo("LTAI****7890");
-        assertThat(respVO.getSecretKey()).isNull();
+        assertThat(respVO.getAccessKey()).isEqualTo("****");
+        assertThat(respVO.getSecretKey()).isEqualTo("****");
         assertThat(respVO.getOptions()).containsEntry("pathStyleAccessEnabled", false);
     }
 }

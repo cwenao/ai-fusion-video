@@ -4,9 +4,10 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.stonewu.fusion.common.BaseEntity;
-import org.apache.ibatis.type.StringTypeHandler;
 import lombok.*;
+import org.apache.ibatis.type.StringTypeHandler;
 
 /**
  * 存储配置实体
@@ -57,11 +58,15 @@ public class StorageConfig extends BaseEntity {
     /**
      * OSS Access Key
      */
+    @ToString.Exclude
+    @JsonIgnore
     private String accessKey;
 
     /**
      * OSS Secret Key
      */
+    @ToString.Exclude
+    @JsonIgnore
     private String secretKey;
 
     /**

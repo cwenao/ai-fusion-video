@@ -28,13 +28,36 @@ public final class ConfigSecrets {
         return value == null || value.isBlank() ? null : "****";
     }
 
+    /** 更新留空时保留密文，历史明文在首次保存时按当前写开关迁移。 */
+    public static String retain(CredentialCipher cipher, String stored, String label, int capacity) {
+        if (stored == null || stored.startsWith("enc:")) {
+            return stored;
+        }
+        if (stored.getBytes(StandardCharsets.UTF_8).length > CredentialCipher.maxPlaintextBytes(capacity)) {
+            throw new BusinessException(400, label + "过长，请重新填写");
+        }
+        return cipher.write(stored);
+    }
+
     public static String validate(String value, String label, int capacity) {
-        if (!supplied(value)) {
+        if (value == null) {
             return null;
         }
-        // 同时覆盖供应商 trim() 的控制字符和 strip() 的 Unicode 空白，保留原始凭据内容。
-        if (value.trim().stripLeading().regionMatches(true, 0, "enc:", 0, 4)) {
+        // 先排除保留前缀，再识别掩码。混排的控制字符和 Unicode 空格不改变实际写入值。
+        int start = 0;
+        while (start < value.length()) {
+            char ch = value.charAt(start);
+            if (!Character.isISOControl(ch) && !Character.isWhitespace(ch) && !Character.isSpaceChar(ch)
+                    && Character.getType(ch) != Character.FORMAT) {
+                break;
+            }
+            start++;
+        }
+        if (value.regionMatches(true, start, "enc:", 0, 4)) {
             throw new BusinessException(400, label + "请填写原始凭据");
+        }
+        if (start == value.length() || !supplied(value)) {
+            return null;
         }
         int limit = CredentialCipher.maxPlaintextBytes(capacity);
         if (value.length() > limit || value.getBytes(StandardCharsets.UTF_8).length > limit) {

@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase2b;
 
+import com.stonewu.fusion.common.security.crypto.CredentialCipher;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -42,9 +45,6 @@ import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -119,7 +119,7 @@ class Phase2bSupervisionServicesTests {
 
     @Test
     void webhookUrlValidatorBlocksMetadataLoopbackAndPrivateIpsUnlessWhitelisted() {
-        WebhookUrlValidator strict = new WebhookUrlValidator(false, "");
+        WebhookUrlValidator strict = new WebhookUrlValidator(false, "", "");
         assertThatThrownBy(() -> strict.validateAndNormalize("http://169.254.169.254/latest/meta-data/"))
                 .isInstanceOf(SupervisionException.class)
                 .extracting(ex -> ((SupervisionException) ex).getErrorCode())
@@ -138,7 +138,7 @@ class Phase2bSupervisionServicesTests {
                 .isEqualTo("SSRF_BLOCKED");
 
         // 开启测试环回白名单后允许 127.0.0.1，但云元数据地址 169.254.169.254 仍永久拦截
-        WebhookUrlValidator testMode = new WebhookUrlValidator(true, "");
+        WebhookUrlValidator testMode = new WebhookUrlValidator(true, "", "");
         assertThat(testMode.validateAndNormalize("http://127.0.0.1:18888/hook").getHost()).isEqualTo("127.0.0.1");
         assertThatThrownBy(() -> testMode.validateAndNormalize("http://169.254.169.254/latest/meta-data/"))
                 .isInstanceOf(SupervisionException.class)
@@ -308,17 +308,18 @@ class Phase2bSupervisionServicesTests {
         EventSubscriptionMapper subMapper = mock(EventSubscriptionMapper.class);
         EventDeliveryLogMapper logMapper = mock(EventDeliveryLogMapper.class);
         EventConsumerCursorMapper cursorMapper = mock(EventConsumerCursorMapper.class);
-        HttpClient httpClient = mock(HttpClient.class);
-        HttpResponse<String> failResp = mock(HttpResponse.class);
-        when(failResp.statusCode()).thenReturn(503);
-        when(failResp.body()).thenReturn("service unavailable");
-        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(failResp);
-
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/hook", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(503, -1);
+            }
+        });
+        server.start();
         var outbox = new ReactiveEventOutboxService(
                 outboxMapper, subMapper, logMapper, cursorMapper,
-                new WebhookUrlValidator(true, ""),
+                new WebhookUrlValidator(true, "", ""),
                 new Phase2bOwnershipValidator(null, null, null, null, null),
-                null, json, httpClient);
+                null, json, new CredentialCipher("", false));
 
         EventOutboxEntity event = EventOutboxEntity.builder()
                 .id(501L).projectId(3L).eventType(Phase2bEventTypes.TOURNAMENT_RESOLVED)
@@ -327,14 +328,20 @@ class Phase2bSupervisionServicesTests {
                 .createTime(LocalDateTime.now()).build();
         EventSubscriptionEntity sub = EventSubscriptionEntity.builder()
                 .id(601L).projectId(3L).subscriberName("test-sub")
-                .targetUrl("http://127.0.0.1:19999/hook").secretKey("whsec_secret123")
+                .targetUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/hook").secretKey("whsec_secret123")
                 .eventTypesJson("[\"TOURNAMENT_RESOLVED\"]").active(1).timeoutMs(3000).maxRetries(2).build();
 
         when(outboxMapper.selectPendingBatchForUpdateSkipLocked(isNull(), eq(10), any())).thenReturn(List.of(event));
         when(outboxMapper.selectByIdForUpdate(501L)).thenReturn(event);
         when(subMapper.selectList(any())).thenReturn(List.of(sub));
 
-        var summary = outbox.dispatchPendingBatch("unit-worker", 10);
+        ReactiveEventOutboxService.DispatchSummary summary;
+        try {
+            summary = outbox.dispatchPendingBatch("unit-worker", 10);
+        } finally {
+            server.stop(0);
+        }
+        assertThat(event.getLastError()).isEqualTo("HTTP 503");
         assertThat(summary.claimedCount()).isEqualTo(1);
         assertThat(summary.deadLetterCount()).isEqualTo(1);
         assertThat(event.getStatus()).isEqualTo("DEAD_LETTER");

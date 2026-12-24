@@ -1,6 +1,8 @@
 package com.stonewu.fusion.controller.storage.vo;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
+import lombok.ToString;
 
 import java.util.Map;
 
@@ -43,12 +45,18 @@ public class StorageConfigSaveReqVO {
     /**
      * OSS Access Key
      */
+    @ToString.Exclude
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String accessKey;
 
     /**
      * OSS Secret Key
      */
+    @ToString.Exclude
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String secretKey;
+    private boolean clearAccessKey;
+    private boolean clearSecretKey;
 
     /**
      * 区域

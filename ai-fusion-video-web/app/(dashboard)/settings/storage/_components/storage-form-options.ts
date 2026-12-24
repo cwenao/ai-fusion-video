@@ -35,15 +35,26 @@ export function endpointPlaceholder(provider?: string) {
 }
 
 export function normalizeStorageType(config: Pick<StorageConfigType, "type" | "provider" | "endpoint" | "bucketName">) {
-  if (config.type === "local") return "local";
-  if (config.type === "s3" || config.type === "aliyun_oss" || config.type === "tencent_cos") return "s3";
-  if (config.provider || config.endpoint || config.bucketName) return "s3";
+  const type = config.type.trim().toLowerCase();
+  if (type === "local") {
+    return "local";
+  }
+  if (type === "s3" || type === "aliyun_oss" || type === "tencent_cos") {
+    return "s3";
+  }
+  if (config.provider || config.endpoint || config.bucketName) {
+    return "s3";
+  }
   return "local";
 }
 
 export function normalizeStorageProvider(config: Pick<StorageConfigType, "type" | "provider">) {
-  if (config.provider) return config.provider;
-  if (config.type === "aliyun_oss") return "aliyun_oss";
-  if (config.type === "tencent_cos") return "tencent_cos";
+  if (config.provider) {
+    return config.provider.trim().toLowerCase();
+  }
+  const type = config.type.trim().toLowerCase();
+  if (type === "aliyun_oss" || type === "tencent_cos") {
+    return type;
+  }
   return "generic_s3";
 }

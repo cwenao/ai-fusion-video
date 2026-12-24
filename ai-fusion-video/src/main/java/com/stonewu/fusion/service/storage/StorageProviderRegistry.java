@@ -120,7 +120,7 @@ public class StorageProviderRegistry {
     public StorageProviderProfile get(String provider) {
         StorageProviderProfile profile = profiles.get(provider);
         if (profile == null) {
-            throw new BusinessException("不支持的存储厂商: " + provider);
+            throw new BusinessException(400, "不支持的存储厂商");
         }
         return profile;
     }

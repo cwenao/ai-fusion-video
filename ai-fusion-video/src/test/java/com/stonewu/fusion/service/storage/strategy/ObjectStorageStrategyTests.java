@@ -3,9 +3,8 @@ package com.stonewu.fusion.service.storage.strategy;
 import com.stonewu.fusion.entity.storage.StorageConfig;
 import com.stonewu.fusion.service.storage.ObjectStorageClients;
 import com.stonewu.fusion.service.storage.S3ClientFactory;
-import com.stonewu.fusion.service.storage.ObjectStorageConfigResolver;
-import com.stonewu.fusion.service.storage.StorageProviderRegistry;
 import com.stonewu.fusion.service.storage.StorageUrlResolver;
+import com.stonewu.fusion.service.storage.TestStorageResolver;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -30,7 +29,7 @@ class ObjectStorageStrategyTests {
                 .thenReturn(PutObjectResponse.builder().build());
 
         ObjectStorageStrategy strategy = new ObjectStorageStrategy(
-                new ObjectStorageConfigResolver(new StorageProviderRegistry()),
+                TestStorageResolver.create(),
                 new ObjectStorageClients(factory),
                 new StorageUrlResolver()
         );

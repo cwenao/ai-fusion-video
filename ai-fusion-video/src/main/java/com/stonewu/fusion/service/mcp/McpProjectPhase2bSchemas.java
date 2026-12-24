@@ -151,7 +151,8 @@ final class McpProjectPhase2bSchemas {
             case EVENT_SUBSCRIPTION_UPSERT -> {
                 required(params, required, "subscriberName", SHORT_TOKEN);
                 required(params, required, "targetUrl", Map.of("type", "string", "minLength", 8, "maxLength", 1000));
-                params.put("secretKey", Map.of("type", "string", "minLength", 8, "maxLength", 255));
+                params.put("secretKey", Map.of("type", "string", "maxLength", 155,
+                        "description", "新建必填，更新留空保留，最多 155 个 UTF-8 字节"));
                 params.put("eventTypes", array(EVENT_TYPE, 0, 32));
                 params.put("active", BOOLEAN);
                 params.put("timeoutMs", integer(500, 30_000));

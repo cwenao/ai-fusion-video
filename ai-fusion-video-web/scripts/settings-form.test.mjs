@@ -170,3 +170,19 @@ test("关闭代理或取消认证清空旧密码，保留用户名时不改密�
   assert.equal(credentialPayload({ ...config, proxyUsername: "user" }, false).clearProxyPassword, undefined);
   assert.equal(apiConfigIssue({ ...noUser, proxyPassword: "new" }, [], false, saved)?.field, "api-proxy-user");
 });
+
+test("存储和订阅只提交原始新凭据，切换本地或清空时不携带草稿", () => {
+  const { newCredential, storageCredentialPayload } = load("../lib/settings/form-validation.ts");
+  const wire = (form) => JSON.parse(JSON.stringify(storageCredentialPayload(form)));
+  for (const mask of ["  ", "****", "1234****5678", "••••"]) {
+    assert.equal(newCredential(mask), undefined);
+    assert.deepEqual(wire({ type: "s3", accessKey: mask, secretKey: mask }), { type: "s3" });
+  }
+  assert.equal(newCredential("  rotated  "), "  rotated  ");
+  const keys = { accessKey: "new-id", secretKey: "new-secret" };
+  assert.deepEqual(wire({ type: "local", ...keys }), { type: "local" });
+  assert.deepEqual(wire({ type: "s3", ...keys, clearAccessKey: true }),
+    { type: "s3", clearAccessKey: true, secretKey: "new-secret" });
+  assert.deepEqual(wire({ type: "s3", ...keys, clearSecretKey: true }),
+    { type: "s3", clearSecretKey: true, accessKey: "new-id" });
+});

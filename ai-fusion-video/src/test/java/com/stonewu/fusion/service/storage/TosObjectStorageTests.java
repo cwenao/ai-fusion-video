@@ -37,7 +37,7 @@ class TosObjectStorageTests {
     private final Map<String, StoredObject> objects = new ConcurrentHashMap<>();
     private final S3ClientFactory s3 = mock(S3ClientFactory.class);
     private final ObjectStorageClients clients = new ObjectStorageClients(s3);
-    private final ObjectStorageConfigResolver resolver = new ObjectStorageConfigResolver(new StorageProviderRegistry());
+    private final ObjectStorageConfigResolver resolver = TestStorageResolver.create();
     private final StorageUrlResolver urls = new StorageUrlResolver();
     private HttpServer server;
     private String endpoint;
@@ -86,7 +86,7 @@ class TosObjectStorageTests {
 
     @Test
     void connectionTestVerifiesAnonymousReadAndRemovesItsObject() {
-        var service = new StorageConnectionTestService(resolver, clients, urls);
+        var service = new StorageConnectionTestService(resolver, clients, urls, TestStorageResolver.POLICY);
 
         var result = service.test(config());
 
@@ -132,7 +132,8 @@ class TosObjectStorageTests {
         return StorageConfig.builder().id(21L).type("s3").provider(StorageProviderRegistry.VOLCENGINE_TOS)
                 .region("cn-beijing").endpoint(endpoint).bucketName("bucket").status(1)
                 .basePath("/media/").customDomain(endpoint + "/bucket")
-                .accessKey("test-ak").secretKey("test-sk").build();
+                .accessKey(TestStorageResolver.CIPHER.write("test-ak"))
+                .secretKey(TestStorageResolver.CIPHER.write("test-sk")).build();
     }
 
     private void handleObject(HttpExchange exchange) throws IOException {
@@ -141,7 +142,8 @@ class TosObjectStorageTests {
             String authorization = exchange.getRequestHeaders().getFirst("Authorization");
             boolean publicProbe = "HEAD".equals(exchange.getRequestMethod()) && path.contains("/.healthcheck/");
             if (publicProbe ? authorization != null
-                    : authorization == null || !authorization.startsWith("TOS4-HMAC-SHA256 ")) {
+                    : authorization == null || !authorization.startsWith("TOS4-HMAC-SHA256 ")
+                    || !authorization.contains("Credential=test-ak/")) {
                 exchange.sendResponseHeaders(403, -1);
                 return;
             }

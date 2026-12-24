@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.generation.LocalReferenceImageTestConfiguration;
+import org.springframework.context.annotation.Import;
 import com.stonewu.fusion.service.storage.S3ClientFactory;
 import com.stonewu.fusion.service.storage.ObjectStorageConfigResolver;
 
@@ -86,6 +88,7 @@ import static org.awaitility.Awaitility.await;
 /** 真实 HTTP、调度器、MySQL/Redis 和私有图片登记；供应商为本地受控 HTTP 服务。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
+@Import(LocalReferenceImageTestConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class GenerationExecutionWiringIT {
     @Container static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.6")
@@ -113,6 +116,10 @@ class GenerationExecutionWiringIT {
     static final String PROP_PICTURE_PROMPT = "<Subject 1> 旅人的手。<Subject 2> 是青灰石案，由 <Picture 1> 定义：雨水滴落。<Subject 3> 是古庙。";
     static final Map<String, ImagePipeline> IMAGE_PIPELINES = new ConcurrentHashMap<>();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry p) {
+        // 隔离的 MinIO 与本用例启动的本地模型服务。
+        p.add("afv.security.outbound.allowlist", () -> S3.getHost() + ":" + S3.getMappedPort(9000)
+                + ",127.0.0.1:" + PROVIDER.getAddress().getPort());
+        p.add("test.reference-image-port", () -> PROVIDER.getAddress().getPort());
         p.add("spring.datasource.url", MYSQL::getJdbcUrl);
         p.add("spring.datasource.username", MYSQL::getUsername);
         p.add("spring.datasource.password", MYSQL::getPassword);

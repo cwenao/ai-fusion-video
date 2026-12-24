@@ -1,3 +1,4 @@
+import type { StorageConfigSaveReq } from "@/lib/api/storage";
 import type { ApiConfig, ApiConfigSaveReq } from "@/lib/api/ai-model";
 
 export interface ConfigIssue { field: string; message: string }
@@ -21,8 +22,18 @@ export function storedCredentialHint(configured: boolean, clear: boolean) {
   return configured ? "已配置（****），留空保留" : "";
 }
 
-function newCredential(value?: string) {
-  return value?.trim() && value.trim() !== "****" ? value : undefined;
+export function newCredential(value?: string) {
+  const trimmed = value?.trim();
+  return trimmed && !/^[^*•]{0,4}[*•]{4,8}[^*•]{0,4}$/u.test(trimmed) ? value : undefined;
+}
+
+export function storageCredentialPayload(form: StorageConfigSaveReq): StorageConfigSaveReq {
+  const local = form.type === "local";
+  return {
+    ...form,
+    accessKey: local || form.clearAccessKey ? undefined : newCredential(form.accessKey),
+    secretKey: local || form.clearSecretKey ? undefined : newCredential(form.secretKey),
+  };
 }
 
 export function credentialPayload(
