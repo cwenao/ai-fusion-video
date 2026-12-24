@@ -35,6 +35,7 @@ import com.stonewu.fusion.service.supervision.MediaPrecheckService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
+import com.stonewu.fusion.service.supervision.runtime.LeasePublicSummary;
 import com.stonewu.fusion.service.system.SystemConfigService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -45,7 +46,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -103,6 +104,8 @@ class McpProjectSupervisionTests {
         var tools = new McpProjectTools(credentials, schemas, projects, media, generation, videos,
                 mock(StoryboardRetakes.class), mock(ResourceCommandService.class), json,
                 mock(McpProjectProduction.class), supervision);
+        when(idempotencyLedger.executeIdempotent(any(), any(), any(), any(), any(), any()))
+                .thenAnswer(call -> call.<Supplier<IdempotencyLedgerService.LedgerResult>>getArgument(5).get());
         endpoint = new McpProjectEndpoint(tools, schemas);
     }
 
@@ -172,7 +175,6 @@ class McpProjectSupervisionTests {
         assertThat(leaseConflict.at("/error/details/holderId").asText()).isEqualTo("worker-a");
 
         // 2. LOCKED_OVERWRITE_FORBIDDEN on generation (caught at non-consuming dry check)
-        when(idempotencyLedger.lookup(anyLong(), anyString(), anyString(), any())).thenReturn(Optional.empty());
         doThrow(SupervisionException.lockedOverwrite("assetItem", 55L, "LOCKED"))
                 .when(governanceService)
                 .verifyWritableWithoutConsume(eq(PROJECT), eq("assetItem"), eq(55L), eq(true), eq(true), isNull(), eq(false));
@@ -243,11 +245,13 @@ class McpProjectSupervisionTests {
         assertThat(aesthetic.at("/data/promptConstraintBlock").asText()).contains("冷蓝青色调");
 
         when(leaseService.listActive(PROJECT, "shot", 90L)).thenReturn(List.of(
-                new TargetLeaseService.LeaseView("lse-1", PROJECT, "shot", 90L, "worker-a", "d-1", "sync",
-                        LocalDateTime.now(), LocalDateTime.now().plusMinutes(5), true)));
+                new LeasePublicSummary(1L, PROJECT, "SHOT:90", "shot", 90L, "worker-a", "d-1", "sync",
+                        LocalDateTime.now(), LocalDateTime.now().plusMinutes(5), true, "ACTIVE", false, false)));
         var leases = call(reader, "fusion_governance_lease_list", Map.of(
                 "projectId", "11", "targetKind", "shot", "targetId", "90"));
         assertThat(leases.at("/data/leases/0/holderId").asText()).isEqualTo("worker-a");
+        assertThat(leases.at("/data/leases/0/leaseId").asLong()).isEqualTo(1);
+        assertThat(leases.findValue("leaseToken")).isNull();
         verify(leaseService).listActive(PROJECT, "shot", 90L);
     }
 

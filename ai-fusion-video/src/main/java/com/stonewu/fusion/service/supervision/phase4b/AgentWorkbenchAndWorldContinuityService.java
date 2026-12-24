@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase4b;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.AestheticMemoryEntity;
@@ -33,6 +34,7 @@ import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.CanonicalTargetKey;
 import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.SupervisionPrincipalResolver;
 import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
@@ -40,14 +42,15 @@ import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import com.stonewu.fusion.service.supervision.runtime.LeaseGrantReceipt;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -66,6 +69,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import javax.imageio.ImageIO;
 
 /**
  * Phase 4B 能力 4：工序态精简 MCP 工作台协议、跨集世界状态确定性结算机、
@@ -183,6 +187,7 @@ public class AgentWorkbenchAndWorldContinuityService {
     private final ShotReferencePackMapper shotRefPackMapper;
     private final TableReadSessionMapper tableReadSessionMapper;
     private final ReleasePackagerAndRetentionFlywheelService releaseRetentionService;
+    private final SupervisionPrincipalResolver principals;
     private final TargetLeaseService leaseService;
     private final TargetGovernanceService governanceService;
     private final TargetGovernanceMapper governanceMapper;
@@ -208,6 +213,7 @@ public class AgentWorkbenchAndWorldContinuityService {
             ObjectProvider<ShotReferencePackMapper> shotRefPackMapperProvider,
             ObjectProvider<TableReadSessionMapper> tableReadSessionMapperProvider,
             ObjectProvider<ReleasePackagerAndRetentionFlywheelService> releaseRetentionServiceProvider,
+            SupervisionPrincipalResolver principals,
             TargetLeaseService leaseService,
             TargetGovernanceService governanceService,
             ObjectProvider<TargetGovernanceMapper> governanceMapperProvider,
@@ -230,6 +236,7 @@ public class AgentWorkbenchAndWorldContinuityService {
         this.shotRefPackMapper = getIfAvailable(shotRefPackMapperProvider);
         this.tableReadSessionMapper = getIfAvailable(tableReadSessionMapperProvider);
         this.releaseRetentionService = getIfAvailable(releaseRetentionServiceProvider);
+        this.principals = principals;
         this.leaseService = leaseService;
         this.governanceService = governanceService;
         this.governanceMapper = getIfAvailable(governanceMapperProvider);
@@ -257,7 +264,11 @@ public class AgentWorkbenchAndWorldContinuityService {
             String holderId,
             List<String> completedGateCodes,
             Boolean abort,
-            String commitNote) {
+            String commitNote,
+            List<String> leaseTokens) {
+    }
+
+    public record CheckoutReceipt(@JsonUnwrapped WorkbenchSessionView session, List<String> leaseTokens) {
     }
 
     public record WorkbenchSessionView(
@@ -267,7 +278,7 @@ public class AgentWorkbenchAndWorldContinuityService {
             String stageCode,
             String scopeTargetKey,
             String holderId,
-            List<String> leaseTokens,
+            List<Long> leaseIds,
             List<String> curatedToolNames,
             List<String> gateChecklist,
             int tokenBudget,
@@ -406,8 +417,8 @@ public class AgentWorkbenchAndWorldContinuityService {
             LocalDateTime updatedAt) {
     }
 
-    @Transactional(rollbackFor = Exception.class)
-    public WorkbenchSessionView checkoutWorkbench(Long projectId, CheckoutRequest req, Long actorId) {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public CheckoutReceipt checkoutWorkbench(Long projectId, CheckoutRequest req, Long actorId) {
         if (req == null) {
             throw SupervisionException.invalid("工作台检出参数不能为空");
         }
@@ -423,16 +434,19 @@ public class AgentWorkbenchAndWorldContinuityService {
             ownershipHelper.requireOwnedProductionRun(projectId, req.runId());
         }
 
+        var principal = principals.require(projectId, true);
+        List<Long> leaseIds = new ArrayList<>();
         List<String> leaseTokens = new ArrayList<>();
         if (ownershipHelper.isCoreGovernanceKind(ref.targetKind())) {
-            List<TargetLeaseService.LeaseView> leases = leaseService.acquire(
+            List<LeaseGrantReceipt> leases = leaseService.acquire(
                     projectId,
                     List.of(new TargetLeaseService.LeaseTarget(ref.targetKind(), ref.targetId())),
                     holderId,
                     req.dispatchId(),
                     req.leaseTtlSeconds() == null ? TargetLeaseService.DEFAULT_TTL_SECONDS : req.leaseTtlSeconds(),
                     "PHASE4B_WORKBENCH_" + stageCode);
-            for (TargetLeaseService.LeaseView lease : leases) {
+            for (LeaseGrantReceipt lease : leases) {
+                leaseIds.add(lease.lease().leaseId());
                 leaseTokens.add(lease.leaseToken());
             }
         }
@@ -450,6 +464,8 @@ public class AgentWorkbenchAndWorldContinuityService {
                 .stageCode(stageCode)
                 .scopeTargetKey(canonicalKey)
                 .holderId(holderId)
+                .principalKey(principal.key())
+                .leaseIdsJson(json.write(leaseIds))
                 .leaseTokensJson(json.write(leaseTokens))
                 .curatedToolNamesJson(json.write(curatedTools))
                 .gateChecklistJson(json.write(gateChecklist))
@@ -460,10 +476,10 @@ public class AgentWorkbenchAndWorldContinuityService {
                 .updatedAt(now)
                 .build();
         sessionMapper.insert(entity);
-        return toSessionView(entity);
+        return new CheckoutReceipt(toSessionView(entity), leaseTokens);
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public WorkbenchSessionView commitWorkbenchStage(Long projectId, CommitRequest req, Long actorId) {
         if (req == null || req.sessionId() == null || req.sessionId() <= 0) {
             throw SupervisionException.invalid("sessionId 必须为正整数");
@@ -485,7 +501,8 @@ public class AgentWorkbenchAndWorldContinuityService {
         if (!"ACTIVE".equals(entity.getSessionStatus())) {
             throw SupervisionException.invalid("工作台会话已结束，当前状态为 " + entity.getSessionStatus());
         }
-        if (!holderId.equals(entity.getHolderId())) {
+        if (!principals.require(projectId, true).key().equals(entity.getPrincipalKey())
+                || !holderId.equals(entity.getHolderId())) {
             throw new SupervisionException(409, "HOLDER_MISMATCH",
                     "仅工作台持锁者可提交或中止该会话",
                     Map.of("sessionId", String.valueOf(entity.getId()), "expectedHolder", entity.getHolderId()));
@@ -515,10 +532,11 @@ public class AgentWorkbenchAndWorldContinuityService {
         }
 
         List<String> tokens = readStringList(entity.getLeaseTokensJson());
+        if (!tokens.isEmpty() && !tokens.equals(req.leaseTokens())) {
+            throw new SupervisionException(409, "LEASE_CONFLICT", "请使用检出时的租约提交", Map.of());
+        }
         for (String token : tokens) {
-            if (token != null && !token.isBlank()) {
-                leaseService.release(projectId, token, holderId, false);
-            }
+            leaseService.release(projectId, token, holderId);
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -543,15 +561,23 @@ public class AgentWorkbenchAndWorldContinuityService {
         return toSessionView(entity);
     }
 
-    public List<WorkbenchSessionView> listWorkbenchSessions(Long projectId, String status) {
+    public List<WorkbenchSessionView> listWorkbenchSessions(Long projectId, String holderId, String status) {
+        if (holderId.isBlank()) {
+            throw SupervisionException.invalid("请指定执行者");
+        }
+        String holder = holderId.trim();
         var query = Wrappers.<AgentWorkbenchSessionEntity>lambdaQuery()
-                .eq(AgentWorkbenchSessionEntity::getProjectId, projectId);
+                .eq(AgentWorkbenchSessionEntity::getProjectId, projectId)
+                .eq(AgentWorkbenchSessionEntity::getPrincipalKey, principals.require(projectId, false).key())
+                .eq(AgentWorkbenchSessionEntity::getHolderId, holder);
         if (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)) {
             query.eq(AgentWorkbenchSessionEntity::getSessionStatus, status.trim().toUpperCase(Locale.ROOT));
         }
         query.orderByDesc(AgentWorkbenchSessionEntity::getCheckedOutAt)
                 .orderByDesc(AgentWorkbenchSessionEntity::getId);
-        return sessionMapper.selectList(query).stream().map(this::toSessionView).toList();
+        return sessionMapper.selectList(query).stream()
+                .filter(session -> holder.equals(session.getHolderId()))
+                .map(this::toSessionView).toList();
     }
 
     public WorldStateSnapshotView applyWorldStateDelta(Long projectId, WorldStateDeltaRequest req, Long actorId) {
@@ -1384,7 +1410,8 @@ public class AgentWorkbenchAndWorldContinuityService {
                 entity.getStageCode(),
                 entity.getScopeTargetKey(),
                 entity.getHolderId(),
-                readStringList(entity.getLeaseTokensJson()),
+                json.read(entity.getLeaseIdsJson(), new TypeReference<List<Long>>() {
+                }),
                 readStringList(entity.getCuratedToolNamesJson()),
                 readStringList(entity.getGateChecklistJson()),
                 entity.getTokenBudget() == null ? 2400 : entity.getTokenBudget(),

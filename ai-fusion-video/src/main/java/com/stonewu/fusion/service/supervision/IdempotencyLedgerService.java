@@ -5,14 +5,22 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.entity.supervision.IdempotencyLedgerEntity;
 import com.stonewu.fusion.mapper.supervision.IdempotencyLedgerMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.media.MediaIoBoundary;
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.Supplier;
+
+import static com.stonewu.fusion.service.supervision.runtime.IdempotencyExecutionStatus.ACCEPTED;
+import static com.stonewu.fusion.service.supervision.runtime.IdempotencyExecutionStatus.FAILED;
+import static com.stonewu.fusion.service.supervision.runtime.IdempotencyExecutionStatus.IN_PROGRESS;
 
 /**
  * 能力一：幂等请求账本（requestId -> runId / 受理回执持久化与参数指纹防冲突）
@@ -22,71 +30,118 @@ import java.util.function.Supplier;
 public class IdempotencyLedgerService {
     private final IdempotencyLedgerMapper ledgerMapper;
     private final CanvasJson json;
+    private final SupervisionPrincipalResolver principals;
+    private final PlatformTransactionManager transactions;
+    private static final int LOCK_MINUTES = 60;
+
+    private record Reservation(long id, long attempt, LedgerResult replay) {
+    }
 
     public record LedgerResult(String runId, ObjectNode receipt, boolean replayed) {
     }
 
-    public Optional<LedgerResult> lookup(Long projectId, String operationCode, String requestId, Object fingerprintPayload) {
-        if (requestId == null || requestId.isBlank()) {
-            return Optional.empty();
-        }
-        String fingerprint = json.hash(fingerprintPayload);
-        IdempotencyLedgerEntity existing = find(projectId, operationCode, requestId.trim());
-        if (existing == null) {
-            return Optional.empty();
-        }
-        if (!fingerprint.equals(existing.getRequestFingerprint())) {
-            throw SupervisionException.requestConflict(requestId, operationCode);
-        }
-        ObjectNode receipt = existing.getReceiptJson() == null || existing.getReceiptJson().isBlank()
-                ? json.object(Map.of())
-                : json.read(existing.getReceiptJson(), ObjectNode.class);
-        return Optional.of(new LedgerResult(existing.getRunId(), receipt, true));
-    }
-
-    public LedgerResult record(Long projectId, Long actorId, String operationCode, String requestId,
-                               Object fingerprintPayload, String runId, ObjectNode receipt) {
-        if (requestId == null || requestId.isBlank()) {
-            return new LedgerResult(runId, receipt, false);
-        }
-        String trimmed = requestId.trim();
-        String fingerprint = json.hash(fingerprintPayload);
-        LocalDateTime now = LocalDateTime.now();
-        IdempotencyLedgerEntity entity = IdempotencyLedgerEntity.builder()
-                .projectId(projectId)
-                .actorId(actorId == null ? 0L : actorId)
-                .operationCode(operationCode)
-                .requestId(trimmed)
-                .requestFingerprint(fingerprint)
-                .runId(runId)
-                .receiptJson(receipt == null ? null : json.write(receipt))
-                .status("ACCEPTED")
-                .createTime(now)
-                .updateTime(now)
-                .build();
-        try {
-            ledgerMapper.insert(entity);
-            return new LedgerResult(runId, receipt, false);
-        } catch (DuplicateKeyException duplicate) {
-            return lookup(projectId, operationCode, trimmed, fingerprintPayload)
-                    .orElseThrow(() -> duplicate);
-        }
-    }
-
     public LedgerResult executeIdempotent(Long projectId, Long actorId, String operationCode, String requestId,
                                           Object fingerprintPayload, Supplier<LedgerResult> action) {
-        Optional<LedgerResult> existing = lookup(projectId, operationCode, requestId, fingerprintPayload);
-        if (existing.isPresent()) {
-            return existing.get();
+        MediaIoBoundary.requireOutsideTransaction();
+        if (requestId == null || requestId.isBlank()) {
+            throw SupervisionException.invalid("请提供请求编号");
         }
-        LedgerResult fresh = action.get();
-        return record(projectId, actorId, operationCode, requestId, fingerprintPayload, fresh.runId(), fresh.receipt());
+        var principal = principals.require(projectId, true);
+        if (principal.userId() != actorId) {
+            throw new SupervisionException(403, "ACTOR_MISMATCH", "当前身份无权操作此请求", Map.of());
+        }
+        var tx = new TransactionTemplate(transactions);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        String fingerprint = json.hash(fingerprintPayload);
+        var binding = PrincipalScope.current();
+        String holder = binding == null ? null : binding.receiptHolder();
+        Reservation reservation = tx.execute(status -> reserve(projectId, principal.key(), actorId,
+                operationCode, requestId.trim(), fingerprint, holder));
+        if (reservation.replay() != null) {
+            return reservation.replay();
+        }
+
+        LedgerResult result;
+        try {
+            result = action.get();
+        } catch (RuntimeException | Error failure) {
+            String code = failure instanceof SupervisionException ex ? ex.getErrorCode() : "EXECUTION_FAILED";
+            try {
+                tx.executeWithoutResult(status -> finish(reservation, null, code));
+            } catch (RuntimeException updateFailure) {
+                failure.addSuppressed(updateFailure);
+            }
+            throw failure;
+        }
+        tx.executeWithoutResult(status -> finish(reservation, result, null));
+        return result;
     }
 
-    private IdempotencyLedgerEntity find(Long projectId, String operationCode, String requestId) {
-        return ledgerMapper.selectOne(Wrappers.<IdempotencyLedgerEntity>lambdaQuery()
-                .eq(IdempotencyLedgerEntity::getProjectId, projectId)
-                .eq(IdempotencyLedgerEntity::getOperationCode, operationCode)
-                .eq(IdempotencyLedgerEntity::getRequestId, requestId));
+    private Reservation reserve(long project, String principal, long actor, String operation,
+                                String request, String hash, String holder) {
+        var now = LocalDateTime.now();
+        var row = IdempotencyLedgerEntity.builder()
+                .projectId(project).principalKey(principal).actorId(actor).holderId(holder)
+                .operationCode(operation).requestId(request).requestFingerprint(hash)
+                .status(IN_PROGRESS.name()).lockedUntil(now.plusMinutes(LOCK_MINUTES)).attempt(1L)
+                .createTime(now).updateTime(now).updatedAt(now).build();
+        try {
+            ledgerMapper.insert(row);
+            return new Reservation(row.getId(), 1, null);
+        } catch (DuplicateKeyException duplicate) {
+            var existing = ledgerMapper.selectOne(Wrappers.<IdempotencyLedgerEntity>lambdaQuery()
+                    .eq(IdempotencyLedgerEntity::getProjectId, project)
+                    .eq(IdempotencyLedgerEntity::getPrincipalKey, principal)
+                    .eq(IdempotencyLedgerEntity::getOperationCode, operation)
+                    .eq(IdempotencyLedgerEntity::getRequestId, request));
+            if (existing == null) {
+                throw duplicate;
+            }
+            if (!hash.equals(existing.getRequestFingerprint())) {
+                throw SupervisionException.requestConflict(request, operation);
+            }
+            if (existing.getHolderId() != null && !existing.getHolderId().equals(holder)) {
+                throw new SupervisionException(409, "HOLDER_MISMATCH", "请使用原执行者重试", Map.of());
+            }
+            if (ACCEPTED.name().equals(existing.getStatus())) {
+                return new Reservation(existing.getId(), existing.getAttempt(), new LedgerResult(
+                        existing.getRunId(), json.read(existing.getReceiptJson(), ObjectNode.class), true));
+            }
+            if (FAILED.name().equals(existing.getStatus())
+                    || (IN_PROGRESS.name().equals(existing.getStatus()) && !existing.getLockedUntil().isAfter(now))) {
+                long next = existing.getAttempt() + 1;
+                int changed = ledgerMapper.update(null, Wrappers.<IdempotencyLedgerEntity>lambdaUpdate()
+                        .eq(IdempotencyLedgerEntity::getId, existing.getId())
+                        .eq(IdempotencyLedgerEntity::getAttempt, existing.getAttempt())
+                        .eq(IdempotencyLedgerEntity::getStatus, existing.getStatus())
+                        .le(IN_PROGRESS.name().equals(existing.getStatus()), IdempotencyLedgerEntity::getLockedUntil, now)
+                        .set(IdempotencyLedgerEntity::getAttempt, next)
+                        .set(IdempotencyLedgerEntity::getStatus, IN_PROGRESS.name())
+                        .set(IdempotencyLedgerEntity::getLockedUntil, row.getLockedUntil())
+                        .set(IdempotencyLedgerEntity::getErrorCode, null)
+                        .set(IdempotencyLedgerEntity::getUpdatedAt, now));
+                if (changed == 1) {
+                    return new Reservation(existing.getId(), next, null);
+                }
+            }
+            throw new SupervisionException(409, "REQUEST_IN_PROGRESS", "请求处理中，请稍后重试", Map.of());
+        }
+    }
+
+    private void finish(Reservation reservation, LedgerResult result, String error) {
+        int changed = ledgerMapper.update(null, Wrappers.<IdempotencyLedgerEntity>lambdaUpdate()
+                .eq(IdempotencyLedgerEntity::getId, reservation.id())
+                .eq(IdempotencyLedgerEntity::getAttempt, reservation.attempt())
+                .eq(IdempotencyLedgerEntity::getStatus, IN_PROGRESS.name())
+                .set(IdempotencyLedgerEntity::getStatus, result == null ? FAILED.name() : ACCEPTED.name())
+                .set(IdempotencyLedgerEntity::getRunId, result == null ? null : result.runId())
+                .set(IdempotencyLedgerEntity::getReceiptJson, result == null ? null : json.write(result.receipt()))
+                .set(IdempotencyLedgerEntity::getErrorCode, error)
+                .set(IdempotencyLedgerEntity::getLockedUntil, null)
+                .set(IdempotencyLedgerEntity::getUpdatedAt, LocalDateTime.now()));
+        if (changed != 1) {
+            throw new SupervisionException(409, "EXECUTION_SUPERSEDED", "请求已由其他执行者接管", Map.of());
+        }
     }
 }

@@ -18,6 +18,12 @@ import java.time.LocalDateTime;
 public class IdempotencyLedgerEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private String principalKey;
+    private LocalDateTime lockedUntil;
+    private LocalDateTime updatedAt;
+    private Long attempt;
+    private String errorCode;
+    private String holderId;
     private Long projectId;
     private Long actorId;
     private String operationCode;

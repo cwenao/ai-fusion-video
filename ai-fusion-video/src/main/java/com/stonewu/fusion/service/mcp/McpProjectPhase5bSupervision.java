@@ -1,6 +1,5 @@
 package com.stonewu.fusion.service.mcp;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials.ProjectGrant;
@@ -23,7 +22,6 @@ class McpProjectPhase5bSupervision {
     private final StudioIpVaultAndCanonHandoverService studio;
     private final IdempotencyLedgerService ledger;
     private final CanvasJson json;
-    private final ObjectMapper mapper;
 
     ObjectNode execute(McpProjectTool tool, ProjectGrant grant, ObjectNode args) {
         if (tool == McpProjectTool.ATTENTION_TRIAGE_DECIDE) {
@@ -31,8 +29,7 @@ class McpProjectPhase5bSupervision {
         }
         var actor = grant.actor();
         long project = grant.projectId();
-        var body = args.deepCopy();
-        body.remove(List.of("projectId", "requestId", "holderId", "dispatchId", "overrideToken"));
+        var body = McpSupervisionArguments.payload(args);
         if (tool == McpProjectTool.PHASE5B_OVERVIEW_GET) {
             return json.object(studio.overview(project, decode(body, Build.class).episodeId(), actor));
         }
@@ -54,7 +51,19 @@ class McpProjectPhase5bSupervision {
 
     private <T> T decode(ObjectNode body, Class<T> type) {
         try {
-            return mapper.convertValue(body, type);
+            // 协议将编号声明为十进制字符串。仅转换这些已验证字段，数量、时间等仍严格按类型读取。
+            var input = body.deepCopy();
+            for (String field : List.of("episodeId", "previewId", "sourceAssetId", "vaultItemId", "targetId",
+                    "voiceShotId", "sourceProjectId", "sourceFinalEpisodeId", "targetEntryEpisodeId")) {
+                if (input.hasNonNull(field)) {
+                    input.put(field, McpProjectValues.id(input, field));
+                }
+            }
+            if (input.hasNonNull("targetShotIds")) {
+                var ids = input.putArray("targetShotIds");
+                McpProjectValues.ids(body, "targetShotIds").forEach(ids::add);
+            }
+            return McpSupervisionArguments.decode(input, type);
         } catch (IllegalArgumentException ex) {
             throw bad("请检查编号及操作参数");
         }

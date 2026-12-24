@@ -56,7 +56,7 @@ public class SupervisionException extends BusinessException {
     }
 
     public static SupervisionException requestConflict(String requestId, String operationCode) {
-        return new SupervisionException(409, "REQUEST_CONFLICT",
+        return new SupervisionException(409, "IDEMPOTENCY_CONFLICT",
                 "同一 requestId 已用于不同的请求参数",
                 Map.of("requestId", requestId, "operationCode", operationCode));
     }

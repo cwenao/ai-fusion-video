@@ -255,7 +255,7 @@ class SupervisionPhase5aCapabilitiesIT {
         var replay = tool("fusion_script_ir_lock_and_derive", authorized);
         assertThat(replay.at("/structuredContent/data/replayed").asText()).isEqualTo("true");
         authorized.put("scriptVersion", 2);
-        assertThat(tool("fusion_script_ir_lock_and_derive", authorized).toString()).contains("REQUEST_CONFLICT");
+        assertThat(tool("fusion_script_ir_lock_and_derive", authorized).toString()).contains("IDEMPOTENCY_CONFLICT");
         assertThat(beats.selectForUpdate(project, 1, 2).getSummary()).contains("住手");
         assertThat(tool("fusion_script_ir_compile_and_gate", request).toString()).contains("HUMAN_APPROVAL_REQUIRED");
         request.put("overrideToken", token.getAuthToken());
@@ -305,10 +305,10 @@ class SupervisionPhase5aCapabilitiesIT {
         var slots = mapper.readTree(saved.path("compiledMotionSlotsJson").asText()).get(1).path("slots");
         assertThat(slots.size()).isEqualTo(8);
         assertThat(slots.path("atomicActionArc").asText()).contains("DASH", "剑势向右");
-        var lease = leaseService.acquire(project, List.of(new TargetLeaseService.LeaseTarget(
-                TargetKinds.STORYBOARD_SCENE, scene.getId())), "director", "d1", 60, "排练").getFirst();
+        var lease = SupervisionTestActor.as(actor.userId(), () -> leaseService.acquire(project, List.of(new TargetLeaseService.LeaseTarget(
+                TargetKinds.STORYBOARD_SCENE, scene.getId())), "director", "d1", 60, "排练")).getFirst();
         expectError(path, request, 409, "LEASE_CONFLICT");
-        leaseService.release(project, lease.leaseToken(), "director", false);
+        SupervisionTestActor.as(actor.userId(), () -> leaseService.release(project, lease.leaseToken(), "director"));
         effects.insert(MangaFxLayerSpecEntity.builder().projectId(project).shotId(three.getId())
                 .impactFlashFramesJson("[{\"startFrame\":12,\"endFrame\":14,\"invert\":false}]").build());
         String render = "/action-hitstop/render";
@@ -388,7 +388,7 @@ class SupervisionPhase5aCapabilitiesIT {
                 "review", "1", "director", "pinned"), actor.userId());
         var hero = asset(project, "晖");
         var targets = List.of("ASSET:" + hero.getId());
-        var session = AgentWorkbenchSessionEntity.builder().runId(other.id()).projectId(foreign)
+        var session = AgentWorkbenchSessionEntity.builder().principalKey("web:u:" + actor.userId() + ":t:0").runId(other.id()).projectId(foreign)
                 .stageCode("SCRIPT").holderId("worker").scopeTargetKey("ASSET:" + asset(foreign, "岚").getId())
                 .gateChecklistJson("[]").curatedToolNamesJson("[]").build();
         sessions.insert(session);

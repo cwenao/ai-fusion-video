@@ -17,7 +17,10 @@ import com.stonewu.fusion.service.supervision.PartialSignOffService;
 import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceState;
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
+import com.stonewu.fusion.service.supervision.runtime.LeaseGrantReceipt;
+import com.stonewu.fusion.service.supervision.runtime.LeasePublicSummary;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -78,7 +81,7 @@ public class SupervisionController {
     public record LeaseRenewReq(String leaseToken, String holderId, Integer ttlSeconds) {
     }
 
-    public record LeaseReleaseReq(String leaseToken, String holderId, Boolean force) {
+    public record LeaseReleaseReq(Long leaseId, String leaseToken, String holderId, Boolean force) {
     }
 
     @Operation(summary = "查询项目目标治理状态列表")
@@ -111,6 +114,8 @@ public class SupervisionController {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
         boolean humanAction = access.canManageProject(projectId, actor);
+        leaseService.requireWriteAllowed(projectId, req.targetKind(), req.targetId(),
+                SupervisionRequestContext.current().holderId());
         return CommonResult.success(governanceService.transition(
                 projectId,
                 req.targetKind(),
@@ -125,7 +130,7 @@ public class SupervisionController {
 
     @Operation(summary = "申请目标写入租约")
     @PostMapping("/leases/acquire")
-    public CommonResult<List<TargetLeaseService.LeaseView>> acquireLease(
+    public CommonResult<List<LeaseGrantReceipt>> acquireLease(
             @PathVariable Long projectId,
             @RequestBody LeaseAcquireReq req) {
         CanvasActor actor = actors.current();
@@ -136,7 +141,7 @@ public class SupervisionController {
 
     @Operation(summary = "续期目标写入租约")
     @PostMapping("/leases/renew")
-    public CommonResult<TargetLeaseService.LeaseView> renewLease(
+    public CommonResult<LeaseGrantReceipt> renewLease(
             @PathVariable Long projectId,
             @RequestBody LeaseRenewReq req) {
         CanvasActor actor = actors.current();
@@ -147,18 +152,17 @@ public class SupervisionController {
 
     @Operation(summary = "释放目标写入租约")
     @PostMapping("/leases/release")
-    public CommonResult<TargetLeaseService.LeaseView> releaseLease(
+    public CommonResult<LeasePublicSummary> releaseLease(
             @PathVariable Long projectId,
             @RequestBody LeaseReleaseReq req) {
-        CanvasActor actor = actors.current();
-        access.requireProjectEditor(projectId, actor);
-        boolean force = Boolean.TRUE.equals(req.force()) && access.canManageProject(projectId, actor);
-        return CommonResult.success(leaseService.release(projectId, req.leaseToken(), req.holderId(), force));
+        return CommonResult.success(Boolean.TRUE.equals(req.force())
+                ? leaseService.forceRelease(projectId, req.leaseId())
+                : leaseService.release(projectId, req.leaseToken(), req.holderId()));
     }
 
     @Operation(summary = "查询项目活跃写入租约")
     @GetMapping("/leases")
-    public CommonResult<List<TargetLeaseService.LeaseView>> listLeases(
+    public CommonResult<List<LeasePublicSummary>> listLeases(
             @PathVariable Long projectId,
             @RequestParam(required = false) String targetKind,
             @RequestParam(required = false) Long targetId) {

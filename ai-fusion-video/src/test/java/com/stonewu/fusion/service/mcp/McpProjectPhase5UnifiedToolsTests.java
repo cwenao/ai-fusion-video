@@ -1,6 +1,8 @@
 package com.stonewu.fusion.service.mcp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts;
+import com.stonewu.fusion.dto.supervision.phase5b.Phase5b;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.run.mcp.CanvasMcpSchemas;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
@@ -16,8 +18,20 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class McpProjectPhase5UnifiedToolsTests {
+    @Test
+    void rejectsTruncationAndScalarCoercionInStageInputs() {
+        var mapper = new ObjectMapper();
+        var frames = mapper.createObjectNode().put("frameTimeMs", 1.5);
+        assertThatThrownBy(() -> McpSupervisionArguments.decode(frames, Phase5b.Redline.class))
+                .isInstanceOf(IllegalArgumentException.class);
+        var motion = mapper.createObjectNode().put("slowMoFactor", "0.5");
+        assertThatThrownBy(() -> McpSupervisionArguments.decode(motion, Phase5aContracts.TimeRemap.class))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     // 防止枚举已注册却无法从工作台发现、误开写权限或文档遗漏事件。
     @Test
     void everyStageIsBoundedAndEverySupervisionContractIsDiscoverable() throws Exception {
@@ -33,9 +47,10 @@ class McpProjectPhase5UnifiedToolsTests {
         assertThat(phase5.stream().filter(t -> !t.write)).containsExactlyInAnyOrder(
                 McpProjectTool.PHASE5A_OVERVIEW_GET, McpProjectTool.PHASE5B_OVERVIEW_GET);
         var profiles = AgentWorkbenchAndWorldContinuityService.STAGE_CURATED_TOOLS;
+        assertThat(profiles).hasSize(7);
         var discoverable = new HashSet<String>();
         profiles.forEach((stage, profile) -> {
-            assertThat(profile).as(stage).hasSizeBetween(6, 10).doesNotHaveDuplicates().isSubsetOf(tools);
+            assertThat(profile).as(stage).hasSize(10).doesNotHaveDuplicates().isSubsetOf(tools);
             discoverable.addAll(profile);
         });
         for (var tool : phase5) {

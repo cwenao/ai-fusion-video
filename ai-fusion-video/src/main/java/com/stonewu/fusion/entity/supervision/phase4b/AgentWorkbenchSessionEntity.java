@@ -18,6 +18,8 @@ import java.time.LocalDateTime;
 public class AgentWorkbenchSessionEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private String principalKey;
+    private String leaseIdsJson;
     private Long projectId;
     private Long runId;
     private String stageCode;

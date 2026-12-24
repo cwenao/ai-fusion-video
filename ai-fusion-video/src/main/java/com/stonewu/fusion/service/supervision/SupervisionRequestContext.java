@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -12,14 +13,15 @@ public final class SupervisionRequestContext {
             String dispatchId,
             String overrideToken,
             boolean humanOverride,
+            List<String> leaseTokens,
             boolean trustedSystemWriteback) {
 
         public Scope(String holderId, String dispatchId, String overrideToken, boolean humanOverride) {
-            this(holderId, dispatchId, overrideToken, humanOverride, false);
+            this(holderId, dispatchId, overrideToken, humanOverride, List.of(), false);
         }
 
         public static Scope empty() {
-            return new Scope(null, null, null, false, false);
+            return new Scope(null, null, null, false, List.of(), false);
         }
     }
 
@@ -36,7 +38,8 @@ public final class SupervisionRequestContext {
     public static <T> T runWith(Scope scope, Supplier<T> action) {
         Scope sanitized = scope == null
                 ? null
-                : new Scope(scope.holderId(), scope.dispatchId(), scope.overrideToken(), scope.humanOverride(), false);
+                : new Scope(scope.holderId(), scope.dispatchId(), scope.overrideToken(), scope.humanOverride(),
+                        scope.leaseTokens(), false);
         return executeWithScope(sanitized, action);
     }
 
@@ -57,6 +60,7 @@ public final class SupervisionRequestContext {
                 current.dispatchId(),
                 current.overrideToken(),
                 current.humanOverride(),
+                current.leaseTokens(),
                 true);
         return executeWithScope(trusted, action);
     }

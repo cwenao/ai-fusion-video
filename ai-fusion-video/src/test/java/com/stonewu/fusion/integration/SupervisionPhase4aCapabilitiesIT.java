@@ -322,8 +322,8 @@ class SupervisionPhase4aCapabilitiesIT {
         assertThat(fxRendered.path("renderedFxMediaId").asText()).isNotBlank();
 
         // 租约锁保护验证：其他人持锁时拒绝写入
-        leaseService.acquire(projectId, List.of(new TargetLeaseService.LeaseTarget(TargetKinds.SHOT, shot1.getId())),
-                "other-worker", "d-1", 300, "test");
+        SupervisionTestActor.as(user.getId(), () -> leaseService.acquire(projectId, List.of(new TargetLeaseService.LeaseTarget(TargetKinds.SHOT, shot1.getId())),
+                "other-worker", "d-1", 300, "test"));
         assertThat(postJson(base + "/manga-fx", jwt, Map.of(
                 "shotId", shot1.getId(), "panelLayout", "FULL")).statusCode()).isEqualTo(409);
         // 锁定基线保护验证

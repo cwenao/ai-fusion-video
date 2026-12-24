@@ -15,6 +15,7 @@ import com.stonewu.fusion.service.mcp.McpProjectCredentials.ProjectGrant;
 import com.stonewu.fusion.service.resource.ResourceQueryService;
 import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
 import com.stonewu.fusion.service.supervision.IdempotencyLedgerService;
+import com.stonewu.fusion.service.supervision.IdempotencyLedgerService.LedgerResult;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
@@ -79,19 +80,18 @@ class McpProjectGeneration {
     }
 
     ObjectNode start(ProjectGrant grant, McpProjectTool tool, ObjectNode args, String key) {
-        String runId = ProjectGenerationScope.RUN_ID_PREFIX + json.hash(List.of(grant.actor(), key)).substring(0, 60);
-        String requestHash = json.hash(args);
-        String rawRequestId = args.path("requestId").asText(null);
-        if (idempotencyLedger != null && rawRequestId != null && !rawRequestId.isBlank()) {
-            ObjectNode fingerprint = args.deepCopy();
-            fingerprint.remove("requestId");
-            var replayed = idempotencyLedger.lookup(grant.projectId(), tool.toolName(), rawRequestId, fingerprint);
-            if (replayed.isPresent()) {
-                ObjectNode receipt = replayed.get().receipt().deepCopy();
-                receipt.put("replayed", true);
-                return receipt;
-            }
-        }
+        var payload = McpSupervisionArguments.payload(args);
+        String requestId = args.path("requestId").asText();
+        String runId = ProjectGenerationScope.RUN_ID_PREFIX
+                + json.hash(List.of(grant.principal().key(), key)).substring(0, 60);
+        var result = idempotencyLedger.executeIdempotent(grant.projectId(), grant.actor().userId(), tool.toolName(),
+                requestId, payload, () -> new LedgerResult(runId,
+                        submit(grant, tool, args, runId, requestId, json.hash(payload)), false));
+        return result.replayed() ? result.receipt().deepCopy().put("replayed", true) : result.receipt();
+    }
+
+    private ObjectNode submit(ProjectGrant grant, McpProjectTool tool, ObjectNode args, String runId,
+                              String rawRequestId, String requestHash) {
         var existing = runs.findRun(runId);
         if (existing != null) {
             var scope = scope(grant, existing);
@@ -103,10 +103,11 @@ class McpProjectGeneration {
             case ASSET_IMAGE_GENERATE, ASSET_IMAGE_BATCH_GENERATE -> new ProjectGenerationScope(grant.projectId(),
                     ProjectMediaPipeline.ASSET, null, tool == McpProjectTool.ASSET_IMAGE_GENERATE
                     ? List.of(id(args, "assetItemId")) : ids(args, "assetItemIds"), args.path("regenerate").asBoolean(),
-                    requestHash);
+                    requestHash, grant.principal().key());
             case STORYBOARD_VIDEO_GENERATE, STORYBOARD_VIDEO_BATCH_GENERATE -> new ProjectGenerationScope(grant.projectId(),
                     ProjectMediaPipeline.VIDEO, id(args, "sceneId"), tool == McpProjectTool.STORYBOARD_VIDEO_GENERATE
-                    ? List.of(id(args, "shotId")) : ids(args, "shotIds"), args.path("regenerate").asBoolean(), requestHash);
+                    ? List.of(id(args, "shotId")) : ids(args, "shotIds"), args.path("regenerate").asBoolean(),
+                    requestHash, grant.principal().key());
             default -> throw new IllegalStateException("MCP 工具未登记生成流程");
         };
         // 1. 先执行无副作用的租约与覆写资格预检，不消费令牌、不扣减预算
@@ -120,14 +121,7 @@ class McpProjectGeneration {
                 .onErrorMap(TimeoutException.class, failure -> new McpProjectFailure(503, "GENERATION_ADMISSION_TIMEOUT",
                         "暂未收到生成任务回执，请使用原 requestId 重试", Map.of()))
                 .block();
-        ObjectNode receipt = status(grant, runId);
-        if (idempotencyLedger != null && rawRequestId != null && !rawRequestId.isBlank()) {
-            ObjectNode fingerprint = args.deepCopy();
-            fingerprint.remove("requestId");
-            idempotencyLedger.record(grant.projectId(), grant.actor().userId(), tool.toolName(),
-                    rawRequestId, fingerprint, runId, receipt);
-        }
-        return receipt;
+        return status(grant, runId);
     }
 
     private void verifySupervisionEligibility(ProjectGrant grant, ProjectGenerationScope scope, ObjectNode args) {
@@ -135,13 +129,9 @@ class McpProjectGeneration {
         String holderId = args.path("holderId").asText(null);
         String overrideToken = args.path("overrideToken").asText(null);
         for (Long targetId : scope.targetIds()) {
-            if (leaseService != null) {
-                leaseService.requireWriteAllowed(grant.projectId(), targetKind, targetId, holderId);
-            }
-            if (governanceService != null) {
-                governanceService.verifyWritableWithoutConsume(
-                        grant.projectId(), targetKind, targetId, true, scope.regenerate(), overrideToken, false);
-            }
+            leaseService.requireWriteAllowed(grant.projectId(), targetKind, targetId, holderId);
+            governanceService.verifyWritableWithoutConsume(
+                    grant.projectId(), targetKind, targetId, true, scope.regenerate(), overrideToken, false);
         }
     }
 
@@ -152,20 +142,14 @@ class McpProjectGeneration {
         String overrideToken = args.path("overrideToken").asText(null);
         // 先校验并发租约，再消费单次覆写令牌与算力预算；预算不足在令牌消费前优先阻断，避免烧毁单次令牌
         for (Long targetId : scope.targetIds()) {
-            if (leaseService != null) {
-                leaseService.requireWriteAllowed(grant.projectId(), targetKind, targetId, holderId);
-            }
+            leaseService.requireWriteAllowed(grant.projectId(), targetKind, targetId, holderId);
         }
-        if (budgetService != null) {
-            String opType = scope.pipeline() == ProjectMediaPipeline.ASSET ? "ASSET_IMAGE" : "STORYBOARD_VIDEO";
-            budgetService.checkAndConsume(
-                    grant.projectId(), opType, scope.targetIds().size(), runId, rawRequestId, grant.actor().userId());
-        }
+        String opType = scope.pipeline() == ProjectMediaPipeline.ASSET ? "ASSET_IMAGE" : "STORYBOARD_VIDEO";
+        budgetService.checkAndConsume(
+                grant.projectId(), opType, scope.targetIds().size(), runId, rawRequestId, grant.actor().userId());
         for (Long targetId : scope.targetIds()) {
-            if (governanceService != null) {
-                governanceService.requireWritable(
-                        grant.projectId(), targetKind, targetId, true, scope.regenerate(), overrideToken, false);
-            }
+            governanceService.requireWritable(
+                    grant.projectId(), targetKind, targetId, true, scope.regenerate(), overrideToken, false);
         }
     }
 
@@ -222,7 +206,11 @@ class McpProjectGeneration {
                 || run.getParentRunId() != null) {
             throw McpProjectFailure.missing();
         }
-        return ProjectGenerationScope.fromRun(run, json);
+        var scope = ProjectGenerationScope.fromRun(run, json);
+        if (scope == null || !grant.principal().key().equals(scope.principalKey())) {
+            throw McpProjectFailure.missing();
+        }
+        return scope;
     }
 
     private ObjectNode describe(AgentRun run, ProjectGenerationScope scope) {

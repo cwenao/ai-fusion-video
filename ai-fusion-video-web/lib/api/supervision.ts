@@ -31,7 +31,11 @@ export interface GovernanceSnapshot {
 }
 
 export interface LeaseView {
-  leaseToken: string;
+  leaseId: number;
+  targetKey: string;
+  status: "ACTIVE" | "RELEASED" | "EXPIRED";
+  ownedByCurrentPrincipal: boolean;
+  canForceRelease: boolean;
   projectId: number;
   targetKind: string;
   targetId: number;
@@ -303,7 +307,7 @@ export const supervisionApi = {
     return http.get<never, LeaseView[]>(`/api/supervision/projects/${projectId}/leases`);
   },
 
-  releaseLease(projectId: number, body: { leaseToken: string; holderId?: string; force?: boolean }) {
+  releaseLease(projectId: number, body: { leaseId: number; force: true } | { leaseToken: string; holderId: string; force?: false }) {
     return http.post<never, LeaseView>(
       `/api/supervision/projects/${projectId}/leases/release`,
       body,

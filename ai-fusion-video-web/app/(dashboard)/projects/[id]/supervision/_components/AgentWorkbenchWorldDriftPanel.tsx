@@ -44,6 +44,7 @@ const STAGE_ITEMS: { value: WorkbenchStageCode; label: string }[] = (
 export function AgentWorkbenchWorldDriftPanel({ projectId }: Props) {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [grants, setGrants] = useState(() => new Map<number, string[]>());
   const [sessions, setSessions] = useState<WorkbenchSessionView[]>([]);
   const [snapshots, setSnapshots] = useState<WorldStateSnapshotView[]>([]);
   const [driftAudits, setDriftAudits] = useState<GoldenDriftAuditView[]>([]);
@@ -76,16 +77,37 @@ export function AgentWorkbenchWorldDriftPanel({ projectId }: Props) {
   const [deadCode, setDeadCode] = useState("HAND_DEFORM");
   const [deadDirective, setDeadDirective] = useState("");
 
+  const [sessionRevision, setSessionRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    const holder = holderId.trim();
+    const timer = window.setTimeout(async () => {
+      try {
+        const rows = holder ? await supervisionPhase4bApi.listWorkbenchSessions(projectId, holder) : [];
+        if (active) {
+          setSessions(rows);
+        }
+      } catch (error) {
+        if (active) {
+          toastApiError(error, "加载工作台会话失败");
+        }
+      }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [holderId, projectId, sessionRevision]);
+
   const loadAll = useCallback(async () => {
     try {
       setLoading(true);
-      const [sessionList, snapList, auditList, deadList] = await Promise.all([
-        supervisionPhase4bApi.listWorkbenchSessions(projectId),
+      setSessionRevision((revision) => revision + 1);
+      const [snapList, auditList, deadList] = await Promise.all([
         supervisionPhase4bApi.listWorldStateSnapshots(projectId),
         supervisionPhase4bApi.listGoldenDriftAudits(projectId),
         supervisionPhase4bApi.listDeadEndMemories(projectId, { activeOnly: true }),
       ]);
-      setSessions(sessionList);
       setSnapshots(snapList);
       setDriftAudits(auditList);
       setDeadEnds(deadList);
@@ -109,6 +131,7 @@ export function AgentWorkbenchWorldDriftPanel({ projectId }: Props) {
         holderId: holderId.trim(),
         tokenBudget: Number(tokenBudget) || 2400,
       });
+      setGrants((current) => new Map(current).set(created.id, created.leaseTokens));
       toast.success(`已检出 ${created.stageCode} 工作台（白名单 ${created.curatedToolNames.length} 工具）`);
       await loadAll();
     } catch (error) {
@@ -119,14 +142,24 @@ export function AgentWorkbenchWorldDriftPanel({ projectId }: Props) {
   };
 
   const handleCommitSession = async (session: WorkbenchSessionView, abort = false) => {
+    const leaseTokens = grants.get(session.id);
+    if (!leaseTokens) {
+      return;
+    }
     try {
       setSubmitting(true);
       await supervisionPhase4bApi.commitWorkbench(projectId, {
         sessionId: session.id,
-        holderId: session.holderId,
+        holderId: holderId.trim(),
+        leaseTokens,
         completedGateCodes: abort ? [] : session.gateChecklist,
         abort,
         commitNote: abort ? "控制台人工中止" : "核对单全部通过并提交",
+      });
+      setGrants((current) => {
+        const remaining = new Map(current);
+        remaining.delete(session.id);
+        return remaining;
       });
       toast.success(abort ? `已中止会话 #${session.id}` : `已提交会话 #${session.id} 并释放租约`);
       await loadAll();
@@ -306,7 +339,7 @@ export function AgentWorkbenchWorldDriftPanel({ projectId }: Props) {
                   白名单 {session.curatedToolNames.length} 工具 · 门禁 {session.gateChecklist.length} 项 · 持锁人 {session.holderId}
                 </div>
               </div>
-              {session.sessionStatus === "ACTIVE" && (
+              {session.sessionStatus === "ACTIVE" && session.holderId === holderId.trim() && grants.has(session.id) && (
                 <div className="flex gap-2">
                   <Button variant="secondary" onClick={() => handleCommitSession(session, false)} disabled={submitting}>
                     通过并提交

@@ -18,7 +18,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 
 import static com.stonewu.fusion.service.mcp.McpProjectValues.id;
 
@@ -41,7 +40,7 @@ class McpProjectPhase2aSupervision {
         long projectId = grant.projectId();
         long actorId = grant.actor().userId();
         return switch (tool) {
-            case BIBLE_VARIANT_UPSERT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case BIBLE_VARIANT_UPSERT -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new SeriesBibleService.CharacterVariantUpsertRequest(
                         id(args, "characterAssetId"),
                         args.path("variantCode").asText(),
@@ -59,9 +58,9 @@ class McpProjectPhase2aSupervision {
                         optInt(args, "expectedVersion"));
                 return json.object(Map.of("variant", bibleService.upsertCharacterVariant(projectId, req, actorId)));
             });
-            case BIBLE_SCENE_RIG_UPSERT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case BIBLE_SCENE_RIG_UPSERT -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 Map<String, String> variantMap = new LinkedHashMap<>();
-                if (args.has("characterVariantMap") && args.get("characterVariantMap").isObject()) {
+                if (args.hasNonNull("characterVariantMap") && args.get("characterVariantMap").isObject()) {
                     args.get("characterVariantMap").fields()
                             .forEachRemaining(e -> variantMap.put(e.getKey(), e.getValue().asText()));
                 }
@@ -91,7 +90,7 @@ class McpProjectPhase2aSupervision {
                 Long sceneId = optId(args, "sceneId");
                 String profile = args.path("modelProfile").asText(null);
                 List<StoryboardPacingPlannerService.ShotPlanInput> shots = null;
-                if (args.has("shots") && args.get("shots").isArray()) {
+                if (args.hasNonNull("shots") && args.get("shots").isArray()) {
                     shots = new ArrayList<>();
                     for (JsonNode n : args.get("shots")) {
                         shots.add(new StoryboardPacingPlannerService.ShotPlanInput(
@@ -110,7 +109,7 @@ class McpProjectPhase2aSupervision {
                         new StoryboardPacingPlannerService.ShotPlanValidateRequest(sceneId, profile, shots));
                 yield json.object(report);
             }
-            case VIDEO_PROMPT_COMPILE -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case VIDEO_PROMPT_COMPILE -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new VideoPromptCompilerService.VideoPromptCompileRequest(
                         optId(args, "episodeId"),
                         optId(args, "sceneId"),
@@ -133,12 +132,12 @@ class McpProjectPhase2aSupervision {
                         optId(args, "sceneId"),
                         args.path("modelProfile").asText(null),
                         optDouble(args, "targetDurationSec"),
-                        args.has("slots") ? parseSlots(args.path("slots")) : null,
+                        args.hasNonNull("slots") ? parseSlots(args.path("slots")) : null,
                         args.path("rawPromptText").asText(null),
                         optInt(args, "minPassScore"));
                 yield json.object(promptCompiler.evaluateCompletenessGate(projectId, req));
             }
-            case VLM_CRITIC_EVALUATE -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case VLM_CRITIC_EVALUATE -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new VlmContinuityCriticService.CriticEvaluateRequest(
                         args.path("targetKind").asText(),
                         id(args, "targetId"),
@@ -158,7 +157,7 @@ class McpProjectPhase2aSupervision {
                 res.put("report", report);
                 yield json.object(res);
             }
-            case VOICE_CAST_UPSERT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case VOICE_CAST_UPSERT -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new AnimaticAndTimelineService.VoiceCastUpsertRequest(
                         id(args, "characterAssetId"),
                         args.path("voiceCode").asText(),
@@ -170,7 +169,7 @@ class McpProjectPhase2aSupervision {
                         optInt(args, "expectedVersion"));
                 return json.object(Map.of("voiceCast", timelineService.upsertVoiceCast(projectId, req, actorId)));
             });
-            case DIALOGUE_AUDIO_BIND -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case DIALOGUE_AUDIO_BIND -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new AnimaticAndTimelineService.DialogueAudioBindRequest(
                         optId(args, "episodeId"),
                         optId(args, "sceneId"),
@@ -186,7 +185,7 @@ class McpProjectPhase2aSupervision {
                         optInt(args, "expectedVersion"));
                 return json.object(Map.of("dialogueAudio", timelineService.bindDialogueAudio(projectId, req, grant.actor())));
             });
-            case ANIMATIC_RENDER -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case ANIMATIC_RENDER -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new AnimaticAndTimelineService.AnimaticRenderRequest(
                         optId(args, "manifestId"),
                         optId(args, "episodeId"),
@@ -198,7 +197,7 @@ class McpProjectPhase2aSupervision {
                         optBool(args, "submitMilestoneLock"));
                 return json.object(timelineService.renderAnimatic(projectId, req, grant.actor()));
             });
-            case TIMELINE_MANIFEST_UPSERT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case TIMELINE_MANIFEST_UPSERT -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new AnimaticAndTimelineService.TimelineManifestUpsertRequest(
                         optId(args, "episodeId"),
                         optId(args, "sceneId"),
@@ -213,7 +212,7 @@ class McpProjectPhase2aSupervision {
                         optInt(args, "expectedVersion"));
                 return json.object(Map.of("manifest", timelineService.upsertTimelineManifest(projectId, req, actorId)));
             });
-            case TIMELINE_HOT_SWAP_SHOT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case TIMELINE_HOT_SWAP_SHOT -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var res = timelineService.refreshShotMediaOnTimeline(
                         projectId,
                         optId(args, "episodeId"),
@@ -223,7 +222,7 @@ class McpProjectPhase2aSupervision {
                         actorId);
                 return json.object(res);
             });
-            case TIMELINE_RENDER_ROUGH_CUT -> executeIdempotent(projectId, actorId, tool.toolName(), args, () -> {
+            case TIMELINE_RENDER_ROUGH_CUT -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new AnimaticAndTimelineService.RoughCutRenderRequest(
                         optId(args, "manifestId"),
                         optId(args, "episodeId"),
@@ -237,18 +236,6 @@ class McpProjectPhase2aSupervision {
             }
             default -> throw new IllegalStateException("未处理的 Phase 2A 工具: " + tool);
         };
-    }
-
-    private ObjectNode executeIdempotent(long projectId, long actorId, String operationCode, ObjectNode args,
-                                         Supplier<ObjectNode> action) {
-        String requestId = args.path("requestId").asText(null);
-        ObjectNode fingerprint = args.deepCopy();
-        fingerprint.remove("requestId");
-        var res = idempotencyLedger.executeIdempotent(projectId, actorId, operationCode, requestId, fingerprint,
-                () -> new IdempotencyLedgerService.LedgerResult(null, action.get(), false));
-        ObjectNode data = res.receipt().deepCopy();
-        data.put("replayed", res.replayed());
-        return data;
     }
 
     private VideoPromptCompilerService.VideoPromptSlots parseSlots(JsonNode node) {
@@ -355,28 +342,28 @@ class McpProjectPhase2aSupervision {
     }
 
     private Long optId(JsonNode node, String field) {
-        if (node == null || !node.has(field) || node.get(field).isNull()) {
+        if (node == null || !node.hasNonNull(field)) {
             return null;
         }
         return McpProjectValues.parseId(node.get(field), field);
     }
 
     private Integer optInt(JsonNode node, String field) {
-        if (node == null || !node.has(field) || node.get(field).isNull()) {
+        if (node == null || !node.hasNonNull(field)) {
             return null;
         }
         return node.get(field).intValue();
     }
 
     private Double optDouble(JsonNode node, String field) {
-        if (node == null || !node.has(field) || node.get(field).isNull()) {
+        if (node == null || !node.hasNonNull(field)) {
             return null;
         }
         return node.get(field).asDouble();
     }
 
     private Boolean optBool(JsonNode node, String field) {
-        if (node == null || !node.has(field) || node.get(field).isNull()) {
+        if (node == null || !node.hasNonNull(field)) {
             return null;
         }
         return node.get(field).asBoolean();

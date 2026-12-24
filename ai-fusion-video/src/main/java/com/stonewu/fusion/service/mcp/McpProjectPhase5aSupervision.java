@@ -1,6 +1,5 @@
 package com.stonewu.fusion.service.mcp;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.*;
 import com.stonewu.fusion.service.canvas.CanvasJson;
@@ -11,13 +10,10 @@ import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.phase5a.DeltaReviewAndProviderGatewayService;
 import com.stonewu.fusion.service.supervision.phase5a.ExecutableScriptIrAndBudgetGateService;
 import com.stonewu.fusion.service.supervision.phase5a.KinematicActionAndHitStopService;
-
 import lombok.RequiredArgsConstructor;
-
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
 import java.util.Map;
 
 @Component
@@ -29,7 +25,6 @@ class McpProjectPhase5aSupervision {
     private final DeltaReviewAndProviderGatewayService service;
     private final IdempotencyLedgerService ledger;
     private final CanvasJson json;
-    private final ObjectMapper mapper;
 
     ObjectNode execute(McpProjectTool tool, ProjectGrant grant, ObjectNode args) {
         long projectId = grant.projectId();
@@ -38,8 +33,7 @@ class McpProjectPhase5aSupervision {
         }
         var actor = grant.actor();
         String requestId = args.path("requestId").asText();
-        var input = args.deepCopy();
-        input.remove(List.of("projectId", "requestId", "holderId", "dispatchId", "overrideToken"));
+        var input = McpSupervisionArguments.payload(args);
         var execution = ledger.executeIdempotent(projectId, actor.userId(), tool.toolName(), requestId, input, () -> {
             Object result = switch (tool) {
                 case SCRIPT_IR_COMPILE_AND_GATE ->
@@ -63,7 +57,7 @@ class McpProjectPhase5aSupervision {
 
     private <T> T read(ObjectNode input, Class<T> type) {
         try {
-            return mapper.convertValue(input, type);
+            return McpSupervisionArguments.decode(input, type);
         } catch (IllegalArgumentException invalid) {
             throw new SupervisionException(400, "BAD_REQUEST", "请核对编号和请求参数", Map.of());
         }

@@ -163,9 +163,19 @@ class GenerationExecutionWiringIT {
                 "assetItemId", Long.toString(itemId), "imageModelId", Long.toString(fixture.id),
                 "orchestrationModelId", Long.toString(model));
         String tool = "fusion_asset_image_generate";
-        var racing = CompletableFuture.supplyAsync(() -> mcpCall(write, tool, args));
+        var racing = CompletableFuture.supplyAsync(() -> mcpResult(write, tool, args));
+        var other = mcpResult(write, tool, args);
+        var pair = List.of(other, racing.get(30, TimeUnit.SECONDS));
         String runId = mcpCall(write, tool, args).path("runId").asText();
-        assertThat(racing.get(30, TimeUnit.SECONDS).path("runId").asText()).isEqualTo(runId);
+        assertThat(runId).isNotBlank();
+        assertThat(pair).anyMatch(result -> result.at("/data/runId").asText().equals(runId));
+        for (var result : pair) {
+            if (result.path("ok").asBoolean()) {
+                assertThat(result.at("/data/runId").asText()).isEqualTo(runId);
+            } else {
+                assertThat(result.at("/error/code").asText()).isEqualTo("REQUEST_IN_PROGRESS");
+            }
+        }
         awaitMcpRun(write, project, runId);
         var written = ok(get("/api/asset/item/" + itemId, fixture.headers));
         assertThat(written.path("imageUrl").asText()).startsWith("media://");
@@ -228,7 +238,10 @@ class GenerationExecutionWiringIT {
         var started = mcpCall(write, "fusion_storyboard_video_batch_generate", Map.of("projectId", Long.toString(project),
                 "requestId", "scene-videos-1", "sceneId", sceneId, "shotIds", ids, "orchestrationModelId",
                 Long.toString(model)));
-        awaitMcpRun(read, project, started.path("runId").asText());
+        String runId = started.path("runId").asText();
+        assertThat(mcpResult(read, "fusion_generation_get", Map.of("projectId", Long.toString(project), "runId", runId))
+                .at("/error/code").asText()).isEqualTo("RESOURCE_NOT_FOUND");
+        awaitMcpRun(write, project, runId);
         var links = mcpCall(read, "fusion_storyboard_video_batch_get", Map.of("projectId", Long.toString(project),
                 "sceneId", sceneId, "shotIds", ids)).path("items");
         assertThat(links.findValuesAsText("shotId")).containsExactlyElementsOf(ids);
@@ -270,11 +283,15 @@ class GenerationExecutionWiringIT {
         return headers;
     }
 
-    private JsonNode mcpCall(HttpHeaders headers, String tool, Map<String, ?> arguments) {
+    private JsonNode mcpResult(HttpHeaders headers, String tool, Map<String, ?> arguments) {
         var response = http.postForEntity("/api/mcp", new HttpEntity<>(Map.of("jsonrpc", "2.0", "id", 1,
                 "method", "tools/call", "params", Map.of("name", tool, "arguments", arguments)), headers), JsonNode.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        var result = response.getBody().at("/result/structuredContent");
+        return response.getBody().at("/result/structuredContent");
+    }
+
+    private JsonNode mcpCall(HttpHeaders headers, String tool, Map<String, ?> arguments) {
+        var result = mcpResult(headers, tool, arguments);
         assertThat(result.path("ok").asBoolean()).withFailMessage(result.toString()).isTrue();
         return result.path("data");
     }

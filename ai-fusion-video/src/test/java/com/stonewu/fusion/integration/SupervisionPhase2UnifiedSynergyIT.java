@@ -38,7 +38,6 @@ import com.stonewu.fusion.service.supervision.PartialSignOffService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.service.supervision.TargetKinds;
-import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
 import com.stonewu.fusion.service.supervision.phase2a.StoryboardPacingPlannerService;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
@@ -81,6 +80,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -178,8 +178,6 @@ class SupervisionPhase2UnifiedSynergyIT {
     EventOutboxMapper eventOutboxMapper;
     @Autowired
     TargetGovernanceService governanceService;
-    @Autowired
-    TargetLeaseService leaseService;
     @Autowired
     BudgetObservabilityService budgetService;
     @Autowired
@@ -801,8 +799,11 @@ class SupervisionPhase2UnifiedSynergyIT {
             // 锁定 shotA 并由 worker-alpha 持有并发租约
             governanceService.transition(projectAId, TargetKinds.SHOT, shotA.getId(),
                     null, TargetGovernanceState.LOCKED, user.getId(), "终稿锁定", null, true);
-            leaseService.acquire(projectAId, List.of(new TargetLeaseService.LeaseTarget(TargetKinds.SHOT, shotA.getId())),
-                    "worker-alpha", "disp-alpha", 300, "独占测试");
+            var grant = mcpCall(mcpTokenA, "fusion_governance_lease_acquire", Map.of(
+                    "projectId", projectAId.toString(), "requestId", "acquire-alpha", "holderId", "worker-alpha",
+                    "targets", List.of(Map.of("targetKind", "shot", "targetId", shotA.getId().toString()))));
+            String proof = grant.at("/data/leases/0/leaseToken").asText();
+            assertThat(proof).isNotBlank();
 
             // 1) 异主无租约调用 hot-swap / dialogue_audio_bind / L1 autoApply 均触发 LEASE_CONFLICT
             JsonNode hsLeaseFail = mcpCall(mcpTokenA, "fusion_timeline_hot_swap_shot", Map.of(
@@ -830,14 +831,14 @@ class SupervisionPhase2UnifiedSynergyIT {
             // 2) 匹配 holderId 但无 overrideToken -> 全部被 LOCKED_OVERWRITE_FORBIDDEN 拦截
             JsonNode hsLockFail = mcpCall(mcpTokenA, "fusion_timeline_hot_swap_shot", Map.of(
                     "projectId", String.valueOf(projectAId), "requestId", "h-hs-lock-1",
-                    "shotId", String.valueOf(shotA.getId()), "newMediaId", videoA2, "holderId", "worker-alpha"));
+                    "shotId", String.valueOf(shotA.getId()), "newMediaId", videoA2, "holderId", "worker-alpha", "leaseToken", proof));
             assertThat(hsLockFail.path("ok").asBoolean()).isFalse();
             assertThat(hsLockFail.at("/error/code").asText()).isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
 
             JsonNode voLockFail = mcpCall(mcpTokenA, "fusion_dialogue_audio_bind", Map.of(
                     "projectId", String.valueOf(projectAId), "requestId", "h-vo-lock-1",
                     "shotId", String.valueOf(shotA.getId()), "generateGuideTrack", true, "guideDurationSec", 2.5,
-                    "syncShotDuration", true, "holderId", "worker-alpha"));
+                    "syncShotDuration", true, "holderId", "worker-alpha", "leaseToken", proof));
             assertThat(voLockFail.path("ok").asBoolean()).isFalse();
             assertThat(voLockFail.at("/error/code").asText()).isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
 
@@ -846,7 +847,7 @@ class SupervisionPhase2UnifiedSynergyIT {
                     "targetKind", "shot", "targetId", String.valueOf(shotA.getId()),
                     "directorComment", "结尾拖沓切点割裂", "preferredLevel", "L1_TIMELINE_AUDIO_TRIM",
                     "autoApplyL1ToTimeline", true, "timelineManifestId", String.valueOf(manifestAId),
-                    "holderId", "worker-alpha"));
+                    "holderId", "worker-alpha", "leaseToken", proof));
             assertThat(l1LockFail.path("ok").asBoolean()).isFalse();
             assertThat(l1LockFail.at("/error/code").asText()).isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
 
@@ -855,23 +856,25 @@ class SupervisionPhase2UnifiedSynergyIT {
             JsonNode hsAllowed = mcpCall(mcpTokenA, "fusion_timeline_hot_swap_shot", Map.of(
                     "projectId", String.valueOf(projectAId), "requestId", "h-hs-ok-1",
                     "shotId", String.valueOf(shotA.getId()), "newMediaId", videoA2,
-                    "holderId", "worker-alpha", "overrideToken", tok1));
+                    "holderId", "worker-alpha", "leaseToken", proof, "overrideToken", tok1));
             assertThat(hsAllowed.path("ok").asBoolean()).isTrue();
 
             String tok2 = issueOverrideTokenForShot(jwt, projectAId, shotA.getId());
             JsonNode voAllowed = mcpCall(mcpTokenA, "fusion_dialogue_audio_bind", Map.of(
                     "projectId", String.valueOf(projectAId), "requestId", "h-vo-ok-1",
                     "shotId", String.valueOf(shotA.getId()), "generateGuideTrack", true, "guideDurationSec", 2.4,
-                    "syncShotDuration", true, "holderId", "worker-alpha", "overrideToken", tok2));
+                    "syncShotDuration", true, "holderId", "worker-alpha", "leaseToken", proof, "overrideToken", tok2));
             assertThat(voAllowed.path("ok").asBoolean()).isTrue();
 
             String tok3 = issueOverrideTokenForShot(jwt, projectAId, shotA.getId());
-            JsonNode l1Allowed = mcpCall(mcpTokenA, "fusion_repair_annotate_and_compile", Map.of(
+            var repairArgs = new LinkedHashMap<String, Object>(Map.of(
                     "projectId", String.valueOf(projectAId), "requestId", "h-l1-ok-1",
                     "targetKind", "shot", "targetId", String.valueOf(shotA.getId()),
                     "directorComment", "结尾拖沓切点割裂", "preferredLevel", "L1_TIMELINE_AUDIO_TRIM",
                     "autoApplyL1ToTimeline", true, "timelineManifestId", String.valueOf(manifestAId),
                     "holderId", "worker-alpha", "overrideToken", tok3));
+            repairArgs.put("leaseToken", proof);
+            JsonNode l1Allowed = mcpCall(mcpTokenA, "fusion_repair_annotate_and_compile", repairArgs);
             assertThat(l1Allowed.path("ok").asBoolean()).isTrue();
             assertThat(l1Allowed.at("/data/prescription/status").asText()).isEqualTo("APPLIED");
 

@@ -4,12 +4,15 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.ai.AgentRun;
+import com.stonewu.fusion.entity.ai.AiModel;
+import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.asset.AssetItem;
 import com.stonewu.fusion.entity.generation.GenerationSubmissionEntity;
 import com.stonewu.fusion.entity.generation.ImageItem;
 import com.stonewu.fusion.entity.generation.ImageTask;
 import com.stonewu.fusion.entity.project.Project;
+import com.stonewu.fusion.entity.project.ProjectMember;
 import com.stonewu.fusion.entity.script.Script;
 import com.stonewu.fusion.entity.script.ScriptEpisode;
 import com.stonewu.fusion.entity.script.ScriptSceneItem;
@@ -18,15 +21,19 @@ import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.storyboard.StoryboardScene;
 import com.stonewu.fusion.entity.supervision.ComputeLedgerEntity;
+import com.stonewu.fusion.entity.supervision.IdempotencyLedgerEntity;
 import com.stonewu.fusion.entity.supervision.OverrideAuthorizationEntity;
 import com.stonewu.fusion.entity.system.User;
 import com.stonewu.fusion.mapper.ai.AgentRunMapper;
+import com.stonewu.fusion.mapper.ai.AiModelMapper;
+import com.stonewu.fusion.mapper.ai.ApiConfigMapper;
 import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.stonewu.fusion.mapper.asset.AssetMapper;
 import com.stonewu.fusion.mapper.generation.GenerationSubmissionMapper;
 import com.stonewu.fusion.mapper.generation.ImageItemMapper;
 import com.stonewu.fusion.mapper.generation.ImageTaskMapper;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
+import com.stonewu.fusion.mapper.project.ProjectMemberMapper;
 import com.stonewu.fusion.mapper.script.ScriptEpisodeMapper;
 import com.stonewu.fusion.mapper.script.ScriptMapper;
 import com.stonewu.fusion.mapper.script.ScriptSceneItemMapper;
@@ -35,6 +42,7 @@ import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardSceneMapper;
 import com.stonewu.fusion.mapper.supervision.ComputeLedgerMapper;
+import com.stonewu.fusion.mapper.supervision.IdempotencyLedgerMapper;
 import com.stonewu.fusion.mapper.supervision.OverrideAuthorizationMapper;
 import com.stonewu.fusion.mapper.system.UserMapper;
 import com.stonewu.fusion.security.TokenService;
@@ -45,7 +53,9 @@ import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.generation.ProjectMediaCompletion;
 import com.stonewu.fusion.service.generation.job.GenerationRequestRepository;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials;
+import com.stonewu.fusion.service.mcp.McpProjectFailure;
 import com.stonewu.fusion.service.media.MediaIntakeService;
+import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
@@ -59,6 +69,8 @@ import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -74,7 +86,6 @@ import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import javax.imageio.ImageIO;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.net.URI;
@@ -84,6 +95,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -93,6 +105,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.imageio.ImageIO;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -200,7 +213,225 @@ class SupervisionFiveCapabilitiesIT {
     @Autowired
     ObjectMapper objectMapper;
 
+    @Autowired
+    AiModelMapper models;
+    @Autowired
+    ProjectMemberMapper members;
+    @Autowired
+    ApiConfigMapper providers;
+    @Autowired
+    IdempotencyLedgerMapper reservations;
+
     private final HttpClient http = HttpClient.newHttpClient();
+
+    @Test
+    void concurrentMcpWritesAndVideoAdmissionsAreScopedToCredentials() throws Exception {
+        var owner = createUser();
+        var actor = new CanvasActor(owner.getId(), null);
+        var project = createProject(owner.getId(), "凭证隔离").getId();
+        String id = project.toString();
+        var first = mcpCredentials.issue(id, actor, "执行一", McpProjectCredentials.READ_WRITE, 3600);
+        var second = mcpCredentials.issue(id, actor, "执行二", McpProjectCredentials.READ_WRITE, 3600);
+        var board = Storyboard.builder().projectId(project).title("并行制作").ownerType(1)
+                .ownerId(owner.getId()).version(0).build();
+        storyboardMapper.insert(board);
+        var ep = StoryboardEpisode.builder().storyboardId(board.getId()).episodeNumber(1).version(0).build();
+        storyboardEpisodeMapper.insert(ep);
+        var scene = StoryboardScene.builder().storyboardId(board.getId()).episodeId(ep.getId())
+                .sceneNumber("1").version(0).build();
+        storyboardSceneMapper.insert(scene);
+        var shot = StoryboardItem.builder().storyboardId(board.getId()).storyboardEpisodeId(ep.getId())
+                .storyboardSceneId(scene.getId()).shotNumber("1").content("夜景").videoPrompt("窗外下雨")
+                .generatedVideoUrl("/media/completed.mp4").version(0).build();
+        storyboardItemMapper.insert(shot);
+        String target = "SHOT:" + shot.getId();
+        String tool = "fusion_dead_end_memory_record_or_list";
+        var write = Map.<String, Object>of("projectId", id, "requestId", "same", "action", "RECORD",
+                "scopeTargetKey", target, "stageCode", "VIDEO_PROMPT", "failedMutationSummary", "晃动",
+                "rejectionCode", "SHAKE", "avoidanceDirective", "固定机位");
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var ready = new CountDownLatch(2);
+            var calls = new ArrayList<Future<JsonNode>>();
+            for (int index = 0; index < 2; index++) {
+                calls.add(pool.submit(() -> {
+                    ready.countDown();
+                    assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+                    return mcpCall(first.token(), tool, write);
+                }));
+            }
+            int executed = 0;
+            for (var call : calls) {
+                var response = call.get(30, TimeUnit.SECONDS);
+                if (response.path("ok").asBoolean()) {
+                    assertThat(response.at("/data/memory/hitCount").asInt()).isOne();
+                    if (!response.at("/data/replayed").asBoolean()) {
+                        executed++;
+                    }
+                } else {
+                    assertThat(response.at("/error/code").asText()).isEqualTo("REQUEST_IN_PROGRESS");
+                }
+            }
+            assertThat(executed).isOne();
+        }
+        var replayArgs = new HashMap<>(write);
+        replayArgs.put("holderId", "redispatched");
+        replayArgs.put("activeOnly", null);
+        assertThat(mcpCall(first.token(), tool, replayArgs).at("/data/replayed").asBoolean()).isTrue();
+        assertThat(mcpCall(second.token(), tool, write).at("/data/memory/hitCount").asInt()).isEqualTo(2);
+
+        var checkout = Map.<String, Object>of("projectId", id, "requestId", "checkout", "holderId", "worker-1",
+                "stageCode", "VIDEO_PROMPT", "scopeTargetKey", target);
+        var session = mcpCall(first.token(), "fusion_workbench_checkout", checkout).at("/data/session");
+        long leaseId = session.at("/leaseIds/0").asLong();
+        assertThat(leaseId).isPositive();
+        String proof = session.at("/leaseTokens/0").asText();
+        var targetArgs = Map.<String, Object>of("projectId", id, "targetKind", "shot", "targetId", shot.getId().toString());
+        String jwt = tokenService.createToken(owner.getId(), owner.getUsername(), null).getAccessToken();
+        var base = "/api/supervision/projects/" + project;
+        for (var response : List.of(mcpCall(second.token(), "fusion_governance_lease_list", targetArgs),
+                mcpCall(second.token(), "fusion_governance_state_get", targetArgs),
+                restGet(jwt, base + "/leases"), restGet(jwt, base + "/governance/target?targetKind=shot&targetId=" + shot.getId()))) {
+            assertThat(response.findValue("leaseId").asLong()).isEqualTo(leaseId);
+            assertThat(response.findValue("ownedByCurrentPrincipal").asBoolean()).isFalse();
+            assertThat(response.findValue("leaseToken")).isNull();
+            assertThat(response.findValue("leaseTokens")).isNull();
+        }
+        assertThat(restGet(jwt, "/api/projects/" + project + "/supervision/phase4b/workbench/sessions?holderId=worker-1")
+                .path("data").size()).isZero();
+        var otherWorker = new HashMap<>(checkout);
+        otherWorker.put("requestId", "checkout-other");
+        otherWorker.put("holderId", "worker-2");
+        assertThat(mcpCall(first.token(), "fusion_workbench_checkout", otherWorker)
+                .at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
+        assertThat(mcpCall(second.token(), "fusion_workbench_checkout", checkout)
+                .at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
+        var stolen = Map.<String, Object>of("projectId", id, "requestId", "stolen", "holderId", "worker-1",
+                "leaseToken", proof);
+        for (String op : List.of("fusion_governance_lease_renew", "fusion_governance_lease_release")) {
+            assertThat(mcpCall(second.token(), op, stolen).at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
+        }
+        var transition = new HashMap<>(targetArgs);
+        transition.putAll(stolen);
+        transition.put("targetState", "IN_REVIEW");
+        transition.put("expectedVersion", 0);
+        assertThat(mcpCall(second.token(), "fusion_governance_state_transition", transition)
+                .at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
+        transition.remove("leaseToken");
+        assertThat(mcpCall(first.token(), "fusion_governance_state_transition", transition)
+                .at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
+        var commit = Map.<String, Object>of("projectId", id, "requestId", "abort", "holderId", "worker-1",
+                "sessionId", session.path("id").asText(), "abort", true, "leaseTokens", List.of(proof));
+        assertThat(mcpCall(second.token(), "fusion_workbench_commit_stage", commit)
+                .at("/error/code").asText()).isEqualTo("HOLDER_MISMATCH");
+        var released = mcpCall(first.token(), "fusion_workbench_commit_stage", commit);
+        assertThat(released.at("/data/session/sessionStatus").asText()).isEqualTo("ABORTED");
+        assertThat(released.findValue("leaseTokens")).isNull();
+
+        // 只验收真实异步受理、计费和回执。编排地址限定本用例的应用端口，无外部模型。
+        var local = ApiConfig.builder().name("本地受理").platform("openai_compatible").textProtocol("openai")
+                .apiUrl("http://127.0.0.1:" + port + "/admission-only").apiKey(UUID.randomUUID().toString()).build();
+        providers.insert(local);
+        var model = AiModel.builder().name("本地受理").code("admission-only").modelType(1)
+                .apiConfigId(local.getId()).modelProtocol("openai").config("{}").build();
+        models.insert(model);
+        var video = Map.<String, Object>of("projectId", id, "requestId", "same-video",
+                "sceneId", scene.getId().toString(), "shotId", shot.getId().toString(),
+                "orchestrationModelId", model.getId().toString());
+        var runs = new ArrayList<String>();
+        for (var credential : List.of(first, second)) {
+            var admitted = mcpCall(credential.token(), "fusion_storyboard_video_generate", video);
+            assertThat(admitted.at("/error/code").asText()).isEmpty();
+            String runId = admitted.at("/data/runId").asText();
+            assertThat(runId).isNotBlank();
+            runs.add(runId);
+            var replay = mcpCall(credential.token(), "fusion_storyboard_video_generate", video);
+            assertThat(replay.at("/data/replayed").asBoolean()).isTrue();
+            assertThat(replay.at("/data/runId").asText()).isEqualTo(runId);
+            assertThat(budgetService.isRunAlreadyCharged(project, runId)).isTrue();
+        }
+        assertThat(runs).doesNotHaveDuplicates();
+        assertThat(mcpCall(second.token(), "fusion_generation_get", Map.of("projectId", id, "runId", runs.getFirst()))
+                .at("/error/code").asText()).isEqualTo("RESOURCE_NOT_FOUND");
+    }
+
+    @Test
+    void revokedAndDowngradedCredentialsCannotReplayAndOnlyManagersCanForceRelease() throws Exception {
+        var owner = createUser();
+        var editor = createUser();
+        var project = createProject(owner.getId(), "释放权限").getId();
+        var member = ProjectMember.builder().userId(editor.getId()).projectId(project).role(3).build();
+        members.insert(member);
+        var actor = new CanvasActor(editor.getId(), null);
+        var credential = mcpCredentials.issue(project.toString(), actor, "受限执行", McpProjectCredentials.READ_WRITE, 3600);
+        var args = Map.<String, Object>of("projectId", project.toString(), "requestId", "original",
+                "holderId", "worker", "targets", List.of(Map.of("targetKind", "shot", "targetId", "1")));
+        String acquire = "fusion_governance_lease_acquire";
+        var grant = mcpCall(credential.token(), acquire, args).at("/data/leases/0");
+        long leaseId = grant.path("leaseId").asLong();
+        assertThat(leaseId).isPositive();
+        String editorJwt = tokenService.createToken(editor.getId(), editor.getUsername(), null).getAccessToken();
+        String ownerJwt = tokenService.createToken(owner.getId(), owner.getUsername(), null).getAccessToken();
+        String path = "/api/supervision/projects/" + project + "/leases/release";
+        var force = Map.of("leaseId", leaseId, "force", true);
+        assertThat(restPostRaw(editorJwt, path, force).statusCode()).isEqualTo(403);
+        assertThat(restPostRaw(ownerJwt, path, Map.of("holderId", "worker",
+                "leaseToken", grant.path("leaseToken").asText())).statusCode()).isEqualTo(409);
+        var newRequest = new HashMap<>(args);
+        newRequest.put("requestId", "reacquire");
+        assertThat(mcpCall(credential.token(), acquire, newRequest).at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
+        member.setRole(4);
+        members.updateById(member);
+        assertThat(restPostRaw(editorJwt, path, force).statusCode()).isEqualTo(403);
+        assertThat(mcpCall(credential.token(), acquire, args).at("/error/code").asText()).isEqualTo("ACCESS_DENIED");
+        member.setRole(3);
+        members.updateById(member);
+        var principal = new ExecutionPrincipal(editor.getId(), null, credential.credentialId());
+        mcpCredentials.revoke(project.toString(), credential.credentialId(), actor);
+        assertThatThrownBy(() -> PrincipalScope.runWith(principal, "worker", () ->
+                leaseService.renew(project, grant.path("leaseToken").asText(), "worker", 60)))
+                .isInstanceOfSatisfying(McpProjectFailure.class, ex -> assertThat(ex.getCode()).isEqualTo(401));
+        assertThat(PrincipalScope.current()).isNull();
+        var summary = restPost(ownerJwt, path, force).path("data");
+        assertThat(summary.path("leaseId").asLong()).isEqualTo(leaseId);
+        assertThat(summary.path("status").asText()).isEqualTo("RELEASED");
+        assertThat(summary.has("leaseToken")).isFalse();
+    }
+
+    @Test
+    void failedAndExpiredReservationsCanRetryWithoutStaleCompletion() {
+        var user = createUser().getId();
+        var project = createProject(user, "过期执行隔离").getId();
+        SupervisionTestActor.as(user, () -> {
+            var params = Map.of("shot", 1);
+            var failure = new IllegalStateException("中断");
+            assertThatThrownBy(() -> idempotencyLedger.executeIdempotent(project, user, "TEST", "retry", params, () -> {
+                MediaIoBoundary.requireOutsideTransaction();
+                throw failure;
+            })).isSameAs(failure);
+            var row = reservations.selectOne(Wrappers.<IdempotencyLedgerEntity>lambdaQuery()
+                    .eq(IdempotencyLedgerEntity::getProjectId, project));
+            assertThat(row.getStatus()).isEqualTo("FAILED");
+            assertThat(row.getErrorCode()).isNotBlank();
+            var success = new IdempotencyLedgerService.LedgerResult("new", json.object(params), false);
+            assertThatThrownBy(() -> idempotencyLedger.executeIdempotent(project, user, "TEST", "retry", params, () -> {
+                MediaIoBoundary.requireOutsideTransaction();
+                assertThatThrownBy(() -> idempotencyLedger.executeIdempotent(
+                        project, user, "TEST", "retry", params, () -> success))
+                        .isInstanceOfSatisfying(SupervisionException.class, ex -> {
+                            assertThat(ex.getCode()).isEqualTo(409);
+                            assertThat(ex.getErrorCode()).isEqualTo("REQUEST_IN_PROGRESS");
+                        });
+                reservations.update(null, Wrappers.<IdempotencyLedgerEntity>lambdaUpdate()
+                        .eq(IdempotencyLedgerEntity::getId, row.getId())
+                        .set(IdempotencyLedgerEntity::getLockedUntil, LocalDateTime.now().minusSeconds(1)));
+                idempotencyLedger.executeIdempotent(project, user, "TEST", "retry", params, () -> success);
+                return new IdempotencyLedgerService.LedgerResult("expired", json.object(params), false);
+            })).isInstanceOfSatisfying(SupervisionException.class,
+                    ex -> assertThat(ex.getErrorCode()).isEqualTo("EXECUTION_SUPERSEDED"));
+            assertThat(reservations.selectById(row.getId()).getRunId()).isEqualTo("new");
+            return null;
+        });
+    }
 
     @Test
     void endToEndFiveCapabilitiesOverRealRestAndMcp() throws Exception {
@@ -364,18 +595,18 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(versionConflict.at("/ok").asBoolean()).isFalse();
         assertThat(versionConflict.at("/error/code").asText()).isEqualTo("VERSION_CONFLICT");
 
-        var replay = idempotencyLedger.executeIdempotent(projectId, user.getId(), "GEN_TEST", "idem-1",
-                Map.of("target", 1), () -> new IdempotencyLedgerService.LedgerResult("run-001", json.object(Map.of("runId", "run-001")), false));
+        var replay = SupervisionTestActor.as(user.getId(), () -> idempotencyLedger.executeIdempotent(projectId, user.getId(), "GEN_TEST", "idem-1",
+                Map.of("target", 1), () -> new IdempotencyLedgerService.LedgerResult("run-001", json.object(Map.of("runId", "run-001")), false)));
         assertThat(replay.replayed()).isFalse();
-        var replay2 = idempotencyLedger.executeIdempotent(projectId, user.getId(), "GEN_TEST", "idem-1",
-                Map.of("target", 1), () -> new IdempotencyLedgerService.LedgerResult("run-002", json.object(Map.of("runId", "run-002")), false));
+        var replay2 = SupervisionTestActor.as(user.getId(), () -> idempotencyLedger.executeIdempotent(projectId, user.getId(), "GEN_TEST", "idem-1",
+                Map.of("target", 1), () -> new IdempotencyLedgerService.LedgerResult("run-002", json.object(Map.of("runId", "run-002")), false)));
         assertThat(replay2.replayed()).isTrue();
         assertThat(replay2.runId()).isEqualTo("run-001");
-        assertThatThrownBy(() -> idempotencyLedger.executeIdempotent(projectId, user.getId(), "GEN_TEST", "idem-1",
-                Map.of("target", 999), () -> new IdempotencyLedgerService.LedgerResult("run-003", json.object(Map.of()), false)))
+        assertThatThrownBy(() -> SupervisionTestActor.as(user.getId(), () -> idempotencyLedger.executeIdempotent(projectId, user.getId(), "GEN_TEST", "idem-1",
+                Map.of("target", 999), () -> new IdempotencyLedgerService.LedgerResult("run-003", json.object(Map.of()), false))))
                 .isInstanceOf(SupervisionException.class)
                 .extracting(ex -> ((SupervisionException) ex).getErrorCode())
-                .isEqualTo("REQUEST_CONFLICT");
+                .isEqualTo("IDEMPOTENCY_CONFLICT");
 
         var leaseA = mcpCall(mcpToken, "fusion_governance_lease_acquire", Map.of(
                 "projectId", projectId.toString(),
@@ -394,12 +625,12 @@ class SupervisionFiveCapabilitiesIT {
                 "targets", List.of(Map.of("targetKind", "assetItem", "targetId", heroItem.getId().toString()))));
         assertThat(leaseConflict.at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
 
-        assertThatThrownBy(() -> SupervisionRequestContext.runWith(
+        assertThatThrownBy(() -> SupervisionTestActor.as(user.getId(), () -> SupervisionRequestContext.runWith(
                 new SupervisionRequestContext.Scope("worker-B", "d-2", null, false),
                 () -> resourceCommandService.patch(
                         new ResourcePatchCommand("patch-conflict-1", CanvasValueType.ASSET_ITEM, heroItem.getId(),
                                 0, json.object(Map.of("name", "非法覆写")), 0),
-                        ResourceCommandContext.user(actor, null))))
+                        ResourceCommandContext.user(actor, null)))))
                 .isInstanceOf(SupervisionException.class)
                 .extracting(ex -> ((SupervisionException) ex).getErrorCode())
                 .isEqualTo("LEASE_CONFLICT");
@@ -691,8 +922,8 @@ class SupervisionFiveCapabilitiesIT {
                 TargetGovernanceState.LOCKED, user.getId(), "下游镜头先锁稿", null, true);
 
         // 用例 A：worker-A 持有活跃写入租约，后台线程无 SupervisionRequestContext 调用 ProjectMediaCompletion.poll() 回填新图
-        leaseService.acquire(projectId, List.of(new TargetLeaseService.LeaseTarget("assetItem", item.getId())),
-                "worker-A", "disp-p01", 300, "generating");
+        var acquired = SupervisionTestActor.as(user.getId(), () -> leaseService.acquire(projectId, List.of(new TargetLeaseService.LeaseTarget("assetItem", item.getId())),
+                "worker-A", "disp-p01", 300, "generating"));
         String managedImg1 = createManagedPng(projectId, actor, Color.CYAN, "img-a");
         Object pollResultA = runAssetCompletionPoll(projectId, actor, asset.getId(), item.getId(), 0, 0, managedImg1, "新立绘提示词A");
         assertThat(pollResultA).isNotNull();
@@ -701,8 +932,7 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(afterA.getVersion()).isEqualTo(1);
 
         // 释放租约并锁定上游资产 + 恢复下游镜头为 LOCKED
-        leaseService.listActive(projectId, "assetItem", item.getId())
-                .forEach(l -> leaseService.release(projectId, l.leaseToken(), "worker-A", false));
+        SupervisionTestActor.as(user.getId(), () -> leaseService.release(projectId, acquired.getFirst().leaseToken(), "worker-A"));
         governanceService.transition(projectId, TargetKinds.ASSET_ITEM, item.getId(), null,
                 TargetGovernanceState.LOCKED, user.getId(), "定妆锁稿", null, true);
         governanceService.transition(projectId, TargetKinds.SHOT, downstreamShot.getId(), null,
@@ -819,9 +1049,9 @@ class SupervisionFiveCapabilitiesIT {
                     leaseReady.countDown();
                     try {
                         leaseGo.await(10, TimeUnit.SECONDS);
-                        leaseService.acquire(projectId,
+                        SupervisionTestActor.as(user.getId(), () -> leaseService.acquire(projectId,
                                 List.of(new TargetLeaseService.LeaseTarget("shot", 8801L)),
-                                holder, "disp-" + holder, 120, "concurrent-test");
+                                holder, "disp-" + holder, 120, "concurrent-test"));
                         leaseSuccess.incrementAndGet();
                     } catch (SupervisionException ex) {
                         if ("LEASE_CONFLICT".equals(ex.getErrorCode())) {
@@ -841,7 +1071,7 @@ class SupervisionFiveCapabilitiesIT {
             }
             assertThat(leaseSuccess.get()).isEqualTo(1);
             assertThat(leaseConflict.get()).isEqualTo(threads - 1);
-            assertThat(leaseService.listActive(projectId, "shot", 8801L)).hasSize(1);
+            assertThat(SupervisionTestActor.as(user.getId(), () -> leaseService.listActive(projectId, "shot", 8801L))).hasSize(1);
 
             // 2. 8 线程并发扣减预算（上限 100，每次 30 单元 -> 精确 3 成功、5 拒绝、总消耗 90）
             budgetService.updateBudgetConfig(projectId, 100, 80, 30, 50, true);
