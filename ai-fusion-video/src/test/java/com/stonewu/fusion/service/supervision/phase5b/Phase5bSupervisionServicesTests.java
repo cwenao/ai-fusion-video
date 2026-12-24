@@ -10,6 +10,15 @@ import static org.assertj.core.api.Assertions.*;
 
 class Phase5bSupervisionServicesTests {
     @Test
+    void invalidOwnerCannotEnterEitherStudioNamespace() {
+        for (int type : List.of(0, 3)) {
+            assertThatThrownBy(() -> new Phase5bOwnershipHelper.StudioOwner(type, 1))
+                    .isInstanceOfSatisfying(SupervisionException.class, error -> assertThat(error.getCode()).isEqualTo(403));
+        }
+        assertThatThrownBy(() -> new Phase5bOwnershipHelper.StudioOwner(2, 0)).isInstanceOf(SupervisionException.class);
+    }
+
+    @Test
     void preservesFullHeroEvenWhenItFollowsTooManyCuts() {
         var regular = new Shot(1, "video", 0, 3200, "AMBER", List.of(), false, "a");
         var hero = new Shot(2, "video", 0, 89000, "AMBER", List.of(), true, "b");

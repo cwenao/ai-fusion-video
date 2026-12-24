@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { projectApi, type Project } from "@/lib/api/project";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import { supervisionPhase5bApi as api, type Category, type Overview, type VaultItem } from "@/lib/api/supervision-phase5b";
-import { actionTargets, categoryLabels, parseBindings, positiveId, targetLabels } from "@/lib/supervision-phase5b-helpers";
+import { actionTargets, categoryLabels, isPreviousSeasonCandidate, parseBindings, positiveId, targetLabels } from "@/lib/supervision-phase5b-helpers";
 import { useProject } from "../../project-context";
 import { StudioPicker, useStudioOverview } from "./phase5b-controls";
 
@@ -160,7 +160,7 @@ function HandoverForm({ projectId, busy, run, projects, entry }: ActionProps & {
   }
 
   if (!entry || !projects.length) {
-    return <p className="text-sm text-muted-foreground">{entry ? "暂无同一所有者的上季项目" : "请先创建续季首集"}</p>;
+    return <p className="text-sm text-muted-foreground">{entry ? "当前空间暂无可选的上季项目" : "请先创建续季首集"}</p>;
   }
 
   return (
@@ -227,21 +227,30 @@ export function StudioIpVaultCanonHandoverPanel({ projectId }: { projectId: numb
   const [mode, setMode] = useState<"browse" | "promote" | "handover">("browse");
   const [selected, setSelected] = useState<number>();
   useEffect(() => {
-    if (project && project.ownerType === 1) {
-      void projectApi.list().then((all) => {
-        setProjects(all.filter((p) => p.id !== projectId && p.ownerType === 1 && p.ownerId === project.ownerId));
-      }).catch((error) => {
+    if (!project || project.id !== projectId || !data?.vaultAvailable) {
+      return;
+    }
+    let current = true;
+    void projectApi.list().then((all) => {
+      if (current) {
+        setProjects(all.filter((p) => isPreviousSeasonCandidate(project, p)));
+      }
+    }).catch((error) => {
+      if (current) {
         setProjectError(true);
         toastApiError(error);
-      });
-    }
-  }, [projectId, project, loadAttempt]);
+      }
+    });
+    return () => {
+      current = false;
+    };
+  }, [projectId, project, data?.vaultAvailable, loadAttempt]);
 
   if (!data) {
     return status;
   }
   if (!data.vaultAvailable) {
-    return <p className="text-sm text-muted-foreground">请在有编辑权限的个人项目内使用工作室金库。</p>;
+    return <p className="text-sm text-muted-foreground">请在同一归属空间（个人或当前团队）内选择有编辑权限的项目。</p>;
   }
   const item = data.vault.find((v) => v.id === selected);
   const props = { projectId, busy, run };

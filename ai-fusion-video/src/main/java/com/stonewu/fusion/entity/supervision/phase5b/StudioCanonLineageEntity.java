@@ -18,6 +18,7 @@ import java.time.LocalDateTime;
 public class StudioCanonLineageEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Integer ownerType;
     private Long ownerUserId;
     private String lineageKind;
     private Long sourceProjectId;

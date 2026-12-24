@@ -36,3 +36,21 @@ test("续季正史绑定拒绝精度丢失、跨类型和重复覆盖", () => {
     assert.equal(helpers.positiveId(value), null);
   }
 });
+
+test("续季候选按个人或团队空间隔离，即使两个空间的编号相同", () => {
+  const target = { id: 8, ownerType: 2, ownerId: 1 };
+  const candidate = { ...target, id: 9 };
+  const personal = { ...candidate, ownerType: 1 };
+  assert.equal(helpers.isPreviousSeasonCandidate(target, candidate), true);
+  assert.equal(helpers.isPreviousSeasonCandidate(target, personal), false);
+  assert.equal(helpers.isPreviousSeasonCandidate(personal, { ...target, ownerType: 1 }), true);
+  assert.equal(helpers.isPreviousSeasonCandidate(target, { ...candidate, ownerId: 2 }), false);
+  assert.equal(helpers.isPreviousSeasonCandidate(target, target), false);
+});
+
+test("分集锁稿禁止全部画框，场次或镜头锁稿仅禁止受保护的红灯镜头", () => {
+  const protection = { episodeLocked: false, lockedShotIds: [3, 5] };
+  assert.equal(helpers.redlineLocked(protection, 3), true);
+  assert.equal(helpers.redlineLocked(protection, 4), false);
+  assert.equal(helpers.redlineLocked({ ...protection, episodeLocked: true }, 4), true);
+});

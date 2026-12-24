@@ -17,6 +17,7 @@ import com.stonewu.fusion.mapper.supervision.phase3a.NarrativeBeatNodeMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.RetentionShotAttributionMapper;
 import com.stonewu.fusion.mapper.supervision.phase5a.EpisodeScriptBlockMapper;
 import com.stonewu.fusion.mapper.supervision.phase5a.EpisodeScriptIrMapper;
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
@@ -30,7 +31,6 @@ import com.stonewu.fusion.service.supervision.phase5b.StudioIpVaultAndCanonHando
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 
-import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -80,8 +80,7 @@ public class ExecutableScriptIrAndBudgetGateService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    @CacheEvict(value = "phase5a", key = "#project")
-    public ScriptResult compileAndGate(Long project, Compile req, Long actor, boolean humanAction) {
+    public ScriptResult compileAndGate(Long project, Compile req, CanvasActor actor, boolean humanAction) {
         var episode = guard.episode(project, req.episodeId());
         guard.lock(project, List.of(new TargetKey(STORYBOARD_EPISODE, episode.getId())));
         var ir = find(project, episode.getId());
@@ -127,7 +126,7 @@ public class ExecutableScriptIrAndBudgetGateService {
         }
         if (locked) {
             governance.transition(project, STORYBOARD_EPISODE, episode.getId(), null, TargetGovernanceState.DRAFT,
-                    actor, "剧本修订", null, true);
+                    actor.userId(), "剧本修订", null, true);
         }
         int order = 0;
         for (var b : req.blocks()) {
@@ -153,7 +152,6 @@ public class ExecutableScriptIrAndBudgetGateService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    @CacheEvict(value = "phase5a", key = "#project")
     public ScriptResult lockAndDeriveScriptIr(Long project, Lock req, Long actor, boolean humanAction) {
         check(req.scriptVersion() != null && req.scriptVersion() > 0, "锁稿版本须为正整数");
         var episode = guard.episode(project, req.episodeId());

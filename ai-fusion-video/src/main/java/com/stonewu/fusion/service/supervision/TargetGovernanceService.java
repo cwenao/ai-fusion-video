@@ -22,6 +22,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -411,6 +412,34 @@ public class TargetGovernanceService {
         String normalized = TargetKinds.normalize(targetKind);
         String label = (stateLabel == null || stateLabel.isBlank()) ? TargetGovernanceState.LOCKED.name() : stateLabel;
         consumeOverrideOrThrow(projectId, normalized, targetId, label, overrideToken);
+    }
+
+    // 动作序列、剧本与画框处方只授权本次写入，不解除原片锁定。预检只验票，回填时同事务消费。
+    public void requireSingleUseApproval(Long project, TargetKey key, boolean consume, String message) {
+        String token = SupervisionRequestContext.current().overrideToken();
+        if (token == null || !token.matches("ovr-[0-9a-f]{32}")) {
+            throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", message, Map.of());
+        }
+        var now = LocalDateTime.now();
+        var auth = overrideMapper.selectOne(Wrappers.<OverrideAuthorizationEntity>lambdaQuery()
+                .eq(OverrideAuthorizationEntity::getProjectId, project)
+                .eq(OverrideAuthorizationEntity::getTargetKind, key.targetKind())
+                .eq(OverrideAuthorizationEntity::getTargetId, key.targetId())
+                .eq(OverrideAuthorizationEntity::getAuthToken, token)
+                .eq(OverrideAuthorizationEntity::getGrantMode, "SINGLE_USE")
+                .isNotNull(OverrideAuthorizationEntity::getGrantedBy)
+                .gt(OverrideAuthorizationEntity::getExpiresAt, now)
+                .eq(OverrideAuthorizationEntity::getRemainingUses, 1));
+        if (auth == null) {
+            throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", message, Map.of());
+        }
+        if (consume && overrideMapper.update(null, Wrappers.<OverrideAuthorizationEntity>lambdaUpdate()
+                .eq(OverrideAuthorizationEntity::getId, auth.getId())
+                .eq(OverrideAuthorizationEntity::getRemainingUses, 1)
+                .set(OverrideAuthorizationEntity::getRemainingUses, 0)
+                .set(OverrideAuthorizationEntity::getConsumedAt, now)) != 1) {
+            throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", message, Map.of());
+        }
     }
 
     private OverrideAuthorizationEntity requireValidOverrideRow(Long projectId, String targetKind, Long targetId,

@@ -41,7 +41,7 @@ class ReviewEvidenceCompiler {
     private final TargetLineageMapper lineage;
     private final CanvasJson json;
 
-    void compile(Long project, List<String> keys, List<RunDeltaReviewPacketEntity> history, RunDeltaReviewPacketEntity row) {
+    Evidence compile(Long project, List<String> keys, List<RunDeltaReviewPacketEntity> history, RunDeltaReviewPacketEntity row) {
         check(keys != null && !keys.isEmpty() && keys.size() <= 500, "请选择 1 至 500 个复审对象");
         var previous = restore(history);
         var current = new TreeMap<String, ObjectNode>();
@@ -106,6 +106,7 @@ class ReviewEvidenceCompiler {
         row.setUnresolvedBlockersJson(json.write(blockers));
         row.setUnchangedPassedDigestsJson(json.write(digests));
         row.setImpactedLineageGateReceiptsJson(json.write(receipts));
+        return evidence;
     }
 
     private Map<String, ObjectNode> restore(List<RunDeltaReviewPacketEntity> history) {

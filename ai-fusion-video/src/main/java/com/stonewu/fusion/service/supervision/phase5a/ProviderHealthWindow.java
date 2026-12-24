@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.Gateway;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.Health;
+import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.phase5a.ProviderGatewayHealthAuditEntity;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
 import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
@@ -118,7 +119,7 @@ class ProviderHealthWindow {
         }
         if (failed && !BLOCKED.equals(outcome)) {
             for (var key : retryTargets) {
-                guard.checkWritable(project, key, false, true);
+                guard.checkWritable(project, key, false, false);
             }
         }
         row.setOutcomeType(outcome);
@@ -140,6 +141,35 @@ class ProviderHealthWindow {
         }
         long delay = failed && !BLOCKED.equals(outcome) ? 500L << (req.attemptNo() - 1) : 0;
         return health(row, window, delay);
+    }
+
+    // 退避期间不持有连接。重新锁定并核对本次提交所依据的原稿、镜头和路由后，才消费授权。
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void approveRetry(ProviderGatewayHealthAuditEntity row, Gateway request, StoryboardItem video) {
+        Long project = row.getProjectId();
+        String kind = row.getTargetKind();
+        Long target = row.getTargetId();
+        var targets = TargetKinds.SHOT.equals(kind) ? parentsAndShot(guard.shot(project, target))
+                : List.of(new TargetKey(kind, target));
+        guard.lock(project, targets);
+        requireOriginal(row);
+        if (video != null) {
+            if (!video.equals(guard.shot(project, target))) {
+                throw conflict("SHOT_CHANGED", "重试镜头已变化，请重新提交");
+            }
+            authorize(project, kind, request, !request.primaryModelCode().equals(request.effectiveModelCode()));
+        }
+        for (var key : targets) {
+            guard.checkWritable(project, key, false, true);
+        }
+    }
+
+    String requireOriginal(ProviderGatewayHealthAuditEntity row) {
+        String original = prompt(row.getProjectId(), row.getTargetKind(), row.getTargetId(), row.getModality());
+        if (!row.getOriginalPromptSha256().equals(sha256(original))) {
+            throw conflict("PROMPT_CHANGED", "原稿已变化，请重新提交");
+        }
+        return original;
     }
 
     private String authorize(Long project, String kind, Gateway req, boolean crossModel) {

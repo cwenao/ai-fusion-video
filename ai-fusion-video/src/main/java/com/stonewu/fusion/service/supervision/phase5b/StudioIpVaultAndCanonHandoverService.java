@@ -18,6 +18,7 @@ import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase4b.Phase4bOwnershipHelper;
 import com.stonewu.fusion.service.supervision.phase5b.Phase5bOwnershipHelper.Key;
+import com.stonewu.fusion.service.supervision.phase5b.Phase5bOwnershipHelper.StudioOwner;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.dao.DuplicateKeyException;
@@ -45,12 +46,9 @@ public class StudioIpVaultAndCanonHandoverService {
     private final AttentionTriageAndCanvasRedlineService attention;
 
     @Transactional(readOnly = true)
-    public List<String> reuseSuggestions(long project, long user, List<AssetDeclaration> draft) {
-        Long owner = ownership.personalOwner(project);
-        if (owner == null) {
-            return List.of();
-        }
-        var readable = new HashSet<>(access.readableProjects(new CanvasActor(user, null)));
+    public List<String> reuseSuggestions(long project, CanvasActor actor, List<AssetDeclaration> draft) {
+        var owner = ownership.ownerOf(project);
+        var readable = new HashSet<>(access.readableProjects(actor));
         readable.remove(project);
         if (readable.isEmpty()) {
             return List.of();
@@ -58,14 +56,15 @@ public class StudioIpVaultAndCanonHandoverService {
         var suggestions = new LinkedHashSet<String>();
         var candidates = vault.selectList(Wrappers.<StudioIpVaultItemEntity>lambdaQuery()
                 .select(StudioIpVaultItemEntity.class, f -> !f.getColumn().equals("canonical_payload_json"))
-                .eq(StudioIpVaultItemEntity::getOwnerUserId, owner)
+                .eq(StudioIpVaultItemEntity::getOwnerType, owner.ownerType())
+                .eq(StudioIpVaultItemEntity::getOwnerUserId, owner.ownerId())
                 .in(StudioIpVaultItemEntity::getSourceProjectId, readable)
                 .in(StudioIpVaultItemEntity::getAssetCategory, Category.CHARACTER_ANCHOR_MATRIX.name(),
                         Category.SCENE_ACOUSTIC_RIG.name())
                 .eq(StudioIpVaultItemEntity::getStatus, "ACTIVE")
                 .orderByDesc(StudioIpVaultItemEntity::getId));
         for (var candidate : candidates) {
-            if (!owner.equals(ownership.personalOwner(candidate.getSourceProjectId()))) {
+            if (!owner.equals(ownership.ownerOf(candidate.getSourceProjectId()))) {
                 continue;
             }
             var item = view(candidate);
@@ -88,34 +87,37 @@ public class StudioIpVaultAndCanonHandoverService {
         }
         var episodes = boards.listProjectEpisodes(project).stream()
                 .map(e -> new Episode(e.getId(), e.getEpisodeNumber(), e.getTitle())).toList();
-        Long owner = ownership.personalOwner(project);
+        var owner = ownership.ownerOf(project);
         boolean edit = access.canEditProject(project, actor);
         List<VaultItem> items = List.of();
         List<StudioCanonLineageEntity> history = List.of();
-        if (owner != null && edit) {
+        if (edit) {
             var readable = new HashSet<>(access.readableProjects(actor));
             items = vault.selectList(Wrappers.<StudioIpVaultItemEntity>lambdaQuery()
                             .select(StudioIpVaultItemEntity.class, f -> !f.getColumn().equals("canonical_payload_json"))
-                            .eq(StudioIpVaultItemEntity::getOwnerUserId, owner)
+                            .eq(StudioIpVaultItemEntity::getOwnerType, owner.ownerType())
+                            .eq(StudioIpVaultItemEntity::getOwnerUserId, owner.ownerId())
                             .eq(StudioIpVaultItemEntity::getStatus, "ACTIVE")
                             .orderByDesc(StudioIpVaultItemEntity::getId))
                     .stream().filter(item -> readable.contains(item.getSourceProjectId())
-                            && owner.equals(ownership.personalOwner(item.getSourceProjectId())))
+                            && owner.equals(ownership.ownerOf(item.getSourceProjectId())))
                     .map(this::view).toList();
             history = lineage.selectList(Wrappers.<StudioCanonLineageEntity>lambdaQuery()
-                            .eq(StudioCanonLineageEntity::getOwnerUserId, owner)
+                            .eq(StudioCanonLineageEntity::getOwnerType, owner.ownerType())
+                            .eq(StudioCanonLineageEntity::getOwnerUserId, owner.ownerId())
                             .eq(StudioCanonLineageEntity::getTargetProjectId, project)
                             .orderByDesc(StudioCanonLineageEntity::getId))
                     .stream().filter(row -> readable.contains(row.getSourceProjectId())
-                            && owner.equals(ownership.personalOwner(row.getSourceProjectId()))).toList();
+                            && owner.equals(ownership.ownerOf(row.getSourceProjectId()))).toList();
         }
-        return new Overview(episodes, episode == null ? null : attention.read(project, episode), items, history,
-                access.canManageProject(project, actor), edit, owner != null && edit);
+        var triage = episode == null ? null : attention.read(project, episode);
+        return new Overview(episodes, triage, items, history, access.canManageProject(project, actor), edit, edit,
+                episode == null ? null : attention.protection(project, episode, triage));
     }
 
     @CacheEvict(value = "phase2bFlywheelMetrics", key = "#project")
     public VaultItem promote(long project, Promote req, CanvasActor actor) {
-        long owner = ownership.requireStudio(project, project, actor);
+        var owner = ownership.requireStudio(project, project, actor);
         long asset = id(req.sourceAssetId());
         if (req.assetCategory() == null || req.vaultCode() == null || !req.vaultCode().matches("[A-Za-z0-9_-]{1,64}")
                 || req.title() == null || req.title().isBlank() || req.title().length() > 160
@@ -125,14 +127,15 @@ public class StudioIpVaultAndCanonHandoverService {
         }
         var key = snapshots.capture(project, req.assetCategory(), asset).source();
         return ownership.locked(List.of(key), rows -> {
-            if (owner != ownership.requireStudio(project, project, actor)) {
+            if (!owner.equals(ownership.requireStudio(project, project, actor))) {
                 throw denied();
             }
             var snapshot = snapshots.capture(project, req.assetCategory(), asset);
             if (!key.equals(snapshot.source()) || snapshot.retention() == null && !approved(rows.get(key))) {
                 throw conflict("请先由导演签收来源资产");
             }
-            var item = StudioIpVaultItemEntity.builder().ownerUserId(owner).sourceProjectId(project)
+            var item = StudioIpVaultItemEntity.builder().ownerType(owner.ownerType()).ownerUserId(owner.ownerId())
+                    .sourceProjectId(project)
                     .assetCategory(req.assetCategory().name()).title(req.title().trim()).vaultCode(req.vaultCode())
                     .genreTagsJson(json.write(req.genreTags() == null ? List.of() : req.genreTags()))
                     .canonicalPayloadJson(json.write(snapshot)).provenRetentionScore(snapshot.retention())
@@ -151,18 +154,19 @@ public class StudioIpVaultAndCanonHandoverService {
     }
 
     private VaultItem view(StudioIpVaultItemEntity row) {
-        return new VaultItem(row.getId(), row.getSourceProjectId(), row.getVaultCode(), row.getAssetCategory(),
-                row.getTitle(), Arrays.asList(json.read(row.getGenreTagsJson(), String[].class)),
+        return new VaultItem(row.getId(), row.getOwnerType(), row.getOwnerUserId(), row.getSourceProjectId(),
+                row.getVaultCode(), row.getAssetCategory(), row.getTitle(), Arrays.asList(json.read(row.getGenreTagsJson(), String[].class)),
                 row.getProvenRetentionScore(), row.getForkCount());
     }
 
     private StudioIpVaultItemEntity item(long target, long itemId, CanvasActor actor) {
         var row = vault.selectById(itemId);
-        if (row == null || row.getOwnerUserId() != ownership.requireStudio(row.getSourceProjectId(), target, actor)) {
+        if (row == null || !new StudioOwner(row.getOwnerType(), row.getOwnerUserId())
+                .equals(ownership.requireStudio(row.getSourceProjectId(), target, actor))) {
             throw denied();
         }
         if (!"ACTIVE".equals(row.getStatus()) || row.getSourceProjectId() == target) {
-            throw conflict("请从其他同所有者项目选择可用资产");
+            throw conflict("请选择同一空间内其他项目的可用资产");
         }
         return row;
     }
@@ -203,8 +207,9 @@ public class StudioIpVaultAndCanonHandoverService {
                 }
                 vault.update(null, Wrappers.<StudioIpVaultItemEntity>lambdaUpdate()
                         .eq(StudioIpVaultItemEntity::getId, row.getId())
-                        .set(StudioIpVaultItemEntity::getForkCount, current.getForkCount() + 1));
-                var audit = StudioCanonLineageEntity.builder().ownerUserId(row.getOwnerUserId())
+                        .setIncrBy(StudioIpVaultItemEntity::getForkCount, 1));
+                var audit = StudioCanonLineageEntity.builder().ownerType(row.getOwnerType())
+                        .ownerUserId(row.getOwnerUserId())
                         .lineageKind("VAULT_ASSET_FORK").sourceProjectId(row.getSourceProjectId())
                         .vaultItemId(row.getId()).targetProjectId(target).executedBy(actor.userId())
                         .inheritedManifestJson(json.write(Map.of("category", category, "targetId", dest.target(),
@@ -219,7 +224,7 @@ public class StudioIpVaultAndCanonHandoverService {
     public StudioCanonLineageEntity executeSeasonCanonHandover(long target, Handover req, CanvasActor actor) {
         MediaIoBoundary.requireOutsideTransaction();
         long source = id(req.sourceProjectId());
-        long owner = ownership.requireStudio(source, id(target), actor);
+        var owner = ownership.requireStudio(source, id(target), actor);
         if (source == target) {
             throw bad("请选择不同的上季项目");
         }
@@ -232,7 +237,7 @@ public class StudioIpVaultAndCanonHandoverService {
         return copies.withCopies(source, target, actor, batch -> {
             var prepared = canon.prepare(target, req, last, entry, batch);
             return ownership.locked(prepared.keys(), rows -> {
-                if (ownership.requireStudio(source, target, actor) != owner) {
+                if (!owner.equals(ownership.requireStudio(source, target, actor))) {
                     throw denied();
                 }
                 var locked = rows.get(new Key(source, TargetKinds.STORYBOARD_EPISODE, last.getId()));
@@ -253,7 +258,8 @@ public class StudioIpVaultAndCanonHandoverService {
                 } catch (DuplicateKeyException ex) {
                     throw conflict("目标已有同名正史或画风基准，请先核对");
                 }
-                var audit = StudioCanonLineageEntity.builder().ownerUserId(owner).lineageKind("SEASON_CANON_HANDOVER")
+                var audit = StudioCanonLineageEntity.builder().ownerType(owner.ownerType())
+                        .ownerUserId(owner.ownerId()).lineageKind("SEASON_CANON_HANDOVER")
                         .sourceProjectId(source).sourceEpisodeId(last.getId()).targetProjectId(target)
                         .targetEntryEpisodeId(entry.getId()).inheritedManifestJson(json.write(manifest))
                         .executedBy(actor.userId()).build();

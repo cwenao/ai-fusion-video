@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
 public class StudioIpVaultItemEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Integer ownerType;
     private Long ownerUserId;
     private Long sourceProjectId;
     private String vaultCode;

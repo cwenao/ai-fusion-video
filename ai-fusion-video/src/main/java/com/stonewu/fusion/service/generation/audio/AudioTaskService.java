@@ -5,6 +5,7 @@ import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.service.ai.google.GoogleModelFamily;
 import com.stonewu.fusion.entity.generation.AudioTask;
 import com.stonewu.fusion.entity.ai.AiModel;
+import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
 import com.stonewu.fusion.service.ai.AiModelService;
 import com.stonewu.fusion.service.ai.ApiConfigService;
@@ -44,18 +45,9 @@ public class AudioTaskService {
         if (existing != null) {
             return repeated(existing, hash, actor);
         }
-        var model = models.getById(request.modelId());
-        if (model == null || !Integer.valueOf(1).equals(model.getStatus())) {
-            throw new BusinessException("请选择已启用的模型");
-        }
-        var api = configs.getById(model.getApiConfigId());
-        if (api == null || !Integer.valueOf(1).equals(api.getStatus()) || !GoogleModelFamily.googlePlatform(api.getPlatform())) {
-            throw new BusinessException("请选择已启用的 Google 渠道");
-        }
-        Integer type = GoogleModelFamily.type(model.getCode());
-        if (!Integer.valueOf(4).equals(type) || !type.equals(model.getModelType())) {
-            throw new BusinessException("请选择音频生成模型");
-        }
+        var channel = requireChannel(request.modelId());
+        var model = channel.model();
+        var api = channel.api();
         var kinds = new ArrayList<MediaKind>();
         for (String reference : request.input().media()) {
             var resource = media.get(MediaReference.id(reference), actor);
@@ -87,6 +79,29 @@ public class AudioTaskService {
             return repeated(tasks.findRequest(actor.userId(), request.requestId()), hash, actor);
         }
         return view(task);
+    }
+
+    private record Channel(AiModel model, ApiConfig api) {
+    }
+
+    public AiModel requireAudioModel(Long modelId) {
+        return requireChannel(modelId).model();
+    }
+
+    private Channel requireChannel(Long modelId) {
+        var model = models.getById(modelId);
+        if (model == null || !Integer.valueOf(1).equals(model.getStatus())) {
+            throw new BusinessException("请选择已启用的模型");
+        }
+        var api = configs.getById(model.getApiConfigId());
+        if (api == null || !Integer.valueOf(1).equals(api.getStatus()) || !GoogleModelFamily.googlePlatform(api.getPlatform())) {
+            throw new BusinessException("请选择已启用的 Google 渠道");
+        }
+        Integer type = GoogleModelFamily.type(model.getCode());
+        if (!Integer.valueOf(4).equals(type) || !type.equals(model.getModelType())) {
+            throw new BusinessException("请选择音频生成模型");
+        }
+        return new Channel(model, api);
     }
 
     static void validateInput(String code, List<MediaKind> kinds) {

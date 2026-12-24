@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Image from "next/image";
+import { SafeImage } from "@/components/media/managed-image";
+import { ManagedVideo } from "@/components/media/managed-video";
+import { managedPreviewReference } from "@/lib/supervision-media";
 import { BarChart3, Film, Loader2, PackageCheck, RefreshCw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -30,7 +32,6 @@ import {
   ATTRIBUTION_CLASS_META,
   formatPct,
   PLATFORM_PROFILE_ITEMS,
-  resolveManagedPreviewUrl,
 } from "@/lib/supervision-phase4b-helpers";
 
 interface Props {
@@ -80,8 +81,8 @@ export function ReleaseSafeZoneRetentionPanel({ projectId }: Props) {
   }, [loadAll]);
 
   const activeBundle = bundles[0] ?? null;
-  const previewUrl = resolveManagedPreviewUrl(activeBundle?.safeZonePreviewMediaId);
-  const hookVideoUrl = resolveManagedPreviewUrl(activeBundle?.hookTeaserMediaId);
+  const previewRef = managedPreviewReference(activeBundle?.safeZonePreviewMediaId);
+  const hookVideoRef = managedPreviewReference(activeBundle?.hookTeaserMediaId);
 
   const handleSafeZonePrecheck = async () => {
     const epId = Number(episodeIdInput);
@@ -250,14 +251,12 @@ export function ReleaseSafeZoneRetentionPanel({ projectId }: Props) {
                   {activeBundle.safeZonePassed ? "通过" : "风险"}
                 </Badge>
               </div>
-              {previewUrl ? (
+              {previewRef ? (
                 <div className="relative aspect-[9/16] max-h-64 w-full overflow-hidden rounded-lg bg-muted">
-                  <Image
-                    src={previewUrl}
+                  <SafeImage
+                    src={previewRef}
                     alt={`${activeBundle.platformProfile} 安全区热区预览`}
-                    fill
-                    unoptimized
-                    className="object-contain"
+                    className="size-full object-contain"
                   />
                 </div>
               ) : (
@@ -273,17 +272,15 @@ export function ReleaseSafeZoneRetentionPanel({ projectId }: Props) {
               <div className="mb-2 text-xs font-medium">封面候选（{activeBundle.coverCandidates.length} 张）</div>
               <div className="grid grid-cols-3 gap-2">
                 {activeBundle.coverCandidates.map((cover) => {
-                  const coverUrl = resolveManagedPreviewUrl(cover.mediaResourceId);
+                  const coverRef = managedPreviewReference(cover.mediaResourceId);
                   return (
                     <div key={cover.mediaResourceId} className="space-y-1">
-                      {coverUrl && (
+                      {coverRef && (
                         <div className="relative aspect-[3/4] w-full overflow-hidden rounded-md bg-muted">
-                          <Image
-                            src={coverUrl}
+                          <SafeImage
+                            src={coverRef}
                             alt={cover.label}
-                            fill
-                            unoptimized
-                            className="object-cover"
+                            className="size-full object-cover"
                           />
                         </div>
                       )}
@@ -299,8 +296,8 @@ export function ReleaseSafeZoneRetentionPanel({ projectId }: Props) {
                 <Film className="size-4" />
                 3 秒钩子导流片与合规清单
               </div>
-              {hookVideoUrl ? (
-                <video src={hookVideoUrl} controls className="max-h-48 w-full rounded-md bg-muted" />
+              {hookVideoRef ? (
+                <ManagedVideo src={hookVideoRef} controls playsInline preload="metadata" className="max-h-48 w-full rounded-md bg-muted" />
               ) : (
                 <div className="flex h-32 items-center justify-center text-xs text-muted-foreground">尚未封装导流片</div>
               )}

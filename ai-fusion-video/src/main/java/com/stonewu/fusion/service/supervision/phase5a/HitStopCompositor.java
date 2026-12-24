@@ -56,6 +56,7 @@ class HitStopCompositor {
                 temporary.add(file);
                 var info = media.probeFile(file);
                 check(info.hasVideo() && info.durationSec() > 0 && info.durationSec() <= 600, "镜头视频不可读或超过十分钟");
+                check(info.width() >= 2 && info.height() >= 2, "镜头视频宽高均须至少为 2 像素");
                 if (i == 0) {
                     width = info.width() / 2 * 2;
                     height = info.height() / 2 * 2;

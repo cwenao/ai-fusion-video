@@ -1,4 +1,5 @@
-import type { Box, Category, Defect } from "./api/supervision-phase5b";
+import type { Project } from "./api/project";
+import type { Box, Category, Defect, Overview } from "./api/supervision-phase5b";
 
 export const defectLabels: Record<Defect, string> = {
   IDENTITY_BLEED: "角色串脸",
@@ -77,4 +78,15 @@ export function parseBindings(raw: string): Record<string, string> | null {
     result[from] = to;
   }
   return result;
+}
+
+type StudioProject = Pick<Project, "id" | "ownerType" | "ownerId">;
+
+export function isPreviousSeasonCandidate(project: StudioProject, source: StudioProject) {
+  return source.id !== project.id && (project.ownerType === 1 || project.ownerType === 2)
+    && project.ownerId > 0 && source.ownerType === project.ownerType && source.ownerId === project.ownerId;
+}
+
+export function redlineLocked(protection: Overview["redlineProtection"], shotId: number) {
+  return protection !== null && (protection.episodeLocked || protection.lockedShotIds.includes(shotId));
 }

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.project.Project;
 import com.stonewu.fusion.entity.supervision.TargetGovernanceEntity;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
@@ -26,7 +27,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.function.Function;
 
 import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
@@ -46,22 +50,31 @@ public class Phase5bOwnershipHelper {
     record Key(long project, String kind, long target) {
     }
 
-    Long personalOwner(long project) {
-        Project row = projects.selectById(project);
-        if (row == null) {
-            throw denied();
+    record StudioOwner(int ownerType, long ownerId) {
+        StudioOwner {
+            if ((ownerType != 1 && ownerType != 2) || ownerId <= 0) {
+                throw denied();
+            }
         }
-        // ownerType=2 的 ownerId 属于团队编号空间，不能作为用户编号。
-        return Integer.valueOf(1).equals(row.getOwnerType()) ? row.getOwnerId() : null;
     }
 
-    long requireStudio(long source, long target, CanvasActor actor) {
-        Long owner = personalOwner(id(source));
-        if (owner == null || !owner.equals(personalOwner(id(target)))) {
+    StudioOwner ownerOf(long project) {
+        Project row = projects.selectById(id(project));
+        if (row == null || row.getOwnerType() == null || row.getOwnerId() == null) {
             throw denied();
         }
-        access.requireProjectEditor(target, actor);
-        access.requireProject(source, actor);
+        return new StudioOwner(row.getOwnerType(), row.getOwnerId());
+    }
+
+    StudioOwner requireStudio(long source, long target, CanvasActor actor) {
+        access.requireProjectEditor(id(target), actor);
+        StudioOwner owner = ownerOf(target);
+        if (source != target) {
+            access.requireProject(id(source), actor);
+            if (!owner.equals(ownerOf(source))) {
+                throw denied();
+            }
+        }
         return owner;
     }
 
@@ -70,6 +83,22 @@ public class Phase5bOwnershipHelper {
             throw humanRequired();
         }
         states.requireWritable(key.project(), key.kind(), key.target(), false, false, null, false);
+    }
+
+    void redlineWritable(Key key, TargetGovernanceEntity row) {
+        if (TargetGovernanceState.parse(row.getState()).isProtected()) {
+            states.requireSingleUseApproval(key.project(), new TargetGovernanceService.TargetKey(key.kind(), key.target()),
+                    true, "当前分集、场次或镜头已锁稿，请先解锁或提供一次性破锁授权后再生成画框处方");
+        }
+    }
+
+    Set<Key> protectedTargets(long project, Collection<Long> ids) {
+        return governance.selectList(Wrappers.<TargetGovernanceEntity>lambdaQuery()
+                        .select(TargetGovernanceEntity::getTargetKind, TargetGovernanceEntity::getTargetId)
+                        .eq(TargetGovernanceEntity::getProjectId, project)
+                        .in(TargetGovernanceEntity::getTargetId, ids)
+                        .in(TargetGovernanceEntity::getState, List.of("LOCKED", "APPROVED")))
+                .stream().map(row -> new Key(project, row.getTargetKind(), row.getTargetId())).collect(Collectors.toSet());
     }
 
     void requireLease(Key key) {

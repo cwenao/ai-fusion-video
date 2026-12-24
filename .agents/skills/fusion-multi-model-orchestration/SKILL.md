@@ -68,13 +68,13 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 
 | 工序 | 操作和放行条件 |
 | --- | --- |
-| SCRIPT | **闭环 M**。用 `fusion_script_ir_compile_and_gate` 核对开场冲突、可见动作、口播、连续静态对白与新增角色、场景、道具上限。参考本项目留存划走反模式和同所有者 IP 金库的定妆矩阵、声学舞台复用建议。超预算先修稿，建议不抵扣预算。门禁通过后按版本调用 `fusion_script_ir_lock_and_derive`，仅人类管理员或分集一次性授权可同事务锁稿、派生 NarrativeBeatGraph 和待提取资产草案。 |
+| SCRIPT | **闭环 M**。用 `fusion_script_ir_compile_and_gate` 核对开场冲突、可见动作、口播、连续静态对白与新增角色、场景、道具上限。参考本项目留存划走反模式和同一归属空间 IP 金库的定妆矩阵、声学舞台复用建议。超预算先修稿，建议不抵扣预算。门禁通过后按版本调用 `fusion_script_ir_lock_and_derive`，仅人类管理员或分集一次性授权可同事务锁稿、派生 NarrativeBeatGraph 和待提取资产草案。 |
 | SHOT_PLAN | **闭环 N**。用 `fusion_action_sequence_upsert_and_gate` 检查 3–10 个连续镜头的跨镜动势守恒。超过 120° 的反向须明确碰撞反转或甩镜过渡。矢量只进入 8 维提示词动作槽位，直喂 H3 的首尾帧保持干净像素。门禁通过并有原片后，`fusion_action_hitstop_render` 使用 FFmpeg 零视频算力变速抽帧，Hit-Stop 顿帧对齐漫剧闪帧、震屏时刻或音效峰值。 |
-| VIDEO_PROMPT / VIDEO_SUBMIT | **闭环 O**。通过 `fusion_phase5a_overview_get` 只读核对动作与复审记录。在原 ProductionRun 内调用 `fusion_run_delta_review_compile`，首轮存指纹，后续只交变化、阻塞项与下游回执。未变已通过项保留摘要，低变更轮实测降噪目标 ≥75%。唯一评审会话指纹不匹配返回 409，禁止另开会话。 |
+| VIDEO_PROMPT / VIDEO_SUBMIT | **闭环 O**。通过 `fusion_phase5a_overview_get` 只读核对动作与复审记录。在原 ProductionRun 内调用 `fusion_run_delta_review_compile`，首轮存指纹，后续只交变化、阻塞项与下游回执。未变已通过项保留摘要，低变更轮实测降噪目标 ≥75%。唯一评审会话指纹不匹配返回 409，禁止另开会话。只有人类管理员可重置会话。阻塞项未清零时不得提交 `PASSED`。 |
 | VIDEO_SUBMIT | H3 默认锁定。用 `fusion_provider_gateway_execute_or_record` 记录通道健康，同模型换端点，跨模型只允许该镜头已授权的分级白名单，越权返回 403。安全词只转写重试副本，用 `originalPromptSha256` 核对原稿零篡改。重试耗尽转人类拍板。通过 `fusion_phase5b_overview_get` 只读核对分集、审片单、金库和交接记录。 |
-| SURGICAL_REPAIR | `fusion_attention_triage_build` 生成 90 秒三色审片。绿灯看三帧胶片墙，动势阻断或待重验的链内镜头不得免审。黄灯保留 S 级主戏全长，主戏合计超过 90000ms 返回 409，先调整分级或时长。红灯只做零算力预修，`paidCreditCost` 必须为 0。未定位局部瑕疵时整镜展示，由导演暂停原片、在首帧后画框指定切点。调用 `fusion_canvas_redline_to_prescription` 编译 L1.5 或漫剧遮蔽处方，`MOMENTUM_REVERSE` 同时清除所有关联动作链旧成片并置回 PENDING，重新校验后才可合成。拍板契约 `fusion_attention_triage_decide` 仅由人类管理员在 REST 控制台确认，MCP 不可冒充。授权与付费执行分开。 |
-| MASTER_RELEASE | **闭环 P**。通过 `fusion_studio_ip_vault_promote` 晋升已签收的角色矩阵、声学舞台、动作漫剧预设或已签收或留存验真的 ShotRecipe。动作预设使用已签收镜头的动效层编号，关联动作链须唯一且动势通过，快照包含时间重映射与顿帧参数。 |
-| ASSET_ANCHOR | 同所有者 Studio IP Vault 要求两项目均为 `ownerType=1` 且 `ownerId` 相同，并具备源读和目标编辑权限。用 `fusion_studio_ip_vault_fork` 独立深拷贝并保留来源，含动作链时按顺序填写目标连续镜头 `targetShotIds`，动效目标须对应原位置。用 `fusion_season_canon_handover` 将上季锁定终集 EXIT 原子交接为续季首集 ENTRY。跨租户一律返回 403。 |
+| SURGICAL_REPAIR | `fusion_attention_triage_build` 生成 90 秒三色审片。绿灯看三帧胶片墙，动势阻断或待重验的链内镜头不得免审。黄灯保留 S 级主戏全长，主戏合计超过 90000ms 返回 409，先调整分级或时长。红灯只做零算力预修，`paidCreditCost` 必须为 0。未定位局部瑕疵时整镜展示，由导演暂停原片、在首帧后画框指定切点。目标镜头、场次或分集受锁稿保护时，先在决策台解锁或提供对应的一次性 `overrideToken`。调用 `fusion_canvas_redline_to_prescription` 编译 L1.5 或漫剧遮蔽处方，`MOMENTUM_REVERSE` 同时清除所有关联动作链旧成片并置回 PENDING，重新校验后才可合成。拍板契约 `fusion_attention_triage_decide` 仅由人类管理员在 REST 控制台确认，MCP 不可冒充。授权与付费执行分开。 |
+| MASTER_RELEASE | **闭环 P**。须具备来源项目编辑权限，方可通过 `fusion_studio_ip_vault_promote` 晋升已签收的角色矩阵、声学舞台、动作漫剧预设或已签收或留存验真的 ShotRecipe。动作预设使用已签收镜头的动效层编号，关联动作链须唯一且动势通过，快照包含时间重映射与顿帧参数。 |
+| ASSET_ANCHOR | Studio IP Vault 和续季交接要求源项目与目标项目的 `(ownerType, ownerId)` 完全一致，个人空间为 `ownerType=1`，团队空间为 `ownerType=2`。调用方须可查看来源项目并可编辑目标项目。用 `fusion_studio_ip_vault_fork` 独立深拷贝并保留来源，含动作链时按顺序填写目标连续镜头 `targetShotIds`，动效目标须对应原位置。用 `fusion_season_canon_handover` 将上季锁定终集 EXIT 原子交接为续季首集 ENTRY。跨租户一律返回 403。 |
 
 ### 7. 零轮询反应式事件唤醒与 Orca 派工纪律
 - 平台在全链路关键状态变迁时同事务写入 `Event Outbox`，覆盖以下全部 **27 类标准事件**：
