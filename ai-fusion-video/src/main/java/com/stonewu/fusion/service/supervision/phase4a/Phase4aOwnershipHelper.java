@@ -277,14 +277,16 @@ public class Phase4aOwnershipHelper {
         String holderId = firstNonBlank(explicitHolderId, scope.holderId());
         String overrideToken = firstNonBlank(explicitOverrideToken, scope.overrideToken());
         boolean effectiveHuman = humanAction || scope.humanOverride();
+        governanceService.requireWritable(
+                projectId, targetKind, targetId, hasFinalizedMedia, regenerateRequested,
+                overrideToken, effectiveHuman);
         if (leaseService != null) {
             leaseService.requireWriteAllowed(projectId, targetKind, targetId, holderId);
         }
-        if (governanceService != null) {
-            governanceService.requireWritable(
-                    projectId, targetKind, targetId, hasFinalizedMedia, regenerateRequested,
-                    overrideToken, effectiveHuman);
-        }
+    }
+
+    public StoryboardItem lockOwnedShot(Long projectId, Long shotId) {
+        return ownershipValidator.lockOwnedShot(projectId, shotId);
     }
 
     public StageBlockingPlanEntity findStageBlockingReadOnly(Long projectId, Long shotId) {

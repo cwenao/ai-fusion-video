@@ -72,7 +72,7 @@ import java.util.regex.Pattern;
 
 /**
  * Phase 4B 能力 5：总导演十秒拍板简报舱与全局导演手令批量编译沙盒。
- * 严格遵循全局锁序：afv_target_governance 最先（按 targetKind, targetId 升序）-> 业务子表行锁。
+ * 严格遵循全局锁序：按规范目标键锁治理行，再按主键依次锁镜头、业务子表。
  */
 @Service
 public class ExecutiveBriefAndDirectiveService {
@@ -446,6 +446,10 @@ public class ExecutiveBriefAndDirectiveService {
                 : null;
         // 事务外预初始化全部关联目标（含 targetIdsJson）治理行与简报行，杜绝加锁事务内嵌套 REQUIRES_NEW
         if (normalizedDecisionKind != null) {
+            allDecisionTargetIds.sort(Comparator.comparing(id -> CanonicalTargetKey.format(normalizedDecisionKind, id)));
+            for (Long tid : allDecisionTargetIds) {
+                ownershipHelper.validateCanonicalTargetOwnership(projectId, CanonicalTargetKey.format(normalizedDecisionKind, tid));
+            }
             for (Long tid : allDecisionTargetIds) {
                 governanceMapper.insertIgnoreIfAbsent(projectId, normalizedDecisionKind, tid);
             }
@@ -459,11 +463,16 @@ public class ExecutiveBriefAndDirectiveService {
         }
 
         return runInTransaction(() -> {
-            // 全局锁序：按 targetId ASC 锁定全部关联目标的 afv_target_governance 行最先
+            // 全局锁序：按规范目标键升序锁定全部关联目标的 afv_target_governance 行最先
             if (normalizedDecisionKind != null) {
                 for (Long tid : allDecisionTargetIds) {
                     governanceService.lockRowForUpdate(projectId, normalizedDecisionKind, tid);
                 }
+            }
+            StoryboardItem salvageShot = null;
+            if (OPTION_SALVAGE.equals(chosen) && TargetKinds.SHOT.equals(normalizedDecisionKind)
+                    && decision.getTargetId() != null) {
+                salvageShot = governanceService.lockShotForUpdate(projectId, decision.getTargetId());
             }
             ExecutiveDecisionBriefEntity brief = briefMapper.selectForUpdate(projectId, decisionId);
             if (brief == null) {
@@ -551,7 +560,7 @@ public class ExecutiveBriefAndDirectiveService {
                     && TargetKinds.SHOT.equals(decision.getTargetKind())
                     && decision.getTargetId() != null
                     && surgeryFxService != null) {
-                StoryboardItem shot = ownershipHelper.findOwnedShot(projectId, decision.getTargetId());
+                StoryboardItem shot = salvageShot;
                 String sourceMediaCandidate = extractSalvageMediaCandidate(projectId, decision, shot);
                 if (sourceMediaCandidate != null) {
                     long estDurationMs = shot != null && shot.getDuration() != null
@@ -801,21 +810,27 @@ public class ExecutiveBriefAndDirectiveService {
                 .toList();
 
         // Phase A（加锁事务之前）：校验归属、预计算血缘可达治理闭包并预初始化全部行（零嵌套 REQUIRES_NEW）
+        Map<Long, StoryboardItem> preShots = new HashMap<>();
         Set<Long> preSceneIds = new TreeSet<>();
         Set<Long> preEpisodeIds = new TreeSet<>();
         for (Long shotId : sortedShotIds) {
             StoryboardItem ownedShot = ownershipHelper.findOwnedShot(projectId, shotId);
-            if (ownedShot != null) {
-                if (ownedShot.getStoryboardSceneId() != null) {
-                    preSceneIds.add(ownedShot.getStoryboardSceneId());
-                }
-                if (ownedShot.getStoryboardEpisodeId() != null) {
-                    preEpisodeIds.add(ownedShot.getStoryboardEpisodeId());
-                }
+            if (ownedShot == null) {
+                throw SupervisionException.notFound("手令中的镜头不存在，请重新预览");
+            }
+            preShots.put(shotId, ownedShot);
+            if (ownedShot.getStoryboardSceneId() != null) {
+                preSceneIds.add(ownedShot.getStoryboardSceneId());
+            }
+            if (ownedShot.getStoryboardEpisodeId() != null) {
+                preEpisodeIds.add(ownedShot.getStoryboardEpisodeId());
             }
         }
         List<ImpactLineageService.NodeKey> governanceClosure = computeGovernanceLockClosure(
                 projectId, sortedShotIds, preSceneIds, preEpisodeIds, Boolean.TRUE.equals(req.propagateDirty()));
+        for (ImpactLineageService.NodeKey nk : governanceClosure) {
+            ownershipHelper.validateCanonicalTargetOwnership(projectId, CanonicalTargetKey.format(nk.kind(), nk.id()));
+        }
         for (ImpactLineageService.NodeKey nk : governanceClosure) {
             governanceMapper.insertIgnoreIfAbsent(projectId, nk.kind(), nk.id());
         }
@@ -865,6 +880,22 @@ public class ExecutiveBriefAndDirectiveService {
                 }
             }
 
+            // 包含血缘下游，避免传播标脏时在动效行锁之后才锁下游镜头。
+            Map<Long, StoryboardItem> lockedShots = new LinkedHashMap<>();
+            List<Long> allShotIds = governanceClosure.stream().filter(key -> TargetKinds.SHOT.equals(key.kind()))
+                    .map(ImpactLineageService.NodeKey::id).sorted().toList();
+            for (Long id : allShotIds) {
+                StoryboardItem shot = governanceService.lockShotForUpdate(projectId, id);
+                StoryboardItem before = preShots.get(id);
+                if (before != null) {
+                    if (!Objects.equals(before.getStoryboardSceneId(), shot.getStoryboardSceneId())
+                            || !Objects.equals(before.getStoryboardEpisodeId(), shot.getStoryboardEpisodeId())) {
+                        throw new SupervisionException(409, "DIRECTIVE_SCOPE_CHANGED", "镜头所属场次或分集已改变，请重新预览",
+                                Map.of("shotId", id));
+                    }
+                    lockedShots.put(id, shot);
+                }
+            }
             DirectorDirectiveEntity entity = directiveMapper.selectByCodeForUpdate(
                     projectId, preview.getDirectiveCode());
             if ("EXECUTED".equals(entity.getStatus())) {
@@ -876,16 +907,11 @@ public class ExecutiveBriefAndDirectiveService {
             }
 
             // 消除 TOCTOU：从实时加锁态重新计算 liveLockedCount（含受影响的父级 STORYBOARD_SCENE / STORYBOARD_EPISODE 保护态）
-            Map<Long, StoryboardItem> lockedShots = new LinkedHashMap<>();
             Set<String> lockedParentKeys = new LinkedHashSet<>();
             PatchActions actions = json.read(entity.getPatchActionsJson(), PatchActions.class);
             int liveLockedCount = 0;
             for (Long shotId : sortedShotIds) {
-                StoryboardItem shot = storyboardItemMapper.selectById(shotId);
-                if (shot == null) {
-                    continue;
-                }
-                lockedShots.put(shotId, shot);
+                StoryboardItem shot = lockedShots.get(shotId);
                 TargetGovernanceEntity gov = lockedGovByKey.get(CanonicalTargetKey.format(TargetKinds.SHOT, shotId));
                 boolean protectedNow = Boolean.TRUE.equals(shot.getVideoLocked())
                         || (gov != null && TargetGovernanceState.parse(gov.getState()).isProtected());
@@ -952,6 +978,9 @@ public class ExecutiveBriefAndDirectiveService {
             int mangaFxUpdatedCount = 0;
             int acousticRigUpdatedCount = 0;
 
+            if (hasMangaFxDirective && surgeryFxService != null) {
+                surgeryFxService.lockMangaFxSpecs(projectId, sortedShotIds);
+            }
             for (Map.Entry<Long, StoryboardItem> shotEntry : lockedShots.entrySet()) {
                 Long shotId = shotEntry.getKey();
                 StoryboardItem shot = shotEntry.getValue();
@@ -1124,8 +1153,7 @@ public class ExecutiveBriefAndDirectiveService {
             }
         }
         List<ImpactLineageService.NodeKey> sorted = new ArrayList<>(keys);
-        sorted.sort(Comparator.comparing(ImpactLineageService.NodeKey::kind)
-                .thenComparing(ImpactLineageService.NodeKey::id));
+        sorted.sort(Comparator.comparing(key -> CanonicalTargetKey.format(key.kind(), key.id())));
         return sorted;
     }
 
@@ -1554,6 +1582,7 @@ public class ExecutiveBriefAndDirectiveService {
             return action.get();
         }
         TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return template.execute(status -> action.get());
     }
 

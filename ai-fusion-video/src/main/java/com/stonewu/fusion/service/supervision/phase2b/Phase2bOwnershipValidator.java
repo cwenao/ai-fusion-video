@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2b;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.asset.AssetItem;
 import com.stonewu.fusion.entity.script.Script;
@@ -108,6 +109,13 @@ public class Phase2bOwnershipValidator {
             throw SupervisionException.invalid("目标 ID 必须为正整数");
         }
         Long ownerProjectId = resolveTargetProjectId(normalizedKind, targetId);
+        if (ownerProjectId == null && switch (normalizedKind) {
+            case TargetKinds.SHOT, TargetKinds.STORYBOARD_EPISODE, TargetKinds.STORYBOARD_SCENE,
+                    TargetKinds.SCRIPT_EPISODE, TargetKinds.SCRIPT_SCENE -> true;
+            default -> false;
+        }) {
+            throw SupervisionException.notFound("镜头、场次或分集不存在，请刷新后重试");
+        }
         if (ownerProjectId != null && !Objects.equals(projectId, ownerProjectId)) {
             throw new SupervisionException(403, "ACCESS_DENIED",
                     "目标对象不属于当前项目，禁止跨项目操作",
@@ -179,6 +187,17 @@ public class Phase2bOwnershipValidator {
         }
     }
 
+    /** 在所有治理行已锁定后按镜头 ID 升序调用，校验当前读返回的实际分镜归属。 */
+    public StoryboardItem lockOwnedShot(Long projectId, Long shotId) {
+        StoryboardItem shot = storyboardItemMapper.selectOne(Wrappers.<StoryboardItem>lambdaQuery()
+                .eq(StoryboardItem::getId, shotId).last("FOR UPDATE"));
+        if (shot == null) {
+            throw SupervisionException.notFound("镜头不存在，请刷新后重试");
+        }
+        requireProjectMatch(projectId, resolveStoryboardProjectId(shot.getStoryboardId()), "镜头", shotId);
+        return shot;
+    }
+
     public StoryboardItem findOwnedShot(Long projectId, Long shotId) {
         if (storyboardItemMapper == null || shotId == null) {
             return null;
@@ -188,7 +207,7 @@ public class Phase2bOwnershipValidator {
             return null;
         }
         Long ownerProject = resolveStoryboardProjectId(shot.getStoryboardId());
-        if (ownerProject != null && !Objects.equals(projectId, ownerProject)) {
+        if (!Objects.equals(projectId, ownerProject)) {
             throw new SupervisionException(403, "ACCESS_DENIED",
                     "镜头不属于当前项目，禁止跨项目操作",
                     Map.of("targetKind", TargetKinds.SHOT, "targetId", String.valueOf(shotId),

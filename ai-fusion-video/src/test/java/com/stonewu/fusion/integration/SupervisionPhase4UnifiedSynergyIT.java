@@ -944,6 +944,16 @@ class SupervisionPhase4UnifiedSynergyIT {
         assertThat(afterTr.getGatePassed()).isEqualTo(0);
         assertThat(afterTr.getHumanApproved()).isEqualTo(0);
 
+        // 前面已锁定镜头，直接改规格也必须持有授权，不能借手令入口绕过锁稿。
+        assertThatThrownBy(() -> surgeryFxService.upsertMangaFxSpecFromDirective(
+                projectId, shot1.getId(), null, null, "DREAM_SOFT_BLOOM"))
+                .isInstanceOfSatisfying(SupervisionException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(409);
+                    assertThat(ex.getErrorCode()).isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+                });
+        governanceService.transition(projectId, TargetKinds.SHOT, shot1.getId(), null,
+                TargetGovernanceState.DRAFT, owner.getId(), "解锁后调整动效", null, true);
+
         // [P3-2] 修改漫剧动效规格必须通过 SQL 显式清空陈旧 renderedFxMediaId
         surgeryFxService.upsertMangaFxSpecFromDirective(projectId, shot1.getId(), null, null, "DREAM_SOFT_BLOOM");
         MangaFxLayerSpecEntity fxSeed = mangaFxMapper.selectOne(Wrappers.<MangaFxLayerSpecEntity>lambdaQuery()

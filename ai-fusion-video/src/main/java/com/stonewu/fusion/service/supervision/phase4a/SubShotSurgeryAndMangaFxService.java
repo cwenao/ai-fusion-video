@@ -12,7 +12,9 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.storyboard.ShotVideoState;
 import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
@@ -128,6 +130,43 @@ public class SubShotSurgeryAndMangaFxService {
         this.json = json;
     }
 
+    private record ShotSnapshot(Long id, String videoUrl, String generatedVideoUrl, Integer version) {
+        static ShotSnapshot of(StoryboardItem shot) {
+            return new ShotSnapshot(shot.getId(), shot.getVideoUrl(), shot.getGeneratedVideoUrl(), shot.getVersion());
+        }
+    }
+
+    private StoryboardItem lockRenderTarget(Long projectId, ShotSnapshot original) {
+        StoryboardItem current = ownership.lockOwnedShot(projectId, original.id());
+        if (!original.equals(ShotSnapshot.of(current))) {
+            throw new SupervisionException(409, "SHOT_SOURCE_CHANGED", "镜头已更新，请重新渲染",
+                    Map.of("shotId", original.id()));
+        }
+        if (Boolean.TRUE.equals(current.getVideoLocked())) {
+            throw SupervisionException.lockedOverwrite(TargetKinds.SHOT, current.getId(), "LOCKED");
+        }
+        return current;
+    }
+
+    private void replaceVideo(StoryboardItem current, String mediaId) {
+        String ref = MediaReference.of(mediaId);
+        storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
+                .eq(StoryboardItem::getId, current.getId())
+                .set(StoryboardItem::getVideoUrl, ref)
+                .set(StoryboardItem::getGeneratedVideoUrl, ref)
+                .set(StoryboardItem::getVideoReviewStatus, ShotVideoState.PENDING)
+                .set(StoryboardItem::getVersion, current.getVersion() + 1));
+    }
+
+    private AnimaticAndTimelineService.HotSwapResult refreshTimeline(
+            Long projectId, StoryboardItem shot, String mediaId, CanvasActor actor, boolean humanAction) {
+        // 当前事务已锁定并授权同一镜头，时间线回填不得再次消费单次授权。
+        return SupervisionRequestContext.runAsTrustedSystemWriteback(() ->
+                animaticAndTimelineService.refreshShotMediaOnTimeline(
+                        projectId, shot.getStoryboardEpisodeId(), shot.getId(), mediaId, null,
+                        actor == null ? null : actor.userId(), humanAction));
+    }
+
     public record SurgeryPlanCreateRequest(
             Long shotId,
             String sourceVideoMediaId,
@@ -234,7 +273,7 @@ public class SubShotSurgeryAndMangaFxService {
         if (req == null || req.shotId() == null || req.shotId() <= 0) {
             throw SupervisionException.invalid("shotId 必须为正整数");
         }
-        ownership.requireOwnedShot(projectId, req.shotId());
+        ShotSnapshot original = ShotSnapshot.of(ownership.requireOwnedShot(projectId, req.shotId()));
         String sourceMediaId = ownership.verifyRequiredManagedMedia(projectId, req.sourceVideoMediaId(), "sourceVideoMediaId");
         String strategy = normalizeEnum(req.surgeryStrategy(), VALID_STRATEGIES, "TAIL_BRIDGE_GEN", "surgeryStrategy");
         ownership.verifyControlledWriteAllowedWithoutConsume(
@@ -289,6 +328,7 @@ public class SubShotSurgeryAndMangaFxService {
             ownership.requireControlledWriteAllowed(
                     projectId, TargetKinds.SHOT, req.shotId(), false, false,
                     req.holderId(), req.overrideToken(), humanAction);
+            lockRenderTarget(projectId, original);
             LocalDateTime now = LocalDateTime.now();
             SubShotSurgeryPlanEntity entity = SubShotSurgeryPlanEntity.builder()
                     .projectId(projectId)
@@ -321,7 +361,7 @@ public class SubShotSurgeryAndMangaFxService {
             throw SupervisionException.notFound("亚镜头手术计划不存在: " + planId);
         }
         ownership.requireProjectMatch(projectId, plan.getProjectId(), "subshotSurgeryPlan", planId);
-        ownership.requireOwnedShot(projectId, plan.getShotId());
+        ShotSnapshot original = ShotSnapshot.of(ownership.requireOwnedShot(projectId, plan.getShotId()));
 
         String bridgeMediaId = (req != null && hasText(req.bridgeClipMediaId()))
                 ? ownership.verifyRequiredManagedMedia(projectId, req.bridgeClipMediaId(), "bridgeClipMediaId")
@@ -390,9 +430,14 @@ public class SubShotSurgeryAndMangaFxService {
             ownership.requireControlledWriteAllowed(
                     projectId, TargetKinds.SHOT, plan.getShotId(), writeProtected, writeProtected,
                     req == null ? null : req.holderId(), req == null ? null : req.overrideToken(), humanAction);
+            StoryboardItem current = lockRenderTarget(projectId, original);
             SubShotSurgeryPlanEntity locked = surgeryMapper.selectByIdForUpdate(projectId, planId);
             if (locked == null) {
                 throw SupervisionException.notFound("亚镜头手术计划不存在: " + planId);
+            }
+            if (!plan.equals(locked)) {
+                throw new SupervisionException(409, "SURGERY_PLAN_CHANGED", "手术计划已更新，请重新拼接",
+                        Map.of("planId", planId));
             }
             locked.setBridgeClipMediaId(bridgeMediaId);
             locked.setSplicedOutputMediaId(splicedMediaId);
@@ -400,23 +445,13 @@ public class SubShotSurgeryAndMangaFxService {
             locked.setDiagnosisNote(probeNote);
             locked.setUpdatedAt(LocalDateTime.now());
             surgeryMapper.updateById(locked);
-            Long episodeId = null;
-            if (storyboardItemMapper != null) {
-                StoryboardItem shot = storyboardItemMapper.selectById(locked.getShotId());
-                if (shot != null) {
-                    episodeId = shot.getStoryboardEpisodeId();
-                    if (applyToShot) {
-                        shot.setVideoUrl(MediaReference.of(splicedMediaId));
-                        storyboardItemMapper.updateById(shot);
-                    }
-                }
+            if (applyToShot) {
+                replaceVideo(current, splicedMediaId);
             }
             Long timelineManifestId = null;
             Integer timelineVersion = null;
             if (applyToTimeline && animaticAndTimelineService != null) {
-                AnimaticAndTimelineService.HotSwapResult swapped = animaticAndTimelineService.refreshShotMediaOnTimeline(
-                        projectId, episodeId, locked.getShotId(), splicedMediaId, null,
-                        actor == null ? null : actor.userId(), humanAction);
+                var swapped = refreshTimeline(projectId, current, splicedMediaId, actor, humanAction);
                 timelineManifestId = swapped.manifestId();
                 timelineVersion = swapped.manifestVersion();
             }
@@ -482,6 +517,7 @@ public class SubShotSurgeryAndMangaFxService {
             ownership.requireControlledWriteAllowed(
                     projectId, TargetKinds.SHOT, req.shotId(), false, false,
                     req.holderId(), req.overrideToken(), humanAction);
+            ownership.lockOwnedShot(projectId, req.shotId());
             MangaFxLayerSpecEntity locked = fxMapper.selectForUpdate(projectId, req.shotId());
             if (locked == null) {
                 throw SupervisionException.notFound("漫剧动效配置初始化失败");
@@ -513,6 +549,7 @@ public class SubShotSurgeryAndMangaFxService {
             throw SupervisionException.invalid("shotId 必须为正整数");
         }
         StoryboardItem shot = ownership.requireOwnedShot(projectId, req.shotId());
+        ShotSnapshot original = ShotSnapshot.of(shot);
         MangaFxLayerSpecEntity spec = fxMapper.selectOne(Wrappers.<MangaFxLayerSpecEntity>lambdaQuery()
                 .eq(MangaFxLayerSpecEntity::getProjectId, projectId)
                 .eq(MangaFxLayerSpecEntity::getShotId, req.shotId()));
@@ -521,7 +558,7 @@ public class SubShotSurgeryAndMangaFxService {
         }
         String rawSrc = hasText(req.sourceVideoMediaId())
                 ? req.sourceVideoMediaId()
-                : (shot == null ? null : shot.getVideoUrl());
+                : Phase2aManagedMediaHelper.shotVideoReference(shot);
         String sourceMediaId = ownership.verifyRequiredManagedMedia(projectId, rawSrc, "sourceVideoMediaId");
 
         boolean apply = Boolean.TRUE.equals(req.applyToTimeline());
@@ -598,28 +635,23 @@ public class SubShotSurgeryAndMangaFxService {
             ownership.requireControlledWriteAllowed(
                     projectId, TargetKinds.SHOT, req.shotId(), apply, apply,
                     req.holderId(), req.overrideToken(), humanAction);
+            StoryboardItem current = lockRenderTarget(projectId, original);
             MangaFxLayerSpecEntity locked = fxMapper.selectForUpdate(projectId, req.shotId());
-            if (locked == null) {
-                throw SupervisionException.notFound("漫剧动效配置不存在");
+            // 两次查询分属不同会话。逐字段比较整份规格（含 JSON 参数、LUT、更新时间和上次产物），
+            // 同一数据库时间精度内发生的改动也不能被旧产物覆盖。
+            if (!spec.equals(locked)) {
+                throw new SupervisionException(409, "MANGA_FX_SPEC_CHANGED", "动效规格已更新，请重新渲染",
+                        Map.of("shotId", req.shotId()));
             }
             locked.setRenderedFxMediaId(renderedMediaId);
+            locked.setAppliedToTimeline(apply ? 1 : 0);
             Long timelineManifestId = null;
             Integer timelineVersion = null;
             if (apply) {
-                locked.setAppliedToTimeline(1);
-                Long episodeId = null;
-                if (storyboardItemMapper != null) {
-                    StoryboardItem s = storyboardItemMapper.selectById(locked.getShotId());
-                    if (s != null) {
-                        episodeId = s.getStoryboardEpisodeId();
-                        s.setVideoUrl(MediaReference.of(renderedMediaId));
-                        storyboardItemMapper.updateById(s);
-                    }
-                }
-                if (animaticAndTimelineService != null && containsShotOnTimeline(projectId, episodeId, locked.getShotId())) {
-                    AnimaticAndTimelineService.HotSwapResult swapped = animaticAndTimelineService.refreshShotMediaOnTimeline(
-                            projectId, episodeId, locked.getShotId(), renderedMediaId, null,
-                            actor == null ? null : actor.userId(), humanAction);
+                replaceVideo(current, renderedMediaId);
+                if (animaticAndTimelineService != null
+                        && containsShotOnTimeline(projectId, current.getStoryboardEpisodeId(), locked.getShotId())) {
+                    var swapped = refreshTimeline(projectId, current, renderedMediaId, actor, humanAction);
                     timelineManifestId = swapped.manifestId();
                     timelineVersion = swapped.manifestVersion();
                 }
@@ -701,6 +733,27 @@ public class SubShotSurgeryAndMangaFxService {
         fxMapper.insertIgnoreIfAbsent(projectId, shotId);
     }
 
+    /** 镜头与规格的自增 ID 顺序可能相反，须按规格主键逐行锁定。 */
+    public void lockMangaFxSpecs(Long projectId, List<Long> shotIds) {
+        if (shotIds.isEmpty()) {
+            return;
+        }
+        var specs = fxMapper.selectList(Wrappers.<MangaFxLayerSpecEntity>lambdaQuery()
+                .select(MangaFxLayerSpecEntity::getId, MangaFxLayerSpecEntity::getShotId)
+                .eq(MangaFxLayerSpecEntity::getProjectId, projectId)
+                .in(MangaFxLayerSpecEntity::getShotId, shotIds)
+                .orderByAsc(MangaFxLayerSpecEntity::getId));
+        if (specs.size() != shotIds.size()) {
+            throw SupervisionException.notFound("动效规格不存在，请重新预览手令");
+        }
+        for (var spec : specs) {
+            var locked = fxMapper.selectForUpdate(projectId, spec.getShotId());
+            if (locked == null || !spec.getId().equals(locked.getId())) {
+                throw new SupervisionException(409, "MANGA_FX_SPEC_CHANGED", "动效规格已更新，请重新预览手令", Map.of());
+            }
+        }
+    }
+
     /**
      * 闭环 K：供全局导演手令在当前事务内直接更新已预初始化的漫剧动效层规格并清空陈旧渲染产物。
      */
@@ -757,7 +810,11 @@ public class SubShotSurgeryAndMangaFxService {
             return null;
         }
         ensureMangaFxRowPreTx(projectId, shotId);
-        return inTx(() -> upsertMangaFxSpecInCurrentTx(projectId, shotId, layout, speedline, lut));
+        return inTx(() -> {
+            ownership.requireControlledWriteAllowed(projectId, TargetKinds.SHOT, shotId, false, false, null, null, false);
+            ownership.lockOwnedShot(projectId, shotId);
+            return upsertMangaFxSpecInCurrentTx(projectId, shotId, layout, speedline, lut);
+        });
     }
 
     public static boolean isValidPanelLayout(String raw) {
@@ -897,6 +954,7 @@ public class SubShotSurgeryAndMangaFxService {
 
     private <T> T inTx(java.util.function.Supplier<T> supplier) {
         TransactionTemplate tt = new TransactionTemplate(transactionManager);
+        tt.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return tt.execute(status -> supplier.get());
     }
 

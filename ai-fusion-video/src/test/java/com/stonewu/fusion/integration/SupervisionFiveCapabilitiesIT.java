@@ -354,17 +354,35 @@ class SupervisionFiveCapabilitiesIT {
                 .at("/error/code").asText()).isEqualTo("RESOURCE_NOT_FOUND");
     }
 
+    private Long createLeaseShot(Long projectId, Long ownerId) {
+        Storyboard board = Storyboard.builder()
+                .projectId(projectId).title("并发分镜").ownerType(1).ownerId(ownerId).version(0).build();
+        storyboardMapper.insert(board);
+        StoryboardEpisode episode = StoryboardEpisode.builder()
+                .storyboardId(board.getId()).episodeNumber(1).title("第一集").version(0).build();
+        storyboardEpisodeMapper.insert(episode);
+        StoryboardScene scene = StoryboardScene.builder().storyboardId(board.getId()).episodeId(episode.getId())
+                .sceneNumber("1-1").sceneHeading("街头").version(0).build();
+        storyboardSceneMapper.insert(scene);
+        StoryboardItem target = StoryboardItem.builder().storyboardId(board.getId())
+                .storyboardEpisodeId(episode.getId()).storyboardSceneId(scene.getId())
+                .shotNumber("1").content("抢占目标").version(0).build();
+        storyboardItemMapper.insert(target);
+        return target.getId();
+    }
+
     @Test
     void revokedAndDowngradedCredentialsCannotReplayAndOnlyManagersCanForceRelease() throws Exception {
         var owner = createUser();
         var editor = createUser();
         var project = createProject(owner.getId(), "释放权限").getId();
+        Long shotId = createLeaseShot(project, owner.getId());
         var member = ProjectMember.builder().userId(editor.getId()).projectId(project).role(3).build();
         members.insert(member);
         var actor = new CanvasActor(editor.getId(), null);
         var credential = mcpCredentials.issue(project.toString(), actor, "受限执行", McpProjectCredentials.READ_WRITE, 3600);
         var args = Map.<String, Object>of("projectId", project.toString(), "requestId", "original",
-                "holderId", "worker", "targets", List.of(Map.of("targetKind", "shot", "targetId", "1")));
+                "holderId", "worker", "targets", List.of(Map.of("targetKind", "shot", "targetId", shotId.toString())));
         String acquire = "fusion_governance_lease_acquire";
         var grant = mcpCall(credential.token(), acquire, args).at("/data/leases/0");
         long leaseId = grant.path("leaseId").asLong();
@@ -996,9 +1014,9 @@ class SupervisionFiveCapabilitiesIT {
                 .eq(ComputeLedgerEntity::getRunId, mcpRootRunId));
         assertThat(ledgerCount).isEqualTo(1L);
 
-        // 用例 B：在 projectB 创建资产，从 projectA 的 MCP 凭证携带 SINGLE_USE 令牌与预算调用生成 -> 拒绝且预算与令牌丝毫不损耗
+        // 用例 B：先在本项目签发授权，再将资产归属改为外项目，验证历史授权也不能越权生成。
         Asset foreignAsset = Asset.builder()
-                .userId(user.getId()).projectId(projectB.getId()).type("character").name("外项目角色")
+                .userId(user.getId()).projectId(projectId).type("character").name("外项目角色")
                 .ownerType(1).ownerId(user.getId()).version(0).build();
         assetMapper.insert(foreignAsset);
         AssetItem foreignItem = AssetItem.builder()
@@ -1008,6 +1026,11 @@ class SupervisionFiveCapabilitiesIT {
         budgetService.updateBudgetConfig(projectId, 100, 80, 10, 50, true);
         OverrideAuthorizationEntity tokenRow = governanceService.issueOverrideAuthorization(
                 projectId, null, TargetKinds.ASSET_ITEM, foreignItem.getId(), "SINGLE_USE", user.getId(), "测试", 60);
+        foreignAsset.setProjectId(projectB.getId());
+        assetMapper.updateById(foreignAsset);
+        assertThatThrownBy(() -> governanceService.issueOverrideAuthorization(
+                projectId, null, TargetKinds.ASSET_ITEM, foreignItem.getId(), "SINGLE_USE", user.getId(), "测试", 60))
+                .isInstanceOfSatisfying(SupervisionException.class, ex -> assertThat(ex.getCode()).isEqualTo(403));
         var cred = mcpCredentials.issue(projectId.toString(), actor, "P02凭证", McpProjectCredentials.READ_WRITE, 3600);
 
         var resp = mcpCall(cred.token(), "fusion_asset_image_generate", Map.of(
@@ -1035,7 +1058,8 @@ class SupervisionFiveCapabilitiesIT {
         Long projectId = project.getId();
         int threads = 8;
 
-        // 1. 8 线程并发抢占同一目标租约
+        // 使用当前项目中尚无治理行的真实镜头，覆盖冷初始化和 8 线程抢占同一租约。
+        Long shotId = createLeaseShot(projectId, user.getId());
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         try {
             CountDownLatch leaseReady = new CountDownLatch(threads);
@@ -1050,7 +1074,7 @@ class SupervisionFiveCapabilitiesIT {
                     try {
                         leaseGo.await(10, TimeUnit.SECONDS);
                         SupervisionTestActor.as(user.getId(), () -> leaseService.acquire(projectId,
-                                List.of(new TargetLeaseService.LeaseTarget("shot", 8801L)),
+                                List.of(new TargetLeaseService.LeaseTarget("shot", shotId)),
                                 holder, "disp-" + holder, 120, "concurrent-test"));
                         leaseSuccess.incrementAndGet();
                     } catch (SupervisionException ex) {
@@ -1071,7 +1095,7 @@ class SupervisionFiveCapabilitiesIT {
             }
             assertThat(leaseSuccess.get()).isEqualTo(1);
             assertThat(leaseConflict.get()).isEqualTo(threads - 1);
-            assertThat(SupervisionTestActor.as(user.getId(), () -> leaseService.listActive(projectId, "shot", 8801L))).hasSize(1);
+            assertThat(SupervisionTestActor.as(user.getId(), () -> leaseService.listActive(projectId, "shot", shotId))).hasSize(1);
 
             // 2. 8 线程并发扣减预算（上限 100，每次 30 单元 -> 精确 3 成功、5 拒绝、总消耗 90）
             budgetService.updateBudgetConfig(projectId, 100, 80, 30, 50, true);

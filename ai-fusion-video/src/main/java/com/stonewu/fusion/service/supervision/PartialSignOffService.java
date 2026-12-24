@@ -15,6 +15,7 @@ import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -119,8 +120,18 @@ public class PartialSignOffService {
             List<CandidateRevision> revisions) {
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public BatchSignOffResult batchSignOff(Long projectId, BatchSignOffRequest request, Long actorId) {
+        List<TargetGovernanceService.TargetKey> targets = new ArrayList<>();
+        if (request.approvals() != null) {
+            request.approvals().forEach(item -> targets.add(
+                    new TargetGovernanceService.TargetKey(item.targetKind(), item.targetId())));
+        }
+        if (request.rejections() != null) {
+            request.rejections().forEach(item -> targets.add(
+                    new TargetGovernanceService.TargetKey(item.targetKind(), item.targetId())));
+        }
+        governanceService.lockTargetsForUpdate(projectId, targets);
         List<TargetGovernanceService.GovernanceSnapshot> approvedSnapshots = new ArrayList<>();
         List<TargetGovernanceService.GovernanceSnapshot> rejectedSnapshots = new ArrayList<>();
         TargetGovernanceState approveState = request.lockApproved()
@@ -301,10 +312,6 @@ public class PartialSignOffService {
 
     private void syncShotReviewColumns(String kind, Long targetId, boolean approved, boolean locked) {
         if (!TargetKinds.SHOT.equals(kind)) {
-            return;
-        }
-        StoryboardItem shot = storyboardItemMapper.selectById(targetId);
-        if (shot == null) {
             return;
         }
         storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()

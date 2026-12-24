@@ -365,6 +365,7 @@ class Phase4aSupervisionServicesTests {
     void mangaFxClearsStaleRenderedMediaAndRejectsOutOfRangeParamsWith400() {
         StoryboardItem ownShot = StoryboardItem.builder().id(501L).storyboardId(10L).build();
         when(shotMapper.selectById(501L)).thenReturn(ownShot);
+        when(shotMapper.selectOne(any())).thenReturn(ownShot);
         // [P3-2] 修改规格重置 appliedToTimeline=0 时清空陈旧 renderedFxMediaId
         var existingSpec = MangaFxLayerSpecEntity.builder()
                 .id(12L).projectId(PROJECT_A).shotId(501L)
