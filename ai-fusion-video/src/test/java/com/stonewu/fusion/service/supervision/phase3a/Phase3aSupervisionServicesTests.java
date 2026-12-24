@@ -474,6 +474,8 @@ class Phase3aSupervisionServicesTests {
                 .openingHookType("ACTION_HOOK")
                 .version(0)
                 .build();
+        // 预读新旧分集以计算统一锁序，锁定读仍返回同一合约。
+        when(contractMapper.selectOne(any())).thenReturn(existing);
         when(contractMapper.selectForUpdate(PROJECT_A, 1)).thenReturn(existing);
         doThrow(SupervisionException.lockedOverwrite(TargetKinds.STORYBOARD_EPISODE, 301L, "LOCKED"))
                 .when(governanceService).requireWritable(eq(PROJECT_A), eq(TargetKinds.STORYBOARD_EPISODE),

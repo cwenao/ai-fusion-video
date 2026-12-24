@@ -3,11 +3,14 @@ package com.stonewu.fusion.service.supervision;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.supervision.TargetLeaseEntity;
 import com.stonewu.fusion.mapper.supervision.TargetLeaseMapper;
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
 import com.stonewu.fusion.service.supervision.runtime.LeaseGrantReceipt;
 import com.stonewu.fusion.service.supervision.runtime.LeasePublicSummary;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,7 +61,7 @@ public class TargetLeaseService {
         // 按固定顺序加锁，避免多目标并发抢锁产生死锁
         List<LeaseTarget> ordered = targets.stream()
                 .distinct()
-                .sorted(Comparator.comparing(LeaseTarget::targetKind).thenComparing(LeaseTarget::targetId))
+                .sorted(Comparator.comparing(t -> new TargetKey(t.targetKind(), t.targetId()), TargetKey.ORDER))
                 .toList();
 
         for (LeaseTarget target : ordered) {
@@ -189,6 +192,17 @@ public class TargetLeaseService {
         for (TargetLeaseEntity lease : actives) {
             requireHolder(lease, principals.require(projectId, true), holderId,
                     SupervisionRequestContext.current().leaseTokens());
+        }
+    }
+
+    /** 项目删除已移除项目成员，使用本次已鉴权命令的身份核对租约，保留 MCP 凭证的独立作用域。 */
+    void requireDeletionAllowed(Long projectId, TargetKey key, CanvasActor actor) {
+        var scope = SupervisionRequestContext.current();
+        for (var lease : findActiveLeases(projectId, key.targetKind(), key.targetId(), LocalDateTime.now())) {
+            var principal = PrincipalScope.current() == null
+                    ? new ExecutionPrincipal(actor.userId(), actor.teamId(), null)
+                    : principals.require(projectId, true);
+            requireHolder(lease, principal, scope.holderId(), scope.leaseTokens());
         }
     }
 

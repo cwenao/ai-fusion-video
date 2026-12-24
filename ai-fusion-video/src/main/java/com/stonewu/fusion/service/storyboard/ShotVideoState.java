@@ -48,7 +48,8 @@ public final class ShotVideoState {
     /** 调用方持有镜头行锁。换片与复审必须和内容写入共用同一个版本。 */
     public static Map<String, Object> preparePatch(ObjectNode current, Map<String, Object> fields) {
         boolean replaced = changed(current, fields, "videoUrl") || changed(current, fields, "generatedVideoUrl");
-        if (replaced || Boolean.TRUE.equals(fields.get("deleted"))) {
+        // 删除须与整棵树一同按治理锁序验权，由 GovernanceMutationObserver 校验删除前的底片锁。
+        if (replaced) {
             requireEditable(current);
         }
         if (fields.containsKey(REVIEW) || fields.containsKey(LOCKED)) {

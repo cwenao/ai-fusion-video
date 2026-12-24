@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.stonewu.fusion.repository.resource.ResourceReadRepository;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.resource.ResourceMutationObserver;
 import com.stonewu.fusion.service.resource.model.ResourceChange;
@@ -9,9 +11,16 @@ import com.stonewu.fusion.service.resource.model.ResourceMutation;
 import com.stonewu.fusion.service.resource.model.ResourceOperation;
 import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
 import lombok.RequiredArgsConstructor;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import static com.stonewu.fusion.service.canvas.model.CanvasValueType.ASSET;
 import static com.stonewu.fusion.service.canvas.model.CanvasValueType.ASSET_ITEM;
@@ -46,6 +55,7 @@ public class GovernanceMutationObserver implements ResourceMutationObserver {
     private final TargetLeaseService leaseService;
     private final TargetGovernanceService governanceService;
     private final ImpactLineageService lineageService;
+    private final ResourceReadRepository resources;
 
     @Override
     public void validateAndApply(ResourceMutation mutation, ResourceCommandContext context) {
@@ -53,44 +63,75 @@ public class GovernanceMutationObserver implements ResourceMutationObserver {
             return;
         }
         SupervisionRequestContext.Scope scope = SupervisionRequestContext.current();
-        Long actorId = context == null || context.actor() == null ? null : context.actor().userId();
-        boolean trustedWriteback = scope.trustedSystemWriteback()
-                && context != null
-                && "system".equals(context.origin());
-
+        boolean trustedWriteback = scope.trustedSystemWriteback() && "system".equals(context.origin());
+        Map<Long, List<ResourceChange>> projects = new TreeMap<>();
+        Set<Long> removedProjects = new HashSet<>();
         for (ResourceChange change : mutation.changes()) {
-            if (change.projectId() == null || !GOVERNED_TYPES.contains(change.resourceType())) {
-                continue;
+            if (change.deleted() && change.resourceType() == CanvasValueType.PROJECT) {
+                removedProjects.add(change.resourceId());
             }
-            if (isPurelyParentVersionBump(change)) {
-                continue;
-            }
-            String kind = TargetKinds.from(change.resourceType());
-            long targetId = change.resourceId();
-
-            if (!trustedWriteback) {
-                // 1. 并发租约冲突校验
-                leaseService.requireWriteAllowed(change.projectId(), kind, targetId, scope.holderId());
-
-                // 2. 锁稿基线覆写保护校验
-                governanceService.requireWritable(
-                        change.projectId(),
-                        kind,
-                        targetId,
-                        false,
-                        false,
-                        scope.overrideToken(),
-                        scope.humanOverride());
-            }
-
-            // 3. 上游场次/资产发生实质变更时自动触发下游血缘级联标脏（包含已授权的异步生成回填）
-            if (UPSTREAM_CASCADE_TYPES.contains(change.resourceType()) && !change.changedFields().isEmpty()) {
-                String reason = "上游 " + kind + " #" + targetId + " 字段变更（"
-                        + String.join(", ", change.changedFields()) + "）";
-                // 已通过写入校验且上游实质变更，原有下游签收也必须失效。
-                lineageService.propagateDirty(change.projectId(), kind, targetId, reason, actorId, true);
+            if (change.projectId() != null && GOVERNED_TYPES.contains(change.resourceType())
+                    && (change.deleted() || !isPurelyParentVersionBump(change))) {
+                projects.computeIfAbsent(change.projectId(), ignored -> new ArrayList<>()).add(change);
             }
         }
+        Map<Long, JsonNode> before = mutation.changes().stream().anyMatch(c -> c.deleted() && c.resourceType() == SHOT)
+                ? mutation.previousShots() : Map.of();
+        projects.forEach((project, changes) -> applyProject(project, changes, before, removedProjects.contains(project),
+                trustedWriteback, context, scope));
+    }
+
+    private void applyProject(Long project, List<ResourceChange> changes, Map<Long, JsonNode> before,
+                              boolean projectDeleted, boolean trustedWriteback, ResourceCommandContext context,
+                              SupervisionRequestContext.Scope scope) {
+        Set<TargetKey> targets = new HashSet<>();
+        Map<TargetKey, Boolean> deleted = new HashMap<>();
+        for (var change : changes) {
+            TargetKey key = target(change);
+            if (change.deleted()) {
+                boolean locked = change.resourceType() == SHOT && before.get(change.resourceId()).path("videoLocked").asBoolean();
+                deleted.put(key, locked);
+                targets.add(key);
+            } else if (!trustedWriteback) {
+                targets.add(key);
+            }
+        }
+
+        Map<TargetKey, List<ImpactLineageService.NodeKey>> cascades = new HashMap<>();
+        for (var change : changes) {
+            if (projectDeleted || !UPSTREAM_CASCADE_TYPES.contains(change.resourceType())) {
+                continue;
+            }
+            var key = target(change);
+            var downstream = lineageService.downstream(project, key.targetKind(), key.targetId()).stream()
+                    .filter(next -> !deleted.containsKey(new TargetKey(next.kind(), next.id())))
+                    .filter(next -> !resources.historical(CanvasValueType.fromCode(next.kind()), next.id()).deleted())
+                    .toList();
+            cascades.put(key, downstream);
+            downstream.forEach(next -> targets.add(new TargetKey(next.kind(), next.id())));
+        }
+        governanceService.lockMutationTargets(project, targets, deleted);
+
+        for (var change : changes) {
+            var key = target(change);
+            if (change.deleted()) {
+                leaseService.requireDeletionAllowed(project, key, context.actor());
+            } else if (!trustedWriteback) {
+                leaseService.requireWriteAllowed(project, key.targetKind(), key.targetId(), scope.holderId());
+                governanceService.requireWritable(project, key.targetKind(), key.targetId(),
+                        false, false, scope.overrideToken(), scope.humanOverride());
+            }
+            if (cascades.containsKey(key)) {
+                String reason = "上游 " + key.targetKind() + " #" + key.targetId() + " 字段变更（"
+                        + String.join(", ", change.changedFields()) + "）";
+                lineageService.markDownstream(project, key.targetKind(), key.targetId(), reason,
+                        context.actor().userId(), true, cascades.get(key));
+            }
+        }
+    }
+
+    private TargetKey target(ResourceChange change) {
+        return new TargetKey(TargetKinds.from(change.resourceType()), change.resourceId());
     }
 
     @Override

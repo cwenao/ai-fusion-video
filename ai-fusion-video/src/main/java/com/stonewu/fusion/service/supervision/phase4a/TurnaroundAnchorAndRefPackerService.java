@@ -29,6 +29,7 @@ import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -493,7 +494,8 @@ public class TurnaroundAnchorAndRefPackerService {
         }
 
         // 按全局顺序检查锁/租约
-        assetGovIds.stream().distinct().sorted().forEach(assetId ->
+        assetGovIds.stream().distinct().sorted(Comparator.comparing(
+                    id -> new TargetKey(TargetKinds.ASSET, id), TargetKey.ORDER)).forEach(assetId ->
                 ownership.verifyControlledWriteAllowedWithoutConsume(
                         projectId, TargetKinds.ASSET, assetId, false, false,
                         req.holderId(), req.overrideToken(), humanAction));
@@ -530,7 +532,8 @@ public class TurnaroundAnchorAndRefPackerService {
 
         ensureLineupRowExists(projectId, boardCode, title);
         return inTx(() -> {
-            assetGovIds.stream().distinct().sorted().forEach(assetId ->
+            assetGovIds.stream().distinct().sorted(Comparator.comparing(
+                    id -> new TargetKey(TargetKinds.ASSET, id), TargetKey.ORDER)).forEach(assetId ->
                     ownership.requireControlledWriteAllowed(
                             projectId, TargetKinds.ASSET, assetId, false, false,
                             req.holderId(), req.overrideToken(), humanAction));
@@ -1102,6 +1105,7 @@ public class TurnaroundAnchorAndRefPackerService {
 
     private <T> T inTx(java.util.function.Supplier<T> supplier) {
         TransactionTemplate tt = new TransactionTemplate(transactionManager);
+        tt.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return tt.execute(status -> supplier.get());
     }
 

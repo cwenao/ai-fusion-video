@@ -71,8 +71,7 @@ public class EditorEditPolicy {
             if (change.resourceType() == SHOT) {
                 affectedShots.add(change.resourceId());
                 if (previous == null) {
-                    previous = new HashMap<>();
-                    collectShots(mutation.previousValues(), previous);
+                    previous = mutation.previousShots();
                 }
                 var before = previous.get(change.resourceId());
                 var fields = change.changedFields();
@@ -86,7 +85,8 @@ public class EditorEditPolicy {
                 if (fields.contains(LOCKED) && lock == null) {
                     throw conflict("请单独锁定或解锁视频，并填写原因");
                 }
-                if (before != null && before.path(LOCKED).asBoolean() && !unlock) {
+                // 删除由治理观察器统一核对原底片锁、治理锁和单次授权，其他编辑仍需先显式解锁。
+                if (!change.deleted() && before != null && before.path(LOCKED).asBoolean() && !unlock) {
                     throw ShotVideoState.locked(change.resourceId());
                 }
             }
@@ -125,18 +125,6 @@ public class EditorEditPolicy {
     private void requireActive(EditorProject project) {
         if (project != null && "FROZEN".equals(project.getModeCode())) {
             throw conflict("项目制作已暂停，请联系项目负责人恢复");
-        }
-    }
-
-    private void collectShots(JsonNode previous, Map<Long, JsonNode> shots) {
-        for (var operation : previous.path("operations")) {
-            collectShots(operation, shots);
-        }
-        for (var entry : previous.path("resources")) {
-            var header = entry.path("header");
-            if (header.path("resourceType").asText().equals(SHOT.code())) {
-                shots.putIfAbsent(header.required("resourceId").longValue(), entry.required("data"));
-            }
         }
     }
 }

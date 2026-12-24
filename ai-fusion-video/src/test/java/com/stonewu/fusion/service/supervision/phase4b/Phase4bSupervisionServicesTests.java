@@ -379,7 +379,7 @@ class Phase4bSupervisionServicesTests {
                 .shotNumber("S1-1").duration(BigDecimal.valueOf(3.0))
                 .content("对峙").videoLocked(false).build();
         when(itemMapper.selectList(any())).thenReturn(List.of(draftShot));
-        when(itemMapper.selectById(1001L)).thenReturn(draftShot);
+        when(govService.lockShotForUpdate(1L, 1001L)).thenReturn(draftShot);
         when(validator.findOwnedShot(1L, 1001L)).thenReturn(draftShot);
 
         // 1) 父级 STORYBOARD_EPISODE 已锁，镜头本身 DRAFT

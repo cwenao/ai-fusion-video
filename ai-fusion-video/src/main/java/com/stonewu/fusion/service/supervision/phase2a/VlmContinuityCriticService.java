@@ -17,6 +17,7 @@ import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase3b.AutonomyPolicyAndScreeningService;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -384,6 +385,7 @@ public class VlmContinuityCriticService {
                     autoEvaluateAutonomy, requestTasteTags, shotTier, milestoneCategory);
         }
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return tx.execute(status -> saveInCurrentTx(projectId, targetKind, targetId, mediaResourceId,
                 contactSheetMediaId, tailFrameMediaId, maxSelfHeal, minOverall, minDim, eval, actorId,
                 autoEvaluateAutonomy, requestTasteTags, shotTier, milestoneCategory));

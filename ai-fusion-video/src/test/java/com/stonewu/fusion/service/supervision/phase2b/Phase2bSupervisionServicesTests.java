@@ -6,6 +6,7 @@ import java.net.InetSocketAddress;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
+import com.stonewu.fusion.entity.storyboard.StoryboardScene;
 import com.stonewu.fusion.entity.supervision.phase2b.BudgetPoolAllocationEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.EventSubscriptionEntity;
@@ -19,6 +20,7 @@ import com.stonewu.fusion.entity.supervision.phase2b.TournamentCandidateEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.TournamentSessionEntity;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
+import com.stonewu.fusion.mapper.storyboard.StoryboardSceneMapper;
 import com.stonewu.fusion.mapper.supervision.AestheticMemoryMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.BudgetPoolAllocationMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.EventConsumerCursorMapper;
@@ -43,6 +45,7 @@ import com.stonewu.fusion.service.supervision.ImpactLineageService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -72,6 +75,23 @@ import static org.mockito.Mockito.when;
 class Phase2bSupervisionServicesTests {
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final CanvasJson json = new CanvasJson(mapper);
+
+    // 路由与轨迹用例提供完整的归属链，保留真实的归属和媒体引用校验。
+    private Phase2bOwnershipValidator ownedTargets(long projectId, List<Long> shotIds) {
+        var boards = mock(StoryboardMapper.class);
+        var scenes = mock(StoryboardSceneMapper.class);
+        var shots = mock(StoryboardItemMapper.class);
+        when(boards.selectById(10L)).thenReturn(Storyboard.builder().id(10L).projectId(projectId).build());
+        when(scenes.selectById(50L)).thenReturn(StoryboardScene.builder().id(50L).storyboardId(10L).build());
+        for (long id : shotIds) {
+            when(shots.selectById(id)).thenReturn(StoryboardItem.builder()
+                    .id(id).storyboardId(10L).storyboardSceneId(50L).build());
+        }
+        var beans = new StaticListableBeanFactory(Map.of("boards", boards, "scenes", scenes, "shots", shots));
+        return new Phase2bOwnershipValidator(null, null, null, null, null, null,
+                beans.getBeanProvider(StoryboardMapper.class), null,
+                beans.getBeanProvider(StoryboardSceneMapper.class), beans.getBeanProvider(StoryboardItemMapper.class));
+    }
 
     @Test
     void ownershipValidatorBlocksCrossProjectTargetsMediaAndHostPaths() {
@@ -197,7 +217,7 @@ class Phase2bSupervisionServicesTests {
         RepairPinpointAnnotationMapper annMapper = mock(RepairPinpointAnnotationMapper.class);
         RepairPrescriptionMapper rxMapper = mock(RepairPrescriptionMapper.class);
         ImpactLineageService lineageService = mock(ImpactLineageService.class);
-        Phase2bOwnershipValidator ownership = new Phase2bOwnershipValidator(null, null, null, null, null);
+        Phase2bOwnershipValidator ownership = ownedTargets(5L, List.of(301L, 302L, 303L));
         ReactiveEventOutboxService outbox = mock(ReactiveEventOutboxService.class);
 
         doAnswer(inv -> {
@@ -414,7 +434,7 @@ class Phase2bSupervisionServicesTests {
     @Test
     void trajectoryLedgerComputesPromptDimensionAndDurationDiffAcrossVersions() {
         TargetTrajectoryStepMapper stepMapper = mock(TargetTrajectoryStepMapper.class);
-        Phase2bOwnershipValidator ownership = new Phase2bOwnershipValidator(null, null, null, null, null);
+        Phase2bOwnershipValidator ownership = ownedTargets(8L, List.of(500L));
         var ledger = new TrajectoryLedgerService(stepMapper, ownership, json);
 
         TargetTrajectoryStepEntity v0 = TargetTrajectoryStepEntity.builder()

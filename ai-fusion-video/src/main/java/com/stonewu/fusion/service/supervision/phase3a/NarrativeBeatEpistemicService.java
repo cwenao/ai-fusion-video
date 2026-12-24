@@ -20,6 +20,8 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -30,6 +32,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -327,7 +330,7 @@ public class NarrativeBeatEpistemicService {
             List<String> activeForeshadowSummaries) {
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public EpisodeContractView upsertEpisodeContract(Long projectId, EpisodeContractUpsertRequest req,
                                                      Long actorId, boolean humanAction) {
         ownership.requireProjectId(projectId);
@@ -335,9 +338,16 @@ public class NarrativeBeatEpistemicService {
             throw SupervisionException.invalid("episodeNumber 必须为正整数");
         }
         ownership.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
-        if (req.episodeId() != null) {
-            String epKind = ownership.resolveEpisodeTargetKind(projectId, req.episodeId());
-            ownership.requireControlledWriteAllowed(projectId, epKind, req.episodeId(),
+        EpisodeContractView before = getEpisodeContract(projectId, req.episodeNumber());
+        Long previousId = before == null ? null : before.episodeId();
+        List<TargetKey> targets = new ArrayList<>();
+        for (Long id : Arrays.asList(previousId, req.episodeId())) {
+            if (id != null) {
+                targets.add(new TargetKey(ownership.resolveEpisodeTargetKind(projectId, id), id));
+            }
+        }
+        for (var key : targets.stream().distinct().sorted(TargetKey.ORDER).toList()) {
+            ownership.requireControlledWriteAllowed(projectId, key.targetKind(), key.targetId(),
                     false, false, null, null, humanAction);
         }
         double deadline = boundedDouble(req.openingHookDeadlineSec(), 3.0, 0.5, 30.0, "openingHookDeadlineSec");
@@ -382,12 +392,8 @@ public class NarrativeBeatEpistemicService {
                 }
             }
         }
-        if (existing != null) {
-            if (existing.getEpisodeId() != null && !Objects.equals(existing.getEpisodeId(), req.episodeId())) {
-                String oldEpKind = ownership.resolveEpisodeTargetKind(projectId, existing.getEpisodeId());
-                ownership.requireControlledWriteAllowed(projectId, oldEpKind, existing.getEpisodeId(),
-                        false, false, null, null, humanAction);
-            }
+        if (!Objects.equals(existing.getEpisodeId(), previousId) && !Objects.equals(existing.getEpisodeId(), req.episodeId())) {
+            throw new SupervisionException(409, "EPISODE_CHANGED", "合约所属分集已改变，请刷新后重试", Map.of());
         }
         int currentVersion = orZero(existing.getVersion());
         if (req.expectedVersion() != null && !req.expectedVersion().equals(currentVersion)) {

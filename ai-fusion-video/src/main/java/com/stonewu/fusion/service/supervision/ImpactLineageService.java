@@ -26,6 +26,8 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase3b.SeasonBatchDagAndCircuitBreakerService;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -156,7 +158,7 @@ public class ImpactLineageService {
             List<RerunManifestItem> items) {
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public TargetLineageEntity addEdge(Long projectId, String upstreamKind, Long upstreamId,
                                        String downstreamKind, Long downstreamId, String relationType) {
         String uKind = TargetKinds.normalize(upstreamKind);
@@ -198,7 +200,7 @@ public class ImpactLineageService {
     /**
      * 从项目当前的真实业务数据（剧本场次、主资产/子资产、分镜场次、镜头）自动同步全链路血缘边。
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public List<TargetLineageEntity> syncFromProject(Long projectId) {
         Script script = scriptMapper.selectOne(
                 Wrappers.<Script>lambdaQuery().eq(Script::getProjectId, projectId).last("LIMIT 1"));
@@ -293,19 +295,7 @@ public class ImpactLineageService {
                 .orderByAsc(TargetLineageEntity::getId));
     }
 
-    /**
-     * 沿血缘图向下游级联标脏：
-     * 仅标记从 (sourceKind, sourceId) 可达的下游节点为 DIRTY，未受波及的已锁定镜头绝对不受影响。
-     */
-    @Transactional(rollbackFor = Exception.class)
-    public ImpactReport propagateDirty(Long projectId, String sourceKind, Long sourceId, String reason, Long actorId) {
-        return propagateDirty(projectId, sourceKind, sourceId, reason, actorId, false);
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public ImpactReport propagateDirty(Long projectId, String sourceKind, Long sourceId, String reason, Long actorId,
-                                       boolean canInvalidateProtected) {
-        String normalizedSource = TargetKinds.normalize(sourceKind);
+    List<NodeKey> downstream(Long projectId, String normalizedSource, Long sourceId) {
         List<TargetLineageEntity> allEdges = listEdges(projectId);
         Map<NodeKey, List<NodeKey>> adjacency = new HashMap<>();
         for (TargetLineageEntity edge : allEdges) {
@@ -320,32 +310,61 @@ public class ImpactLineageService {
         Queue<NodeKey> queue = new ArrayDeque<>();
         queue.add(origin);
 
-        List<TargetGovernanceService.GovernanceSnapshot> marked = new ArrayList<>();
-        String safeReason = (reason == null || reason.isBlank())
-                ? "上游 " + normalizedSource + " #" + sourceId + " 发生变更，需要重新核验或补拍"
-                : reason.trim();
-
+        List<NodeKey> reachable = new ArrayList<>();
         while (!queue.isEmpty()) {
             NodeKey current = queue.poll();
             for (NodeKey next : adjacency.getOrDefault(current, List.of())) {
                 if (visited.add(next)) {
                     queue.add(next);
-                    TargetGovernanceService.GovernanceSnapshot snapshot = governanceService.markDirty(
-                            projectId, next.kind(), next.id(), normalizedSource, sourceId, safeReason,
-                            canInvalidateProtected);
-                    marked.add(snapshot);
-                    reviewEventMapper.insert(TargetReviewEventEntity.builder()
-                            .projectId(projectId)
-                            .targetKind(next.kind())
-                            .targetId(next.id())
-                            .revisionNo(Math.max(1, snapshot.revisionCount()))
-                            .decision("DIRTY")
-                            .note(safeReason)
-                            .actorId(actorId)
-                            .createTime(LocalDateTime.now())
-                            .build());
+                    reachable.add(next);
                 }
             }
+        }
+        return reachable;
+    }
+
+    /**
+     * 沿血缘图向下游级联标脏：
+     * 仅标记从 (sourceKind, sourceId) 可达的下游节点为 DIRTY，未受波及的已锁定镜头绝对不受影响。
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public ImpactReport propagateDirty(Long projectId, String sourceKind, Long sourceId, String reason, Long actorId) {
+        return propagateDirty(projectId, sourceKind, sourceId, reason, actorId, false);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public ImpactReport propagateDirty(Long projectId, String sourceKind, Long sourceId, String reason, Long actorId,
+                                       boolean canInvalidateProtected) {
+        String normalizedSource = TargetKinds.normalize(sourceKind);
+        List<NodeKey> downstream = downstream(projectId, normalizedSource, sourceId);
+        governanceService.lockTargetsForUpdate(projectId, downstream.stream()
+                .map(key -> new TargetKey(key.kind(), key.id())).toList());
+        return markDownstream(projectId, normalizedSource, sourceId, reason, actorId, canInvalidateProtected, downstream);
+    }
+
+    /** 调用方已按统一顺序锁定全部下游。复用同一份集合，避免加锁后重新展开已删除的节点。 */
+    ImpactReport markDownstream(Long projectId, String normalizedSource, Long sourceId, String reason, Long actorId,
+                                boolean canInvalidateProtected, List<NodeKey> downstream) {
+        List<TargetGovernanceService.GovernanceSnapshot> marked = new ArrayList<>();
+        String safeReason = (reason == null || reason.isBlank())
+                ? "上游 " + normalizedSource + " #" + sourceId + " 发生变更，需要重新核验或补拍"
+                : reason.trim();
+
+        for (NodeKey next : downstream) {
+            TargetGovernanceService.GovernanceSnapshot snapshot = governanceService.markDirty(
+                    projectId, next.kind(), next.id(), normalizedSource, sourceId, safeReason,
+                    canInvalidateProtected);
+            marked.add(snapshot);
+            reviewEventMapper.insert(TargetReviewEventEntity.builder()
+                    .projectId(projectId)
+                    .targetKind(next.kind())
+                    .targetId(next.id())
+                    .revisionNo(Math.max(1, snapshot.revisionCount()))
+                    .decision("DIRTY")
+                    .note(safeReason)
+                    .actorId(actorId)
+                    .createTime(LocalDateTime.now())
+                    .build());
         }
 
         // 跨阶段闭环 B：触发下游级联标脏时在同一事务发布 LINEAGE_DIRTY_PROPAGATED 事件

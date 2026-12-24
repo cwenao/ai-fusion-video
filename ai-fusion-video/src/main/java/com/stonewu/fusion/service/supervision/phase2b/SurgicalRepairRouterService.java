@@ -18,6 +18,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -163,20 +164,20 @@ public class SurgicalRepairRouterService {
     }
 
     @CacheEvict(value = "phase2bFlywheelMetrics", key = "#projectId")
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public PrescriptionView annotateAndCompile(Long projectId, AnnotateAndCompileRequest req, Long actorId) {
         return annotateAndCompile(projectId, req, actorId, false);
     }
 
     @CacheEvict(value = "phase2bFlywheelMetrics", key = "#projectId")
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public PrescriptionView annotateAndCompile(Long projectId, AnnotateAndCompileRequest req,
                                                Long actorId, boolean humanAction) {
         return annotateAndCompile(projectId, req, actorId, humanAction, humanAction);
     }
 
     @CacheEvict(value = "phase2bFlywheelMetrics", key = "#projectId")
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public PrescriptionView annotateAndCompile(Long projectId, AnnotateAndCompileRequest req,
                                                Long actorId, boolean humanAction, boolean canInvalidateProtected) {
         if (req == null) {
