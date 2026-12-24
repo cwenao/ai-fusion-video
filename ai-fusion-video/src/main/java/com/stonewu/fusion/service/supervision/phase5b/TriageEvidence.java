@@ -44,10 +44,7 @@ class TriageEvidence {
     }
 
     String source(long project, StoryboardItem shot) {
-        String ref = shot.getGeneratedVideoUrl();
-        if (ref == null || ref.isBlank()) {
-            ref = shot.getVideoUrl();
-        }
+        String ref = Phase2aManagedMediaHelper.shotVideoReference(shot);
         if (ref == null || ref.isBlank()) {
             throw conflict("请先为镜头 " + shot.getId() + " 绑定视频");
         }

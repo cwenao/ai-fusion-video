@@ -295,7 +295,7 @@ public class KinematicActionAndHitStopService {
         var clips = new ArrayList<Clip>();
         for (int i = 0; i < shots.size(); i++) {
             var shot = shots.get(i);
-            String id = media.normalizeAndVerifyProjectMedia(project, shot.getVideoUrl());
+            String id = media.normalizeAndVerifyProjectMedia(project, Phase2aManagedMediaHelper.shotVideoReference(shot));
             var fx = effects.selectOne(Wrappers.<MangaFxLayerSpecEntity>lambdaQuery()
                     .eq(MangaFxLayerSpecEntity::getProjectId, project).eq(MangaFxLayerSpecEntity::getShotId, shot.getId()));
             clips.add(new Clip(id, motions.get(i).phase(), fx));

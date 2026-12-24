@@ -56,7 +56,7 @@ class McpProjectPhase5aSupervision {
                         service.executeOrRecord(projectId, read(input, Gateway.class), actor);
                 default -> throw new IllegalArgumentException(tool.name());
             };
-            return new LedgerResult(requestId, json.object(result), false);
+            return new LedgerResult(null, json.object(result), false);
         });
         return execution.receipt().deepCopy().put("replayed", execution.replayed());
     }

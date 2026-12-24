@@ -2,6 +2,7 @@ package com.stonewu.fusion.service.supervision.phase2a;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaContentReader;
@@ -94,6 +95,11 @@ public class Phase2aManagedMediaHelper {
 
     public String getFfprobePath() {
         return ffprobePath;
+    }
+
+    public static String shotVideoReference(StoryboardItem shot) {
+        String generated = shot.getGeneratedVideoUrl();
+        return generated == null || generated.isBlank() ? shot.getVideoUrl() : generated;
     }
 
     /**

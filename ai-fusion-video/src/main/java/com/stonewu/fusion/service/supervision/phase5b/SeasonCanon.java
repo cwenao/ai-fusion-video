@@ -56,7 +56,7 @@ class SeasonCanon {
     }
 
     private boolean validBinding(String value) {
-        if (value == null || !value.matches("[A-Z_]+:[1-9][0-9]{0,18}")) {
+        if (value == null || !value.matches("(?:[A-Z_]+|(?i:asset)):[1-9][0-9]{0,18}")) {
             return false;
         }
         try {
@@ -116,15 +116,13 @@ class SeasonCanon {
         }
         for (var exit : data.exits()) {
             var ref = boards.validateCanonicalTargetOwnership(source, exit.getEntityKey());
+            exit.setEntityKey(ref.canonicalKey());
             if (boards.isCoreGovernanceKind(ref.targetKind())) {
                 keys.add(new Key(source, ref.targetKind(), ref.targetId()));
             }
             for (String prop : inventory(exit)) {
                 if (prop.startsWith("ASSET:")) {
                     var asset = boards.validateCanonicalTargetOwnership(source, prop);
-                    if (!prop.equals(asset.canonicalKey())) {
-                        throw bad("请核对离场道具的资产编号");
-                    }
                     keys.add(new Key(source, TargetKinds.ASSET, asset.targetId()));
                 }
             }
@@ -149,9 +147,19 @@ class SeasonCanon {
         return new Prepared(data, digest, bindings, keys, golden);
     }
 
+    static String remapProp(String value, Map<String, String> bindings) {
+        String prop = CanonicalTargetKey.normalizeProp(value);
+        String mapped = bindings.get(prop);
+        if (mapped == null && prop.startsWith("ASSET:")) {
+            throw denied();
+        }
+        return mapped == null ? prop : mapped;
+    }
+
     private List<String> inventory(WorldStateSnapshotEntity exit) {
         return exit.getPropInventoryJson() == null ? List.of()
-                : Arrays.asList(json.read(exit.getPropInventoryJson(), String[].class));
+                : Arrays.stream(json.read(exit.getPropInventoryJson(), String[].class))
+                        .map(CanonicalTargetKey::normalizeProp).distinct().toList();
     }
 
     Map<String, Object> apply(long target, StudioOwner owner, Handover req, StoryboardEpisode last, StoryboardEpisode entry,
@@ -239,7 +247,7 @@ class SeasonCanon {
                 exit.setActiveVariantId(CanonicalTargetKey.parse(variantKey).targetId());
             }
             List<String> inventory = inventory(exit).stream()
-                    .map(item -> bindings.getOrDefault(item, item)).sorted().toList();
+                    .map(item -> remapProp(item, bindings)).sorted().toList();
             Map<String, Integer> tension = new TreeMap<>();
             if (exit.getRelationshipTensionJson() != null) {
                 Map<String, Integer> before = json.read(exit.getRelationshipTensionJson(), new TypeReference<>() {

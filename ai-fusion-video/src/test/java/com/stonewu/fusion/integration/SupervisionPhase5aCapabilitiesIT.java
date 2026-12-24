@@ -12,6 +12,7 @@ import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.storyboard.StoryboardScene;
+import com.stonewu.fusion.entity.supervision.IdempotencyLedgerEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.MangaFxLayerSpecEntity;
@@ -244,6 +245,10 @@ class SupervisionPhase5aCapabilitiesIT {
         var locked = tool("fusion_script_ir_lock_and_derive", authorized);
         assertThat(locked.toString()).contains("LOCKED", "derivedBeatCount");
         assertThat(locked.at("/structuredContent/data/replayed").asText()).isEqualTo("false");
+        var receipt = ledger.selectOne(Wrappers.<IdempotencyLedgerEntity>lambdaQuery()
+                .eq(IdempotencyLedgerEntity::getProjectId, project)
+                .eq(IdempotencyLedgerEntity::getRequestId, "derive-script-once"));
+        assertThat(receipt.getRunId()).isNull();
         authorized.remove("overrideToken");
         authorized.put("dispatchId", "redispatch");
         authorized.put("holderId", "replacement-worker");
@@ -269,7 +274,10 @@ class SupervisionPhase5aCapabilitiesIT {
     @Test
     void rendersManagedClipsAndInvalidatesStaleOutputUnderFourConcurrentWriters() throws Exception {
         String source = video(project);
-        var one = shot(1, source);
+        // 首镜只有生成视频，其余镜头使用手工绑定视频，实际合成须能连续读取两类来源。
+        var one = shot(1, null);
+        one.setGeneratedVideoUrl(MediaReference.of(source));
+        shotMapper.updateById(one);
         var two = shot(2, source);
         var three = shot(3, source);
         var spec = new TimeRemap(.5, 2.0, "TWOS", 120);

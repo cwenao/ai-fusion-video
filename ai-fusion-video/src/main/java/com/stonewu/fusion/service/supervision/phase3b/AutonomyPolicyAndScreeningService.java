@@ -24,6 +24,7 @@ import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.supervision.AestheticMemoryService;
 import com.stonewu.fusion.service.supervision.DecisionInboxService;
 import com.stonewu.fusion.service.supervision.PartialSignOffService;
+import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService;
@@ -999,6 +1000,9 @@ public class AutonomyPolicyAndScreeningService {
             throw SupervisionException.invalid("看片室动作参数不能为空");
         }
         String actionType = normalizeEnum(req.actionType(), VALID_ACTION_TYPES, "看片室操作类型");
+        if ("BATCH_SIGN_OFF_RANGE".equals(actionType) || "SWAP_TOURNAMENT_WINNER".equals(actionType)) {
+            SupervisionApproval.requireManager(humanAction);
+        }
         if (req.directorComment() == null || req.directorComment().isBlank()) {
             throw SupervisionException.invalid("directorComment 不能为空");
         }

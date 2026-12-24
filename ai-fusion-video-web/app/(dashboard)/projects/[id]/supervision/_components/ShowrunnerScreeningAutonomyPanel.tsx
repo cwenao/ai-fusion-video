@@ -34,6 +34,7 @@ import { toastApiError } from "@/lib/api/toast-api-error";
 import {
   AUTONOMY_VERDICT_META,
   formatEpisodeTimecode,
+  screeningCandidateMediaId,
   SHOT_TIER_META,
 } from "@/lib/supervision-phase3b-helpers";
 
@@ -206,9 +207,10 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
     }
   };
 
-  const previewCandidateMediaId =
-    workspace?.candidateComparisons?.[0]?.candidates?.[0]?.mediaResourceId ?? null;
-  const previewCandidateRef = managedPreviewReference(previewCandidateMediaId);
+  const playbackRef = managedPreviewReference(workspace?.activePlaybackMediaId);
+  const previewCandidateRef = managedPreviewReference(
+    screeningCandidateMediaId(workspace?.activePlaybackMediaId, workspace?.candidateComparisons),
+  );
 
   return (
     <div className="space-y-6">
@@ -345,16 +347,32 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
         </div>
 
         {/* 沉浸看片室时间轴与一键派单 */}
-        <div className="rounded-xl border border-border/30 bg-card/50 p-4 backdrop-blur-sm space-y-3">
+        <div className="min-w-0 rounded-xl border border-border/30 bg-card/50 p-4 backdrop-blur-sm space-y-3">
           <div className="flex items-center gap-2 text-sm font-medium">
             <Clapperboard className="size-4 text-primary" />
             五轨对齐时间轴与一键微创派单
           </div>
 
-          {previewCandidateRef && (
-            <div className="relative h-32 w-full overflow-hidden rounded-lg border border-border/20 bg-background/70">
-              <CandidatePreview key={previewCandidateRef} source={previewCandidateRef} />
+          {playbackRef && (
+            <div className="aspect-video w-full rounded-lg border border-border/20 bg-background/70">
+              <ManagedVideo
+                key={playbackRef}
+                src={playbackRef}
+                controls
+                playsInline
+                preload="metadata"
+                aria-label="整集时间轴预览"
+                className="block size-full rounded-lg object-contain"
+              />
             </div>
+          )}
+          {previewCandidateRef && (
+            <figure className="flex min-w-0 flex-col gap-2">
+              <figcaption className="text-xs text-muted-foreground">候选对比</figcaption>
+              <div className="relative h-32 w-full overflow-hidden rounded-lg border border-border/20 bg-background/70">
+                <CandidatePreview key={previewCandidateRef} source={previewCandidateRef} />
+              </div>
+            </figure>
           )}
 
           <div className="flex flex-wrap gap-1.5">

@@ -1025,7 +1025,7 @@ public class ExecutiveBriefAndDirectiveService {
                 if (Boolean.TRUE.equals(req.propagateDirty())) {
                     lineageService.propagateDirty(
                             projectId, TargetKinds.SHOT, shotId,
-                            "导演手令 " + entity.getDirectiveCode() + " 批量修订触发下游标脏", actorId);
+                            "导演手令 " + entity.getDirectiveCode() + " 批量修订触发下游标脏", actorId, humanAction);
                 }
             }
 

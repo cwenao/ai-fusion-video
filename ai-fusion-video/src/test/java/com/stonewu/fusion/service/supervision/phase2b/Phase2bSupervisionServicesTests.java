@@ -241,7 +241,7 @@ class Phase2bSupervisionServicesTests {
         assertThat(l2.lockContract().get("editablePromptDimensions").toString()).contains("atomicActionArc");
 
         // L3：单镜塞太多动作需要拆镜 -> 触发 ImpactLineageService.propagateDirty
-        when(lineageService.propagateDirty(eq(5L), eq("storyboardScene"), eq(50L), anyString(), eq(1L)))
+        when(lineageService.propagateDirty(eq(5L), eq("storyboardScene"), eq(50L), anyString(), eq(1L), eq(false)))
                 .thenReturn(new ImpactLineageService.ImpactReport(5L, "storyboardScene", 50L, "L3", List.of(
                         new TargetGovernanceService.GovernanceSnapshot(
                                 1L, 5L, "shot", 303L, "DIRTY", 2, null, null, null,
@@ -252,7 +252,7 @@ class Phase2bSupervisionServicesTests {
                 List.of("SCRIPT_DRIFT"), null, null, null, null, null, "storyboardScene", 50L), 1L);
         assertThat(l3.repairLevel()).isEqualTo(SurgicalRepairRouterService.LEVEL_L3);
         assertThat(l3.lineageImpact()).containsEntry("affectedCount", 1);
-        verify(lineageService).propagateDirty(eq(5L), eq("storyboardScene"), eq(50L), anyString(), eq(1L));
+        verify(lineageService).propagateDirty(eq(5L), eq("storyboardScene"), eq(50L), anyString(), eq(1L), eq(false));
         // P2-2: 确认路由层不再重复发送第二条 LINEAGE_DIRTY_PROPAGATED（仅由 ImpactLineageService 发布）
         verify(outbox, never()).publishEvent(eq(5L), any(), eq(Phase2bEventTypes.LINEAGE_DIRTY_PROPAGATED), any(), any(), any());
     }

@@ -15,6 +15,7 @@ import com.stonewu.fusion.service.media.model.MediaException;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.StoryboardFields;
 import com.stonewu.fusion.service.resource.model.*;
+import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -70,13 +71,11 @@ class McpProjectTools {
     private final McpProjectPhase4bSupervision phase4bSupervision;
     // === END PHASE 4B ===
     // BEGIN PHASE 5A
-    @Autowired
-    private McpProjectPhase5aSupervision phase5aSupervision;
+    private final McpProjectPhase5aSupervision phase5aSupervision;
     // END PHASE 5A
 
     // BEGIN PHASE 5B
-    @Autowired
-    private McpProjectPhase5bSupervision phase5bSupervision;
+    private final McpProjectPhase5bSupervision phase5bSupervision;
     // END PHASE 5B
 
     @Autowired
@@ -89,7 +88,9 @@ class McpProjectTools {
                     McpProjectPhase3aSupervision phase3aSupervision,
                     McpProjectPhase3bSupervision phase3bSupervision,
                     McpProjectPhase4aSupervision phase4aSupervision,
-                    McpProjectPhase4bSupervision phase4bSupervision) {
+                    McpProjectPhase4bSupervision phase4bSupervision,
+                    McpProjectPhase5aSupervision phase5aSupervision,
+                    McpProjectPhase5bSupervision phase5bSupervision) {
         this.credentials = credentials;
         this.schemas = schemas;
         this.resources = resources;
@@ -107,6 +108,8 @@ class McpProjectTools {
         this.phase3bSupervision = phase3bSupervision;
         this.phase4aSupervision = phase4aSupervision;
         this.phase4bSupervision = phase4bSupervision;
+        this.phase5aSupervision = phase5aSupervision;
+        this.phase5bSupervision = phase5bSupervision;
     }
 
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
@@ -120,7 +123,7 @@ class McpProjectTools {
                     McpProjectPhase4aSupervision phase4aSupervision) {
         this(credentials, schemas, resources, media, generation, videos, retakes, commands, json, production,
                 supervision, phase2aSupervision, phase2bSupervision, phase3aSupervision, phase3bSupervision,
-                phase4aSupervision, null);
+                phase4aSupervision, null, null, null);
     }
 
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
@@ -134,7 +137,7 @@ class McpProjectTools {
                     McpProjectPhase4bSupervision phase4bSupervision) {
         this(credentials, schemas, resources, media, generation, videos, retakes, commands, json, production,
                 supervision, phase2aSupervision, phase2bSupervision, phase3aSupervision, phase3bSupervision,
-                null, phase4bSupervision);
+                null, phase4bSupervision, null, null);
     }
 
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
@@ -147,7 +150,7 @@ class McpProjectTools {
                     McpProjectPhase3bSupervision phase3bSupervision) {
         this(credentials, schemas, resources, media, generation, videos, retakes, commands, json, production,
                 supervision, phase2aSupervision, phase2bSupervision, phase3aSupervision, phase3bSupervision,
-                null, null);
+                null, null, null, null);
     }
 
     McpProjectTools(McpProjectCredentials credentials, McpProjectToolSchemas schemas, McpProjectResources resources,
@@ -230,6 +233,10 @@ class McpProjectTools {
             McpProjectToolSchemas.validate(schemas.contract(tool).validator(), args, "arguments");
             projectId = id(args, "projectId");
             var target = credentials.authorizeProject(grant, projectId, tool.write);
+            if (tool == McpProjectTool.TOURNAMENT_RESOLVE || tool == McpProjectTool.AUTONOMY_POLICY_UPSERT
+                    || (tool == McpProjectTool.AUTONOMY_GATE_EVALUATE && args.has("rawVlmScore"))) {
+                SupervisionApproval.requireManager(credentials.canManage(target));
+            }
             if (tool.write) {
                 requestId = args.path("requestId").asText();
             }
@@ -367,7 +374,9 @@ class McpProjectTools {
                 if (phase2bSupervision == null) {
                     throw new IllegalStateException("Phase 2B 监督服务未装配");
                 }
-                yield Outcome.read(phase2bSupervision.execute(tool, grant, args, key));
+                boolean canInvalidateProtected = tool == McpProjectTool.REPAIR_ANNOTATE_AND_COMPILE
+                        && credentials.canManage(grant);
+                yield Outcome.read(phase2bSupervision.execute(tool, grant, args, canInvalidateProtected));
             }
             // === END PHASE 2B ===
             // === BEGIN PHASE 3A ===
@@ -394,7 +403,9 @@ class McpProjectTools {
                 if (phase3bSupervision == null) {
                     throw new IllegalStateException("Phase 3B 监督服务未装配");
                 }
-                yield Outcome.read(phase3bSupervision.execute(tool, grant, args, key));
+                boolean canInvalidateProtected = tool == McpProjectTool.SEASON_CIRCUIT_TRIP
+                        && credentials.canManage(grant);
+                yield Outcome.read(phase3bSupervision.execute(tool, grant, args, canInvalidateProtected));
             }
             // === END PHASE 3B ===
             // === BEGIN PHASE 4A ===

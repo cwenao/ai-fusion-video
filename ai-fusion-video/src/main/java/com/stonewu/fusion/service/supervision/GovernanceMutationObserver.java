@@ -87,7 +87,8 @@ public class GovernanceMutationObserver implements ResourceMutationObserver {
             if (UPSTREAM_CASCADE_TYPES.contains(change.resourceType()) && !change.changedFields().isEmpty()) {
                 String reason = "上游 " + kind + " #" + targetId + " 字段变更（"
                         + String.join(", ", change.changedFields()) + "）";
-                lineageService.propagateDirty(change.projectId(), kind, targetId, reason, actorId);
+                // 已通过写入校验且上游实质变更，原有下游签收也必须失效。
+                lineageService.propagateDirty(change.projectId(), kind, targetId, reason, actorId, true);
             }
         }
     }

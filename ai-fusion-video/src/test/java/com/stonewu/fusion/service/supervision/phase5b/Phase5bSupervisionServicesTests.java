@@ -5,10 +5,22 @@ import com.stonewu.fusion.service.supervision.SupervisionException;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.*;
 
 class Phase5bSupervisionServicesTests {
+    @Test
+    void assetsInLegacyPropListsMustHaveAnOwnedDestinationRegardlessOfCase() {
+        var bindings = Map.of("ASSET:15", "ASSET:27");
+        assertThat(SeasonCanon.remapProp("asset:15", bindings)).isEqualTo("ASSET:27");
+        assertThat(SeasonCanon.remapProp(" AsSeT:15 ", bindings)).isEqualTo("ASSET:27");
+        assertThat(SeasonCanon.remapProp("Key A", bindings)).isEqualTo("Key A");
+        assertThatThrownBy(() -> SeasonCanon.remapProp("asset:9", bindings))
+                .isInstanceOfSatisfying(SupervisionException.class, error -> assertThat(error.getCode()).isEqualTo(403));
+        assertThatThrownBy(() -> SeasonCanon.remapProp("asset:0", bindings)).isInstanceOf(SupervisionException.class);
+    }
+
     @Test
     void invalidOwnerCannotEnterEitherStudioNamespace() {
         for (int type : List.of(0, 3)) {

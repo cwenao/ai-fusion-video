@@ -187,6 +187,10 @@ public class McpProjectCredentials {
         }
     }
 
+    boolean canManage(ProjectGrant grant) {
+        return access.canManageProject(grant.projectId(), grant.actor());
+    }
+
     public void requireProject(Grant grant, long projectId, boolean write) {
         if (projectId <= 0 || (grant.projectId() != ALL_PROJECTS_ID && grant.projectId() != projectId)
                 || (write && !grant.canWrite())) {

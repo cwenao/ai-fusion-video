@@ -299,6 +299,12 @@ public class ImpactLineageService {
      */
     @Transactional(rollbackFor = Exception.class)
     public ImpactReport propagateDirty(Long projectId, String sourceKind, Long sourceId, String reason, Long actorId) {
+        return propagateDirty(projectId, sourceKind, sourceId, reason, actorId, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public ImpactReport propagateDirty(Long projectId, String sourceKind, Long sourceId, String reason, Long actorId,
+                                       boolean canInvalidateProtected) {
         String normalizedSource = TargetKinds.normalize(sourceKind);
         List<TargetLineageEntity> allEdges = listEdges(projectId);
         Map<NodeKey, List<NodeKey>> adjacency = new HashMap<>();
@@ -325,7 +331,8 @@ public class ImpactLineageService {
                 if (visited.add(next)) {
                     queue.add(next);
                     TargetGovernanceService.GovernanceSnapshot snapshot = governanceService.markDirty(
-                            projectId, next.kind(), next.id(), normalizedSource, sourceId, safeReason);
+                            projectId, next.kind(), next.id(), normalizedSource, sourceId, safeReason,
+                            canInvalidateProtected);
                     marked.add(snapshot);
                     reviewEventMapper.insert(TargetReviewEventEntity.builder()
                             .projectId(projectId)

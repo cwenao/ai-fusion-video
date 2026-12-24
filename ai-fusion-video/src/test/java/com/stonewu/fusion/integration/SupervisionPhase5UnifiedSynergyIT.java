@@ -7,6 +7,8 @@ import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.*;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.project.ProjectMember;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
+import com.stonewu.fusion.entity.supervision.OverrideAuthorizationEntity;
+import com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity;
 import com.stonewu.fusion.entity.supervision.phase2a.VlmCriticReportEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.ShotRecipeEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.MangaFxLayerSpecEntity;
@@ -17,12 +19,15 @@ import com.stonewu.fusion.entity.supervision.phase4b.RetentionShotAttributionEnt
 import com.stonewu.fusion.entity.supervision.phase4b.WorldStateSnapshotEntity;
 import com.stonewu.fusion.entity.supervision.phase5a.ActionSequenceStripEntity;
 import com.stonewu.fusion.entity.system.User;
+import com.stonewu.fusion.mapper.supervision.OverrideAuthorizationMapper;
 import com.stonewu.fusion.mapper.supervision.phase3a.NarrativeBeatNodeMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.RetentionShotAttributionMapper;
 import com.stonewu.fusion.mapper.supervision.phase5a.ActionSequenceStripMapper;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials;
 import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
+import com.stonewu.fusion.service.supervision.DecisionInboxService;
 import com.stonewu.fusion.service.supervision.MediaPrecheckService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.service.supervision.TargetKinds;
@@ -35,6 +40,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import javax.imageio.ImageIO;
 import java.awt.Color;
 import java.math.BigDecimal;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -59,6 +65,150 @@ class SupervisionPhase5UnifiedSynergyIT extends SupervisionPhase5IntegrationSupp
     ProductionRunRuntimeService runs;
     @Autowired
     TargetLeaseService leases;
+    @Autowired
+    OverrideAuthorizationMapper overrides;
+    @Autowired
+    BudgetObservabilityService budgets;
+    @Autowired
+    DecisionInboxService decisions;
+
+    private User member(Fixture f, int role) {
+        var member = user();
+        projectMemberMapper.insert(ProjectMember.builder().projectId(f.project()).userId(member.getId()).role(role).build());
+        return member;
+    }
+
+    private void approvalRequired(HttpResponse<String> response) throws Exception {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(403);
+        var error = mapper.readTree(response.body());
+        assertThat(error.at("/data/errorCode").asText()).isEqualTo("HUMAN_APPROVAL_REQUIRED");
+        assertThat(response.body()).doesNotContain("ovr-");
+    }
+
+    @Test
+    void editorsMaySubmitButOnlyManagersCanGrantOverridesUnlockLockOrRaiseBudgets() throws Exception {
+        var owner = user();
+        var f = fixture(owner, 1);
+        var editor = jwt(member(f, 3));
+        var viewer = jwt(member(f, 4));
+        var admin = jwt(member(f, 2));
+        var locked = emptyShot(f);
+        var draft = emptyShot(f);
+        lock(f, TargetKinds.SHOT, locked.getId(), owner);
+        String base = "/api/supervision/projects/" + f.project();
+        int max = budgets.getBudgetStatus(f.project()).maxComputeUnits();
+        var original = governanceService.getSnapshot(f.project(), TargetKinds.SHOT, locked.getId());
+        var requests = List.of(
+                Map.of("action", "GRANT_OVERRIDE", "grantMode", "SINGLE_USE"),
+                Map.of("action", "UNLOCK"),
+                Map.of("action", "APPROVE_AND_LOCK"),
+                Map.of("action", "APPROVE_BUDGET_TOPUP", "approvedBudgetUnits", 75));
+        var paths = new ArrayList<String>();
+        for (var request : requests) {
+            boolean milestone = "APPROVE_AND_LOCK".equals(request.get("action"));
+            boolean topUp = "APPROVE_BUDGET_TOPUP".equals(request.get("action"));
+            var item = restPost(editor, base + "/decisions", Map.of(
+                    "decisionType", milestone ? "MILESTONE_LOCK" : "EXCEPTION_ESCALATION",
+                    "category", milestone ? "EPISODE_CUT" : topUp ? "BUDGET_EXCEEDED" : "LOCKED_OVERRIDE",
+                    "title", "申请导演确认", "targetKind", "shot", "targetId", milestone ? draft.getId() : locked.getId()));
+            long id = item.at("/data/id").asLong();
+            String path = base + "/decisions/" + id + "/decide";
+            paths.add(path);
+            for (var token : List.of(editor, viewer)) {
+                approvalRequired(rawPost(token, path, request));
+            }
+            assertThat(decisions.get(f.project(), id).status()).isEqualTo("PENDING");
+        }
+        approvalRequired(rawRequest(editor, "PUT", base + "/budget", Map.of("maxComputeUnits", max + 75)));
+        approvalRequired(rawRequest(editor, "PUT", "/api/projects/" + f.project() + "/supervision/phase2b/budget-pools",
+                Map.of("productionQuota", max + 75)));
+        assertThat(overrides.selectCount(Wrappers.<OverrideAuthorizationEntity>lambdaQuery()
+                .eq(OverrideAuthorizationEntity::getProjectId, f.project()))).isZero();
+        assertThat(governanceService.getSnapshot(f.project(), TargetKinds.SHOT, locked.getId())).isEqualTo(original);
+        assertThat(governanceService.getSnapshot(f.project(), TargetKinds.SHOT, draft.getId()).state()).isEqualTo("DRAFT");
+        assertThat(budgets.getBudgetStatus(f.project()).maxComputeUnits()).isEqualTo(max);
+        assertThat(countEvents(f.project(), "DECISION_RESOLVED")).isZero();
+
+        assertThat(restPost(admin, paths.get(0), requests.get(0)).at("/data/overrideToken").asText())
+                .matches("ovr-[0-9a-f]{32}");
+        restPost(jwt(owner), paths.get(1), requests.get(1));
+        assertThat(governanceService.getSnapshot(f.project(), TargetKinds.SHOT, locked.getId()).state()).isEqualTo("DRAFT");
+        restPost(admin, paths.get(2), requests.get(2));
+        assertThat(governanceService.getSnapshot(f.project(), TargetKinds.SHOT, draft.getId()).state()).isEqualTo("LOCKED");
+        restPost(jwt(owner), paths.get(3), requests.get(3));
+        assertThat(budgets.getBudgetStatus(f.project()).maxComputeUnits()).isEqualTo(max + 75);
+    }
+
+    @Test
+    void editorsCanSubmitDraftsAndCandidatesButCannotSignOffOrChooseWinnersThroughAlternateEntries() throws Exception {
+        var owner = user();
+        var f = fixture(owner, 1);
+        var writer = member(f, 3);
+        var editor = jwt(writer);
+        var admin = jwt(member(f, 2));
+        var shot = emptyShot(f);
+        String base = "/api/supervision/projects/" + f.project();
+        String phase = "/api/projects/" + f.project() + "/supervision/phase";
+        String transition = base + "/governance/transition";
+        restPost(editor, transition, Map.of("targetKind", "shot", "targetId", shot.getId(), "targetState", "IN_REVIEW"));
+        for (String state : List.of("APPROVED", "LOCKED")) {
+            approvalRequired(rawPost(editor, transition,
+                    Map.of("targetKind", "shot", "targetId", shot.getId(), "targetState", state)));
+        }
+        var approve = Map.of("approvals", List.of(Map.of("targetKind", "shot", "targetId", shot.getId())),
+                "lockApproved", true);
+        approvalRequired(rawPost(editor, base + "/signoff/batch", approve));
+        approvalRequired(rawRequest(editor, "PUT", phase + "3b/autonomy/policy", Map.of("enabled", true)));
+        approvalRequired(rawPost(editor, phase + "3b/autonomy/evaluate", Map.of("targetKind", "shot",
+                "targetId", shot.getId(), "shotTier", "B_TRANSITION", "rawVlmScore", 100)));
+        var hero = Asset.builder().projectId(f.project()).ownerType(1).ownerId(owner.getId())
+                .userId(owner.getId()).type("character").name("阿宁").build();
+        assetMapper.insert(hero);
+        var look = BibleCharacterVariantEntity.builder().projectId(f.project()).characterAssetId(hero.getId())
+                .variantCode("FIRST").variantName("初代").appearanceTraits("蓝衣").build();
+        variantMapper.insert(look);
+        approvalRequired(rawPost(editor, phase + "4a/anchors",
+                Map.of("targetKind", "CHARACTER_VARIANT", "targetId", look.getId(), "lockBaseline", true)));
+        approvalRequired(rawPost(editor, phase + "4a/scale-lineups/compose", Map.of("boardCode", "CAST",
+                "members", List.of(Map.of("targetId", look.getId(), "heightCm", 172)), "lockBoard", true)));
+        approvalRequired(rawPost(editor, phase + "4b/world-state/delta",
+                Map.of("episodeNo", 1, "entityKey", "SHOT:" + shot.getId(), "lockExitSnapshot", true)));
+        String tournaments = phase + "2b/tournaments";
+        long session = restPost(editor, tournaments, Map.of("targetKind", "shot", "targetId", shot.getId(),
+                "anchorType", "ACTION_STORYBOARD", "title", "分镜赛马")).at("/data/id").asLong();
+        String tournament = tournaments + "/" + session;
+        long winner = restPost(editor, tournament + "/candidates", Map.of("branchLabel", "A")).at("/data/id").asLong();
+        restPost(editor, tournament + "/candidates", Map.of("branchLabel", "B"));
+        var choice = Map.of("winnerCandidateId", winner);
+        approvalRequired(rawPost(editor, tournament + "/resolve", choice));
+        for (String action : List.of("BATCH_SIGN_OFF_RANGE", "SWAP_TOURNAMENT_WINNER")) {
+            approvalRequired(rawPost(editor, phase + "3b/screening/actions", Map.of("actionType", action,
+                    "fallbackShotId", shot.getId(), "directorComment", "选定 A", "tournamentSessionId", session,
+                    "winnerCandidateId", winner)));
+        }
+        var denied = callMcpRpc(credential(f, writer), "tools/call", Map.of("name", "fusion_tournament_resolve",
+                "arguments", Map.of("projectId", String.valueOf(f.project()), "requestId", "editor-resolve",
+                        "sessionId", String.valueOf(session), "winnerCandidateId", String.valueOf(winner))));
+        assertThat(denied.at("/structuredContent/error/code").asText()).isEqualTo("HUMAN_APPROVAL_REQUIRED");
+        assertThat(governanceService.getSnapshot(f.project(), TargetKinds.SHOT, shot.getId()).state()).isEqualTo("IN_REVIEW");
+        assertThat(countEvents(f.project(), "TOURNAMENT_RESOLVED")).isZero();
+        assertThat(restPost(admin, tournament + "/resolve", choice).at("/data/winnerCandidateId").asLong()).isEqualTo(winner);
+        assertThat(restPost(jwt(owner), base + "/signoff/batch", approve)
+                .at("/data/approvedTargets/0/state").asText()).isEqualTo("LOCKED");
+        restPost(editor, base + "/lineage/edges", Map.of("upstreamKind", "storyboardScene", "upstreamId", f.scene(),
+                "downstreamKind", "shot", "downstreamId", shot.getId()));
+        var dirty = Map.of("sourceKind", "storyboardScene", "sourceId", f.scene());
+        approvalRequired(rawPost(editor, base + "/lineage/propagate", dirty));
+        var repair = callMcpRpc(credential(f, writer), "tools/call", Map.of("name", "fusion_repair_annotate_and_compile",
+                "arguments", Map.of("projectId", String.valueOf(f.project()), "requestId", "editor-repair",
+                        "targetKind", "shot", "targetId", shot.getId().toString(), "directorComment", "打回上游拆镜",
+                        "upstreamSourceKind", "storyboardScene", "upstreamSourceId", String.valueOf(f.scene()))));
+        assertThat(repair.at("/structuredContent/error/code").asText()).isEqualTo("HUMAN_APPROVAL_REQUIRED");
+        assertThat(storyboardItemMapper.selectById(shot.getId()).getVideoLocked()).isTrue();
+        restPost(admin, base + "/lineage/propagate", dirty);
+        assertThat(governanceService.getSnapshot(f.project(), TargetKinds.SHOT, shot.getId()).state()).isEqualTo("DIRTY");
+    }
+
 
     private String url(Fixture f, String path) {
         return "/api/projects/" + f.project() + "/supervision/phase5a/" + path;

@@ -483,7 +483,9 @@ class SupervisionPhase3UnifiedSynergyIT {
         assertThat(batch.status()).isEqualTo("RUNNING");
 
         // 调用 L3 ImpactLineageService.propagateDirty 标脏林舟 -> 同事务自动熔断第 1/2/3 集且第 4 集保持不受影响，零重复事件
-        lineageService.propagateDirty(projectId, TargetKinds.ASSET, lin.getId(), "主角服装升级标脏", user.getId());
+        var propagated = postJson("/api/supervision/projects/" + projectId + "/lineage/propagate", jwt, Map.of(
+                "sourceKind", TargetKinds.ASSET, "sourceId", lin.getId(), "reason", "主角服装升级标脏"));
+        assertThat(propagated.statusCode()).as(propagated.body()).isEqualTo(200);
         assertThat(countEvents(projectId, Phase2bEventTypes.LINEAGE_DIRTY_PROPAGATED)).isEqualTo(1L);
         assertThat(countEvents(projectId, Phase2bEventTypes.CROSS_EPISODE_CIRCUIT_TRIPPED)).isEqualTo(1L);
 

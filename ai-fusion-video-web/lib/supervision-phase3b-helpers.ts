@@ -146,3 +146,19 @@ export function summarizeDagNodeMatrix<
     succeededCount,
   };
 }
+
+export function screeningCandidateMediaId(
+  activePlaybackMediaId: string | null | undefined,
+  comparisons: { candidates: { mediaResourceId: string | null }[] }[] = [],
+): string | null {
+  const active = activePlaybackMediaId?.trim();
+  for (const { candidates } of comparisons) {
+    for (const candidate of candidates) {
+      const id = candidate.mediaResourceId?.trim();
+      if (id && id !== active) {
+        return id;
+      }
+    }
+  }
+  return null;
+}

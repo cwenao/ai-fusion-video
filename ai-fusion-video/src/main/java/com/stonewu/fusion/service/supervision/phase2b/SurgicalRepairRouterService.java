@@ -172,6 +172,13 @@ public class SurgicalRepairRouterService {
     @Transactional(rollbackFor = Exception.class)
     public PrescriptionView annotateAndCompile(Long projectId, AnnotateAndCompileRequest req,
                                                Long actorId, boolean humanAction) {
+        return annotateAndCompile(projectId, req, actorId, humanAction, humanAction);
+    }
+
+    @CacheEvict(value = "phase2bFlywheelMetrics", key = "#projectId")
+    @Transactional(rollbackFor = Exception.class)
+    public PrescriptionView annotateAndCompile(Long projectId, AnnotateAndCompileRequest req,
+                                               Long actorId, boolean humanAction, boolean canInvalidateProtected) {
         if (req == null) {
             throw SupervisionException.invalid("返修批注参数不能为空");
         }
@@ -234,7 +241,7 @@ public class SurgicalRepairRouterService {
                 estimatedUnits = 30;
             }
             case LEVEL_L3 -> {
-                lineageImpact = compileL3LineageImpact(projectId, normalizedKind, req, shot, actorId);
+                lineageImpact = compileL3LineageImpact(projectId, normalizedKind, req, shot, actorId, canInvalidateProtected);
                 intentSummary = "L3 上游血缘打回拆镜/改设定：" + summarizeIntent(req.directorComment(), normalizedTags);
                 estimatedUnits = 60;
             }
@@ -614,7 +621,7 @@ public class SurgicalRepairRouterService {
 
     private Map<String, Object> compileL3LineageImpact(Long projectId, String targetKind,
                                                        AnnotateAndCompileRequest req,
-                                                       StoryboardItem shot, Long actorId) {
+                                                       StoryboardItem shot, Long actorId, boolean canInvalidateProtected) {
         String sourceKind = targetKind;
         Long sourceId = req.targetId();
         if (req.upstreamSourceKind() != null && !req.upstreamSourceKind().isBlank() && req.upstreamSourceId() != null) {
@@ -628,7 +635,7 @@ public class SurgicalRepairRouterService {
 
         String dirtyReason = "L3 微创返修打回上游拆镜/设定修订：" + req.directorComment().trim();
         ImpactLineageService.ImpactReport report = lineageService.propagateDirty(
-                projectId, sourceKind, sourceId, dirtyReason, actorId);
+                projectId, sourceKind, sourceId, dirtyReason, actorId, canInvalidateProtected);
 
         List<Map<String, Object>> affected = new ArrayList<>();
         for (var snap : report.markedDirtyTargets()) {
