@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.agentscope.message;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.common.BusinessException;
@@ -63,7 +64,7 @@ class TrackedAgentChatModelTests {
         server.start();
         try {
             var model = AiModel.builder().id(7L).code("test-model").modelType(1).build();
-            var api = ApiConfig.builder().id(1L).apiKey("local-test").autoAppendV1Path(true).build();
+            var api = LocalProvider.builder().id(1L).apiKey("local-test").autoAppendV1Path(true).build();
             var context = AiProviderContext.builder().apiConfig(api).apiKey("local-test").model(model)
                     .baseUrl("http://127.0.0.1:" + server.getAddress().getPort()).modelName("test-model")
                     .platform("openai_compatible").singleRequest(true).build();
@@ -109,7 +110,7 @@ class TrackedAgentChatModelTests {
         server.start();
         try {
             var model = AiModel.builder().id(7L).code("test-model").modelType(1).build();
-            var api = ApiConfig.builder().id(1L).apiKey("local-test").autoAppendV1Path(true).build();
+            var api = LocalProvider.builder().id(1L).apiKey("local-test").autoAppendV1Path(true).build();
             var context = AiProviderContext.builder().apiConfig(api).apiKey("local-test").model(model)
                     .baseUrl("http://127.0.0.1:" + server.getAddress().getPort()).modelName("test-model")
                     .platform("openai_compatible").singleRequest(true).build();
@@ -155,7 +156,7 @@ class TrackedAgentChatModelTests {
         try {
             AiModel model = AiModel.builder().id(7L).code("ui-model").modelType(1).supportReasoning(false).build();
             String fingerprint = AgentKernelKey.modelRecordFingerprint(model);
-            ApiConfig api = ApiConfig.builder().id(1L).apiKey("local-test").autoAppendV1Path(true).build();
+            ApiConfig api = LocalProvider.builder().id(1L).apiKey("local-test").autoAppendV1Path(true).build();
             var context = AiProviderContext.builder().apiConfig(api).apiKey("local-test").model(model)
                     .baseUrl("http://127.0.0.1:" + server.getAddress().getPort()).modelName("ui-model")
                     .platform("openai_compatible").singleRequest(true).build();

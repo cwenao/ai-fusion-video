@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.youkou;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.entity.ai.AiModel;
@@ -111,7 +112,7 @@ class YoukouProtocolTests {
             exchange.close();
         });
         server.start();
-        api = ApiConfig.builder().providerId("erchun").platform("openai_compatible")
+        api = LocalProvider.builder().providerId("erchun").platform("openai_compatible")
                 .apiUrl("http://127.0.0.1:" + server.getAddress().getPort())
                 .apiKey("test-private-key").imageProtocol("youkou").videoProtocol("youkou").build();
         model = model(IMAGE, 2);

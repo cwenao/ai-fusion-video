@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.provider;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
@@ -47,7 +48,7 @@ class VertexAiProviderTests {
         String authorizedUserCredentials = """
                 {"type":"authorized_user","client_id":"client-id","client_secret":"client-secret","refresh_token":"refresh-token"}
                 """;
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
                 .platform("vertex_ai")
                 .appId("demo-project")
                 .appSecret(authorizedUserCredentials)

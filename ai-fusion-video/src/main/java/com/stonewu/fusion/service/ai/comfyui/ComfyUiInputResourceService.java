@@ -2,14 +2,16 @@ package com.stonewu.fusion.service.ai.comfyui;
 
 import cn.hutool.core.util.StrUtil;
 import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.common.security.ssrf.OutboundHttp;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.ai.comfyui.client.ComfyUiNativeClient;
 import com.stonewu.fusion.service.ai.comfyui.client.ComfyUiUploadMediaKind;
 import com.stonewu.fusion.service.ai.comfyui.client.ComfyUiUploadResult;
-import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,14 +32,20 @@ import java.util.concurrent.TimeUnit;
 public class ComfyUiInputResourceService {
 
     private final ComfyUiNativeClient nativeClient;
-    private final OkHttpClient baseClient = new OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.MINUTES)
-            .writeTimeout(2, TimeUnit.MINUTES)
-            .build();
+    private final OkHttpClient baseClient;
 
+    @Autowired
     public ComfyUiInputResourceService(ComfyUiNativeClient nativeClient) {
+        this(nativeClient, OutboundHttp.guard(new OkHttpClient.Builder(), OutboundPolicy.PUBLIC_ONLY)
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.MINUTES)
+                .writeTimeout(2, TimeUnit.MINUTES)
+                .build());
+    }
+
+    ComfyUiInputResourceService(ComfyUiNativeClient nativeClient, OkHttpClient baseClient) {
         this.nativeClient = nativeClient;
+        this.baseClient = baseClient;
     }
 
     @Transactional(propagation = Propagation.NEVER)
@@ -62,7 +70,7 @@ public class ComfyUiInputResourceService {
         }
         List<String> uploaded = new ArrayList<>();
         for (int index = 0; index < sources.size(); index++) {
-            MediaBytes media = loadMedia(apiConfig, sources.get(index), mediaKind);
+            MediaBytes media = loadMedia(sources.get(index), mediaKind);
             String extension = mediaKind.extensionFor(media.contentType());
             String fileName = sanitizePart(taskKey) + "-" + sanitizePart(field)
                     + "-" + index + "." + extension;
@@ -78,7 +86,7 @@ public class ComfyUiInputResourceService {
                                      ComfyUiUploadMediaKind kind) {
         List<String> uploaded = new ArrayList<>();
         for (int index = 0; index < sources.size(); index++) {
-            try (var media = ComfyUiMediaInputFile.load(apiConfig, sources.get(index), kind, baseClient)) {
+            try (var media = ComfyUiMediaInputFile.load(sources.get(index), kind, baseClient)) {
                 String fileName = sanitizePart(taskKey) + "-" + sanitizePart(field) + "-" + index + "." + media.extension();
                 uploaded.add(nativeClient.uploadFile(apiConfig, media.path(), fileName, media.contentType(),
                         "ai-fusion-video").workflowValue());
@@ -91,7 +99,7 @@ public class ComfyUiInputResourceService {
         return List.copyOf(uploaded);
     }
 
-    private MediaBytes loadMedia(ApiConfig apiConfig, String source, ComfyUiUploadMediaKind kind) {
+    private MediaBytes loadMedia(String source, ComfyUiUploadMediaKind kind) {
         if (StrUtil.isBlank(source)) {
             throw new BusinessException(400, "ComfyUI " + kind.label() + "输入不能为空");
         }
@@ -100,7 +108,7 @@ public class ComfyUiInputResourceService {
             return parseDataUri(value, kind);
         }
         if (value.startsWith("http://") || value.startsWith("https://")) {
-            return downloadHttp(apiConfig, value, kind);
+            return downloadHttp(value, kind);
         }
         throw new BusinessException(400,
                 "ComfyUI " + kind.label() + "输入必须先转换为 Data URI 或公网 URL；本地素材请启用 data_uri 传输");
@@ -139,7 +147,7 @@ public class ComfyUiInputResourceService {
         }
     }
 
-    private MediaBytes downloadHttp(ApiConfig apiConfig, String value, ComfyUiUploadMediaKind kind) {
+    private MediaBytes downloadHttp(String value, ComfyUiUploadMediaKind kind) {
         URI uri;
         try {
             uri = URI.create(value);
@@ -151,8 +159,7 @@ public class ComfyUiInputResourceService {
         }
         Request request = new Request.Builder().url(value)
                 .header("Accept", kind.acceptHeader()).get().build();
-        OkHttpClient client = AiProxySupport.okHttpClient(baseClient, apiConfig);
-        try (Response response = client.newCall(request).execute()) {
+        try (Response response = baseClient.newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) {
                 throw new BusinessException(502,
                         "下载 ComfyUI " + kind.label() + "输入失败，HTTP " + response.code());

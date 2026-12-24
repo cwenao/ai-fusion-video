@@ -14,7 +14,7 @@ import com.stonewu.fusion.entity.storage.StorageConfig;
 import com.stonewu.fusion.service.ai.ModelPresetService;
 import com.stonewu.fusion.service.ai.model.GptImageModel;
 import com.stonewu.fusion.service.generation.image.ImageOutputDimensions;
-import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
+import com.stonewu.fusion.common.security.ssrf.OutboundHttp;
 import com.stonewu.fusion.service.storage.StorageConfigService;
 import com.stonewu.fusion.service.system.PresetArtStyleResourceResolver;
 import okhttp3.*;
@@ -279,7 +279,7 @@ public class OpenAiCompatibleImageProtocolSupport {
         for (int i = 0; i < context.imageUrls().size(); i++) {
             String imageUrl = context.imageUrls().get(i);
             try {
-                BinaryResource resource = loadBinaryResource(imageUrl, context.apiConfig());
+                BinaryResource resource = loadBinaryResource(imageUrl);
                 // 单图渠道按配置使用 image；OpenAI 默认使用 image[] 传递参考图。
                 String field = StrUtil.blankToDefault(
                         getString(context.modelConfig(), "referenceImageFormField"), "image[]");
@@ -850,7 +850,7 @@ public class OpenAiCompatibleImageProtocolSupport {
         return StrUtil.blankToDefault(closest, "1:1");
     }
 
-    private BinaryResource loadBinaryResource(String sourceUrl, ApiConfig apiConfig) throws IOException {
+    private BinaryResource loadBinaryResource(String sourceUrl) throws IOException {
         if (StrUtil.isBlank(sourceUrl)) {
             throw new BusinessException("OpenAI 参考图地址为空");
         }
@@ -872,10 +872,10 @@ public class OpenAiCompatibleImageProtocolSupport {
         if (isHttpUrl(trimmed)) {
             Request request = new Request.Builder().url(trimmed).get()
                     .addHeader("Accept", "image/*,*/*;q=0.8").build();
-            OkHttpClient client = AiProxySupport.okHttpClient(okHttpClient, apiConfig);
+            OkHttpClient client = OutboundHttp.publicResourceClient(okHttpClient);
             try (Response response = client.newCall(request).execute()) {
                 if (!response.isSuccessful() || response.body() == null) {
-                    throw new BusinessException("下载参考图失败: HTTP " + response.code() + " url=" + trimmed);
+                    throw new BusinessException("下载参考图失败: HTTP " + response.code());
                 }
                 String mimeType = normalizeMimeType(response.header("Content-Type"), trimmed);
                 return new BinaryResource(response.body().bytes(), mimeType, extensionFromMimeType(mimeType));

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.apixo;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.ai.ApiConfigService;
@@ -55,7 +56,7 @@ class ApixoTextProtocolTests {
         });
         server.start();
         try {
-            var config = ApiConfig.builder().id(3L).providerId("apixo").platform("openai_compatible")
+            var config = LocalProvider.builder().id(3L).providerId("apixo").platform("openai_compatible")
                     .apiUrl("http://127.0.0.1:" + server.getAddress().getPort()).apiKey("fixture-api-key")
                     .autoAppendV1Path(false).status(1).build();
             var configs = mock(ApiConfigService.class);

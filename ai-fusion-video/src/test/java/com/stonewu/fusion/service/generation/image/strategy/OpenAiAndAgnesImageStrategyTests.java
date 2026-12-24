@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.generation.image.strategy;
 
+import com.stonewu.fusion.support.LocalProvider;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.stonewu.fusion.service.generation.image.strategy.ImageGenerationStrategy;
 
 import com.stonewu.fusion.service.generation.job.RemoteGenerationResult;
@@ -128,7 +131,7 @@ class OpenAiAndAgnesImageStrategyTests {
                 storageConfigService,
                 presetArtStyleResourceResolver
         );
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
                 .platform("openai_compatible")
                 .apiUrl("http://localhost:" + server.getAddress().getPort())
                 .apiKey("test-key")
@@ -169,7 +172,7 @@ class OpenAiAndAgnesImageStrategyTests {
                 storageConfigService,
                 presetArtStyleResourceResolver
         );
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
                 .platform("openai")
                 .apiUrl("http://localhost:" + server.getAddress().getPort())
                 .apiKey("test-key")
@@ -216,7 +219,7 @@ class OpenAiAndAgnesImageStrategyTests {
                 storageConfigService,
                 presetArtStyleResourceResolver
         );
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
                 .platform("openai_compatible")
                 .apiUrl("http://localhost:" + server.getAddress().getPort())
                 .apiKey("test-key")
@@ -261,7 +264,7 @@ class OpenAiAndAgnesImageStrategyTests {
                 storageConfigService,
                 presetArtStyleResourceResolver
         );
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
                 .platform("newapi")
                 .apiUrl("http://localhost:" + server.getAddress().getPort())
                 .apiKey("test-key")
@@ -332,7 +335,7 @@ class OpenAiAndAgnesImageStrategyTests {
                 storageConfigService,
                 presetArtStyleResourceResolver
         );
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
                 .platform("openai_compatible")
                 .apiUrl("http://localhost:" + server.getAddress().getPort())
                 .apiKey("test-key")
@@ -398,7 +401,7 @@ class OpenAiAndAgnesImageStrategyTests {
                 storageConfigService,
                 presetArtStyleResourceResolver
         );
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
                 .platform("openai_compatible")
                 .apiUrl("http://localhost:" + server.getAddress().getPort())
                 .apiKey("test-key")
@@ -459,7 +462,7 @@ class OpenAiAndAgnesImageStrategyTests {
                 storageConfigService,
                 presetArtStyleResourceResolver
         );
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
                 .platform("openai")
                 .apiUrl("http://localhost:" + server.getAddress().getPort())
                 .apiKey("test-key")
@@ -492,7 +495,9 @@ class OpenAiAndAgnesImageStrategyTests {
         AtomicReference<String> requestBody = new AtomicReference<>();
 
         server = HttpServer.create(new InetSocketAddress(0), 0);
+        AtomicInteger references = new AtomicInteger();
         server.createContext("/reference.png", exchange -> {
+            references.incrementAndGet();
             exchange.getResponseHeaders().add("Content-Type", "image/png");
             exchange.sendResponseHeaders(200, referenceBytes.length);
             exchange.getResponseBody().write(referenceBytes);
@@ -520,11 +525,16 @@ class OpenAiAndAgnesImageStrategyTests {
                 storageConfigService,
                 presetArtStyleResourceResolver
         );
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
                 .platform("openai")
                 .apiUrl("http://localhost:" + server.getAddress().getPort())
                 .apiKey("test-key")
                 .build();
+
+        assertThatThrownBy(() -> generate(strategy, "edit this image", "gpt-image-1", 1024, 1024, 1,
+                List.of(apiConfig.getApiUrl() + "/reference.png"), apiConfig)).isInstanceOf(OutboundPolicy.Denied.class);
+        assertThat(references).hasValue(0);
+        assertThat(requestPath.get()).isNull();
 
         List<String> urls = generate(strategy,
                 "edit this image",
@@ -532,7 +542,7 @@ class OpenAiAndAgnesImageStrategyTests {
                 1024,
                 1024,
                 1,
-                List.of("http://localhost:" + server.getAddress().getPort() + "/reference.png"),
+                List.of("data:image/png;base64," + Base64.getEncoder().encodeToString(referenceBytes)),
                 apiConfig
         );
 
@@ -543,7 +553,7 @@ class OpenAiAndAgnesImageStrategyTests {
         assertThat(requestBody.get()).contains("name=\"model\"");
         assertThat(requestBody.get()).contains("gpt-image-1");
         assertThat(requestBody.get()).contains("name=\"prompt\"");
-        assertThat(requestBody.get()).contains("edit this image");
+        assertThat(requestBody.get()).contains("edit this image", "reference-image");
         verifyNoInteractions(mediaStorageService);
     }
 
@@ -576,7 +586,7 @@ class OpenAiAndAgnesImageStrategyTests {
                 storageConfigService,
                 presetArtStyleResourceResolver
         );
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
                 .platform("openai")
                 .apiUrl("http://localhost:" + server.getAddress().getPort())
                 .apiKey("test-key")
@@ -641,7 +651,7 @@ class OpenAiAndAgnesImageStrategyTests {
                 storageConfigService,
                 presetArtStyleResourceResolver
         );
-        ApiConfig apiConfig = ApiConfig.builder()
+        ApiConfig apiConfig = LocalProvider.builder()
                 .platform("newapi")
                 .apiUrl("http://localhost:" + server.getAddress().getPort())
                 .apiKey("test-key")

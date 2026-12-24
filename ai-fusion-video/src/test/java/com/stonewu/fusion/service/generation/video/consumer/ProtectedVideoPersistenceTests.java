@@ -1,6 +1,6 @@
 package com.stonewu.fusion.service.generation.video.consumer;
 
-import com.stonewu.fusion.entity.ai.ApiConfig;
+import com.stonewu.fusion.support.LocalProvider;
 import com.stonewu.fusion.service.media.ProviderMediaFetcher;
 import com.stonewu.fusion.service.media.MediaRemoteAddressPolicy;
 import com.stonewu.fusion.service.media.model.MediaException;
@@ -32,7 +32,7 @@ class ProtectedVideoPersistenceTests {
         var file = Files.createTempFile("provider-auth-", ".media");
         try {
             String base = "http://localhost:" + server.getAddress().getPort();
-            fetcher.copy(base + "/v1/videos/task/content", ApiConfig.builder().apiUrl(base).apiKey("test-key").build(), file);
+            fetcher.copy(base + "/v1/videos/task/content", LocalProvider.builder().apiUrl(base).apiKey("test-key").build(), file);
             assertThat(authorization.get()).isEqualTo("Bearer test-key");
             assertThat(Files.readAllBytes(file)).isEqualTo(payload);
         } finally { Files.deleteIfExists(file); server.stop(0); }
@@ -53,7 +53,7 @@ class ProtectedVideoPersistenceTests {
         var file = Files.createTempFile("provider-redirect-", ".media");
         try {
             String base = "http://localhost:" + server.getAddress().getPort();
-            assertThatThrownBy(() -> fetcher.copy(base + "/redirect", ApiConfig.builder().apiUrl(base).apiKey("secret").build(), file))
+            assertThatThrownBy(() -> fetcher.copy(base + "/redirect", LocalProvider.builder().apiUrl(base).apiKey("secret").build(), file))
                     .isInstanceOf(MediaException.class);
             assertThat(reached).hasValue(0);
         } finally { Files.deleteIfExists(file); server.stop(0); target.stop(0); }

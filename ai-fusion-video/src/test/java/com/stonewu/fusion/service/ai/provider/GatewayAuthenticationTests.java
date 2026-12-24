@@ -1,7 +1,7 @@
 package com.stonewu.fusion.service.ai.provider;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.stonewu.fusion.entity.ai.AiModel;
-import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.ai.agentscope.kernel.OwnedChatModel;
 import com.stonewu.fusion.service.ai.ChatModelFactory;
 import com.stonewu.fusion.service.ai.ModelPresetService;
@@ -59,7 +59,7 @@ class GatewayAuthenticationTests {
     }
 
     private AiProviderContext context(String protocol, boolean single, String url) {
-        return AiProviderContext.builder().apiConfig(ApiConfig.builder().apiUrl(url).apiKey("gateway-test-key").build())
+        return AiProviderContext.builder().apiConfig(LocalProvider.builder().apiUrl(url).apiKey("gateway-test-key").build())
                 .apiKey("gateway-test-key").baseUrl(url + "/v1")
                 .platform(protocol.equals("responses") ? "openai_compatible" : protocol)
                 .model(AiModel.builder().id(1L).code("native-model").modelType(1).build()).modelName("native-model")

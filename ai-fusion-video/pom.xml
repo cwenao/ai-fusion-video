@@ -347,16 +347,6 @@
 		<plugins>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
-				<artifactId>maven-surefire-plugin</artifactId>
-				<configuration>
-					<!-- 既有单测的真实本地 HTTP 服务，生产部署默认白名单为空。 -->
-					<environmentVariables>
-						<AFV_OUTBOUND_ALLOWLIST>127.0.0.1/32,::1/128,localhost</AFV_OUTBOUND_ALLOWLIST>
-					</environmentVariables>
-				</configuration>
-			</plugin>
-			<plugin>
-				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-compiler-plugin</artifactId>
 				<configuration>
 					<annotationProcessorPaths>

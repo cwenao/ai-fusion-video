@@ -2,15 +2,16 @@ package com.stonewu.fusion.service.system;
 
 import cn.hutool.core.util.StrUtil;
 import com.stonewu.fusion.common.BusinessException;
-import jakarta.mail.internet.MimeMessage;
 import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
+import com.stonewu.fusion.common.security.ssrf.PinnedSockets;
+import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
-import java.util.Properties;
+import javax.net.ssl.SSLSocketFactory;
 
 /**
  * 邮件发送服务
@@ -51,27 +52,10 @@ public class MailService {
             throw new BusinessException(400, "邮件服务端口配置不正确，必须为数字");
         }
 
-        outbound.proxy(host, port);
-        boolean ssl = Boolean.parseBoolean(sslStr);
-
-        JavaMailSenderImpl mailSender = new JavaMailSenderImpl();
-        mailSender.setHost(host);
-        mailSender.setPort(port);
+        var mailSender = sender(outbound.proxy(host, port), Boolean.parseBoolean(sslStr),
+                (SSLSocketFactory) SSLSocketFactory.getDefault());
         mailSender.setUsername(username);
         mailSender.setPassword(password);
-        mailSender.setDefaultEncoding("UTF-8");
-
-        Properties props = mailSender.getJavaMailProperties();
-        props.put("mail.transport.protocol", "smtp");
-        props.put("mail.smtp.auth", "true");
-        // 对于主流协议（如 QQ, 163 等），开启 starttls
-        props.put("mail.smtp.starttls.enable", "true");
-
-        if (ssl) {
-            props.put("mail.smtp.ssl.enable", "true");
-            props.put("mail.smtp.socketFactory.class", "jakarta.net.ssl.SSLSocketFactory");
-            props.put("mail.smtp.socketFactory.port", String.valueOf(port));
-        }
 
         try {
             MimeMessage message = mailSender.createMimeMessage();
@@ -89,5 +73,24 @@ public class MailService {
             log.error("邮件发送失败，异常类型为 {}", e.getClass().getSimpleName());
             throw new BusinessException(500, "发送邮件失败，请检查邮件服务器和授权码");
         }
+    }
+
+    static JavaMailSenderImpl sender(OutboundPolicy.Target target, boolean ssl, SSLSocketFactory tls) {
+        var pinned = new PinnedSockets(target);
+        var mailSender = new JavaMailSenderImpl();
+        // Angus 在调用套接字工厂之前会构造 InetSocketAddress，传入数字地址避免再次解析主机名。
+        mailSender.setHost(pinned.numericHost());
+        mailSender.setPort(target.port());
+        mailSender.setDefaultEncoding("UTF-8");
+        var props = mailSender.getJavaMailProperties();
+        props.put("mail.transport.protocol", "smtp");
+        props.put("mail.smtp.auth", "true");
+        props.put("mail.smtp.socketFactory", pinned);
+        props.put("mail.smtp.socketFactory.fallback", "false");
+        props.put("mail.smtp.ssl.socketFactory", pinned.tls(tls));
+        props.put("mail.smtp.ssl.checkserveridentity", "true");
+        props.put("mail.smtp.ssl.enable", Boolean.toString(ssl));
+        props.put("mail.smtp.starttls.enable", Boolean.toString(!ssl));
+        return mailSender;
     }
 }

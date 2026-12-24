@@ -1,10 +1,10 @@
 package com.stonewu.fusion.service.generation.image.strategy.minimax;
 
+import com.stonewu.fusion.support.LocalProvider;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.ai.AiModel;
-import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.generation.ImageTask;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
 import com.stonewu.fusion.service.generation.job.RemoteGenerationResult;
@@ -43,7 +43,7 @@ class MiniMaxImageStrategyTests {
         server.start();
         try {
             var model = AiModel.builder().code("MiniMax-H3-Image-Highspeed").build();
-            var config = ApiConfig.builder().apiKey("fixture-key")
+            var config = LocalProvider.builder().apiKey("fixture-key")
                     .apiUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1").build();
             var capabilities = mock(GenerationModelCapabilityService.class);
             when(capabilities.getMergedModelConfig(model)).thenReturn(new JSONObject());

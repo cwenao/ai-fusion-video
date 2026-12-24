@@ -156,3 +156,17 @@ test("邮件密码留空不提交，输入新密码才替换", () => {
   assert.deepEqual(changedSettings({ ...emptyConfigs, mail_password: "replacement" }, emptyConfigs),
     { mail_password: "replacement" });
 });
+
+test("关闭代理或取消认证清空旧密码，保留用户名时不改密文", () => {
+  const { credentialPayload } = load("../lib/settings/form-validation.ts");
+  const saved = { hasProxyPassword: true };
+  const config = { id: 5, name: "代理", proxyType: "http", proxyHost: "node", proxyPort: 8188 };
+  const noUser = { ...config, proxyUsername: " " };
+  assert.equal(apiConfigIssue(noUser, [], false, saved), null);
+  assert.equal(credentialPayload(noUser, false).clearProxyPassword, true);
+  const disabled = credentialPayload({ ...config, proxyType: "none", proxyPassword: "draft" }, false);
+  assert.equal(disabled.clearProxyPassword, true);
+  assert.equal(disabled.proxyPassword, undefined);
+  assert.equal(credentialPayload({ ...config, proxyUsername: "user" }, false).clearProxyPassword, undefined);
+  assert.equal(apiConfigIssue({ ...noUser, proxyPassword: "new" }, [], false, saved)?.field, "api-proxy-user");
+});

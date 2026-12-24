@@ -42,10 +42,7 @@ public class ApiConfig extends BaseEntity {
     @ToString.Exclude
     @EqualsAndHashCode.Exclude
     @Builder.Default
-    private OutboundPolicy outboundPolicy = DEFAULT_POLICY;
-
-    public static final OutboundPolicy DEFAULT_POLICY =
-            new OutboundPolicy(System.getenv().getOrDefault("AFV_OUTBOUND_ALLOWLIST", ""));
+    private OutboundPolicy outboundPolicy = OutboundPolicy.PUBLIC_ONLY;
 
     /** 内置提供商身份，与接入鉴权类型和模型协议分别维护。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)

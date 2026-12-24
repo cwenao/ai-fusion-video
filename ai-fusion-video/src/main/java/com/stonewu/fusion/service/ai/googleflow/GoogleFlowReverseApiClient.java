@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.storage.StorageConfig;
+import com.stonewu.fusion.common.security.ssrf.OutboundHttp;
 import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
 import com.stonewu.fusion.service.generation.transport.GenerationHttpClients;
 import com.stonewu.fusion.service.storage.StorageConfigService;
@@ -222,9 +223,9 @@ public class GoogleFlowReverseApiClient {
                 .get()
                 .addHeader("Accept", "image/*,*/*;q=0.8")
                 .build();
-        try (Response response = AiProxySupport.okHttpClient(downloadHttpClient, null).newCall(request).execute()) {
+        try (Response response = OutboundHttp.publicResourceClient(downloadHttpClient).newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) {
-                throw new BusinessException("下载参考图失败: HTTP " + response.code() + " url=" + sourceUrl);
+                throw new BusinessException("下载参考图失败: HTTP " + response.code());
             }
             String mimeType = normalizeMimeType(response.header("Content-Type"), sourceUrl);
             return new BinaryResource(response.body().bytes(), mimeType);

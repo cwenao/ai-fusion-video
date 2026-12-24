@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.provider;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import io.agentscope.core.message.Base64Source;
 import io.agentscope.core.message.DataBlock;
@@ -49,7 +50,7 @@ class OpenAiCompatibleAiProviderTests {
                 .baseUrl("https://api.openai.com")
                 .modelName("gpt-4o-mini")
                 .config(Map.of("temperature", 0.2, "topP", 0.8))
-                .apiConfig(ApiConfig.builder()
+                .apiConfig(LocalProvider.builder()
                         .platform("openai_compatible")
                         .apiUrl("https://api.openai.com")
                         .proxyType("http")

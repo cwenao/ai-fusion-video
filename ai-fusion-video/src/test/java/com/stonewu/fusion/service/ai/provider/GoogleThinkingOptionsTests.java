@@ -1,8 +1,8 @@
 package com.stonewu.fusion.service.ai.provider;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.ai.AiModel;
-import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.sun.net.httpserver.HttpServer;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -38,7 +38,7 @@ class GoogleThinkingOptionsTests {
         var context = AiProviderContext.builder().modelName("gemini-4-argon").apiKey("fixture-key")
                 .baseUrl("http://127.0.0.1:" + server.getAddress().getPort()).singleRequest(true)
                 .model(AiModel.builder().supportReasoning(true).build())
-                .apiConfig(ApiConfig.builder().platform("gemini").build())
+                .apiConfig(LocalProvider.builder().platform("gemini").build())
                 .config(Map.of("reasoningEffort", "high")).build();
         try (var model = (SingleRequestGeminiModel) new GeminiAiProvider().createAgentScopeModel(context)) {
             var messages = List.of(Msg.builder().name("user").role(MsgRole.USER)

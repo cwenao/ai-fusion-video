@@ -1,6 +1,6 @@
 package com.stonewu.fusion.service.media;
 
-import com.stonewu.fusion.entity.ai.ApiConfig;
+import com.stonewu.fusion.support.LocalProvider;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -46,7 +46,7 @@ class ProviderMediaFetcherTests {
                 return new MediaRemoteAddressPolicy.Target(uri, uri.getHost(), List.of(InetAddress.getLoopbackAddress()));
             });
             String root = "http://127.0.0.1:" + server.getAddress().getPort();
-            var api = ApiConfig.builder().apiUrl(root).apiKey("private-test-key").build();
+            var api = LocalProvider.builder().apiUrl(root).apiKey("private-test-key").build();
             Path file = directory.resolve("received.mp4");
             new ProviderMediaFetcher(policy).copy(root + "/v1/tasks/123/content", api, file);
             assertThat(headers).containsExactly("Bearer private-test-key", "null");

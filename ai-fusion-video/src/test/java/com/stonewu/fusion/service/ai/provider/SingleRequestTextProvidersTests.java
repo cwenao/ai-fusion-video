@@ -1,12 +1,12 @@
 package com.stonewu.fusion.service.ai.provider;
 
+import com.stonewu.fusion.support.LocalProvider;
 import cn.hutool.json.JSONUtil;
 import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.genai.GenerationHttpApiClient;
 import com.google.genai.types.HttpOptions;
 import com.stonewu.fusion.entity.ai.AiModel;
-import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.ai.agentscope.kernel.OwnedChatModel;
 import com.stonewu.fusion.service.ai.agentscope.message.AgentModelHttpFailure;
 import com.sun.net.httpserver.HttpServer;
@@ -63,7 +63,7 @@ class SingleRequestTextProvidersTests {
         server.start();
         try {
             String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
-            var api = ApiConfig.builder().platform("openai_compatible").apiUrl(baseUrl).build();
+            var api = LocalProvider.builder().platform("openai_compatible").apiUrl(baseUrl).build();
             var context = AiProviderContext.builder().apiConfig(api).apiKey("fixture-key").baseUrl(baseUrl)
                     .modelName("MiniMax-M3.1-Flash").platform("minimax_chat")
                     .config(Map.of("reasoningEffort", "xhigh", "maxTokens", 4096))
@@ -151,7 +151,7 @@ class SingleRequestTextProvidersTests {
     }
 
     private ChatModelBase model(String protocol, String url) {
-        var api = ApiConfig.builder().id(1L).apiKey("local-test-key").apiUrl(url).autoAppendV1Path(true).build();
+        var api = LocalProvider.builder().id(1L).apiKey("local-test-key").apiUrl(url).autoAppendV1Path(true).build();
         if (protocol.equals("vertex-key")) {
             return new SingleRequestGeminiModel(new GenerationHttpApiClient("local-test-key", null, null, null,
                     HttpOptions.builder().baseUrl(url).build(), api), "gemini-test", null);

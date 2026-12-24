@@ -32,7 +32,8 @@ public final class ConfigSecrets {
         if (!supplied(value)) {
             return null;
         }
-        if (value.startsWith("enc:")) {
+        // 同时覆盖供应商 trim() 的控制字符和 strip() 的 Unicode 空白，保留原始凭据内容。
+        if (value.trim().stripLeading().regionMatches(true, 0, "enc:", 0, 4)) {
             throw new BusinessException(400, label + "请填写原始凭据");
         }
         int limit = CredentialCipher.maxPlaintextBytes(capacity);

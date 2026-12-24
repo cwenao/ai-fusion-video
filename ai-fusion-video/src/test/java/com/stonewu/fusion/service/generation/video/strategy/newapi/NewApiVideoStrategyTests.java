@@ -1,8 +1,8 @@
 package com.stonewu.fusion.service.generation.video.strategy.newapi;
 
+import com.stonewu.fusion.support.LocalProvider;
 import cn.hutool.json.JSONObject;
 import com.stonewu.fusion.entity.ai.AiModel;
-import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.generation.VideoTask;
 import com.stonewu.fusion.service.ai.AiModelService;
 import com.stonewu.fusion.service.ai.ApiConfigService;
@@ -39,7 +39,7 @@ class NewApiVideoStrategyTests {
             var protocols = mock(NewApiVideoProtocolRouter.class);
             var adapter = mock(NewApiVideoProtocolAdapter.class);
             var model = AiModel.builder().id(10L).code("kling-v3").modelProtocol("kling").apiConfigId(20L).build();
-            var api = ApiConfig.builder().id(20L).platform("newapi").apiUrl("http://localhost:" + server.getAddress().getPort()).apiKey("test-key").build();
+            var api = LocalProvider.builder().id(20L).platform("newapi").apiUrl("http://localhost:" + server.getAddress().getPort()).apiKey("test-key").build();
             var task = VideoTask.builder().id(30L).taskId("video-task").modelId(10L).prompt("cinematic city").build();
             var frozen = new JSONObject().set("forwardGenerationFlagsViaMetadata", true).set("frameRate", 30);
             var captured = new AtomicReference<NewApiVideoProtocolContext>();

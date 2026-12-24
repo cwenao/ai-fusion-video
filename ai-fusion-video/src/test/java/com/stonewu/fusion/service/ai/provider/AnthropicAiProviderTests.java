@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.provider;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.anthropic.models.messages.MessageCreateParams;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
@@ -49,7 +50,7 @@ class AnthropicAiProviderTests {
                 .baseUrl("https://api.anthropic.com")
                 .modelName("claude-sonnet-4-5-20250929")
                 .config(Map.of("thinkingBudget", 2048))
-                .apiConfig(ApiConfig.builder()
+                .apiConfig(LocalProvider.builder()
                         .platform("anthropic")
                         .apiUrl("https://api.anthropic.com")
                         .proxyType("http")

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.video.strategy.infistar;
 
+import com.stonewu.fusion.support.LocalProvider;
 import cn.hutool.json.JSONUtil;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
@@ -95,7 +96,7 @@ class InfistarVideoProtocolTests {
                     .capabilityPresetCode("infistar:wan3.0-video").build();
             var task = VideoTask.builder().prompt("雨后的街道").build();
             VideoModelRules.normalizeTask(JSONUtil.parseObj(presets.getPresetConfig(model.getCapabilityPresetCode())), task);
-            var api = ApiConfig.builder().apiUrl("http://127.0.0.1:" + server.getAddress().getPort())
+            var api = LocalProvider.builder().apiUrl("http://127.0.0.1:" + server.getAddress().getPort())
                     .apiKey("fixture-key").platform("openai_compatible").build();
             var configs = mock(ApiConfigService.class);
             var support = new OpenAiCompatibleVideoProtocolSupport(mock(StorageConfigService.class),

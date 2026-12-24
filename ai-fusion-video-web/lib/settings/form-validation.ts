@@ -31,12 +31,15 @@ export function credentialPayload(
   originalNoKey = false,
 ): ApiConfigSaveReq {
   const keyless = noKey && form.platform === "openai_compatible";
+  const dropProxyPassword = form.clearProxyPassword
+    || (!!form.id && (form.proxyType === "none" || form.proxyUsername?.trim() === ""));
   return {
     ...form,
     clearApiKey: (keyless && !originalNoKey && !!form.id) || form.clearApiKey,
     apiKey: keyless || form.clearApiKey ? undefined : newCredential(form.apiKey),
     appSecret: form.clearAppSecret ? undefined : newCredential(form.appSecret),
-    proxyPassword: form.clearProxyPassword ? undefined : newCredential(form.proxyPassword),
+    clearProxyPassword: dropProxyPassword || undefined,
+    proxyPassword: dropProxyPassword ? undefined : newCredential(form.proxyPassword),
   };
 }
 
@@ -73,7 +76,7 @@ export function apiConfigIssue(
     if (!Number.isInteger(form.proxyPort) || !form.proxyPort || form.proxyPort < 1 || form.proxyPort > 65535) {
       return { field: "api-proxy-port", message: "代理端口需为 1–65535 的整数。" };
     }
-    if ((form.proxyPassword || stored?.hasProxyPassword) && !form.clearProxyPassword && !form.proxyUsername?.trim()) {
+    if (newCredential(form.proxyPassword) && !form.clearProxyPassword && !form.proxyUsername?.trim()) {
       return { field: "api-proxy-user", message: "填写代理密码时也需要填写代理用户名。" };
     }
   }

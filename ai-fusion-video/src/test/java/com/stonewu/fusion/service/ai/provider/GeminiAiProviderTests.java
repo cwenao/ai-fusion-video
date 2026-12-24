@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.provider;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.google.genai.types.Content;
 import com.google.genai.types.FunctionResponse;
 import com.google.genai.types.FunctionCallingConfig;
@@ -8,7 +9,6 @@ import com.google.genai.types.GenerateContentConfig;
 import com.google.genai.types.Part;
 import com.google.genai.types.ThinkingLevel;
 import com.stonewu.fusion.entity.ai.AiModel;
-import com.stonewu.fusion.entity.ai.ApiConfig;
 import io.agentscope.core.formatter.Formatter;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -39,7 +39,7 @@ class GeminiAiProviderTests {
                 .modelName("gemini-2.5-flash")
                 .model(AiModel.builder().supportReasoning(true).build())
                 .config(Map.of("temperature", 0.3))
-                .apiConfig(ApiConfig.builder()
+                .apiConfig(LocalProvider.builder()
                         .proxyType("http")
                         .proxyHost("127.0.0.1")
                         .proxyPort(7890)

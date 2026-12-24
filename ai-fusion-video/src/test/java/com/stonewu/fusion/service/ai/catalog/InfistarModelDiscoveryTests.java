@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.catalog;
 
+import com.stonewu.fusion.support.LocalProvider;
 import cn.hutool.json.JSONUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.ai.ApiConfig;
@@ -42,7 +43,7 @@ class InfistarModelDiscoveryTests {
             exchange.close();
         });
         server.start();
-        config = ApiConfig.builder().apiKey("test-discovery-key")
+        config = LocalProvider.builder().apiKey("test-discovery-key")
                 .apiUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1").build();
     }
 

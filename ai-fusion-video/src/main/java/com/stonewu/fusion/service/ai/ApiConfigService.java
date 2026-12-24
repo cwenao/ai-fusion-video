@@ -28,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -133,7 +134,7 @@ public class ApiConfigService {
         if (proxyUsername != null) {
             config.setProxyUsername(proxyUsername);
         }
-        if (proxyPassword != null || clearProxyPassword) {
+        if (proxyPassword != null || clearProxyPassword || StrUtil.isBlank(config.getProxyUsername())) {
             config.setProxyPassword(proxyPassword);
         }
         if (apiKey != null || clearApiKey) {
@@ -157,6 +158,8 @@ public class ApiConfigService {
         applyPlatformDefaults(config);
         normalizeProviderBinding(config);
         normalizeProxyConfig(config);
+        boolean dropProxyPassword = clearProxyPassword || config.getProxyType() == null
+                || config.getProxyUsername() == null;
         validateConnection(config);
         config.setApiUrl(normalizeApiUrl(effectivePlatform, config.getApiUrl()));
         CodexLocalAgent.validateConfig(config);
@@ -175,7 +178,7 @@ public class ApiConfigService {
                     .eq(ApiConfig::getId, id)
                     .set(clearApiKey, ApiConfig::getApiKey, null)
                     .set(clearAppSecret, ApiConfig::getAppSecret, null)
-                    .set(clearProxyPassword, ApiConfig::getProxyPassword, null));
+                    .set(dropProxyPassword, ApiConfig::getProxyPassword, null));
         });
         evictModelCaches();
     }
@@ -210,10 +213,10 @@ public class ApiConfigService {
 
     public void validateConnection(ApiConfig config) {
         config.setOutboundPolicy(outbound);
-        String platform = config.getPlatform();
+        String platform = normalizedPlatform(config.getPlatform());
         String url = StrUtil.trim(config.getApiUrl());
         if (StrUtil.isBlank(url)
-                && ("comfyui".equals(platform) || "ollama".equals(platform) || "GoogleFlowReverseApi".equals(platform))) {
+                && ("comfyui".equals(platform) || "ollama".equals(platform) || "googleflowreverseapi".equals(platform))) {
             url = getPlatformDefaultApiUrl(platform);
         }
         if (StrUtil.isNotBlank(url)) {
@@ -322,7 +325,7 @@ public class ApiConfigService {
         String proxyUsername = StrUtil.trim(config.getProxyUsername());
         if (StrUtil.isBlank(proxyUsername)) {
             if (StrUtil.isNotBlank(config.getProxyPassword())) {
-                throw new BusinessException("启用代理认证时代理用户名不能为空");
+                throw new BusinessException(400, "启用代理认证时代理用户名不能为空");
             }
             config.setProxyUsername(null);
             config.setProxyPassword(null);
@@ -345,16 +348,17 @@ public class ApiConfigService {
         return apiUrl.trim().replaceAll("/+$", "");
     }
 
+    private static String normalizedPlatform(String platform) {
+        return platform == null ? "" : platform.strip().toLowerCase(Locale.ROOT);
+    }
+
     private String getPlatformDefaultApiUrl(String platform) {
-        if (StrUtil.isBlank(platform)) {
-            return null;
-        }
-        return switch (platform) {
+        return switch (normalizedPlatform(platform)) {
             case "openai_compatible", "openai" -> "https://api.openai.com";
             case "newapi" -> "https://docs.newapi.ai";
             case "volcengine" -> "https://ark.cn-beijing.volces.com";
             case "vertex_ai" -> "us-central1";
-            case "GoogleFlowReverseApi" -> "http://localhost:8000";
+            case "googleflowreverseapi" -> "http://localhost:8000";
             case "dashscope" -> "https://dashscope.aliyuncs.com";
             case "anthropic" -> "https://api.anthropic.com";
             case "ollama" -> "http://localhost:11434";

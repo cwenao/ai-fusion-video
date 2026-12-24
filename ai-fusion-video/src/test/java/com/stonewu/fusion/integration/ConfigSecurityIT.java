@@ -3,13 +3,17 @@ package com.stonewu.fusion.integration;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.common.security.crypto.CredentialCipher;
-import org.springframework.test.context.TestPropertySource;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.system.SystemConfig;
 import com.stonewu.fusion.mapper.ai.ApiConfigMapper;
 import com.stonewu.fusion.mapper.system.SystemConfigMapper;
 import com.stonewu.fusion.security.TokenService;
 import com.stonewu.fusion.service.ai.ApiConfigService;
+import com.stonewu.fusion.service.ai.comfyui.ComfyUiInputResourceService;
+import com.stonewu.fusion.service.ai.dashscope.DashScopeGenerationSupport;
+import com.stonewu.fusion.service.ai.googleflow.GoogleFlowReverseApiClient;
+import com.stonewu.fusion.service.generation.ReferenceImageTransportService;
 import com.stonewu.fusion.service.system.SystemConfigService;
 import com.stonewu.fusion.service.system.UserService;
 import com.sun.net.httpserver.HttpServer;
@@ -25,6 +29,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -34,11 +39,13 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
@@ -91,6 +98,10 @@ abstract class ConfigSecuritySupport {
 }
 
 class ConfigSecurityIT extends ConfigSecuritySupport {
+    @Autowired ReferenceImageTransportService references;
+    @Autowired ComfyUiInputResourceService comfyInputs;
+    @Autowired DashScopeGenerationSupport dashScope;
+    @Autowired GoogleFlowReverseApiClient googleFlow;
     static final AtomicInteger HITS = new AtomicInteger();
     static final HttpServer SERVER = server();
     static final String ORIGIN = "http://127.0.0.1:" + SERVER.getAddress().getPort();
@@ -147,6 +158,11 @@ class ConfigSecurityIT extends ConfigSecuritySupport {
         }
         call(HttpMethod.POST, API + "/create", Map.of("name", "bad", "platform", "ollama", "apiUrl", ORIGIN,
                 "proxyType", "http", "proxyHost", "169.254.169.254", "proxyPort", 80), HttpStatus.BAD_REQUEST);
+        for (String platform : new String[]{"vertex_ai_api_key", "openai_compatible"}) {
+            call(HttpMethod.POST, API + "/create", Map.of("name", "bad-key", "platform", platform,
+                    "apiKey", " enc:v1:forged"), HttpStatus.BAD_REQUEST);
+        }
+        call(HttpMethod.PUT, SYSTEM, Map.of("mail_password", " enc:v1:forged"), HttpStatus.BAD_REQUEST);
         long id = call(HttpMethod.POST, API + "/create", Map.of("name", "provider", "platform", "openai_compatible",
                 "apiKey", "fixture-private", "proxyType", "http", "proxyUsername", "proxy", "proxyPassword", "pwd-fixture",
                 "proxyHost", "127.0.0.1", "proxyPort", SERVER.getAddress().getPort(), "appSecret", "json-fixture"),
@@ -167,6 +183,23 @@ class ConfigSecurityIT extends ConfigSecuritySupport {
         assertThat(retained.getApiKey()).isEqualTo(stored.getApiKey());
         assertThat(retained.getAppSecret()).isEqualTo(stored.getAppSecret());
         assertThat(retained.getProxyPassword()).isEqualTo(stored.getProxyPassword());
+        var proxy = Map.of("id", id, "name", "rename", "proxyType", "http",
+                "proxyHost", "127.0.0.1", "proxyPort", SERVER.getAddress().getPort());
+        call(HttpMethod.PUT, API + "/update", Map.of("id", id, "name", "rename", "proxyType", "none"), HttpStatus.OK);
+        assertThat(rows.selectById(id).getProxyPassword()).isNull();
+        var disabled = call(HttpMethod.GET, API + "/get?id=" + id, null, HttpStatus.OK);
+        assertThat(disabled.required("hasProxyPassword").booleanValue()).isFalse();
+        call(HttpMethod.PUT, API + "/update", proxy, HttpStatus.OK);
+        assertThat(rows.selectById(id).getProxyType()).isEqualTo("http");
+        assertThat(rows.selectById(id).getProxyPassword()).isNull();
+        var auth = Map.of("id", id, "name", "rename", "proxyUsername", "user", "proxyPassword", "pwd-fixture");
+        call(HttpMethod.PUT, API + "/update", auth, HttpStatus.OK);
+        assertThat(rows.selectById(id).getProxyPassword()).startsWith("enc:v1:");
+        call(HttpMethod.PUT, API + "/update", Map.of("id", id, "name", "rename", "proxyUsername", "  "), HttpStatus.OK);
+        assertThat(rows.selectById(id).getProxyPassword()).isNull();
+        call(HttpMethod.PUT, API + "/update", auth, HttpStatus.OK);
+        call(HttpMethod.PUT, API + "/update", Map.of("id", id, "name", "bad", "platform", "vertex_ai_api_key",
+                "apiKey", " enc:v1:forged"), HttpStatus.BAD_REQUEST);
         for (var limit : Map.of("apiKey", 350, "proxyPassword", 155, "appSecret", 49115).entrySet()) {
             String value = "密".repeat(limit.getValue() / 3 + 1);
             var message = call(HttpMethod.PUT, API + "/update", Map.of("id", id, "name", "bad", limit.getKey(), value),
@@ -189,8 +222,21 @@ class ConfigSecurityIT extends ConfigSecuritySupport {
                 .contains("****").doesNotContain("fixture-private");
         call(HttpMethod.PUT, API + "/update", Map.of("id", legacy.getId(), "name", "legacy-edit", "apiKey", ""), HttpStatus.OK);
         assertThat(configs.getById(legacy.getId()).getApiKey()).isEqualTo("fixture-private");
+        // 同一个白名单节点只可用作供应商，不能通过外部参考图发出请求。
+        int beforeReferences = HITS.get();
+        var provider = configs.getById(legacy.getId());
+        String reference = ORIGIN + "/reference.png";
+        assertThatThrownBy(() -> references.toDataUri(reference, null)).isInstanceOf(OutboundPolicy.Denied.class);
+        assertThatThrownBy(() -> references.toDataUri(reference, provider)).isInstanceOf(OutboundPolicy.Denied.class);
+        assertThatThrownBy(() -> comfyInputs.uploadImages(provider, "security", "referenceImages", List.of(reference)))
+                .isInstanceOf(OutboundPolicy.Denied.class);
+        assertThatThrownBy(() -> dashScope.download(reference)).isInstanceOf(OutboundPolicy.Denied.class);
+        assertThatThrownBy(() -> googleFlow.prepare("test", "model", List.of(reference), provider))
+                .isInstanceOf(OutboundPolicy.Denied.class);
+        assertThat(HITS).hasValue(beforeReferences);
         var probe = API + "/test-comfyui-connectivity?id=" + legacy.getId();
         assertThat(call(HttpMethod.POST, probe, null, HttpStatus.OK).path("connected").asBoolean()).isTrue();
+        assertThat(HITS.get()).isGreaterThan(beforeReferences);
         call(HttpMethod.PUT, API + "/update", Map.of("id", legacy.getId(), "name", "secured",
                 "apiKey", "fixture-private"), HttpStatus.OK);
         assertThat(rows.selectById(legacy.getId()).getApiKey()).startsWith("enc:v1:");
@@ -236,6 +282,10 @@ class ConfigRollingIT extends ConfigSecuritySupport {
         var enabled = new CredentialCipher("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdee", true);
         call(HttpMethod.POST, API + "/create", Map.of("name", "local", "platform", "ollama",
                 "apiUrl", "http://localhost:11434"), HttpStatus.BAD_REQUEST);
+        for (String platform : new String[]{"Ollama", "ComfyUI", "GOOGLEFLOWREVERSEAPI"}) {
+            call(HttpMethod.POST, API + "/create", Map.of("name", "local", "platform", platform,
+                    "apiUrl", ""), HttpStatus.BAD_REQUEST);
+        }
         long id = call(HttpMethod.POST, API + "/create", Map.of("name", "phase-one", "platform", "openai_compatible",
                 "apiKey", "old-provider"), HttpStatus.OK).asLong();
         assertThat(rows.selectById(id).getApiKey()).isEqualTo("old-provider");

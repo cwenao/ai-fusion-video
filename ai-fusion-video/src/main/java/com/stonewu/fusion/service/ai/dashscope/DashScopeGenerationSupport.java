@@ -5,6 +5,7 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.common.security.ssrf.OutboundHttp;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.storage.StorageConfig;
@@ -12,7 +13,6 @@ import com.stonewu.fusion.enums.ai.AiModelTypeEnum;
 import com.stonewu.fusion.service.storage.StorageConfigService;
 import lombok.RequiredArgsConstructor;
 import okhttp3.OkHttpClient;
-import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
 import okhttp3.Request;
 import okhttp3.Response;
 import org.springframework.stereotype.Component;
@@ -250,9 +250,9 @@ public class DashScopeGenerationSupport {
                 .get()
                 .addHeader("Accept", "image/*,video/*,audio/*,*/*;q=0.8")
                 .build();
-        try (Response response = AiProxySupport.okHttpClient(downloadHttpClient, null).newCall(request).execute()) {
+        try (Response response = OutboundHttp.publicResourceClient(downloadHttpClient).newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) {
-                throw new BusinessException("下载参考媒体失败: HTTP " + response.code() + " url=" + sourceUrl);
+                throw new BusinessException("下载参考媒体失败: HTTP " + response.code());
             }
             return new BinaryResource(response.body().bytes(),
                     normalizeMimeType(response.header("Content-Type"), sourceUrl));

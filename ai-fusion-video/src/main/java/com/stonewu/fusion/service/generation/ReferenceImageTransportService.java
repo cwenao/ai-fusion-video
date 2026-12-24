@@ -8,7 +8,8 @@ import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.storage.StorageConfig;
-import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
+import com.stonewu.fusion.common.security.ssrf.OutboundHttp;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.generation.job.RemoteGenerationJob;
 import com.stonewu.fusion.service.media.MediaInputTransport;
@@ -18,7 +19,9 @@ import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.storage.StorageConfigService;
 import com.stonewu.fusion.service.system.PresetArtStyleResourceResolver;
 import com.stonewu.fusion.service.system.SystemConfigService;
-import lombok.RequiredArgsConstructor;
+import lombok.AllArgsConstructor;
+import lombok.AccessLevel;
+import org.springframework.beans.factory.annotation.Autowired;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -40,7 +43,7 @@ import java.util.concurrent.TimeUnit;
  * Resolves reference images to the exact transport formats declared by a model.
  */
 @Service
-@RequiredArgsConstructor
+@AllArgsConstructor(access = AccessLevel.PACKAGE)
 @Slf4j
 public class ReferenceImageTransportService {
 
@@ -53,11 +56,18 @@ public class ReferenceImageTransportService {
     private final PresetArtStyleResourceResolver presetArtStyleResourceResolver;
     private final MediaInputTransport media;
 
-    private final OkHttpClient httpClient = new OkHttpClient.Builder()
-            .connectTimeout(1, TimeUnit.MINUTES)
-            .readTimeout(25, TimeUnit.MINUTES)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .build();
+    private final OkHttpClient httpClient;
+
+    @Autowired
+    public ReferenceImageTransportService(StorageConfigService storageConfigService, SystemConfigService systemConfigService,
+                                          PresetArtStyleResourceResolver presets, MediaInputTransport media) {
+        this(storageConfigService, systemConfigService, presets, media,
+                OutboundHttp.guard(new OkHttpClient.Builder(), OutboundPolicy.PUBLIC_ONLY)
+                        .connectTimeout(1, TimeUnit.MINUTES)
+                        .readTimeout(25, TimeUnit.MINUTES)
+                        .writeTimeout(30, TimeUnit.SECONDS)
+                        .build());
+    }
 
     public ReferenceImageTransportCapability resolveCapability(JSONObject modelConfig) {
         Set<String> formats = new LinkedHashSet<>();
@@ -206,7 +216,7 @@ public class ReferenceImageTransportService {
             return source;
         }
         try {
-            BinaryResource resource = loadBinaryResource(source, apiConfig);
+            BinaryResource resource = loadBinaryResource(source);
             return "data:" + resource.mimeType() + ";base64,"
                     + Base64.getEncoder().encodeToString(resource.bytes());
         } catch (IOException e) {
@@ -214,7 +224,7 @@ public class ReferenceImageTransportService {
         }
     }
 
-    private BinaryResource loadBinaryResource(String source, ApiConfig apiConfig) throws IOException {
+    private BinaryResource loadBinaryResource(String source) throws IOException {
         source = resolveLocalResourceSource(source);
         if (source.startsWith("/media/")) {
             return loadLocalMedia(source);
@@ -226,8 +236,7 @@ public class ReferenceImageTransportService {
         if (isHttpUrl(source)) {
             Request request = new Request.Builder().url(source).get()
                     .addHeader("Accept", "image/*,*/*;q=0.8").build();
-            OkHttpClient client = AiProxySupport.okHttpClient(httpClient, apiConfig);
-            try (Response response = client.newCall(request).execute()) {
+            try (Response response = httpClient.newCall(request).execute()) {
                 if (!response.isSuccessful() || response.body() == null) {
                     throw new BusinessException("下载参考图失败: HTTP " + response.code());
                 }

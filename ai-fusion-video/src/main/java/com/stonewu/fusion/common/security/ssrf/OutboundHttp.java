@@ -10,6 +10,10 @@ public final class OutboundHttp {
     private OutboundHttp() {
     }
 
+    public static OkHttpClient publicResourceClient(OkHttpClient base) {
+        return guard(base.newBuilder(), OutboundPolicy.PUBLIC_ONLY).build();
+    }
+
     public static OkHttpClient.Builder guard(OkHttpClient.Builder builder, OutboundPolicy policy) {
         ThreadLocal<OutboundPolicy.Target> pinned = new ThreadLocal<>();
         return builder.followRedirects(false).followSslRedirects(false).proxy(Proxy.NO_PROXY)

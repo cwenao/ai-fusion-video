@@ -1,9 +1,9 @@
 package com.stonewu.fusion.service.ai.provider;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.ai.agentscope.message.AgentModelCallFailure;
 import com.stonewu.fusion.service.ai.agentscope.message.AgentModelHttpFailure;
 import com.sun.net.httpserver.HttpServer;
@@ -124,7 +124,7 @@ class OpenAiResponsesToolsTests {
 
     private OpenAiResponsesAgentScopeModel model(HttpServer server) {
         String url = "http://127.0.0.1:" + server.getAddress().getPort();
-        var api = ApiConfig.builder().apiUrl(url).autoAppendV1Path(true).build();
+        var api = LocalProvider.builder().apiUrl(url).autoAppendV1Path(true).build();
         return new OpenAiResponsesAgentScopeModel(api, "local-test-key", url, "test-model", null, true);
     }
 

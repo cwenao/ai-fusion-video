@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.apixo;
 
+import com.stonewu.fusion.support.LocalProvider;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -76,7 +77,7 @@ class ApixoProtocolTests {
             exchange.close();
         });
         server.start();
-        api = ApiConfig.builder().providerId("apixo").platform("openai_compatible")
+        api = LocalProvider.builder().providerId("apixo").platform("openai_compatible")
                 .apiUrl("http://127.0.0.1:" + server.getAddress().getPort()).apiKey("fixture-api-key")
                 .autoAppendV1Path(false).build();
     }

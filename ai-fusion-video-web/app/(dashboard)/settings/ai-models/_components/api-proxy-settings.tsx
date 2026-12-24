@@ -98,6 +98,9 @@ export function ApiProxySettings({
                   updateField("proxyPort", undefined);
                   updateField("proxyUsername", "");
                   updateField("proxyPassword", "");
+                  updateField("clearProxyPassword", true);
+                } else if (!proxyEnabled) {
+                  updateField("clearProxyPassword", undefined);
                 }
               }}
               items={PROXY_TYPE_OPTIONS.map((option) => ({
@@ -217,8 +220,8 @@ export function ApiProxySettings({
                   </div>
                   <StoredCredential
                     configured={hasPassword}
-                    clear={form.clearProxyPassword}
-                    onClear={(clear) => updateField("clearProxyPassword", clear)}
+                    clear={form.clearProxyPassword || !form.proxyUsername?.trim()}
+                    onClear={form.proxyUsername?.trim() ? (clear) => updateField("clearProxyPassword", clear) : undefined}
                     disabled={saving}
                   />
                 </div>

@@ -37,6 +37,9 @@ public final class OutboundPolicy {
             "100.64.0.0/10", "127.0.0.0/8", "fc00::/7", "::1/128", "fec0::/10");
     private static final byte[] MAPPED = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1};
     private static final List<Network> EMBEDDED = networks("::/96", "64:ff9b::/96");
+    /** 普通外部资源永远不读取部署白名单。 */
+    public static final OutboundPolicy PUBLIC_ONLY = new OutboundPolicy("");
+
     private final DnsResolver resolver;
     private final List<Network> networks = new ArrayList<>();
     private final List<Endpoint> endpoints = new ArrayList<>();

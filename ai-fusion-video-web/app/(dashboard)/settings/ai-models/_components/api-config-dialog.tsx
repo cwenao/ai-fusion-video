@@ -229,8 +229,7 @@ export function ApiConfigDialog({
         proxyHost: proxyEnabled ? form.proxyHost?.trim() : "",
         proxyPort: proxyEnabled ? form.proxyPort : undefined,
         proxyUsername: proxyEnabled ? form.proxyUsername?.trim() : "",
-        proxyPassword:
-          proxyEnabled && form.proxyUsername?.trim() ? form.proxyPassword : undefined,
+        proxyPassword: proxyEnabled ? form.proxyPassword : undefined,
       }, noKey, originalNoKey);
       const configId = editingConfig
         ? (await apiConfigApi.update(payload), editingConfig.id)

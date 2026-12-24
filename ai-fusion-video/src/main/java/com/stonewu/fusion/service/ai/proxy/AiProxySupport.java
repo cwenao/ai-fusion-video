@@ -2,8 +2,6 @@ package com.stonewu.fusion.service.ai.proxy;
 
 import cn.hutool.core.util.StrUtil;
 import com.google.api.client.http.HttpTransport;
-import com.google.api.client.http.javanet.ConnectionFactory;
-import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.auth.http.HttpTransportFactory;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.common.security.ssrf.OutboundAddressResolver;
@@ -27,11 +25,8 @@ import reactor.netty.http.client.HttpClient;
 import reactor.netty.resources.ConnectionProvider;
 import reactor.netty.transport.ProxyProvider;
 
-import java.io.IOException;
-import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
-import java.net.URL;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Base64;
@@ -127,7 +122,7 @@ public final class AiProxySupport {
     }
 
     private static OutboundPolicy policy(ApiConfig config) {
-        return config == null ? ApiConfig.DEFAULT_POLICY : config.getOutboundPolicy();
+        return config == null ? OutboundPolicy.PUBLIC_ONLY : config.getOutboundPolicy();
     }
 
     public static RestClient.Builder restClientBuilder(ApiConfig apiConfig,
@@ -182,8 +177,7 @@ public final class AiProxySupport {
     }
 
     public static HttpTransport googleHttpTransport(ApiConfig apiConfig) {
-        return new NetHttpTransport.Builder().setConnectionFactory(
-                new ProxyConnectionFactory(resolveNullable(apiConfig), policy(apiConfig))).build();
+        return new GoogleOutboundTransport(providerBuilder(apiConfig).retryOnConnectionFailure(false).build());
     }
 
     public static ProxyConfig agentScopeProxyConfig(ApiConfig apiConfig) {
@@ -274,21 +268,6 @@ public final class AiProxySupport {
 
         private ProxyType toAgentScopeProxyType() {
             return TYPE_HTTP.equals(type) ? ProxyType.HTTP : ProxyType.SOCKS5;
-        }
-    }
-
-    private record ProxyConnectionFactory(ProxySettings settings, OutboundPolicy policy) implements ConnectionFactory {
-
-        @Override
-        public HttpURLConnection openConnection(URL url) throws IOException, ClassCastException {
-            policy.resolve(url.toString());
-            Proxy proxy = settings == null ? Proxy.NO_PROXY : settings.toJavaProxy();
-            HttpURLConnection connection = (HttpURLConnection) url.openConnection(proxy);
-            connection.setInstanceFollowRedirects(false);
-            if (settings != null && settings.hasHttpCredentials()) {
-                connection.setRequestProperty("Proxy-Authorization", settings.basicProxyAuthorization());
-            }
-            return connection;
         }
     }
 }

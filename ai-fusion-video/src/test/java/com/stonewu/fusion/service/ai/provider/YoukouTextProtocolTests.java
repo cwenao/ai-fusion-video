@@ -1,9 +1,9 @@
 package com.stonewu.fusion.service.ai.provider;
 
+import com.stonewu.fusion.support.LocalProvider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.ai.AiModel;
-import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.ai.agentscope.kernel.OwnedChatModel;
 import com.sun.net.httpserver.HttpServer;
 import io.agentscope.core.message.Msg;
@@ -37,7 +37,7 @@ class YoukouTextProtocolTests {
         server.start();
         try {
             String url = "http://127.0.0.1:" + server.getAddress().getPort();
-            var api = ApiConfig.builder().apiKey("test-key").apiUrl(url).autoAppendV1Path(true).build();
+            var api = LocalProvider.builder().apiKey("test-key").apiUrl(url).autoAppendV1Path(true).build();
             var context = AiProviderContext.builder().apiConfig(api).apiKey("test-key").baseUrl(url)
                     .platform("openai_compatible").modelName("DeepSeek V4 Pro").singleRequest(true)
                     .model(AiModel.builder().supportReasoning(true).build())
