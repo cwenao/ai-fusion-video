@@ -31,6 +31,7 @@ import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -1096,6 +1097,7 @@ public class ReleasePackagerAndRetentionFlywheelService {
             return action.get();
         }
         TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return template.execute(status -> action.get());
     }
 

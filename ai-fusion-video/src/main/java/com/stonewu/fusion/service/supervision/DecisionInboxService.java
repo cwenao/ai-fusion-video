@@ -10,6 +10,8 @@ import com.stonewu.fusion.mapper.supervision.phase2b.BudgetPoolAllocationMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -122,7 +124,7 @@ public class DecisionInboxService {
             LocalDateTime updateTime) {
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public DecisionView submit(Long projectId, SubmitDecisionRequest req, Long actorId) {
         String type = req.decisionType() == null ? "" : req.decisionType().trim().toUpperCase();
         if (!DECISION_TYPES.contains(type)) {
@@ -207,7 +209,7 @@ public class DecisionInboxService {
         return toView(entity);
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public DecisionView decide(Long projectId, Long decisionId, DecideRequest req, Long actorId) {
         DecisionInboxEntity entity = requireEntity(projectId, decisionId);
         if (!"PENDING".equals(entity.getStatus())) {
@@ -223,6 +225,11 @@ public class DecisionInboxService {
         }
 
         List<Long> affectedIds = collectTargetIds(entity);
+        if (entity.getTargetKind() != null
+                && ("APPROVE_AND_LOCK".equals(action) || "REJECT_WITH_INSTRUCTIONS".equals(action))) {
+            governanceService.lockTargetsForUpdate(projectId, affectedIds.stream()
+                    .map(id -> new TargetKey(entity.getTargetKind(), id)).toList());
+        }
         String nextStatus;
         String overrideToken = null;
         String note = req.note() == null ? "" : req.note().trim();

@@ -18,6 +18,7 @@ import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -608,6 +609,7 @@ public class SpatialStageBlockingService {
 
         // 短事务内落库锚点对并按需同步 Phase 2A PromptShotSpec
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return tx.execute(status -> {
             LocalDateTime now = LocalDateTime.now();
             if (syncToPrompt) {

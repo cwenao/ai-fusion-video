@@ -9,9 +9,14 @@ import com.stonewu.fusion.service.resource.model.ResourceMutation;
 import com.stonewu.fusion.service.resource.model.ResourceOperation;
 import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
 import lombok.RequiredArgsConstructor;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import static com.stonewu.fusion.service.canvas.model.CanvasValueType.ASSET;
 import static com.stonewu.fusion.service.canvas.model.CanvasValueType.ASSET_ITEM;
@@ -57,6 +62,26 @@ public class GovernanceMutationObserver implements ResourceMutationObserver {
         boolean trustedWriteback = scope.trustedSystemWriteback()
                 && context != null
                 && "system".equals(context.origin());
+
+        // 同一命令可变更多个上游对象，预先合并下游，避免按命令顺序交错加锁。
+        Map<Long, List<TargetKey>> targets = new TreeMap<>();
+        for (ResourceChange change : mutation.changes()) {
+            if (change.projectId() == null || !GOVERNED_TYPES.contains(change.resourceType())
+                    || isPurelyParentVersionBump(change)) {
+                continue;
+            }
+            var keys = targets.computeIfAbsent(change.projectId(), ignored -> new ArrayList<>());
+            String kind = TargetKinds.from(change.resourceType());
+            if (!trustedWriteback) {
+                keys.add(new TargetKey(kind, change.resourceId()));
+            }
+            if (UPSTREAM_CASCADE_TYPES.contains(change.resourceType()) && !change.changedFields().isEmpty()) {
+                for (var next : lineageService.downstream(change.projectId(), kind, change.resourceId())) {
+                    keys.add(new TargetKey(next.kind(), next.id()));
+                }
+            }
+        }
+        targets.forEach(governanceService::lockTargetsForUpdate);
 
         for (ResourceChange change : mutation.changes()) {
             if (change.projectId() == null || !GOVERNED_TYPES.contains(change.resourceType())) {

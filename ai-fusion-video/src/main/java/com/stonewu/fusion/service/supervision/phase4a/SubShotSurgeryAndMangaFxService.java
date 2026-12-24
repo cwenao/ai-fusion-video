@@ -15,6 +15,7 @@ import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.storyboard.ShotVideoState;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.RenderLock;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
@@ -136,14 +137,12 @@ public class SubShotSurgeryAndMangaFxService {
         }
     }
 
-    private StoryboardItem lockRenderTarget(Long projectId, ShotSnapshot original) {
-        StoryboardItem current = ownership.lockOwnedShot(projectId, original.id());
+    private StoryboardItem lockRenderTarget(Long projectId, ShotSnapshot original, RenderLock initialLock,
+                                             String holder, String token, boolean humanAction) {
+        StoryboardItem current = ownership.lockForRender(projectId, original.id(), initialLock, holder, token, humanAction);
         if (!original.equals(ShotSnapshot.of(current))) {
             throw new SupervisionException(409, "SHOT_SOURCE_CHANGED", "镜头已更新，请重新渲染",
                     Map.of("shotId", original.id()));
-        }
-        if (Boolean.TRUE.equals(current.getVideoLocked())) {
-            throw SupervisionException.lockedOverwrite(TargetKinds.SHOT, current.getId(), "LOCKED");
         }
         return current;
     }
@@ -155,6 +154,7 @@ public class SubShotSurgeryAndMangaFxService {
                 .set(StoryboardItem::getVideoUrl, ref)
                 .set(StoryboardItem::getGeneratedVideoUrl, ref)
                 .set(StoryboardItem::getVideoReviewStatus, ShotVideoState.PENDING)
+                .set(StoryboardItem::getVideoLocked, false)
                 .set(StoryboardItem::getVersion, current.getVersion() + 1));
     }
 
@@ -273,12 +273,11 @@ public class SubShotSurgeryAndMangaFxService {
         if (req == null || req.shotId() == null || req.shotId() <= 0) {
             throw SupervisionException.invalid("shotId 必须为正整数");
         }
-        ShotSnapshot original = ShotSnapshot.of(ownership.requireOwnedShot(projectId, req.shotId()));
+        StoryboardItem shot = ownership.requireOwnedShot(projectId, req.shotId());
+        ShotSnapshot original = ShotSnapshot.of(shot);
         String sourceMediaId = ownership.verifyRequiredManagedMedia(projectId, req.sourceVideoMediaId(), "sourceVideoMediaId");
         String strategy = normalizeEnum(req.surgeryStrategy(), VALID_STRATEGIES, "TAIL_BRIDGE_GEN", "surgeryStrategy");
-        ownership.verifyControlledWriteAllowedWithoutConsume(
-                projectId, TargetKinds.SHOT, req.shotId(), false, false,
-                req.holderId(), req.overrideToken(), humanAction);
+        RenderLock initialLock = ownership.verifyRender(projectId, shot, req.holderId(), req.overrideToken(), humanAction);
 
         // 事务外探测源视频真实时长并提取黄金保留段末帧 PNG
         Path tempVideo = null;
@@ -325,10 +324,8 @@ public class SubShotSurgeryAndMangaFxService {
                 measuredDurationMs, keepSorted.size(), savedPct);
 
         return inTx(() -> {
-            ownership.requireControlledWriteAllowed(
-                    projectId, TargetKinds.SHOT, req.shotId(), false, false,
+            lockRenderTarget(projectId, original, initialLock,
                     req.holderId(), req.overrideToken(), humanAction);
-            lockRenderTarget(projectId, original);
             LocalDateTime now = LocalDateTime.now();
             SubShotSurgeryPlanEntity entity = SubShotSurgeryPlanEntity.builder()
                     .projectId(projectId)
@@ -361,7 +358,8 @@ public class SubShotSurgeryAndMangaFxService {
             throw SupervisionException.notFound("亚镜头手术计划不存在: " + planId);
         }
         ownership.requireProjectMatch(projectId, plan.getProjectId(), "subshotSurgeryPlan", planId);
-        ShotSnapshot original = ShotSnapshot.of(ownership.requireOwnedShot(projectId, plan.getShotId()));
+        StoryboardItem shot = ownership.requireOwnedShot(projectId, plan.getShotId());
+        ShotSnapshot original = ShotSnapshot.of(shot);
 
         String bridgeMediaId = (req != null && hasText(req.bridgeClipMediaId()))
                 ? ownership.verifyRequiredManagedMedia(projectId, req.bridgeClipMediaId(), "bridgeClipMediaId")
@@ -373,9 +371,9 @@ public class SubShotSurgeryAndMangaFxService {
         boolean applyToShot = req != null && Boolean.TRUE.equals(req.applyToShot());
         boolean applyToTimeline = req != null && Boolean.TRUE.equals(req.applyToTimeline());
         boolean writeProtected = applyToShot || applyToTimeline;
-        ownership.verifyControlledWriteAllowedWithoutConsume(
-                projectId, TargetKinds.SHOT, plan.getShotId(), writeProtected, writeProtected,
-                req == null ? null : req.holderId(), req == null ? null : req.overrideToken(), humanAction);
+        String holder = req == null ? null : req.holderId();
+        String token = req == null ? null : req.overrideToken();
+        RenderLock initialLock = ownership.verifyRender(projectId, shot, holder, token, humanAction);
 
         List<Phase4aMediaCompositorHelper.TimeRangeMs> keepRanges = json.read(plan.getKeepRangesJson(), RANGE_LIST);
 
@@ -427,10 +425,8 @@ public class SubShotSurgeryAndMangaFxService {
         }
 
         return inTx(() -> {
-            ownership.requireControlledWriteAllowed(
-                    projectId, TargetKinds.SHOT, plan.getShotId(), writeProtected, writeProtected,
-                    req == null ? null : req.holderId(), req == null ? null : req.overrideToken(), humanAction);
-            StoryboardItem current = lockRenderTarget(projectId, original);
+            StoryboardItem current = lockRenderTarget(projectId, original, initialLock,
+                    holder, token, humanAction);
             SubShotSurgeryPlanEntity locked = surgeryMapper.selectByIdForUpdate(projectId, planId);
             if (locked == null) {
                 throw SupervisionException.notFound("亚镜头手术计划不存在: " + planId);
@@ -562,9 +558,7 @@ public class SubShotSurgeryAndMangaFxService {
         String sourceMediaId = ownership.verifyRequiredManagedMedia(projectId, rawSrc, "sourceVideoMediaId");
 
         boolean apply = Boolean.TRUE.equals(req.applyToTimeline());
-        ownership.verifyControlledWriteAllowedWithoutConsume(
-                projectId, TargetKinds.SHOT, req.shotId(), apply, apply,
-                req.holderId(), req.overrideToken(), humanAction);
+        RenderLock initialLock = ownership.verifyRender(projectId, shot, req.holderId(), req.overrideToken(), humanAction);
 
         List<String> partnerIds = hasText(spec.getPartnerMediaIdsJson())
                 ? json.read(spec.getPartnerMediaIdsJson(), STRING_LIST) : List.of();
@@ -632,10 +626,8 @@ public class SubShotSurgeryAndMangaFxService {
         }
 
         return inTx(() -> {
-            ownership.requireControlledWriteAllowed(
-                    projectId, TargetKinds.SHOT, req.shotId(), apply, apply,
+            StoryboardItem current = lockRenderTarget(projectId, original, initialLock,
                     req.holderId(), req.overrideToken(), humanAction);
-            StoryboardItem current = lockRenderTarget(projectId, original);
             MangaFxLayerSpecEntity locked = fxMapper.selectForUpdate(projectId, req.shotId());
             // 两次查询分属不同会话。逐字段比较整份规格（含 JSON 参数、LUT、更新时间和上次产物），
             // 同一数据库时间精度内发生的改动也不能被旧产物覆盖。

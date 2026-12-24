@@ -18,6 +18,7 @@ import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
 import lombok.RequiredArgsConstructor;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -140,7 +141,7 @@ public class Phase5bOwnershipHelper {
     <T> T locked(Collection<Key> keys, Function<Map<Key, TargetGovernanceEntity>, T> action) {
         MediaIoBoundary.requireOutsideTransaction();
         var ordered = withParents(keys).stream().distinct().sorted(Comparator.comparingLong(Key::project)
-                .thenComparing(Key::kind).thenComparingLong(Key::target)).toList();
+                .thenComparing(key -> new TargetKey(key.kind(), key.target()), TargetKey.ORDER)).toList();
         // 必须在冷启动前拒绝不存在的绑定，防止为外部传入的空目标留下治理行。
         ordered.forEach(this::verifyTarget);
         var init = new TransactionTemplate(transactions);

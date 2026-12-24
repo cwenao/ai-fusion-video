@@ -105,16 +105,25 @@ public class Phase2bOwnershipValidator {
 
     public String validateTargetOwnership(Long projectId, String rawTargetKind, Long targetId) {
         String normalizedKind = TargetKinds.normalize(rawTargetKind);
+        boolean required = switch (normalizedKind) {
+            case TargetKinds.SHOT, TargetKinds.STORYBOARD_EPISODE, TargetKinds.STORYBOARD_SCENE,
+                    TargetKinds.SCRIPT_EPISODE, TargetKinds.SCRIPT_SCENE -> true;
+            default -> false;
+        };
+        return checkOwnership(projectId, normalizedKind, targetId, required);
+    }
+
+    public String validateExistingTargetOwnership(Long projectId, String rawTargetKind, Long targetId) {
+        return checkOwnership(projectId, TargetKinds.normalize(rawTargetKind), targetId, true);
+    }
+
+    private String checkOwnership(Long projectId, String normalizedKind, Long targetId, boolean required) {
         if (targetId == null || targetId <= 0) {
             throw SupervisionException.invalid("目标 ID 必须为正整数");
         }
         Long ownerProjectId = resolveTargetProjectId(normalizedKind, targetId);
-        if (ownerProjectId == null && switch (normalizedKind) {
-            case TargetKinds.SHOT, TargetKinds.STORYBOARD_EPISODE, TargetKinds.STORYBOARD_SCENE,
-                    TargetKinds.SCRIPT_EPISODE, TargetKinds.SCRIPT_SCENE -> true;
-            default -> false;
-        }) {
-            throw SupervisionException.notFound("镜头、场次或分集不存在，请刷新后重试");
+        if (required && ownerProjectId == null) {
+            throw SupervisionException.notFound("目标不存在，请刷新后重试");
         }
         if (ownerProjectId != null && !Objects.equals(projectId, ownerProjectId)) {
             throw new SupervisionException(403, "ACCESS_DENIED",

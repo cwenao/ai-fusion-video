@@ -285,6 +285,23 @@ public class Phase4aOwnershipHelper {
         }
     }
 
+    public TargetGovernanceService.RenderLock verifyRender(Long projectId, StoryboardItem shot, String holder,
+                                                            String token, boolean humanAction) {
+        var scope = SupervisionRequestContext.current();
+        leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, shot.getId(), firstNonBlank(holder, scope.holderId()));
+        return governanceService.verifyRender(projectId, shot, firstNonBlank(token, scope.overrideToken()),
+                humanAction || scope.humanOverride());
+    }
+
+    public StoryboardItem lockForRender(Long projectId, Long shotId, TargetGovernanceService.RenderLock original,
+                                        String holder, String token, boolean humanAction) {
+        var scope = SupervisionRequestContext.current();
+        StoryboardItem shot = governanceService.lockForRender(projectId, shotId, original,
+                firstNonBlank(token, scope.overrideToken()), humanAction || scope.humanOverride());
+        leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, shotId, firstNonBlank(holder, scope.holderId()));
+        return shot;
+    }
+
     public StoryboardItem lockOwnedShot(Long projectId, Long shotId) {
         return ownershipValidator.lockOwnedShot(projectId, shotId);
     }

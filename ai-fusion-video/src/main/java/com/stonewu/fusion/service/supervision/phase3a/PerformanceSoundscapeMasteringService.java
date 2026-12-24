@@ -26,6 +26,7 @@ import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -293,7 +294,7 @@ public class PerformanceSoundscapeMasteringService {
             double startSec) {
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public DialogueTrackView routeDialoguePerformance(Long projectId, DialogueRouteRequest req,
                                                       Long actorId, boolean humanAction) {
         ownership.requireProjectId(projectId);
@@ -1111,6 +1112,7 @@ public class PerformanceSoundscapeMasteringService {
             int finalLipsyncChecked = lipsyncChecked;
             Long mixPlanIdFinal = mixPlan == null ? null : mixPlan.getId();
             TransactionTemplate tx = new TransactionTemplate(transactionManager);
+            tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
             return tx.execute(status -> {
                 String episodeTargetKind = ownership.resolveEpisodeTargetKind(projectId, req.episodeId());
                 if (syncManifest && manifest != null) {

@@ -11,6 +11,7 @@ import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.supervision.DecisionInboxMapper;
 import com.stonewu.fusion.mapper.supervision.TargetReviewEventMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +35,7 @@ public class PartialSignOffService {
     };
     private static final int REWORK_ESCALATION_THRESHOLD = 5;
 
+    private final Phase2bOwnershipValidator ownership;
     private final TargetGovernanceService governanceService;
     private final TargetReviewEventMapper reviewEventMapper;
     private final MediaPrecheckService precheckService;
@@ -46,6 +48,7 @@ public class PartialSignOffService {
 
     @Autowired
     public PartialSignOffService(
+            Phase2bOwnershipValidator ownership,
             TargetGovernanceService governanceService,
             TargetReviewEventMapper reviewEventMapper,
             MediaPrecheckService precheckService,
@@ -55,6 +58,7 @@ public class PartialSignOffService {
             AssetItemMapper assetItemMapper,
             CanvasJson json,
             ObjectProvider<ShotRecipeFlywheelService> recipeFlywheelProvider) {
+        this.ownership = ownership;
         this.governanceService = governanceService;
         this.reviewEventMapper = reviewEventMapper;
         this.precheckService = precheckService;
@@ -150,7 +154,6 @@ public class PartialSignOffService {
 
                 TargetGovernanceService.GovernanceSnapshot snap = governanceService.recordReviewDecision(
                         projectId, kind, item.targetId(), approveState, List.of(), null, note, actorId);
-                syncShotReviewColumns(kind, item.targetId(), true, request.lockApproved());
                 approvedSnapshots.add(snap);
 
                 MediaPrecheckService.PrecheckReport latestPrecheck = precheckService.getLatest(projectId, kind, item.targetId());
@@ -205,7 +208,6 @@ public class PartialSignOffService {
                 TargetGovernanceService.GovernanceSnapshot snap = governanceService.recordReviewDecision(
                         projectId, kind, rej.targetId(), TargetGovernanceState.REJECTED,
                         tags, rej.timecode(), rej.note(), actorId);
-                syncShotReviewColumns(kind, rej.targetId(), false, false);
                 rejectedSnapshots.add(snap);
 
                 MediaPrecheckService.PrecheckReport latestPrecheck = precheckService.getLatest(projectId, kind, rej.targetId());
@@ -237,8 +239,9 @@ public class PartialSignOffService {
         return new BatchSignOffResult(projectId, approvedSnapshots, rejectedSnapshots);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public TargetDiffView getTargetDiff(Long projectId, String targetKind, Long targetId) {
-        String kind = TargetKinds.normalize(targetKind);
+        String kind = ownership.validateExistingTargetOwnership(projectId, targetKind, targetId);
         TargetGovernanceService.GovernanceSnapshot gov = governanceService.getSnapshot(projectId, kind, targetId);
         String currentPrompt = readCurrentPrompt(kind, targetId);
         String currentMedia = readCurrentMediaUrl(kind, targetId);
@@ -308,16 +311,6 @@ public class PartialSignOffService {
                 previousPrecheck,
                 delta,
                 revisions);
-    }
-
-    private void syncShotReviewColumns(String kind, Long targetId, boolean approved, boolean locked) {
-        if (!TargetKinds.SHOT.equals(kind)) {
-            return;
-        }
-        storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
-                .eq(StoryboardItem::getId, targetId)
-                .set(StoryboardItem::getVideoReviewStatus, approved ? "APPROVED" : "PENDING")
-                .set(StoryboardItem::getVideoLocked, approved && locked));
     }
 
     private void escalateReworkLimit(Long projectId, String targetKind, Long targetId, int reworks,

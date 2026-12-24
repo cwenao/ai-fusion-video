@@ -1,7 +1,14 @@
 package com.stonewu.fusion.integration;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.stonewu.fusion.entity.media.MediaResourceEntity;
+import com.stonewu.fusion.entity.project.ProjectMember;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
+import com.stonewu.fusion.mapper.media.MediaResourceMapper;
+import com.stonewu.fusion.mapper.supervision.OverrideAuthorizationMapper;
+import com.stonewu.fusion.service.supervision.PartialSignOffService;
+import com.stonewu.fusion.service.supervision.TargetLeaseService;
+import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import com.stonewu.fusion.entity.supervision.TargetGovernanceEntity;
 import com.stonewu.fusion.entity.supervision.TargetReviewEventEntity;
 import com.stonewu.fusion.entity.system.User;
@@ -17,7 +24,16 @@ import com.stonewu.fusion.service.supervision.phase4a.Phase4aOwnershipHelper;
 import com.stonewu.fusion.service.supervision.phase4a.SubShotSurgeryAndMangaFxService;
 import com.stonewu.fusion.service.supervision.phase4b.ExecutiveBriefAndDirectiveService;
 import org.aopalliance.intercept.MethodInterceptor;
+import org.apache.ibatis.executor.Executor;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.plugin.Intercepts;
+import org.apache.ibatis.plugin.Invocation;
+import org.apache.ibatis.plugin.Signature;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -29,11 +45,16 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Role;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -45,7 +66,38 @@ import java.util.function.Supplier;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class SupervisionWave2Pr2bConcurrencyLocksIT extends SupervisionPhase5IntegrationSupport {
+    @Autowired
+    TargetLeaseService leases;
+    @Autowired
+    PartialSignOffService signOff;
+    @Autowired
+    OverrideAuthorizationMapper overrides;
+    @Autowired
+    MediaResourceMapper media;
+
+    private static final AtomicInteger MEDIA_CALLS = new AtomicInteger();
+    private static final AtomicInteger SHOT_UPDATES = new AtomicInteger();
+    private static final ConcurrentLinkedQueue<Integer> ISOLATIONS = new ConcurrentLinkedQueue<>();
+
+    // 只读取 MyBatis 当前事务的隔离元数据，所有 SQL 均交给真实执行器。
+    @Intercepts(@Signature(type = Executor.class, method = "update", args = {MappedStatement.class, Object.class}))
+    static class WriteObserver implements Interceptor {
+        @Override
+        public Object intercept(Invocation invocation) throws Throwable {
+            String statement = ((MappedStatement) invocation.getArgs()[0]).getId();
+            if (statement.endsWith("TargetGovernanceMapper.insertIgnoreIfAbsent")) {
+                var tx = ((Executor) invocation.getTarget()).getTransaction();
+                ISOLATIONS.add(tx.getConnection().getTransactionIsolation());
+            }
+            if (statement.endsWith("StoryboardItemMapper.update")) {
+                SHOT_UPDATES.incrementAndGet();
+            }
+            return invocation.proceed();
+        }
+    }
+
     @Autowired
     Phase4aOwnershipHelper ownership;
     @Autowired
@@ -71,6 +123,23 @@ class SupervisionWave2Pr2bConcurrencyLocksIT extends SupervisionPhase5Integratio
     @TestConfiguration
     static class RenderBarrier {
         @Bean
+        WriteObserver observeWrites() {
+            return new WriteObserver();
+        }
+
+        @Bean
+        @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
+        DefaultPointcutAdvisor countMediaCalls() {
+            var pointcut = new NameMatchMethodPointcut();
+            pointcut.setClassFilter(Phase2aManagedMediaHelper.class::isAssignableFrom);
+            pointcut.setMappedNames("runFfmpeg", "probeFile", "ingestArtifact");
+            return new DefaultPointcutAdvisor(pointcut, (MethodInterceptor) invocation -> {
+                MEDIA_CALLS.incrementAndGet();
+                return invocation.proceed();
+            });
+        }
+
+        @Bean
         @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
         DefaultPointcutAdvisor afterComposition() {
             var pointcut = new NameMatchMethodPointcut();
@@ -93,6 +162,219 @@ class SupervisionWave2Pr2bConcurrencyLocksIT extends SupervisionPhase5Integratio
         owner = user();
         actor = new CanvasActor(owner.getId(), null);
         f = fixture(owner, 1);
+    }
+
+    private void approve(List<Long> ids) {
+        var items = ids.stream().map(id -> new PartialSignOffService.TargetItemRef("shot", id, null)).toList();
+        signOff.batchSignOff(f.project(), new PartialSignOffService.BatchSignOffRequest(items, List.of(), true),
+                owner.getId());
+    }
+
+    private void race(Runnable... tasks) throws Exception {
+        var ready = new CountDownLatch(tasks.length);
+        var go = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(tasks.length)) {
+            List<Future<?>> results = new ArrayList<>();
+            for (var task : tasks) {
+                results.add(pool.submit(() -> {
+                    meet(ready, go);
+                    SupervisionTestActor.as(owner.getId(), () -> {
+                        task.run();
+                        return true;
+                    });
+                }));
+            }
+            await(ready);
+            go.countDown();
+            for (var result : results) {
+                result.get(30, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    @Test
+    @Order(1)
+    void numericLockOrderAcrossLeaseSignOffUnlockAndDirective() throws Exception {
+        // 新容器先创建真实的个位、双位数主键，两个请求以相反顺序提交。
+        List<Long> ids = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            ids.add(emptyShot(f).getId());
+        }
+        Long low = ids.get(8);
+        Long high = ids.get(9);
+        assertThat(low).isLessThan(10L);
+        assertThat(high).isGreaterThanOrEqualTo(10L);
+        List<Long> pair = List.of(high, low);
+        for (int i = 0; i < 10; i++) {
+            var preview = directives.dryRunDirectorDirective(f.project(),
+                    new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(null, "绑定LUT：MEMORY_DESAT_COOL",
+                            new ExecutiveBriefAndDirectiveService.ScopeSelector(null, null, null, null, null, pair), null));
+            assertThat(preview.matchedTargets()).hasSize(2);
+            race(() -> {
+                var grants = leases.acquire(f.project(), List.of(new TargetLeaseService.LeaseTarget("shot", low),
+                        new TargetLeaseService.LeaseTarget("shot", high)), "director", null, 60, "并发审片");
+                assertThat(grants).hasSize(2);
+                for (var grant : grants) {
+                    leases.release(f.project(), grant.leaseToken(), "director");
+                }
+            }, () -> approve(pair), () -> governanceService.issueOverrideAuthorizations(
+                    f.project(), null, "shot", pair, "UNLOCK", owner.getId(), "重新审片", 10), () -> {
+                try {
+                    execute(preview.directiveCode());
+                } catch (SupervisionException ex) {
+                    assertThat(ex.getErrorCode()).isEqualTo("LEASE_CONFLICT");
+                }
+            });
+        }
+        for (Long id : pair) {
+            assertThat(governanceService.getSnapshot(f.project(), "shot", id).revisionCount()).isEqualTo(10);
+        }
+    }
+
+    @Test
+    void concurrentColdWritersUseReadCommittedAndCreateOneRow() throws Exception {
+        ISOLATIONS.clear();
+        for (int i = 0; i < 8; i++) {
+            Long id = emptyShot(f).getId();
+            race(() -> lock(f, "shot", id, owner),
+                    () -> governanceService.markDirty(f.project(), "shot", id, "storyboardScene", f.scene(), "变更", true),
+                    () -> governanceService.requireWritable(f.project(), "shot", id, false, false, null, true),
+                    () -> approve(List.of(id)));
+            var rows = governance.selectList(Wrappers.<TargetGovernanceEntity>lambdaQuery()
+                    .eq(TargetGovernanceEntity::getProjectId, f.project())
+                    .eq(TargetGovernanceEntity::getTargetKind, "shot").eq(TargetGovernanceEntity::getTargetId, id));
+            assertThat(rows).singleElement().satisfies(row -> assertThat(row.getVersion()).isEqualTo(3));
+        }
+        assertThat(ISOLATIONS).hasSizeGreaterThanOrEqualTo(8)
+                .containsOnly(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
+    @Test
+    void outerRepeatableReadOnlyCommitsTheColdSeed() {
+        Long id = emptyShot(f).getId();
+        ISOLATIONS.clear();
+        var outer = new TransactionTemplate(transactions);
+        outer.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        outer.executeWithoutResult(status -> {
+            lock(f, "shot", id, owner);
+            governanceService.requireWritable(f.project(), "shot", id, false, false, null, true);
+            status.setRollbackOnly();
+        });
+        assertThat(ISOLATIONS).containsExactly(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        assertThat(governanceService.getSnapshot(f.project(), "shot", id).state()).isEqualTo("DRAFT");
+        assertThat(storyboardItemMapper.selectById(id).getVideoLocked()).isNotEqualTo(true);
+    }
+
+    @Test
+    void diffChecksOwnershipAndSignOffUpdatesShotOnce() throws Exception {
+        Long id = emptyShot(f).getId();
+        Long foreign = emptyShot(fixture(owner, 2)).getId();
+        String path = "/api/supervision/projects/" + f.project() + "/signoff/diff?targetKind=shot&targetId=";
+        String auth = jwt(owner);
+        assertThat(rawRequest(auth, "GET", path + foreign, null).statusCode()).isEqualTo(403);
+        assertThat(rawRequest(auth, "GET", path + Long.MAX_VALUE, null).statusCode()).isEqualTo(404);
+        SHOT_UPDATES.set(0);
+        approve(List.of(id));
+        assertThat(SHOT_UPDATES.get()).isOne();
+        assertThat(storyboardItemMapper.selectById(id).getVideoReviewStatus()).isEqualTo("APPROVED");
+        assertThat(rawRequest(auth, "GET", path + id, null).statusCode()).isEqualTo(200);
+        SHOT_UPDATES.set(0);
+        signOff.batchSignOff(f.project(), new PartialSignOffService.BatchSignOffRequest(List.of(), List.of(
+                new PartialSignOffService.RejectionItem("shot", id, List.of(), null, "重剪")), false), owner.getId());
+        assertThat(SHOT_UPDATES.get()).isOne();
+        var result = storyboardItemMapper.selectById(id);
+        assertThat(result.getVideoReviewStatus()).isEqualTo("PENDING");
+        assertThat(result.getVideoLocked()).isFalse();
+    }
+
+    private String base() {
+        return "/api/projects/" + f.project() + "/supervision/phase4a/";
+    }
+
+    private long mediaCount() {
+        return media.selectCount(Wrappers.<MediaResourceEntity>lambdaQuery()
+                .eq(MediaResourceEntity::getProjectId, f.project()));
+    }
+
+    private String editorAuth() {
+        User editor = user();
+        projectMemberMapper.insert(ProjectMember.builder().projectId(f.project()).userId(editor.getId()).role(3).build());
+        return jwt(editor);
+    }
+
+    private Map<String, Object> planBody() {
+        return Map.of("shotId", shotId, "sourceVideoMediaId", source,
+                "keepRanges", List.of(Map.of("startMs", 0, "endMs", 1000)), "surgeryStrategy", "SPEED_RAMP_TRIM");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void managerCanReplaceInitiallyLockedVideoWithOrWithoutGrant(boolean surgery) throws Exception {
+        prepareFx();
+        lock(f, "shot", shotId, owner);
+        String auth = jwt(owner);
+        long before = mediaCount();
+        if (surgery) {
+            var grant = governanceService.issueOverrideAuthorization(f.project(), null, "shot", shotId,
+                    "SINGLE_USE", owner.getId(), "试剪", 10);
+            long planId = restPost(auth, base() + "surgery/plans", planBody()).at("/data/id").asLong();
+            assertThat(rawPost(auth, base() + "surgery/plans/" + planId + "/splice",
+                    Map.of("applyToShot", true, "overrideToken", grant.getAuthToken())).statusCode()).isEqualTo(200);
+            assertThat(overrides.selectById(grant.getId()).getRemainingUses()).isOne();
+            assertThat(surgeryPlanMapper.selectById(planId).getSplicedOutputMediaId()).isNotBlank();
+            assertThat(mediaCount()).isEqualTo(before + 2);
+        } else {
+            restPost(auth, base() + "manga-fx/render", Map.of("shotId", shotId, "applyToTimeline", true));
+            assertThat(fx.getMangaFxSpec(f.project(), shotId).renderedFxMediaId()).isNotBlank();
+            assertThat(mediaCount()).isEqualTo(before + 1);
+        }
+        assertReplacement();
+    }
+
+    private void assertReplacement() {
+        var current = storyboardItemMapper.selectById(shotId);
+        assertThat(current.getVideoLocked()).isFalse();
+        assertThat(current.getVideoReviewStatus()).isEqualTo("PENDING");
+        assertThat(current.getVideoUrl()).isEqualTo(current.getGeneratedVideoUrl()).isNotEqualTo(MediaReference.of(source));
+        assertThat(current.getVersion()).isOne();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void editorNeedsGrantBeforeAnyMediaIo(boolean governed) throws Exception {
+        prepareFx();
+        String auth = editorAuth();
+        long planId = restPost(jwt(owner), base() + "surgery/plans", planBody()).at("/data/id").asLong();
+        if (governed) {
+            lock(f, "shot", shotId, owner);
+        } else {
+            storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
+                    .eq(StoryboardItem::getId, shotId).set(StoryboardItem::getVideoLocked, true));
+        }
+        long before = mediaCount();
+        MEDIA_CALLS.set(0);
+        assertThat(rawPost(auth, base() + "surgery/plans", planBody()).statusCode()).isEqualTo(409);
+        assertThat(rawPost(auth, base() + "surgery/plans/" + planId + "/splice",
+                Map.of("applyToShot", true)).statusCode()).isEqualTo(409);
+        assertThat(rawPost(auth, base() + "manga-fx/render", Map.of("shotId", shotId)).statusCode()).isEqualTo(409);
+        assertThat(MEDIA_CALLS.get()).isZero();
+        assertThat(mediaCount()).isEqualTo(before);
+        var grant = governanceService.issueOverrideAuthorization(f.project(), null, "shot", shotId,
+                "SINGLE_USE", owner.getId(), "允许换片", 10);
+        assertThat(rawPost(auth, base() + "manga-fx/render", Map.of("shotId", shotId, "applyToTimeline", true,
+                "overrideToken", grant.getAuthToken())).statusCode()).isEqualTo(200);
+        assertThat(MEDIA_CALLS.get()).isPositive();
+        assertThat(overrides.selectById(grant.getId()).getRemainingUses()).isZero();
+        assertReplacement();
+    }
+
+    @Test
+    void managerCannotOverwriteNewLockDuringRendering() throws Exception {
+        prepareFx();
+        assertConflict(() -> fx.renderMangaFx(f.project(), new SubShotSurgeryAndMangaFxService.MangaFxRenderRequest(
+                shotId, null, 320, 180, 24, true, null, null), actor, true), () -> lock(f, "shot", shotId, owner));
+        assertThat(storyboardItemMapper.selectById(shotId).getVideoLocked()).isTrue();
+        assertThat(fx.getMangaFxSpec(f.project(), shotId).renderedFxMediaId()).isNull();
     }
 
     private String clip(String color) throws Exception {

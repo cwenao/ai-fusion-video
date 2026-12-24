@@ -23,7 +23,6 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
@@ -90,7 +89,7 @@ public class Phase5aOwnershipHelper {
     // 冷启动先独立提交所有缺行。事务取得第一把排他锁后不再挂起以补行。
     void lock(Long project, Collection<TargetKey> targets) {
         var ordered = targets.stream().distinct()
-                .sorted(Comparator.comparing(TargetKey::targetKind).thenComparing(TargetKey::targetId)).toList();
+                .sorted(TargetKey.ORDER).toList();
         var missing = ordered.stream().filter(k ->
                 governance.getSnapshot(project, k.targetKind(), k.targetId()).id() == null).toList();
         if (!missing.isEmpty()) {

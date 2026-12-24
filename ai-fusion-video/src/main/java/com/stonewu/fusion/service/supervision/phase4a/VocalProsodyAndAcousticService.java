@@ -19,6 +19,7 @@ import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import lombok.extern.slf4j.Slf4j;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -316,20 +317,10 @@ public class VocalProsodyAndAcousticService {
         String trimmedDialogue = req.dialogueText().trim();
         return inTx(() -> {
             // 按规范 (targetKind ASC, targetId ASC) 顺序同时复核 SHOT 与 epKind 的治理/租约写保护
-            if (TargetKinds.SHOT.compareTo(epKind) <= 0) {
-                ownership.requireControlledWriteAllowed(
-                        projectId, TargetKinds.SHOT, req.shotId(), false, false,
-                        req.holderId(), req.overrideToken(), humanAction);
-                ownership.requireControlledWriteAllowed(
-                        projectId, epKind, req.episodeId(), false, false,
-                        req.holderId(), req.overrideToken(), humanAction);
-            } else {
-                ownership.requireControlledWriteAllowed(
-                        projectId, epKind, req.episodeId(), false, false,
-                        req.holderId(), req.overrideToken(), humanAction);
-                ownership.requireControlledWriteAllowed(
-                        projectId, TargetKinds.SHOT, req.shotId(), false, false,
-                        req.holderId(), req.overrideToken(), humanAction);
+            var targets = List.of(new TargetKey(TargetKinds.SHOT, req.shotId()), new TargetKey(epKind, req.episodeId()));
+            for (var key : targets.stream().sorted(TargetKey.ORDER).toList()) {
+                ownership.requireControlledWriteAllowed(projectId, key.targetKind(), key.targetId(),
+                        false, false, req.holderId(), req.overrideToken(), humanAction);
             }
             VocalActingScoreEntity locked = scoreMapper.selectForUpdate(projectId, req.shotId(), lineIndex);
             if (locked == null) {
@@ -1004,6 +995,7 @@ public class VocalProsodyAndAcousticService {
 
     private <T> T inTx(java.util.function.Supplier<T> supplier) {
         TransactionTemplate tt = new TransactionTemplate(transactionManager);
+        tt.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return tt.execute(status -> supplier.get());
     }
 

@@ -40,6 +40,7 @@ import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase4a.SubShotSurgeryAndMangaFxService;
 import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticService;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -446,7 +447,7 @@ public class ExecutiveBriefAndDirectiveService {
                 : null;
         // 事务外预初始化全部关联目标（含 targetIdsJson）治理行与简报行，杜绝加锁事务内嵌套 REQUIRES_NEW
         if (normalizedDecisionKind != null) {
-            allDecisionTargetIds.sort(Comparator.comparing(id -> CanonicalTargetKey.format(normalizedDecisionKind, id)));
+            allDecisionTargetIds.sort(Comparator.comparing(id -> new TargetKey(normalizedDecisionKind, id), TargetKey.ORDER));
             for (Long tid : allDecisionTargetIds) {
                 ownershipHelper.validateCanonicalTargetOwnership(projectId, CanonicalTargetKey.format(normalizedDecisionKind, tid));
             }
@@ -463,7 +464,7 @@ public class ExecutiveBriefAndDirectiveService {
         }
 
         return runInTransaction(() -> {
-            // 全局锁序：按规范目标键升序锁定全部关联目标的 afv_target_governance 行最先
+            // 全局锁序：按目标类型及数值 ID 升序锁定全部关联目标的 afv_target_governance 行最先
             if (normalizedDecisionKind != null) {
                 for (Long tid : allDecisionTargetIds) {
                     governanceService.lockRowForUpdate(projectId, normalizedDecisionKind, tid);
@@ -1153,7 +1154,7 @@ public class ExecutiveBriefAndDirectiveService {
             }
         }
         List<ImpactLineageService.NodeKey> sorted = new ArrayList<>(keys);
-        sorted.sort(Comparator.comparing(key -> CanonicalTargetKey.format(key.kind(), key.id())));
+        sorted.sort(Comparator.comparing(key -> new TargetKey(key.kind(), key.id()), TargetKey.ORDER));
         return sorted;
     }
 

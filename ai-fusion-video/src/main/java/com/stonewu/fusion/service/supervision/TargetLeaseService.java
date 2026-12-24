@@ -8,6 +8,7 @@ import com.stonewu.fusion.service.supervision.runtime.LeaseGrantReceipt;
 import com.stonewu.fusion.service.supervision.runtime.LeasePublicSummary;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,7 +59,7 @@ public class TargetLeaseService {
         // 按固定顺序加锁，避免多目标并发抢锁产生死锁
         List<LeaseTarget> ordered = targets.stream()
                 .distinct()
-                .sorted(Comparator.comparing(LeaseTarget::targetKind).thenComparing(LeaseTarget::targetId))
+                .sorted(Comparator.comparing(t -> new TargetKey(t.targetKind(), t.targetId()), TargetKey.ORDER))
                 .toList();
 
         for (LeaseTarget target : ordered) {
