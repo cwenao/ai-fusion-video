@@ -1,5 +1,6 @@
 package com.stonewu.fusion.security;
 
+import com.stonewu.fusion.ops.OpsSecurity;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -34,7 +35,7 @@ public class TokenAuthenticationFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return McpProjectSecurity.matches(request);
+        return McpProjectSecurity.matches(request) || OpsSecurity.matches(request);
     }
 
     @Override

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.ops.QueueMapper">
+    <sql id="mediaError">error_msg REGEXP '[^[:space:]]'</sql>
+    <sql id="activeRemote">
+        (state IN ('QUEUED','READY','RUNNING','WAITING','NEEDS_REVIEW')
+         OR (state = 'UNKNOWN_SUBMISSION' AND permit_held = 1))
+    </sql>
+
+    <select id="media" timeout="5" resultType="com.stonewu.fusion.ops.QueueMapper$MediaRow">
+        SELECT kind, status AS state, COUNT(*) AS total,
+               COALESCE(SUM(<include refid="mediaError"/>), 0) AS errors,
+               COALESCE(SUM(status = 'RUNNING' AND lease_until &lt; UTC_TIMESTAMP(6)), 0) AS expired,
+               COALESCE(SUM(status IN ('QUEUED','WAITING','RUNNING')
+                        AND deadline_at &lt; UTC_TIMESTAMP(6)), 0) AS timed_out
+        FROM afv_media_job
+        GROUP BY kind, status
+    </select>
+    <select id="remote" timeout="5" resultType="com.stonewu.fusion.ops.QueueMapper$RemoteRow">
+        SELECT state, COUNT(*) AS total, COALESCE(SUM(permit_held = 1), 0) AS held,
+               COALESCE(SUM(<include refid="activeRemote"/> AND deadline_at &lt; UTC_TIMESTAMP(6)), 0) AS timed_out,
+               COALESCE(SUM(state = 'RUNNING' AND lease_until &lt; UTC_TIMESTAMP(6)), 0) AS expired,
+               COALESCE(SUM(<include refid="activeRemote"/> AND consecutive_errors > 0), 0) AS active_errors,
+               COALESCE(SUM(consecutive_errors > 0), 0) AS all_errors
+        FROM afv_remote_generation_job
+        GROUP BY state
+    </select>
+    <select id="submissions" timeout="5" resultType="com.stonewu.fusion.ops.QueueMapper$SubmissionRow">
+        SELECT state, COUNT(*) AS total,
+               COALESCE(SUM(state IN ('QUEUED','RUNNING','CANCEL_REQUESTED','NEEDS_REVIEW','UNKNOWN_SUBMISSION')
+                        AND updated_at &lt; TIMESTAMPADD(SECOND, -#{threshold}, UTC_TIMESTAMP(6))), 0) AS stalled
+        FROM afv_generation_submission
+        GROUP BY state
+    </select>
+    <select id="outbox" timeout="5" resultType="com.stonewu.fusion.ops.QueueMapper$OutboxRow">
+        SELECT state, COUNT(*) AS total,
+               COALESCE(SUM(state = 'PENDING' AND attempts >= 3), 0) AS retried,
+               COALESCE(SUM(state = 'PENDING' AND next_attempt_at &lt; UTC_TIMESTAMP(6)), 0) AS overdue
+        FROM afv_async_outbox
+        GROUP BY state
+    </select>
+
+    <!-- 每个来源先取前 20。发件箱无更新时间，按 AsyncOutboxMapper.backoff 的递增后次数反推。 -->
+    <select id="recentErrors" timeout="5" resultType="com.stonewu.fusion.ops.QueueMapper$ErrorRow">
+        (SELECT 'afv_media_job' AS source, CONVERT(id USING utf8mb4) COLLATE utf8mb4_unicode_ci AS job_id, status AS state,
+                '' AS code, error_msg AS message, updated_at AS occurred_at
+         FROM afv_media_job WHERE <include refid="mediaError"/>
+         ORDER BY occurred_at DESC, job_id DESC LIMIT 20)
+        UNION ALL
+        (SELECT 'afv_remote_generation_job' AS source, id AS job_id, state, error_code AS code,
+                error_message AS message, updated_at AS occurred_at
+         FROM afv_remote_generation_job
+         WHERE error_message REGEXP '[^[:space:]]' OR error_code REGEXP '[^[:space:]]'
+         ORDER BY occurred_at DESC, job_id DESC LIMIT 20)
+        UNION ALL
+        (SELECT 'afv_async_outbox' AS source, CAST(id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AS job_id, state,
+                '' AS code, last_error AS message,
+                TIMESTAMPADD(SECOND, -LEAST(60, POW(2, LEAST(attempts, 6))), next_attempt_at) AS occurred_at
+         FROM afv_async_outbox WHERE last_error REGEXP '[^[:space:]]'
+         ORDER BY occurred_at DESC, job_id DESC LIMIT 20)
+        ORDER BY occurred_at DESC, source, job_id DESC LIMIT 20
+    </select>
+</mapper>
