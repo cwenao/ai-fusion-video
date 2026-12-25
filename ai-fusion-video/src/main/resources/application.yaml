@@ -135,6 +135,11 @@ fusion:
 
 # 见 .env.example 的两阶段滚动升级步骤，主密钥由 openssl rand -base64 32 生成。
 afv:
+  ops:
+    readonly-token: ${AFV_OPS_READONLY_TOKEN:}
+    allowed-cidrs: ${AFV_OPS_ALLOWED_CIDRS:127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10}
+    rate-limit-per-minute: ${AFV_OPS_RATE_LIMIT_PER_MINUTE:60}
+    submission-stalled-seconds: ${AFV_OPS_SUBMISSION_STALLED_SECONDS:7200}
   security:
     config-encryption:
       master-key: ${AFV_CONFIG_ENCRYPTION_MASTER_KEY:}
@@ -142,3 +147,35 @@ afv:
       strict: ${AFV_CONFIG_ENCRYPTION_STRICT:false}
     outbound:
       allowlist: ${AFV_OUTBOUND_ALLOWLIST:}
+
+logging:
+  level:
+    com.stonewu.fusion.ops.QueueMapper: INFO
+
+management:
+  endpoints:
+    enabled-by-default: false
+    web:
+      discovery:
+        enabled: false
+      exposure:
+        include: health
+    jmx:
+      exposure:
+        exclude: "*"
+  endpoint:
+    health:
+      enabled: true
+      show-details: never
+      show-components: never
+      probes:
+        enabled: false
+  health:
+    defaults:
+      enabled: false
+    db:
+      enabled: true
+    redis:
+      enabled: true
+    mail:
+      enabled: false
