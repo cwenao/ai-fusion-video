@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.media;
 
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.service.media.model.*;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
@@ -57,6 +58,15 @@ public class MediaIntakeService {
             return receive(stream, name, declaredMime, projectId, context, MAX_RESULT_BYTES, null,
                     (safeName, facts) -> registry.admit(requestId, projectId, safeName, facts, context), binding);
         }
+    }
+
+    @CacheEvict(value = "mediaResource", allEntries = true)
+    public MediaResource artifact(InputStream source, String name, String declaredMime, String requestId,
+                                  Long projectId, ResourceCommandContext context, ArtifactPurpose purpose,
+                                  MediaKind kind) throws IOException {
+        MediaIoBoundary.requireOutsideTransaction();
+        return receive(source, name, declaredMime, projectId, context, MAX_RESULT_BYTES, Set.of(kind),
+                (safeName, facts) -> registry.admitArtifact(requestId, projectId, safeName, facts, context, purpose));
     }
 
     @CacheEvict(value = "mediaResource", allEntries = true)

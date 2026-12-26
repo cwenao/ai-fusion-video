@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.asset.Asset;
@@ -59,6 +60,9 @@ import java.util.Set;
  */
 @Service
 public class PerformanceSoundscapeMasteringService {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private static final Set<String> VALID_DELIVERY_MODES = Set.of(
             "ON_SCREEN_LIPSYNC", "INNER_MONOLOGUE_OS", "OFF_SCREEN_VO", "NON_VERBAL_BREATH");
     private static final Set<String> VALID_CUE_CATEGORIES = Set.of(
@@ -912,6 +916,8 @@ public class PerformanceSoundscapeMasteringService {
             String videoRef = extractMediaRefIfManaged(projectId, firstNonBlank(shot.getVideoUrl(), shot.getGeneratedVideoUrl()));
             String imageRef = extractMediaRefIfManaged(projectId, firstNonBlank(shot.getFirstFrameImageUrl(), shot.getImageUrl()));
             String audioRef = track == null ? null : track.getDialogueAudioMediaId();
+            provenance.requireFinal(videoRef == null ? imageRef : videoRef);
+            provenance.requireFinal(audioRef);
             String speaker = track != null && track.getCharacterAssetId() != null
                     ? charNames.getOrDefault(track.getCharacterAssetId(), "角色")
                     : null;

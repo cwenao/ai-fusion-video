@@ -17,6 +17,7 @@
             selected_model_code, selected_generation_mode, dialect_family,
             tournament_branch_count, budget_pool_target, estimated_compute_units,
             compiled_dialect_prompt, reference_bindings_json, fallback_chain_json,
+            plan_version, purpose, target_version, frozen_quote_json, routing_digest,
             attempt_index, last_failure_code, rendered_media_id, status,
             create_time, update_time
         ) VALUES (
@@ -24,6 +25,7 @@
             #{selectedModelCode}, #{selectedGenerationMode}, #{dialectFamily},
             #{tournamentBranchCount}, #{budgetPoolTarget}, #{estimatedComputeUnits},
             #{compiledDialectPrompt}, #{referenceBindingsJson}, #{fallbackChainJson},
+            #{planVersion}, #{purpose}, #{targetVersion}, #{frozenQuoteJson}, #{routingDigest},
             #{attemptIndex}, #{lastFailureCode}, #{renderedMediaId}, #{status},
             #{createTime}, #{updateTime}
         )

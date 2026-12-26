@@ -59,7 +59,7 @@ class McpProjectPhase4bSupervision {
                 var req = new AgentWorkbenchAndWorldContinuityService.CommitRequest(
                         id(args, "sessionId"),
                         args.path("holderId").asText(),
-                        readStringList(args.get("completedGateCodes")),
+                        List.of(),
                         args.hasNonNull("abort") ? args.path("abort").asBoolean() : Boolean.FALSE,
                         args.path("commitNote").asText(null), McpSupervisionArguments.proofs(args));
                 return json.object(Map.of("session", workbenchService.commitWorkbenchStage(projectId, req, actorId)));

@@ -151,4 +151,16 @@ public class ImageTask extends BaseEntity {
      * 拥有者ID
      */
     private Long ownerId;
+    @TableField(exist = false)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Long guideShotId;
+    @TableField(exist = false)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String guideFrame;
+    @TableField(exist = false)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Long assetItemId;
+    @TableField(exist = false)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Integer targetVersion;
 }

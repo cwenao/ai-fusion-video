@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import org.springframework.context.ApplicationContext;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -119,6 +120,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionFiveCapabilitiesIT {
+    @Autowired
+    ApplicationContext context;
     @Autowired
     private ApprovalDependencyDigestService dependencies;
 
@@ -338,6 +341,11 @@ class SupervisionFiveCapabilitiesIT {
         var model = AiModel.builder().name("本地受理").code("admission-only").modelType(1)
                 .apiConfigId(local.getId()).modelProtocol("openai").config("{}").build();
         models.insert(model);
+        var routed = AiModel.builder().name("本地视频").code("routed-video").modelType(3)
+                .apiConfigId(local.getId()).modelProtocol("openai").config("{}").build();
+        models.insert(routed);
+        new FormalShootFixture(context).prepare(project, ep.getId(), owner.getId(), routed.getId(),
+                List.of(shot.getId()), "窗外下雨");
         var video = Map.<String, Object>of("projectId", id, "requestId", "same-video",
                 "sceneId", scene.getId().toString(), "shotId", shot.getId().toString(),
                 "orchestrationModelId", model.getId().toString());

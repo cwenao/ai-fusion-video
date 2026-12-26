@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -167,6 +169,15 @@ public class Phase2aManagedMediaHelper {
         } catch (IOException | RuntimeException ex) {
             deleteQuietly(tempFile);
             throw ex;
+        }
+    }
+
+    public MediaResource ingestGuide(Long project, Path file, String name, String mime, String prefix,
+                                    CanvasActor actor, ArtifactPurpose purpose, MediaKind kind) throws IOException {
+        MediaIoBoundary.requireOutsideTransaction();
+        try (var input = Files.newInputStream(file)) {
+            return mediaIntakeService.artifact(input, name, mime, prefix + "-" + UUID.randomUUID(),
+                    project, ResourceCommandContext.user(actor, null), purpose, kind);
         }
     }
 

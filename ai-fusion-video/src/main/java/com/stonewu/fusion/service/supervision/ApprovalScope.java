@@ -1,7 +1,7 @@
 package com.stonewu.fusion.service.supervision;
 
 public enum ApprovalScope {
-    VISUAL_EVALUATION_INPUT, SHOT_SIGNOFF, TRIAGE, AUDIO_TABLE_READ, BUDGET_QUOTA, NARRATIVE, LOOKDEV, EPISODE_CUT;
+    VISUAL_EVALUATION_INPUT, SHOT_SIGNOFF, TRIAGE, AUDIO_TABLE_READ, BUDGET_QUOTA, ROUTING_PLAN, NARRATIVE, LOOKDEV, EPISODE_CUT;
 
     static ApprovalScope of(String kind) {
         return switch (TargetKinds.normalize(kind)) {

@@ -33,4 +33,5 @@ public class AudioTask extends BaseEntity {
     private LocalDateTime leaseUntil;
     private LocalDateTime nextPollAt;
     private LocalDateTime deadlineAt;
+    private String purpose;
 }

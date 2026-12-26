@@ -1,5 +1,9 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.controller.supervision.SupervisionRequestFilter;
+import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService;
+import org.springframework.context.ApplicationContext;
 import com.stonewu.fusion.service.generation.LocalReferenceImageTestConfiguration;
 import org.springframework.context.annotation.Import;
 import com.stonewu.fusion.service.storage.S3ClientFactory;
@@ -26,7 +30,6 @@ import com.stonewu.fusion.service.resource.ResourceToolRequests;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import org.flywaydb.core.Flyway;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
@@ -91,6 +94,8 @@ import static org.awaitility.Awaitility.await;
 @Import(LocalReferenceImageTestConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class GenerationExecutionWiringIT {
+    @Autowired
+    ApplicationContext context;
     @Container static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.6")
             .withDatabaseName("ai_fusion_video").withUsername("afv").withPassword("afv-test");
     @Container static final TestObjectStorage S3 = new TestObjectStorage();
@@ -194,6 +199,7 @@ class GenerationExecutionWiringIT {
     void mcpStoryboardBatchWritesVideosAndReturnsCredentialProtectedDownloads() throws Exception {
         var fixture = fixture("sync");
         long project = mcpProject(fixture);
+        long videoModel = IDS.incrementAndGet();
         VIDEO.set(sampleVideo());
         STORYBOARD_SUBMISSIONS.set(0);
         STORYBOARD_VIDEO_REQUESTS.clear();
@@ -204,7 +210,7 @@ class GenerationExecutionWiringIT {
                     max_concurrency, multimodal_input_types, multimodal_input_transports, reasoning_effort_levels, default_model)
                 VALUES (?, 'MCP 分镜视频生成桩', 'storyboard-multi-reference', 3, 'volcengine', ?, ?, 2,
                     JSON_ARRAY(), JSON_OBJECT(), JSON_ARRAY(), TRUE)
-                """, IDS.incrementAndGet(), fixture.id, """
+                """, videoModel, fixture.id, """
                 {"pollIntervalMillis":1000,"supportReferenceImages":true,"maxReferenceImages":9,
                  "referenceImageInputFormats":["data_uri"]}
                 """);
@@ -242,6 +248,8 @@ class GenerationExecutionWiringIT {
         var write = mcpCredential(fixture, project, "read_write");
         var read = mcpCredential(fixture, project, "read");
         var ids = List.of(second.path("id").asText(), first.path("id").asText());
+        new FormalShootFixture(context).prepare(project, episode.path("id").asLong(), fixture.id, videoModel,
+                ids.stream().map(Long::valueOf).toList(), DRAFT_STORYBOARD_PROMPT);
         var started = mcpCall(write, "fusion_storyboard_video_batch_generate", Map.of("projectId", Long.toString(project),
                 "requestId", "scene-videos-1", "sceneId", sceneId, "shotIds", ids, "orchestrationModelId",
                 Long.toString(model)));
@@ -478,6 +486,8 @@ class GenerationExecutionWiringIT {
         }
         STORYBOARD_SHOTS.set(shots);
         var shotIds = shots.stream().map(item -> item.path("id").asLong()).toList();
+        new FormalShootFixture(context).prepare(projectId, episode.path("id").asLong(), f.id, model,
+                shotIds, DRAFT_STORYBOARD_PROMPT);
         long shotId = shot.path("id").asLong();
         String shotPath = "/api/storyboard/item/" + shotId;
         var body = Map.<String, Object>of("projectId", projectId, "modelId", chat, "agentType", "storyboard_video_gen",
@@ -501,9 +511,18 @@ class GenerationExecutionWiringIT {
             assertThat(ok(get(shotPath, f.headers)).path("generatedVideoUrl").isNull()).isTrue();
             assertThat(pipeline.isDone()).isFalse();
             if (editWhileWaiting) {
+                // 确保覆盖供应商已受理后换片的回填冲突，准备期间换片由发送前复验单独阻断。
+                await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
+                        assertThat(STORYBOARD_SUBMISSIONS.get()).isEqualTo(1));
                 var edit = Map.of("requestId", UUID.randomUUID().toString(), "id", shotId,
                         "version", shot.path("version").asInt(), "patch", Map.of("content", "并发编辑的画面内容"));
-                ok(http.exchange("/api/storyboard/item", HttpMethod.PUT, new HttpEntity<>(edit, f.headers),
+                var editHeaders = new HttpHeaders();
+                editHeaders.putAll(f.headers);
+                var override = context.getBean(TargetGovernanceService.class).issueOverrideAuthorization(projectId,
+                        null, TargetKinds.STORYBOARD_EPISODE, episode.path("id").asLong(), "SINGLE_USE",
+                        f.id, "批准并发改镜", 10);
+                editHeaders.set(SupervisionRequestFilter.HEADER_OVERRIDE_TOKEN, override.getAuthToken());
+                ok(http.exchange("/api/storyboard/item", HttpMethod.PUT, new HttpEntity<>(edit, editHeaders),
                         JsonNode.class));
             }
         } finally {

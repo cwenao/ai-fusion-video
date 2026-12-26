@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.production.ProductionPlans;
 import com.stonewu.fusion.service.generation.GenerationKind;
@@ -30,6 +32,9 @@ import java.util.concurrent.Semaphore;
 @RequiredArgsConstructor
 @Slf4j
 public class RemoteGenerationWorker {
+    @Autowired
+    private PaidDispatchService paidDispatch;
+
     private final GenerationJobRepository jobs;
     private final GenerationAttemptRepository attempts;
     private final GenerationJobLifecycle lifecycle;
@@ -207,6 +212,7 @@ public class RemoteGenerationWorker {
         }
         try (prepared) {
             verifyBeforeSubmission(job, submission);
+            paidDispatch.beforeSend(submission, job);
             var attempt = attempts.begin(job.claim(), prepared.intent());
             log.debug("生成请求开始提交: jobId={}, attemptId={}", job.id(), attempt.id());
             var receipt = prepared.submit();
@@ -254,7 +260,12 @@ public class RemoteGenerationWorker {
     private void handleFailure(RemoteGenerationJob.Claim claim, Exception failure) {
         try {
             var current = jobs.get(claim.id());
-            String code = failure instanceof GenerationJobException known ? known.getErrorCode() : failure instanceof MediaException media ? media.getErrorCode() : "GENERATION_EXECUTION_ERROR";
+            String code = switch (failure) {
+                case GenerationJobException known -> known.getErrorCode();
+                case MediaException media -> media.getErrorCode();
+                case SupervisionException gate -> gate.getErrorCode();
+                default -> "GENERATION_EXECUTION_ERROR";
+            };
             if (code.equals("GENERATION_LEASE_LOST")) {
                 // 取消也会拒绝继续处理，但原工作者仍可在真实租约下结束尚未发送/远端已结束的任务。
                 boolean noRemotePending = current.phase().equals("NEW") || current.phase()

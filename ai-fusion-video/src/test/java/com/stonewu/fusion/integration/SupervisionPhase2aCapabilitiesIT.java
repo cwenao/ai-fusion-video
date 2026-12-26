@@ -432,6 +432,8 @@ class SupervisionPhase2aCapabilitiesIT {
         assertThat(readiness.at("/data/animaticApproved").asBoolean()).isTrue();
 
         // ==================== 6. 多轨粗剪清单 + 真实 FFmpeg 渲染 + 时间码反查 + 单镜热替换 ====================
+        String dialogueTake = ingestSampleAudio(projectId, actor, 1.8, "dialogue-take.wav");
+        assertThat(dialogueTake).isNotEqualTo(vo1MediaId);
         JsonNode manifestUpsert = mcpCall(mcpToken, "fusion_timeline_manifest_upsert", Map.ofEntries(
                 Map.entry("projectId", String.valueOf(projectId)),
                 Map.entry("requestId", "p2a-tl-1"),
@@ -451,7 +453,7 @@ class SupervisionPhase2aCapabilitiesIT {
                                 "mediaKind", "VIDEO", "trimInSec", 0.0, "trimOutSec", 2.0,
                                 "playbackRate", 1.0, "transitionMode", "AUDIO_JL_BRIDGE"))),
                 Map.entry("dialogueClips", List.of(
-                        Map.of("shotId", String.valueOf(shot1.getId()), "mediaResourceId", vo1MediaId,
+                        Map.of("shotId", String.valueOf(shot1.getId()), "mediaResourceId", dialogueTake,
                                 "timelineStartSec", 0.3, "leadLagMs", -200, "durationSec", 1.8, "volume", 1.0))),
                 Map.entry("bgmSfxClips", List.of(
                         Map.of("clipType", "BGM", "mediaResourceId", bgmWavId,

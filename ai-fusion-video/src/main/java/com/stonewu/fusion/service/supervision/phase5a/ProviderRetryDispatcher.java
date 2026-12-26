@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase5a;
 
+import com.stonewu.fusion.service.supervision.DispatchGuard;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.Gateway;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.Health;
 import com.stonewu.fusion.entity.generation.ImageTask;
@@ -29,6 +32,12 @@ import static com.stonewu.fusion.service.supervision.phase5a.Phase5aOwnershipHel
 @Component
 @RequiredArgsConstructor
 class ProviderRetryDispatcher {
+    @Autowired
+    private DispatchGuard dispatchGuard;
+
+    @Autowired
+    private PaidDispatchService paid;
+
     private final GenerationModelSnapshot snapshots;
     private final GenerationSubmissionService submissions;
     private final AudioTaskService audio;
@@ -38,11 +47,15 @@ class ProviderRetryDispatcher {
 
     String dispatch(Health health, Gateway retry, CanvasActor actor) {
         MediaIoBoundary.requireOutsideTransaction();
+        dispatchGuard.requireOpen();
         var row = health.audit();
         Long modelId = retry.retryModelId();
         Long project = row.getProjectId();
         String original = gateway.requireOriginal(row);
         var shot = "VIDEO".equals(row.getModality()) ? requireVideo(project, row.getTargetId()) : null;
+        if (shot != null && !paid.route(project, shot.getId()).model().getId().equals(modelId)) {
+            throw conflict("ROUTING_PLAN_STALE", "请按当前镜头路由确认重试模型");
+        }
         boolean tts = "TTS".equals(row.getModality());
         var model = tts ? audio.requireAudioModel(modelId) : snapshots.freeze(modelId, GenerationKind.valueOf(row.getModality()));
         if (!row.getEffectiveModelCode().equals(model.getCode())
@@ -68,7 +81,7 @@ class ProviderRetryDispatcher {
             var image = ImageTask.builder().modelId(modelId).projectId(project).prompt(prompt).count(1).build();
             return submissions.imageFrozen(image, request, context, null, model, apiHash).publicTaskId();
         }
-        var video = VideoTask.builder().modelId(modelId).projectId(project).prompt(prompt).count(1)
+        var video = VideoTask.builder().shotId(shot.getId()).targetVersion(shot.getVersion()).modelId(modelId).projectId(project).prompt(prompt).count(1)
                 .firstFrameImageUrl(shot.getFirstFrameImageUrl()).lastFrameImageUrl(shot.getLastFrameImageUrl())
                 .duration(shot.getDuration().intValueExact()).build();
         return submissions.videoFrozen(video, request, context, null, model, apiHash).publicTaskId();

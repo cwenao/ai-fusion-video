@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.storyboard;
 
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.mapper.system.UserMapper;
 import com.stonewu.fusion.mapper.media.MediaJobMapper;
 import com.stonewu.fusion.mapper.media.EpisodeAudioJobMapper;
@@ -44,6 +47,12 @@ import static com.stonewu.fusion.service.canvas.model.CanvasValueType.STORYBOARD
 @Service
 @RequiredArgsConstructor
 public class VideoComposeService {
+    @Autowired
+    private ArtifactProvenance provenance;
+
+    @Autowired
+    private DispatchGuard dispatchGuard;
+
     private final UserMapper users;
     private final MediaJobMapper mediaJobs;
     private final EpisodeAudioJobMapper audioJobs;
@@ -89,6 +98,7 @@ public class VideoComposeService {
         ComposeSnapshot.Bgm settings = null;
         var config = includeBgm ? bgm.resolveApiConfig() : null;
         if (config != null) {
+            dispatchGuard.requireOpen();
             if (!Double.isFinite(
                     properties.getMusicVolume()) || properties.getMusicVolume() < 0 || properties.getMusicVolume() > 1) {
                 throw MediaException.invalid("配乐音量必须在 0 至 1 之间");
@@ -131,6 +141,7 @@ public class VideoComposeService {
                 throw MediaException.invalid(
                         "镜头 " + data.path("shotNumber").asText(Long.toString(id)) + " 缺少视频，请补齐后合成");
             }
+            provenance.requireFinal(data.path(field).asText());
             result.add(new MediaSourceReference(SHOT, id, item.version(), field));
         }
         return List.copyOf(result);

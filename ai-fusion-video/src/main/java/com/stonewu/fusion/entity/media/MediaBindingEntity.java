@@ -34,6 +34,7 @@ public class MediaBindingEntity {
      * 已就绪的托管媒体标识
      */
     private String mediaId;
+    private String purpose;
 
     /**
      * 建立此引用时的业务版本

@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.generation.AudioTask;
 import com.stonewu.fusion.service.ai.ApiConfigService;
@@ -49,7 +51,8 @@ class AudioTaskRunnerTests {
             var intake = mock(MediaIntakeService.class);
             var resource = mock(MediaResource.class);
             when(resource.id()).thenReturn("9e90f72c-85e0-42db-8040-bb01863a53ac");
-            when(intake.uploadChecked(any(InputStream.class), anyString(), anyString(), anyString(), isNull(), any(), anySet()))
+            when(intake.artifact(any(InputStream.class), anyString(), anyString(), anyString(), isNull(), any(),
+                    eq(ArtifactPurpose.TABLE_READ_VOICE_SAMPLE), eq(MediaKind.AUDIO)))
                     .thenAnswer(call -> {
                         MediaIoBoundary.requireOutsideTransaction();
                         assertThat(call.<InputStream>getArgument(0).readNBytes(4)).containsExactly((byte) 'R', (byte) 'I', (byte) 'F', (byte) 'F');

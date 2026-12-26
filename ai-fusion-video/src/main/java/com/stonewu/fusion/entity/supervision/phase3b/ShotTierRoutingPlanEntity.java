@@ -39,4 +39,9 @@ public class ShotTierRoutingPlanEntity {
     private String status;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
+    private Long planVersion;
+    private String purpose;
+    private Integer targetVersion;
+    private String frozenQuoteJson;
+    private String routingDigest;
 }

@@ -59,9 +59,9 @@
     <insert id="copy">
         INSERT INTO afv_media_resource(id,project_id,owner_type,owner_id,created_by,actor_team_id,request_id,request_hash,
             media_kind,mime_type,original_name,byte_size,content_hash,width,height,duration_ms,has_audio,state,version,
-            blob_id,ingest_epoch,origin,created_at,updated_at)
+            blob_id,ingest_epoch,origin,purpose,created_at,updated_at)
         SELECT #{id},#{projectId},#{ownerType},#{ownerId},#{actorUserId},#{actorTeamId},#{requestId},#{requestHash},media_kind,mime_type,original_name,byte_size,content_hash,width,height,duration_ms,
-            has_audio,'READY',0,blob_id,1,'user',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6) FROM afv_media_resource WHERE id=#{sourceId}
+            has_audio,'READY',0,blob_id,1,'user',purpose,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6) FROM afv_media_resource WHERE id=#{sourceId}
     </insert>
     <insert id="recordCopy">
         INSERT INTO afv_media_copy(media_id,source_media_id,source_version,created_by,created_at) VALUES(#{id},#{sourceId},#{version},#{actor},UTC_TIMESTAMP(6))

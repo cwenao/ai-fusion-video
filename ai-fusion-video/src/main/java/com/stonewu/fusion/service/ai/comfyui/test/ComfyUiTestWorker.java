@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.ai.comfyui.test;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiGenerationExecutor;
@@ -39,6 +41,9 @@ import java.util.concurrent.Semaphore;
 @RequiredArgsConstructor
 @Slf4j
 public class ComfyUiTestWorker {
+    @Autowired
+    private DispatchGuard dispatchGuard;
+
     private final ComfyUiTestRepository runs;
     private final ComfyUiTestService service;
     private final ComfyUiTestInputs inputs;
@@ -149,6 +154,7 @@ public class ComfyUiTestWorker {
                 var prepared = executor.prepare(context, "test-" + run.job().id(),
                         inputs.resolve(snapshot, run.job().context().actor()));
                 service.requireApi(run.apiConfigId(), run.apiConfigHash());
+                dispatchGuard.requireOpen();
                 runs.begin(claim, prepared);
                 try {
                     executor.submit(prepared);

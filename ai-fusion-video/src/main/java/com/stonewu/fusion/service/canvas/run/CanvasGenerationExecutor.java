@@ -106,7 +106,7 @@ public class CanvasGenerationExecutor implements Executor {
                 node.plan().videoSeconds() / config.path("count").asInt(1));
         int duration = config.path("duration").asInt(defaultDuration);
         String firstFrame = mediaOne(node.inputs(), "firstFrame");
-        var task = VideoTask.builder().projectId(run.plan().graph().projectId()).modelId(frozen.getId())
+        var task = VideoTask.builder().shotId(number(config, "shotId")).projectId(run.plan().graph().projectId()).modelId(frozen.getId())
                 .workflowVersionId(number(config, "workflowVersionId")).prompt(prompt)
                 .count(config.path("count").asInt(1))
                 .firstFrameImageUrl(firstFrame).lastFrameImageUrl(mediaOne(node.inputs(), "lastFrame"))

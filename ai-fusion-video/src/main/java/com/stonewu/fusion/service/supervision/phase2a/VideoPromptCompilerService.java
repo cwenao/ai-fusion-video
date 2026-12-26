@@ -582,6 +582,8 @@ public class VideoPromptCompilerService {
 
         LocalDateTime now = LocalDateTime.now();
         PromptShotSpecEntity existing = specMapper.selectForUpdate(projectId, req.shotId());
+        Integer checkedVersion = shot == null ? null : shot.getVersion()
+                + (Boolean.TRUE.equals(req.syncToStoryboard()) && gateReport.passed() ? 1 : 0);
         PromptShotSpecEntity saved;
         if (existing != null) {
             int currentVersion = existing.getVersion() == null ? 0 : existing.getVersion();
@@ -599,6 +601,7 @@ public class VideoPromptCompilerService {
             existing.setCompiledVersion((existing.getCompiledVersion() == null ? 0 : existing.getCompiledVersion()) + 1);
             existing.setSlotSnapshotHash(snapshotHash);
             existing.setCompletenessScore(gateReport.completenessScore());
+            existing.setTargetVersion(checkedVersion);
             existing.setGatePassed(gateReport.passed() ? 1 : 0);
             existing.setGateIssuesJson(json.write(gateReport.issues()));
             existing.setVersion(currentVersion + 1);
@@ -619,6 +622,7 @@ public class VideoPromptCompilerService {
                     .compiledVersion(1)
                     .slotSnapshotHash(snapshotHash)
                     .completenessScore(gateReport.completenessScore())
+                    .targetVersion(checkedVersion)
                     .gatePassed(gateReport.passed() ? 1 : 0)
                     .gateIssuesJson(json.write(gateReport.issues()))
                     .version(0)

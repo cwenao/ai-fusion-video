@@ -55,7 +55,7 @@ class RetakeGeneration {
         }
     }
 
-    record Prepared(Quote quote, AiModel model, String apiHash) {
+    record Prepared(Quote quote, AiModel model, String apiHash, Map<Long, String> signedRoutes) {
     }
 
     private record Settings(AiModel model, JSONObject config, VideoModelCapability capability, Long workflow,
@@ -135,7 +135,7 @@ class RetakeGeneration {
         boolean noSaving = (long) total * rate.numerator() >= (long) draft.work.length() * rate.denominator();
         String apiHash = models.fingerprint(models.requireApi(model.getApiConfigId()));
         String confirmation = json.hash(List.of(draft.draftId, draft.draftVersion, takes, config, apiHash));
-        return new Prepared(new Quote(takes, total, noSaving, confirmation), model, apiHash);
+        return new Prepared(new Quote(takes, total, noSaving, confirmation), model, apiHash, Map.of());
     }
 
     private Take take(RetakeDraft draft, Settings settings, RetakeBatch.Part part, List<Source> refs,
@@ -248,7 +248,9 @@ class RetakeGeneration {
                 images.add(Objects.requireNonNull(frames.get(index)));
             }
             boolean frameMode = take.mode.equals("frames");
-            var task = VideoTask.builder().projectId(scope.projectId()).modelId(take.modelId)
+            var task = VideoTask.builder().shotId(scope.shotId()).projectId(scope.projectId()).modelId(take.modelId)
+                    .retakeConfirmation(prepared.quote().confirmation()).signedRoutes(prepared.signedRoutes())
+                    .targetVersion(draft.expectedVersion)
                     .workflowVersionId(take.workflowVersionId).prompt(take.prompt).duration(take.seconds)
                     .resolution(take.resolution).ratio(take.ratio).seed(take.seed).count(1)
                     .generateMode(frameMode ? "image2video" : "text2video")

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
@@ -31,11 +32,11 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Set;
 
 @Component
 @RequiredArgsConstructor
 public class AudioTaskRunner {
+
     private final GoogleNativeApi google;
     private final GoogleLiveMusicClient live;
     private final ApiConfigService configs;
@@ -111,8 +112,9 @@ public class AudioTaskRunner {
             }
             String extension = mime.contains("mpeg") || mime.contains("mp3") ? ".mp3" : ".wav";
             try {
-                var resource = intake.uploadChecked(new ByteArrayInputStream(bytes), "生成音频" + extension, mime,
-                        task.getId() + "-audio-" + index, null, ResourceCommandContext.user(actor, null), Set.of(MediaKind.AUDIO));
+                var resource = intake.artifact(new ByteArrayInputStream(bytes), "生成音频" + extension, mime,
+                        task.getId() + "-audio-" + index, null, ResourceCommandContext.user(actor, null),
+                        ArtifactPurpose.TABLE_READ_VOICE_SAMPLE, MediaKind.AUDIO);
                 audio.add(MediaReference.of(resource.id()));
             } catch (IOException failure) {
                 throw new UncheckedIOException("生成音频保存失败", failure);

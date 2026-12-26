@@ -1,5 +1,10 @@
 package com.stonewu.fusion.service.media;
 
+import com.stonewu.fusion.entity.generation.GenerationSubmissionEntity;
+import com.stonewu.fusion.mapper.generation.GenerationSubmissionMapper;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.media.MediaBlobEntity;
 import com.stonewu.fusion.entity.media.MediaResourceEntity;
@@ -44,6 +49,12 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class MediaRegistryTransactions {
+    @Autowired
+    private GenerationSubmissionMapper generationSubmissions;
+
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final MediaResourceMapper media;
     private final AssetMediaMapper assetMedia;
     private final MediaBlobMapper blobs;
@@ -133,6 +144,15 @@ public class MediaRegistryTransactions {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @CacheEvict(value = "mediaResource", allEntries = true)
+    public MediaIngestClaim admitArtifact(String requestId, Long projectId, String name, MediaFacts facts,
+                                          ResourceCommandContext context, ArtifactPurpose purpose) {
+        var claim = admitUpload(requestId, projectId, name, facts, context, false);
+        provenance.mark(claim.resource().id(), purpose);
+        return claim;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @CacheEvict(value = "mediaResource", allEntries = true)
     public MediaIngestClaim admitAssetImage(String requestId, Long projectId, String name, MediaFacts facts,
                                             ResourceCommandContext context) {
         return admitUpload(requestId, projectId, name, facts, context, true);
@@ -169,6 +189,12 @@ public class MediaRegistryTransactions {
         var claim = receive(requestId, current.projectId(), owner, name, facts, digest,
                 resources.request(context.actor().userId(), requestId), context, null, null,
                 generationStorage.isAssetImage(current.kind(), current.context()));
+        var submission = generationSubmissions.selectOne(Wrappers.<GenerationSubmissionEntity>lambdaQuery()
+                .eq(GenerationSubmissionEntity::getKind, origin.kind().name())
+                .eq(GenerationSubmissionEntity::getTaskId, origin.taskId()));
+        if (submission != null && submission.getPurpose() != null) {
+            provenance.mark(claim.resource().id(), ArtifactPurpose.valueOf(submission.getPurpose()));
+        }
         return new MediaIngestClaim(claim.resource(), claim.blobId(), claim.epoch(), claim.replay(),
                 claim.actorUserId(), null, origin);
     }

@@ -162,4 +162,5 @@ public class MediaResourceEntity {
      * 最近状态变更时间
      */
     private LocalDateTime updatedAt;
+    private String purpose;
 }

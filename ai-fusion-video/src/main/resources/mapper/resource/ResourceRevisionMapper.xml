@@ -31,6 +31,28 @@
         ORDER BY r.resource_version DESC
         LIMIT 30
     </select>
+    <!-- 仅识别同一父任务下、成功正式作业的精确单次系统回填。 -->
+    <select id="batchVideoWriteback" resultType="com.stonewu.fusion.entity.resource.ResourceRevisionEntity">
+        SELECT r.before_json, r.after_json
+        FROM afv_resource_revision r
+        JOIN afv_resource_command c ON c.id = r.command_id AND c.origin = 'system'
+        JOIN afv_resource_revision parent ON parent.command_id = c.id AND parent.resource_type = #{parentKind}
+            AND parent.resource_id = #{parentId} AND parent.project_id = r.project_id
+            AND JSON_LENGTH(parent.changed_fields) = 0
+        JOIN afv_agent_run sibling ON sibling.run_id = c.agent_run_id
+        JOIN afv_agent_run current_run ON current_run.run_id = #{run}
+            AND current_run.parent_run_id = sibling.parent_run_id
+            AND current_run.user_id = sibling.user_id AND current_run.project_id = sibling.project_id
+        JOIN afv_generation_submission s ON c.request_id = CONCAT('storyboard-video:', s.id)
+            AND s.project_id = r.project_id AND s.actor_user_id = c.actor_user_id
+            AND s.purpose = 'FORMAL_PRINCIPAL_SHOOT' AND s.state = 'SUCCEEDED'
+        WHERE r.project_id = #{project} AND r.resource_type = 'shot' AND r.resource_id = #{shot}
+          AND r.resource_version = #{version} AND sibling.run_id != #{run}
+          AND JSON_CONTAINS(JSON_ARRAY('generatedVideoUrl', 'videoPrompt'), r.changed_fields)
+          AND JSON_CONTAINS(r.changed_fields, JSON_QUOTE('generatedVideoUrl'))
+          AND s.routing_snapshot_json->>'$.shotId' = #{shot}
+          AND s.routing_snapshot_json->>'$.targetVersion' = #{version} - 1
+    </select>
     <select id="generationChanges" resultType="com.stonewu.fusion.mapper.resource.ResourceRevisionMapper$GenerationChange">
         SELECT a.agent_type, a.parent_run_id, a.user_id, a.actor_team_id AS team_id,
             CASE

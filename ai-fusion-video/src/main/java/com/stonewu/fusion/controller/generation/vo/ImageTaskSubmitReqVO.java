@@ -19,6 +19,9 @@ public class ImageTaskSubmitReqVO extends GenerationScopeReqVO {
     private Long workflowVersionId;
 
     private Long projectId;
+    private Long guideShotId;
+    private Long assetItemId;
+    private Integer targetVersion;
 
     @NotBlank(message = "提示词不能为空")
     private String prompt;

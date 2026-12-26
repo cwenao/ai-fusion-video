@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.tool.generation;
 
+import com.stonewu.fusion.service.supervision.SupervisionException;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONArray;
@@ -167,11 +168,17 @@ public class GenerateVideoToolExecutor implements ToolExecutor {
             // 解析参考音频列表
             String referenceAudioUrls = parseUrlArray(params, "referenceAudioUrls");
 
-            AiModel model = resolveModel(context);
-            var config = generationModelCapabilityService.getMergedModelConfig(model);
             var mutation = context.requireMutationContext();
             var input = json.read(toolInput, ObjectNode.class);
             var target = projectMedia.requireTarget(mutation, input, GenerationKind.VIDEO);
+            AiModel model;
+            if (target == null) {
+                model = resolveModel(context);
+            } else {
+                projectMediaOptions.selected(context, GenerationKind.VIDEO);
+                model = submissions.routedModel(target.header().projectId(), target.header().resourceId(), mutation.agentRunId());
+            }
+            var config = generationModelCapabilityService.getMergedModelConfig(model);
             String savedPrompt = target == null ? null : target.data().path("videoPrompt").textValue();
             String prompt = StrUtil.isNotBlank(savedPrompt) ? savedPrompt : params.getStr("prompt");
             String referenceImageUrls;
@@ -202,6 +209,8 @@ public class GenerateVideoToolExecutor implements ToolExecutor {
 
             // 构建生视频任务
             VideoTask task = VideoTask.builder()
+                    .shotId(target == null ? params.getLong("shotId") : target.header().resourceId())
+                    .targetVersion(target == null ? params.getInt("expectedVersion") : target.header().version())
                     .prompt(prompt)
                     .generateMode(generateMode)
                     .firstFrameImageUrl(firstFrameImageUrl)
@@ -248,6 +257,9 @@ public class GenerateVideoToolExecutor implements ToolExecutor {
 
         } catch (ToolSuspendException pending) {
             throw pending;
+        } catch (SupervisionException failure) {
+            return JSONUtil.createObj().set("status", "error").set("code", failure.getErrorCode())
+                    .set("message", failure.getMessage()).set("details", failure.getDetails()).toString();
         } catch (Exception e) {
             log.error("[generate_video] 生成视频失败", e);
             return errorResult("生成失败: " + e.getMessage());

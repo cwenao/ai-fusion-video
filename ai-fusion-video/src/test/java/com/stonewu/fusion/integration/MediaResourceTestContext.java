@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.stonewu.fusion.common.security.crypto.CredentialCipher;
 import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
@@ -163,7 +164,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.spy;
@@ -271,7 +271,7 @@ abstract class MediaResourceTestContext {
                 AssetResourcePatchHandler.class,
                 AssetResourceCreateHandler.class, AssetResourceDeleteHandler.class, ProjectFields.class,
                 AssetBatchCreateHandler.class, AssetResourceQueryService.class, ResourceQueryService.class,
-                ResourceSnapshotCache.class, AssetReadRepository.class, StoryboardMutationGateway.class, ProjectWorkspaceRepository.class,
+                ResourceSnapshotCache.class, AssetReadRepository.class, ArtifactProvenance.class, StoryboardMutationGateway.class, ProjectWorkspaceRepository.class,
                 ProjectResourcePatchHandler.class,
                 StoryboardCommandSupport.class, StoryboardFields.class, StoryboardRelations.class,
                 StoryboardVersionView.class,

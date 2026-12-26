@@ -44,4 +44,5 @@ public class PromptShotSpecEntity {
     private Long updatedBy;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
+    private Integer targetVersion;
 }

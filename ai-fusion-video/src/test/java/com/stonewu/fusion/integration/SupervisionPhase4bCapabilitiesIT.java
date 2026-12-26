@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import org.springframework.context.ApplicationContext;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -84,6 +85,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionPhase4bCapabilitiesIT {
+    @Autowired
+    ApplicationContext context;
 
     @Container
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.6")
@@ -286,6 +289,7 @@ class SupervisionPhase4bCapabilitiesIT {
                 Map.of("sessionId", sessionId, "holderId", "worker-a", "leaseTokens", checkout.at("/data/leaseTokens"), "completedGateCodes", List.of("PROMPT_8DIM_COMPLETE")));
         assertThat(gateFailResp.statusCode()).isEqualTo(409);
 
+        new FormalShootFixture(context).prompt(projectId, shot1);
         JsonNode committed = restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4b/workbench/commit",
                 Map.of("sessionId", sessionId, "holderId", "worker-a", "leaseTokens", checkout.at("/data/leaseTokens"),
                         "completedGateCodes", List.of("PROMPT_8DIM_COMPLETE", "DEAD_END_CHECKED")));

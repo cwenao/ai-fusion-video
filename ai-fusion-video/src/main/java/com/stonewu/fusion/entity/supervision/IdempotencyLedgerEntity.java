@@ -19,6 +19,7 @@ public class IdempotencyLedgerEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String principalKey;
+    private String firstBindingJson;
     private LocalDateTime lockedUntil;
     private LocalDateTime updatedAt;
     private Long attempt;

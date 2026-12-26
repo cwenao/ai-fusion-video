@@ -1,0 +1,329 @@
+package com.stonewu.fusion.service.generation.job;
+
+import com.stonewu.fusion.service.generation.ProjectMediaVersions;
+import java.math.BigDecimal;
+import java.util.stream.Collectors;
+import java.util.LinkedHashMap;
+import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
+import java.util.Objects;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import com.stonewu.fusion.entity.supervision.ProjectBudgetEntity;
+import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
+import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.generation.GenerationKind;
+import com.stonewu.fusion.service.canvas.model.CanvasValueType;
+import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
+import com.stonewu.fusion.entity.generation.VideoTask;
+import com.stonewu.fusion.entity.generation.ImageTask;
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import com.stonewu.fusion.entity.ai.AiModel;
+import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.repository.resource.ResourceReadRepository;
+import com.stonewu.fusion.mapper.generation.GenerationSubmissionMapper;
+import com.stonewu.fusion.service.supervision.phase3b.ModelTierCapabilityRouterService;
+import com.stonewu.fusion.service.supervision.LayeredModelDefaultPolicyService;
+import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
+import com.stonewu.fusion.service.supervision.FormalAdmissionService;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+@Service
+@RequiredArgsConstructor
+public class PaidDispatchService {
+    private final ProjectBudgetMapper budgets;
+    private final DispatchGuard guard;
+    private final GenerationModelSnapshot models;
+    private final FormalAdmissionService admission;
+    private final ShotTierRoutingPlanMapper routes;
+    private final LayeredModelDefaultPolicyService policy;
+    private final ModelTierCapabilityRouterService router;
+    private final GenerationSubmissionMapper submissions;
+    private final ResourceReadRepository resources;
+    private final ProjectMediaVersions versions;
+    private final CanvasJson json;
+
+    public record Route(ShotTierRoutingPlanEntity plan, AiModel model) {
+    }
+
+    public record Binding(ArtifactPurpose purpose, ObjectNode snapshot) {
+    }
+
+    public Route route(long project, long shot) {
+        return route(project, shot, null);
+    }
+
+    public Route route(long project, long shot, String run) {
+        return select(project, shot, run, true);
+    }
+
+    private Route select(long project, long shot, String run, boolean canAdvance) {
+        guard.requireOpen();
+        var current = admission.require(project, shot, run);
+        var plan = routes.selectOne(Wrappers.<ShotTierRoutingPlanEntity>lambdaQuery()
+                .eq(ShotTierRoutingPlanEntity::getProjectId, project)
+                .eq(ShotTierRoutingPlanEntity::getShotId, shot));
+        if (plan == null || plan.getPlanVersion() == null || !current.getVersion().equals(plan.getTargetVersion())
+                || !ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name().equals(plan.getPurpose())) {
+            throw stale();
+        }
+        if ("EXHAUSTED_ESCALATED".equals(plan.getStatus())) {
+            throw exhausted();
+        }
+        if (!Set.of("ROUTED", "ROUTED_FALLBACK", "FIRST_PASS_APPROVED").contains(plan.getStatus())
+                || !ModelTierCapabilityRouterService.VALID_TIERS.contains(plan.getShotTier())
+                || !json.read(plan.getFallbackChainJson(), JsonNode.class).path(plan.getAttemptIndex()).asText()
+                .equals(plan.getSelectedModelCode())
+                || !ApprovalDependencyDigestService.routingDigest(json, plan).equals(plan.getRoutingDigest())) {
+            throw stale();
+        }
+        if ("STATIC_25D_MOTION".equals(plan.getSelectedGenerationMode())) {
+            throw exhausted();
+        }
+        var model = policy.video(project, plan.getSelectedModelCode());
+        if (!router.enabled(plan) || model.isEmpty()) {
+            if (!canAdvance) {
+                throw exhausted();
+            }
+            plan = router.advanceUnavailable(plan);
+            if ("EXHAUSTED_ESCALATED".equals(plan.getStatus())) {
+                throw exhausted();
+            }
+            model = policy.video(project, plan.getSelectedModelCode());
+        }
+        var selected = model.orElseThrow(this::exhausted);
+        var quote = json.read(plan.getFrozenQuoteJson(), JsonNode.class);
+        if (quote.path("modelId").asLong() != selected.getId()
+                || quote.path("apiConfigId").asLong() != selected.getApiConfigId()) {
+            throw stale();
+        }
+        return new Route(plan, selected);
+    }
+
+    /** 预检只读取计划，不做外部调用，也不受应急开关影响。 */
+    public Map<Long, String> routeDigests(long project, List<Long> ids) {
+        var digests = new LinkedHashMap<Long, String>();
+        for (var plan : routes.selectList(Wrappers.<ShotTierRoutingPlanEntity>lambdaQuery()
+                .eq(ShotTierRoutingPlanEntity::getProjectId, project)
+                .in(ShotTierRoutingPlanEntity::getShotId, ids)
+                .isNotNull(ShotTierRoutingPlanEntity::getRoutingDigest))) {
+            digests.put(plan.getShotId(), plan.getRoutingDigest());
+        }
+        return Map.copyOf(digests);
+    }
+
+    public long assetModel(long project, long actor, long requested) {
+        long selected = imageModel(project, actor, ArtifactPurpose.PRE_PRODUCTION_GUIDE, requested);
+        return models.freeze(selected, GenerationKind.IMAGE).getId();
+    }
+
+    public long imageModel(long project, long actor, ArtifactPurpose purpose, Long requested) {
+        guard.requireOpen();
+        if (policy.restricted(project, GenerationKind.IMAGE)) {
+            var selected = policy.resolve(project, purpose.name(), actor, GenerationKind.IMAGE);
+            if (selected.isPresent()) {
+                return selected.get().getId();
+            }
+            if (requested == null) {
+                throw SupervisionException.invalid("请指定已授权的图像模型");
+            }
+            return policy.require(project, requested, GenerationKind.IMAGE).getId();
+        }
+        if (requested == null) {
+            throw SupervisionException.invalid("请选择图像模型");
+        }
+        return requested;
+    }
+
+    public Binding image(ImageTask task, ResourceCommandContext context, AiModel frozen) {
+        guard.requireOpen();
+        Long project = task.getProjectId();
+        var purpose = task.getGuideShotId() == null ? ArtifactPurpose.PRE_PRODUCTION_GUIDE
+                : ArtifactPurpose.ANIMATIC_GUIDE_FRAME;
+        if (task.getGuideShotId() != null && task.getAssetItemId() != null) {
+            throw ambiguous();
+        }
+        Long target = task.getGuideShotId() == null ? task.getAssetItemId() : task.getGuideShotId();
+        if (target != null) {
+            var header = resources.require(task.getGuideShotId() == null ? CanvasValueType.ASSET_ITEM : CanvasValueType.SHOT,
+                    target, false);
+            if (project == null || !project.equals(header.projectId()) || task.getTargetVersion() != null
+                    && task.getTargetVersion() != header.version()
+                    && !versions.compatibleFrame(context.actor(), target, task.getTargetVersion(), header.version(),
+                            task.getGuideFrame())) {
+                throw stale();
+            }
+            task.setTargetVersion(header.version());
+        }
+        if (project != null) {
+            task.setModelId(imageModel(project, context.actor().userId(), purpose, task.getModelId()));
+            if (frozen != null && !task.getModelId().equals(frozen.getId())) {
+                throw stale();
+            }
+        }
+        var snapshot = json.object(task);
+        if (project != null) {
+            var budget = budgets.selectOne(Wrappers.<ProjectBudgetEntity>lambdaQuery()
+                    .eq(ProjectBudgetEntity::getProjectId, project));
+            int units = budget == null ? BudgetObservabilityService.DEFAULT_IMAGE_COST : budget.getImageUnitCost();
+            snapshot.putObject("frozenQuote").put("unitPrice", units).put("quantity", task.getCount());
+        }
+        snapshot.put("purpose", purpose.name()).put("planVersion", 1).put("tier", "B_TRANSITION");
+        snapshot.putArray("orderedFallbackChain").add(task.getModelId());
+        return new Binding(purpose, snapshot);
+    }
+
+    public Binding video(VideoTask task, AiModel frozen, String run) {
+        guard.requireOpen();
+        if (task.getProjectId() == null && task.getShotId() == null && task.getProductionShots() == null) {
+            return new Binding(ArtifactPurpose.STANDALONE, json.object(task));
+        }
+        if (task.getProjectId() == null || task.getShotId() == null
+                && (task.getProductionShots() == null || task.getProductionShots().isEmpty())) {
+            throw ambiguous();
+        }
+        var ids = task.getProductionShots() == null ? List.of(task.getShotId())
+                : List.copyOf(task.getProductionShots().keySet());
+        var plans = new ArrayList<ShotTierRoutingPlanEntity>();
+        for (long id : ids) {
+            var route = select(task.getProjectId(), id, run, frozen == null && task.getDependencyDigest() == null);
+            var plan = route.plan();
+            Integer expected = task.getProductionShots() == null ? task.getTargetVersion() : task.getProductionShots().get(id);
+            if (expected != null && !expected.equals(plan.getTargetVersion())
+                    || task.getPlanVersion() != null && !task.getPlanVersion().equals(plan.getPlanVersion())
+                    || task.getDependencyDigest() != null && !task.getDependencyDigest().equals(plan.getRoutingDigest())
+                    || frozen != null && (!frozen.getId().equals(route.model().getId())
+                    || !frozen.getApiConfigId().equals(route.model().getApiConfigId()))) {
+                throw stale();
+            }
+            if ((task.getProductionShots() != null || task.getRetakeConfirmation() != null)
+                    && (task.getSignedRoutes() == null || !plan.getRoutingDigest().equals(task.getSignedRoutes().get(id)))) {
+                throw stale();
+            }
+            plans.add(plan);
+            task.setModelId(route.model().getId());
+        }
+        var plan = plans.getFirst();
+        if (task.getProductionShots() != null) {
+            // 已签整场工作流与每镜选型、方言、顺序一起验签。禁止将整场时长替换为首镜时长。
+            String prompt = plans.stream().map(ShotTierRoutingPlanEntity::getCompiledDialectPrompt)
+                    .collect(Collectors.joining("\n"));
+            if (!prompt.equals(task.getPrompt()) || plans.stream()
+                    .anyMatch(p -> !plan.getDialectFamily().equals(p.getDialectFamily()))) {
+                throw stale();
+            }
+        } else if (task.getRetakeConfirmation() != null) {
+            // 补拍是已确认的局部区间，保留报价绑定的时长、导帧顺序与动作。
+            task.setPlanVersion(plan.getPlanVersion());
+            task.setTargetVersion(plan.getTargetVersion());
+            task.setDependencyDigest(plan.getRoutingDigest());
+        } else {
+            task.setTargetVersion(plan.getTargetVersion());
+            task.setPlanVersion(plan.getPlanVersion());
+            task.setDependencyDigest(plan.getRoutingDigest());
+            task.setPrompt(plan.getCompiledDialectPrompt());
+            var duration = json.read(plan.getFrozenQuoteJson(), JsonNode.class).path("duration").decimalValue();
+            if (duration.signum() <= 0 || duration.stripTrailingZeros().scale() > 0
+                    || duration.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0) {
+                throw new SupervisionException(409, "ROUTING_DURATION_INVALID", "请按整秒重新确认镜头时长", Map.of());
+            }
+            task.setDuration(duration.intValueExact());
+            var refs = json.read(plan.getReferenceBindingsJson(), JsonNode.class);
+            if (refs.has("firstFrameMediaId")) {
+                task.setFirstFrameImageUrl(MediaReference.of(refs.path("firstFrameMediaId").asText()));
+                task.setGenerateMode("image2video");
+            }
+            if (refs.has("lastFrameMediaId")) {
+                task.setLastFrameImageUrl(MediaReference.of(refs.path("lastFrameMediaId").asText()));
+            }
+            if (refs.has("subjectMediaIds")) {
+                var images = new ArrayList<String>();
+                refs.path("subjectMediaIds").forEach(id -> images.add(MediaReference.of(id.asText())));
+                if (refs.has("sceneMediaId")) {
+                    images.add(MediaReference.of(refs.path("sceneMediaId").asText()));
+                }
+                task.setReferenceImageUrls(json.write(images));
+            }
+        }
+        task.setDialect(plan.getDialectFamily());
+        var binding = json.object(task);
+        binding.set("plans", json.object(Map.of("plans", plans)).get("plans"));
+        return new Binding(ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, binding);
+    }
+
+    // 只拦截全新供应商意图，轮询、已受理回执和文件入库均可继续。
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void beforeSend(GenerationSubmission submission, RemoteGenerationJob job) {
+        guard.requireOpen();
+        var row = submissions.selectById(submission.id());
+        if (row.getPurpose() == null || row.getRoutingSnapshotJson() == null) {
+            throw stale();
+        }
+        var binding = json.read(row.getRoutingSnapshotJson(), JsonNode.class);
+        var parameters = job.input().deepCopy();
+        parameters.remove(List.of("count", "_resultItemIds"));
+        if (!submission.id().equals(job.submissionId()) || !submission.model().getId().equals(job.modelId())
+                || submission.model().getId() != binding.path("modelId").asLong()
+                || binding.path("apiConfigId").asLong() != submission.apiConfigId()
+                || !json.hash(parameters).equals(binding.path("parameterDigest").asText())) {
+            throw stale();
+        }
+        if (submission.kind() == GenerationKind.IMAGE && row.getProjectId() != null) {
+            if (policy.restricted(row.getProjectId(), GenerationKind.IMAGE)) {
+                var model = policy.require(row.getProjectId(), submission.model().getId(), GenerationKind.IMAGE);
+                if (!model.getApiConfigId().equals(submission.apiConfigId())) {
+                    throw stale();
+                }
+            }
+            boolean guide = binding.hasNonNull("guideShotId");
+            if (guide || binding.hasNonNull("assetItemId")) {
+                var header = resources.require(guide ? CanvasValueType.SHOT : CanvasValueType.ASSET_ITEM,
+                        binding.path(guide ? "guideShotId" : "assetItemId").asLong(), false);
+                int expected = binding.path("targetVersion").asInt(-1);
+                if (!Objects.equals(header.projectId(), row.getProjectId())
+                        || header.version() != expected && !(guide && versions.compatibleFrame(
+                        submission.context().actor(), header.resourceId(), expected, header.version(),
+                        binding.path("guideFrame").textValue()))) {
+                    throw stale();
+                }
+            }
+        }
+        if (submission.kind() == GenerationKind.VIDEO && row.getProjectId() != null) {
+            if (!binding.path("plans").isArray() || binding.path("plans").isEmpty()) {
+                throw stale();
+            }
+            for (var snapshot : binding.path("plans")) {
+                var current = select(row.getProjectId(), snapshot.path("shotId").asLong(),
+                        submission.context().agentRunId(), false);
+                if (!current.plan().getRoutingDigest().equals(snapshot.path("routingDigest").asText())
+                        || !submission.model().getId().equals(current.model().getId())
+                        || !submission.model().getApiConfigId().equals(current.model().getApiConfigId())) {
+                    throw stale();
+                }
+            }
+        }
+    }
+
+    private SupervisionException ambiguous() {
+        return new SupervisionException(409, "TARGET_CONFIRMATION_REQUIRED", "请明确指定项目和目标镜头", Map.of());
+    }
+
+    private SupervisionException stale() {
+        return new SupervisionException(409, "ROUTING_PLAN_STALE", "请重新确认目标版本并编制路由计划", Map.of());
+    }
+
+    private SupervisionException exhausted() {
+        return new SupervisionException(409, "EXHAUSTED_ESCALATED", "没有可用的授权候补模型，请重新规划", Map.of());
+    }
+}

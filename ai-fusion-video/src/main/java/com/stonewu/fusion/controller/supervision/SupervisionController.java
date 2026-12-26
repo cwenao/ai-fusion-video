@@ -1,5 +1,6 @@
 package com.stonewu.fusion.controller.supervision;
 
+import com.stonewu.fusion.service.supervision.FormalAdmissionService;
 import com.stonewu.fusion.common.CommonResult;
 import com.stonewu.fusion.entity.supervision.AestheticMemoryEntity;
 import com.stonewu.fusion.entity.supervision.TargetLineageEntity;
@@ -52,6 +53,7 @@ public class SupervisionController {
     private final TargetGovernanceService governanceService;
     private final TargetLeaseService leaseService;
     private final DeterministicGateService gateService;
+    private final FormalAdmissionService admission;
     private final MediaPrecheckService precheckService;
     private final DecisionInboxService decisionService;
     private final ImpactLineageService lineageService;
@@ -184,6 +186,14 @@ public class SupervisionController {
             String expectedDialogue,
             String recognizedSubtitleText,
             Boolean expectAudio) {
+    }
+
+    @Operation(summary = "复核镜头正式开拍条件")
+    @GetMapping("/gates/shots/{shotId}/admission")
+    public CommonResult<FormalAdmissionService.Readiness> admission(@PathVariable Long projectId,
+                                                                      @PathVariable Long shotId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(admission.check(projectId, shotId));
     }
 
     @Operation(summary = "运行确定性结构 Gate 核验")

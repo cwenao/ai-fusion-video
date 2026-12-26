@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.storyboard.retake;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.networknt.schema.Schema;
@@ -29,6 +31,9 @@ import static com.stonewu.fusion.service.storyboard.retake.RetakeTimeline.*;
 
 @Component
 public class StoryboardRetakes {
+    @Autowired
+    private PaidDispatchService dispatch;
+
     private final RetakeStore store;
     private final RetakeTasks tasks;
     private final RetakeMedia media;
@@ -56,6 +61,14 @@ public class StoryboardRetakes {
             throw new BusinessException("请检查分镜、素材版本、帧区间及操作参数");
         }
         var scope = new Scope(id(args, "projectId"), id(args, "sceneId"), id(args, "shotId"), actor);
+        var request = new Request(scope, operation, args, args.path("requestId").asText(),
+                json.hash(List.of(operation, args, actor)));
+        if (operation.write) {
+            var previous = store.replay(request);
+            if (previous != null) {
+                return tasks.view(scope, previous);
+            }
+        }
         var shot = store.shot(scope, operation.write);
         if (operation == INSPECT) {
             return inspect(scope, shot);
@@ -64,14 +77,6 @@ public class StoryboardRetakes {
             var draft = store.load(scope, args);
             return tasks.view(scope, draft).put("conflict", draft.expectedVersion != shot.header().version()
                     || media.available(scope, draft.base.mediaId(), MediaKind.VIDEO).filter(draft.base::equals).isEmpty());
-        }
-        var request = new Request(scope, operation, args, args.path("requestId").asText(),
-                json.hash(List.of(operation, args, actor)));
-        if (operation.write) {
-            var previous = store.replay(request);
-            if (previous != null) {
-                return tasks.view(scope, previous);
-            }
         }
         RetakeDraft draft;
         if (operation == OPEN || operation == RESTORE) {
@@ -89,10 +94,20 @@ public class StoryboardRetakes {
             return generation.options(scope, shot, id(args, "modelId"));
         }
         if (operation == PLAN) {
-            return json.object(generation.plan(scope, shot, draft, args).quote());
+            return json.object(confirmedPlan(scope, shot, draft, args).quote());
         }
         var mutation = prepare(request, draft, shot);
         return tasks.view(scope, store.save(request, draft, mutation));
+    }
+
+    private RetakeGeneration.Prepared confirmedPlan(Scope scope, ResourceSnapshot shot, RetakeDraft draft,
+                                                     ObjectNode args) {
+        var prepared = generation.plan(scope, shot, draft, args);
+        var routes = dispatch.routeDigests(scope.projectId(), List.of(scope.shotId()));
+        var quote = prepared.quote();
+        String confirmation = json.hash(List.of(quote.confirmation(), routes));
+        return new RetakeGeneration.Prepared(new RetakeGeneration.Quote(quote.takes(), quote.totalSeconds(),
+                quote.noSaving(), confirmation), prepared.model(), prepared.apiHash(), routes);
     }
 
     private long id(ObjectNode args, String field) {
@@ -175,10 +190,14 @@ public class StoryboardRetakes {
                 };
             }
             case GENERATE -> {
-                var prepared = generation.plan(scope, shot, draft, args);
+                var prepared = confirmedPlan(scope, shot, draft, args);
                 String token = args.path("confirmation").textValue();
                 if (!token.equals(prepared.quote().confirmation())) {
                     throw new BusinessException(409, "补拍方案已变化，请重新预检并确认生成量");
+                }
+                var route = dispatch.route(scope.projectId(), scope.shotId());
+                if (!route.model().getId().equals(prepared.model().getId())) {
+                    throw new BusinessException(409, "请使用当前路由模型重新确认补拍");
                 }
                 var guides = media.guides(scope, draft.base, prepared.quote().guides(), request.hash());
                 yield saved -> generation.submit(scope, saved, prepared, guides, request.hash());

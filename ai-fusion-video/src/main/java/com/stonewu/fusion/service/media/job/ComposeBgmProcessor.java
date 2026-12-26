@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.media.job;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
 import cn.hutool.json.JSONUtil;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.entity.ai.ApiConfig;
@@ -21,6 +23,9 @@ import java.util.List;
 @Component
 @RequiredArgsConstructor
 public class ComposeBgmProcessor {
+    @Autowired
+    private DispatchGuard dispatchGuard;
+
     private final CanvasJson json;
     private final MediaJobRepository jobs;
     private final EpisodeAudioJobs audio;
@@ -130,6 +135,9 @@ public class ComposeBgmProcessor {
         if (jobs.submission(job.id(), step).isEmpty() && !audio.reserved(job.id())) {
             audio.waitNext(claim, "等待下一轨音频的并发额度", 1, false);
             return false;
+        }
+        if (jobs.submission(job.id(), step).isEmpty()) {
+            dispatchGuard.requireOpen();
         }
         var submission = jobs.prepareSubmission(claim, step);
         String providerId = submission.providerId();

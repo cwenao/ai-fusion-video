@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.tool.generation;
 
+import com.stonewu.fusion.service.supervision.SupervisionException;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
@@ -213,6 +214,12 @@ public class GenerateImageToolExecutor implements ToolExecutor {
 
             // 构建生图任务
             ImageTask task = ImageTask.builder()
+                    .guideFrame(frame == null ? null : params.getStr("frameType"))
+                    .guideShotId(target != null && target.header().resourceType() == CanvasValueType.SHOT
+                            ? target.header().resourceId() : null)
+                    .assetItemId(target != null && target.header().resourceType() == CanvasValueType.ASSET_ITEM
+                            ? target.header().resourceId() : null)
+                    .targetVersion(target == null ? null : target.header().version())
                     .prompt(prompt)
                     .width(width > 0 ? width : null)
                     .height(height > 0 ? height : null)
@@ -256,6 +263,9 @@ public class GenerateImageToolExecutor implements ToolExecutor {
         } catch (GenerationJobException e) {
             return JSONUtil.createObj().set("status", "error").set("errorCode", e.getErrorCode())
                     .set("message", e.getMessage()).toString();
+        } catch (SupervisionException failure) {
+            return JSONUtil.createObj().set("status", "error").set("code", failure.getErrorCode())
+                    .set("message", failure.getMessage()).set("details", failure.getDetails()).toString();
         } catch (Exception e) {
             log.error("[generate_image] 生成图片失败", e);
             return errorResult("生成失败: " + e.getMessage());

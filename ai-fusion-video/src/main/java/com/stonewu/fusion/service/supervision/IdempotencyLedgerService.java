@@ -78,6 +78,34 @@ public class IdempotencyLedgerService {
         return result;
     }
 
+    /** 在扣款前封存目标。先前失败或超时也不允许把同一请求迁移至新修订。 */
+    public void bindGeneration(long project, String action, String request, String run, Object targets) {
+        var key = principals.require(project, true).key();
+        var scope = Wrappers.<IdempotencyLedgerEntity>lambdaQuery()
+                .eq(IdempotencyLedgerEntity::getProjectId, project)
+                .eq(IdempotencyLedgerEntity::getPrincipalKey, key)
+                .eq(IdempotencyLedgerEntity::getOperationCode, action)
+                .eq(IdempotencyLedgerEntity::getRequestId, request.trim());
+        var row = ledgerMapper.selectOne(scope);
+        var binding = json.object(Map.of("targets", targets, "runId", run));
+        if (ledgerMapper.update(null, Wrappers.<IdempotencyLedgerEntity>lambdaUpdate()
+                .eq(IdempotencyLedgerEntity::getId, row.getId())
+                .eq(IdempotencyLedgerEntity::getAttempt, row.getAttempt())
+                .eq(IdempotencyLedgerEntity::getStatus, IN_PROGRESS.name())
+                .isNull(IdempotencyLedgerEntity::getFirstBindingJson)
+                .set(IdempotencyLedgerEntity::getFirstBindingJson, json.write(binding))) == 0) {
+            var saved = ledgerMapper.selectOne(scope);
+            if (saved.getFirstBindingJson() == null
+                    || !json.hash(json.read(saved.getFirstBindingJson(), ObjectNode.class)).equals(json.hash(binding))) {
+                throw drift();
+            }
+        }
+    }
+
+    private SupervisionException drift() {
+        return new SupervisionException(409, "IDEMPOTENCY_PARAM_DRIFT", "请求目标或参数已变化，请确认后使用新请求编号", Map.of());
+    }
+
     private Reservation reserve(long project, String principal, long actor, String operation,
                                 String request, String hash, String holder) {
         var now = LocalDateTime.now();
@@ -99,6 +127,9 @@ public class IdempotencyLedgerService {
                 throw duplicate;
             }
             if (!hash.equals(existing.getRequestFingerprint())) {
+                if (operation.endsWith("_generate") || operation.startsWith("fusion_production_")) {
+                    throw drift();
+                }
                 throw SupervisionException.requestConflict(request, operation);
             }
             if (existing.getHolderId() != null && !existing.getHolderId().equals(holder)) {

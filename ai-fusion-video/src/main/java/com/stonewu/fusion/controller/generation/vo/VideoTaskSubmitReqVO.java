@@ -19,6 +19,10 @@ public class VideoTaskSubmitReqVO extends GenerationScopeReqVO {
     private Long workflowVersionId;
 
     private Long projectId;
+    private Long shotId;
+    private Integer targetVersion;
+    private Long planVersion;
+    private String dependencyDigest;
 
     private String prompt;
 

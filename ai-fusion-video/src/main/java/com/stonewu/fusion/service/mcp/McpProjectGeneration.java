@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.mcp;
 
+import java.util.function.Supplier;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
+import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.controller.ai.vo.AiChatReqVO;
 import com.stonewu.fusion.entity.ai.AgentRun;
@@ -38,6 +41,12 @@ import static com.stonewu.fusion.service.mcp.McpProjectValues.ids;
 @Component
 @ConditionalOnProperty(name = "app.project-mcp.enabled", havingValue = "true")
 class McpProjectGeneration {
+    @Autowired
+    private DispatchGuard dispatchGuard;
+
+    @Autowired
+    private PaidDispatchService paid;
+
     private static final Duration ADMISSION_TIMEOUT = Duration.ofSeconds(25);
 
     private final AgentScopePipelineRunService pipelines;
@@ -90,6 +99,13 @@ class McpProjectGeneration {
         return result.replayed() ? result.receipt().deepCopy().put("replayed", true) : result.receipt();
     }
 
+    ObjectNode confirmed(ProjectGrant grant, McpProjectTool tool, ObjectNode args, Supplier<ObjectNode> action) {
+        var result = idempotencyLedger.executeIdempotent(grant.projectId(), grant.actor().userId(), tool.toolName(),
+                args.path("requestId").asText(), McpSupervisionArguments.payload(args),
+                () -> new LedgerResult(null, action.get(), false));
+        return result.replayed() ? result.receipt().deepCopy().put("replayed", true) : result.receipt();
+    }
+
     private ObjectNode submit(ProjectGrant grant, McpProjectTool tool, ObjectNode args, String runId,
                               String rawRequestId, String requestHash) {
         var existing = runs.findRun(runId);
@@ -99,6 +115,7 @@ class McpProjectGeneration {
             return describe(existing, scope);
         }
 
+        dispatchGuard.requireOpen();
         var scope = switch (tool) {
             case ASSET_IMAGE_GENERATE, ASSET_IMAGE_BATCH_GENERATE -> new ProjectGenerationScope(grant.projectId(),
                     ProjectMediaPipeline.ASSET, null, tool == McpProjectTool.ASSET_IMAGE_GENERATE
@@ -114,6 +131,27 @@ class McpProjectGeneration {
         verifySupervisionEligibility(grant, scope, args);
         // 2. 完成全部业务参数、模型与跨项目归属校验，非法参数/外项目目标在此阶段直接失败，不消耗单次令牌或算力预算
         var request = request(grant, scope, args);
+        var targets = new LinkedHashMap<Long, Object>();
+        var digests = new LinkedHashMap<Long, String>();
+        for (long id : scope.targetIds()) {
+            if (scope.pipeline() == ProjectMediaPipeline.VIDEO) {
+                var route = paid.route(grant.projectId(), id);
+                var plan = route.plan();
+                targets.put(id, Map.of("version", plan.getTargetVersion(), "planVersion", plan.getPlanVersion(),
+                        "digest", plan.getRoutingDigest(), "modelId", route.model().getId(), "purpose", plan.getPurpose()));
+                digests.put(id, plan.getRoutingDigest());
+            } else {
+                var item = resources.get(ASSET_ITEM, id, grant.actor());
+                var binding = Map.of("version", item.header().version(), "modelId",
+                        request.getContext().get("assetImageModelId"), "purpose", "PRE_PRODUCTION_GUIDE");
+                targets.put(id, binding);
+                digests.put(id, json.hash(binding));
+            }
+        }
+        scope = new ProjectGenerationScope(scope.projectId(), scope.pipeline(), scope.sceneId(), scope.targetIds(),
+                scope.regenerate(), scope.requestHash(), scope.principalKey(), digests);
+        idempotencyLedger.bindGeneration(grant.projectId(), tool.toolName(), rawRequestId, runId, targets);
+        dispatchGuard.requireOpen();
         // 3. 全部校验通过后再原子消费覆写令牌并一次性扣减算力预算（按 runId 去重，避免后台执行器二次扣费）
         commitSupervisionGuards(grant, scope, args, runId, rawRequestId);
         // MCP 只等待后台运行受理。请求超时后，已启动的受理流程仍会完成。
@@ -189,7 +227,8 @@ class McpProjectGeneration {
         Map<String, Object> context = new LinkedHashMap<>();
         context.put("selectedAssetIds", List.copyOf(parents));
         context.put("selectedAssetItemIds", targetIds);
-        context.put("assetImageModelId", id(args, "imageModelId"));
+        context.put("assetImageModelId", paid.assetModel(grant.projectId(), grant.actor().userId(),
+                id(args, "imageModelId")));
         if (args.has("aspectRatio")) {
             context.put("assetImageAspectRatio", args.get("aspectRatio").textValue());
         }
