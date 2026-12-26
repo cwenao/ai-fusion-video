@@ -1,5 +1,9 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.entity.media.MediaBindingEntity;
+import com.stonewu.fusion.mapper.media.MediaBindingMapper;
+import com.stonewu.fusion.entity.media.MediaResourceEntity;
+import com.stonewu.fusion.mapper.media.MediaResourceMapper;
 import org.springframework.context.ApplicationContext;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -203,6 +207,10 @@ class SupervisionFiveCapabilitiesIT {
     MediaIntakeService mediaIntakeService;
     @Autowired
     ProjectMediaCompletion projectMediaCompletion;
+    @Autowired
+    MediaResourceMapper mediaRecords;
+    @Autowired
+    MediaBindingMapper mediaBindings;
     @Autowired
     ResourceCommandService resourceCommandService;
     @Autowired
@@ -961,10 +969,21 @@ class SupervisionFiveCapabilitiesIT {
         var acquired = SupervisionTestActor.as(user.getId(), () -> leaseService.acquire(projectId, List.of(new TargetLeaseService.LeaseTarget("assetItem", item.getId())),
                 "worker-A", "disp-p01", 300, "generating"));
         String managedImg1 = createManagedPng(projectId, actor, Color.CYAN, "img-a");
+        // 混版时旧工作者已入库但尚未回填的图像没有用途，仍须保留租约、版本和真实绑定。
+        String originalImage = MediaReference.id(managedImg1);
+        assertThat(mediaRecords.update(null, Wrappers.<MediaResourceEntity>lambdaUpdate()
+                .eq(MediaResourceEntity::getId, originalImage).set(MediaResourceEntity::getPurpose, null))).isOne();
         Object pollResultA = runAssetCompletionPoll(projectId, actor, asset.getId(), item.getId(), 0, 0, managedImg1, "新立绘提示词A");
         assertThat(pollResultA).isNotNull();
         AssetItem afterA = assetItemMapper.selectById(item.getId());
         assertThat(afterA.getImageUrl()).isEqualTo(managedImg1);
+        assertThat(mediaBindings.selectList(Wrappers.<MediaBindingEntity>lambdaQuery()
+                .eq(MediaBindingEntity::getResourceId, item.getId())
+                .eq(MediaBindingEntity::getResourceType, "assetItem")
+                .eq(MediaBindingEntity::getFieldName, "imageUrl"))).singleElement().satisfies(binding -> {
+                    assertThat(binding.getMediaId()).isEqualTo(originalImage);
+                    assertThat(binding.getPurpose()).isNull();
+                });
         assertThat(afterA.getVersion()).isEqualTo(1);
 
         // 释放租约并锁定上游资产 + 恢复下游镜头为 LOCKED

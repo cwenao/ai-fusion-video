@@ -14,18 +14,25 @@ import org.springframework.stereotype.Component;
 public class ArtifactProvenance {
     private final MediaResourceMapper media;
 
-    public String purpose(String id) {
+    /** 绑定记录忠实保留旧行的空用途。作为晋级或复制依据时必须使用严格读取。 */
+    public String recordedPurpose(String id) {
         var row = media.selectById(id);
         if (row == null || !"READY".equals(row.getState())) {
             throw SupervisionException.notFound("素材不存在或已不可用");
         }
-        if (row.getPurpose() == null) {
-            throw new SupervisionException(409, "ARTIFACT_PURPOSE_UNKNOWN", "素材用途未核实，请重新登记来源", Map.of());
-        }
         return row.getPurpose();
     }
 
-    public ArtifactPurpose sourcePurpose(String id) {
+    public String purpose(String id) {
+        String purpose = recordedPurpose(id);
+        if (purpose == null) {
+            throw new SupervisionException(409, "ARTIFACT_PURPOSE_UNKNOWN", "素材用途未核实，请重新登记来源", Map.of());
+        }
+        return purpose;
+    }
+
+    /** 非晋级派生必须原样继承已知用途，不能把未知素材当成原件。 */
+    public ArtifactPurpose inheritedPurpose(String id) {
         try {
             return ArtifactPurpose.valueOf(purpose(id));
         } catch (IllegalArgumentException invalid) {
@@ -38,10 +45,15 @@ public class ArtifactProvenance {
             return;
         }
         String id = MediaReference.managed(source) ? MediaReference.id(source) : source;
-        var purpose = sourcePurpose(id);
+        sourcePurpose(id);
+    }
+
+    public ArtifactPurpose sourcePurpose(String id) {
+        var purpose = inheritedPurpose(id);
         if (purpose != ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT && purpose != ArtifactPurpose.ORIGINAL_SOURCE) {
             throw new SupervisionException(409, "ARTIFACT_PURPOSE_MISMATCH", "请选择正式开拍的成片素材", Map.of());
         }
+        return purpose;
     }
 
     // 画布的分集端口保存的是镜头快照，必须展开后逐镜检查。个人画布产物不能直接用于项目成片。

@@ -194,7 +194,7 @@ public class OfflineJobs {
             boolean audio = input.tool() == Tool.STEM;
             intake.result(output, name, audio ? "audio/wav" : "image/png",
                     row.getId(), s.project(), ResourceCommandContext.user(s.actor(), null),
-                    provenance.sourcePurpose(input.source().mediaId()),
+                    provenance.inheritedPurpose(input.source().mediaId()),
                     register -> queue.publish(row, register, audio ? "AUDIO" : "IMAGE", file -> file));
         } finally {
             FileSystemUtils.deleteRecursively(work);

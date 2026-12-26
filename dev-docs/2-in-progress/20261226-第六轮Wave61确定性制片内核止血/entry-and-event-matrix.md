@@ -62,6 +62,7 @@
 |retrySegment、recoverTake、retryAnalysis、GenerationJobCommands.review / recoverVideo|新片段仍需预检并确认，原单补查和重做分析沿用原记录|原作业状态查询、取消、接收及保存继续开放。未知接单只查原供应商请求|
 |provider_gateway_execute_or_record、DeltaReviewAndProviderGatewayService|ProviderHealthWindow 短事务记账，ProviderRetryDispatcher 在事务外等待。复核原稿、租约、授权和模型，图视频经 J，TTS 经音频服务|phase5a-retry 加审计行号。视频任务绑定镜头修订，外部重试不得重新选择系统默认|
 |AudioGenerationController → AudioTaskService → AudioTaskWorker|原音频请求命中先重放，样声标记 TABLE_READ_VOICE_SAMPLE。听审与预演的本地生成不依赖正式批准|受理和新发送均查保闸，已有响应的 retrySave 仅重做保存|
+|画布配乐及音效 CanvasMediaJobs → CanvasAudioProcessor → SoniloAudioClient|只对 MUSIC_GENERATION、SFX_GENERATION 检查保闸。受理、创建付费意图及实际发送前均复验|已有供应商任务号的轮询、接收、回写和许可释放不受影响。AUDIO_MIX 是本地混音|
 |分集合成 VideoComposeService、ComposeBgmProcessor，管理员 ComfyUiTestService、ComfyUiTestWorker|外部配乐、音效和工作流试跑在创建及发送前查保闸。试跑核对管理员、工作流版本和输入，不占项目拍摄预算|试跑先查原 requestId，已有 providerId 继续轮询。配乐按作业和音轨识别原提交|
 |RemoteGenerationWorker.submit|准备协议请求后、创建新供应商意图前复验保闸、原参数摘要、模型、渠道及正式路由。网络请求与保存均在事务外|每个远端任务的模型及参数须与受理快照一致。保闸报 DISPATCH_GUARD_ACTIVE，已在途的轮询、回执和文件登记继续执行|
 

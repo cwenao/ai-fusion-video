@@ -1,5 +1,15 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.mapper.asset.AssetItemMapper;
+import com.stonewu.fusion.entity.asset.AssetItem;
+import com.stonewu.fusion.entity.asset.Asset;
+import com.stonewu.fusion.service.resource.ResourceCommandService;
+import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
+import com.stonewu.fusion.mapper.media.MediaBindingMapper;
+import com.stonewu.fusion.entity.media.MediaBindingEntity;
+import com.stonewu.fusion.service.media.MediaBindingObserver;
+import com.stonewu.fusion.service.resource.model.ResourceMutation;
+import com.stonewu.fusion.service.resource.model.ResourceChange;
 import com.stonewu.fusion.service.canvas.run.CanvasRunData;
 import com.stonewu.fusion.service.canvas.model.CanvasNodeKind;
 import com.stonewu.fusion.service.canvas.run.media.CanvasMediaInput;
@@ -756,5 +766,97 @@ class SupervisionWave61bAdmissionRoutingReplayIT extends SupervisionPhase5Integr
                         .projectId(projectId).stageCode("VIDEO_PROMPT").build(),
                 new CanonicalTargetKey.DirtyTargetRef("shot", shot.getId()), List.of("PROMPT_8DIM_COMPLETE")),
                 "RESOURCE_NOT_FOUND");
+    }
+
+    @Test
+    void legacyImageBindingsSurviveEditsAndCanBeClearedWithoutInventingAPurpose() throws Exception {
+        var image = tempDir.resolve("legacy-" + project.project() + ".png");
+        writePng(image, 320, 180, Color.BLUE);
+        String id = intake(image, "legacy.png", "image/png", "legacy-image", project.project(), actor);
+        clearPurpose(id);
+        var provenance = context.getBean(ArtifactProvenance.class);
+        assertThat(provenance.recordedPurpose(id)).isNull();
+        blocked(() -> provenance.sourcePurpose(id), "ARTIFACT_PURPOSE_UNKNOWN");
+        var ref = MediaReference.of(id);
+        var asset = Asset.builder().projectId(project.project()).userId(owner.getId()).ownerId(owner.getId())
+                .ownerType(1).type("scene").name("旧场景").coverUrl(ref).version(0).build();
+        assetMapper.insert(asset);
+        var location = AssetItem.builder().assetId(asset.getId()).name("山门外景").itemType("scene").build();
+        context.getBean(AssetItemMapper.class).insert(location);
+        shot.setSceneAssetItemId(location.getId());
+        shot.setImageUrl(ref);
+        shot.setFirstFrameImageUrl(ref);
+        storyboardItemMapper.updateById(shot);
+
+        var commands = context.getBean(ResourceCommandService.class);
+        var user = ResourceCommandContext.user(actor, null);
+        commands.patch(new ResourcePatchCommand("edit-cover", CanvasValueType.ASSET, asset.getId(), 0,
+                mapper.createObjectNode().put("name", "新版场景")), user);
+        commands.patch(new ResourcePatchCommand("edit-frame", CanvasValueType.SHOT, shot.getId(), 7,
+                mapper.createObjectNode().put("content", "回头望向灯光")), user);
+        var bindings = context.getBean(MediaBindingMapper.class);
+        var query = Wrappers.<MediaBindingEntity>lambdaQuery().eq(MediaBindingEntity::getMediaId, id);
+        var rows = bindings.selectList(query);
+        assertThat(rows).extracting(MediaBindingEntity::getFieldName)
+                .containsExactlyInAnyOrder("coverUrl", "imageUrl", "firstFrameImageUrl");
+        assertThat(rows).allMatch(row -> row.getPurpose() == null);
+        commands.patch(new ResourcePatchCommand("clear-cover", CanvasValueType.ASSET, asset.getId(), 1,
+                mapper.createObjectNode().putNull("coverUrl")), user);
+        commands.patch(new ResourcePatchCommand("clear-frame", CanvasValueType.SHOT, shot.getId(), 8,
+                mapper.createObjectNode().putNull("imageUrl").putNull("firstFrameImageUrl")), user);
+        assertThat(bindings.selectList(query)).isEmpty();
+        assertThat(provenance.recordedPurpose(id)).isNull();
+    }
+
+    private void clearPurpose(String id) {
+        assertThat(media.update(null, Wrappers.<MediaResourceEntity>lambdaUpdate()
+                .eq(MediaResourceEntity::getId, id).set(MediaResourceEntity::getPurpose, null))).isOne();
+    }
+
+    @Test
+    void fiveFinalBindingsRejectBothUnknownAndPreProductionSources() throws Exception {
+        String video = footage(ArtifactPurpose.PRE_PRODUCTION_GUIDE);
+        var path = tempDir.resolve("voice-" + project.project() + ".wav");
+        mediaHelper.runFfmpeg(List.of("-f", "lavfi", "-i", "sine=frequency=440:duration=1", path.toString()), 30);
+        String audio = mediaHelper.ingestGuide(project.project(), path, "voice.wav", "audio/wav",
+                "voice", actor, ArtifactPurpose.TABLE_READ_VOICE_SAMPLE, MediaKind.AUDIO).id();
+        var observer = context.getBean(MediaBindingObserver.class);
+        var tx = context.getBean(TransactionTemplate.class);
+        var provenance = context.getBean(ArtifactProvenance.class);
+        for (var code : List.of("ARTIFACT_PURPOSE_MISMATCH", "ARTIFACT_PURPOSE_UNKNOWN")) {
+            if (code.equals("ARTIFACT_PURPOSE_UNKNOWN")) {
+                clearPurpose(video);
+                clearPurpose(audio);
+                blocked(() -> provenance.inheritedPurpose(video), code);
+            }
+            blocked(() -> provenance.sourcePurpose(video), code);
+            blocked(() -> provenance.sourcePurpose(audio), code);
+            for (String field : List.of("videoUrl", "generatedVideoUrl", "composedVideoUrl", "bgmAudioUrl", "bgmSfxAudioUrl")) {
+                boolean item = field.equals("videoUrl") || field.equals("generatedVideoUrl");
+                var type = item ? CanvasValueType.SHOT : CanvasValueType.STORYBOARD_EPISODE;
+                long id = item ? shot.getId() : project.episode();
+                var change = new ResourceChange("verify", type, id, project.project(), item ? 7 : 0, false, List.of(field));
+                var mutation = new ResourceMutation(mapper.createObjectNode(), List.of(change), mapper.createObjectNode());
+                // 每次只放置一个历史字段，直接复验绑定观察器，避免写镜网关提前拒绝掩盖漏检。
+                blocked(() -> tx.executeWithoutResult(status -> {
+                    var ref = MediaReference.of(field.startsWith("bgm") ? audio : video);
+                    if (item) {
+                        storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
+                                .eq(StoryboardItem::getId, id).set(field.equals("videoUrl")
+                                        ? StoryboardItem::getVideoUrl : StoryboardItem::getGeneratedVideoUrl, ref));
+                    } else {
+                        var row = storyboardEpisodeMapper.selectById(id);
+                        switch (field) {
+                            case "composedVideoUrl" -> row.setComposedVideoUrl(ref);
+                            case "bgmAudioUrl" -> row.setBgmAudioUrl(ref);
+                            case "bgmSfxAudioUrl" -> row.setBgmSfxAudioUrl(ref);
+                            default -> throw new AssertionError(field);
+                        }
+                        storyboardEpisodeMapper.updateById(row);
+                    }
+                    observer.validateAndApply(mutation, ResourceCommandContext.user(actor, null));
+                }), code);
+            }
+        }
     }
 }

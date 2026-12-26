@@ -89,7 +89,7 @@ public class MediaBindingObserver implements ResourceMutationObserver {
         for (Binding binding : pending) {
             bindings.insert(MediaBindingEntity.builder().resourceType(binding.change().resourceType().code())
                     .resourceId(binding.change().resourceId()).fieldName(binding.field()).mediaId(binding.mediaId())
-                    .purpose(provenance.purpose(binding.mediaId()))
+                    .purpose(provenance.recordedPurpose(binding.mediaId()))
                     .resourceVersion(binding.change().version()).boundBy(context.actor().userId()).build());
         }
     }

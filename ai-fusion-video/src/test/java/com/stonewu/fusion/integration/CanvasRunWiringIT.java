@@ -1,5 +1,9 @@
 package com.stonewu.fusion.integration;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.stonewu.fusion.entity.canvas.CanvasMediaJobEntity;
+import com.stonewu.fusion.mapper.canvas.CanvasMediaJobMapper;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.mapper.media.MediaResourceMapper;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
@@ -133,6 +137,7 @@ class CanvasRunWiringIT {
     @Autowired EpisodeBgmProperties bgmProperties;
     @Autowired CacheManager caches;
     @Autowired MediaJobRepository mediaJobs;
+    @Autowired CanvasMediaJobMapper audioJobs;
     @Autowired GenerationAttemptRepository generationAttempts;
     @Autowired MediaResourceMapper mediaRecords;
     @Autowired ArtifactProvenance provenance;
@@ -1102,6 +1107,86 @@ class CanvasRunWiringIT {
         assertThat(done.at("/statistics/media/videos").asInt()).isEqualTo(2);
         assertThat(done.at("/statistics/media/videoDurationMs").asLong()).isBetween(11800L, 12600L);
         assertThat(done.at("/statistics/media/audios").asInt()).isZero();
+    }
+
+    private List<CanvasMediaJobEntity> audioJobs(long api) {
+        return audioJobs.selectList(Wrappers.<CanvasMediaJobEntity>lambdaQuery()
+                .eq(CanvasMediaJobEntity::getApiConfigId, api));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"music", "sfx"})
+    void guardBlocksNewCanvasAudioBeforeEnqueue(String operation) throws Exception {
+        var f = fixture();
+        audioModel(f);
+        String key = "guard-closed-" + f.id;
+        var scenario = new AudioScenario(false);
+        AUDIO.put(key, scenario);
+        String source = id();
+        String audio = id();
+        String media = upload(f, video(f, "green", false), "source.mp4", "video/mp4");
+        create(f, List.of(node(source, "video", Map.of("resourceId", media)),
+                node(audio, operation + "Generation", Map.of("apiConfigId", f.id, "operation", operation, "prompt", key))),
+                List.of(edge(source, "media", audio, "video", 0)));
+        system.setValue(DispatchGuard.KEY, "true");
+        try {
+            var result = awaitState(f, start(f, plan(f, "ALL", List.of(), Map.of())), "PARTIAL_FAILED");
+            assertThat(nodeResult(result, audio).path("error").asText()).contains("已暂停新生成");
+            assertThat(audioJobs(f.id)).isEmpty();
+            assertThat(scenario.posts).hasValue(0);
+        } finally {
+            system.setValue(DispatchGuard.KEY, "false");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"music", "sfx"})
+    void guardStopsQueuedAudioBeforeIntentAndDrainsAcceptedAudio(String operation) throws Exception {
+        var f = fixture();
+        audioModel(f);
+        String media = upload(f, video(f, "yellow", false), "source.mp4", "video/mp4");
+        String source = id();
+        String one = id();
+        String two = id();
+        String firstKey = "guard-drain-" + f.id + "-one";
+        String secondKey = "guard-drain-" + f.id + "-two";
+        var first = new AudioScenario(false);
+        var second = new AudioScenario(false);
+        AUDIO.put(firstKey, first);
+        AUDIO.put(secondKey, second);
+        create(f, List.of(node(source, "video", Map.of("resourceId", media)),
+                node(one, operation + "Generation", Map.of("apiConfigId", f.id, "operation", operation, "prompt", firstKey)),
+                node(two, operation + "Generation", Map.of("apiConfigId", f.id, "operation", operation, "prompt", secondKey))),
+                List.of(edge(source, "media", one, "video", 0), edge(source, "media", two, "video", 0)));
+        String run = start(f, plan(f, "ALL", List.of(), Map.of()));
+        try {
+            // 同一渠道只有一个许可。待一条取得供应商回执、另一条仍在队列时停发。
+            await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> {
+                assertThat(audioJobs(f.id)).hasSize(2);
+                assertThat(audioJobs(f.id).stream()
+                        .filter(job -> mediaJobs.submission(job.getJobId(), "audio")
+                                .map(MediaJobRepository.Submission::providerId).isPresent()).count()).isOne();
+            });
+            boolean firstSent = first.posts.get() == 1;
+            system.setValue(DispatchGuard.KEY, "true");
+            first.complete.set(true);
+            second.complete.set(true);
+            var result = awaitState(f, run, "PARTIAL_FAILED");
+            var completed = nodeResult(result, firstSent ? one : two);
+            var blocked = nodeResult(result, firstSent ? two : one);
+            assertThat(completed.path("status").asText()).isEqualTo("SUCCEEDED");
+            assertThat(completed.at("/outputs/values/audio/0/mediaId").asText()).isNotBlank();
+            assertThat(blocked.path("status").asText()).isEqualTo("FAILED");
+            assertThat(blocked.path("error").asText()).contains("已暂停新生成");
+            assertThat(blocked.path("externalId").asText()).isNotBlank();
+            assertThat(mediaJobs.submission(blocked.path("externalId").asText(), "audio")).isEmpty();
+            assertThat(audioJobs(f.id)).allMatch(row -> !row.getPermitHeld());
+            assertThat(first.posts.get() + second.posts.get()).isOne();
+        } finally {
+            first.complete.set(true);
+            second.complete.set(true);
+            system.setValue(DispatchGuard.KEY, "false");
+        }
     }
 
     @Test void audioCancellationKeepsCapacityUntilTheOriginalRemoteTaskActuallyFinishes() throws Exception {

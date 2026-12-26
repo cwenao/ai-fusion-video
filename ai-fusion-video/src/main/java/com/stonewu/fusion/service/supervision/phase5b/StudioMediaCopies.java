@@ -87,7 +87,7 @@ class StudioMediaCopies {
                 try {
                     file = media.copyManagedMediaToTemp(source, key, actor, "studio-", ".bin");
                     return media.ingestGuide(target, file, resource.name(), resource.content().mimeType(),
-                            "studio", actor, provenance.sourcePurpose(key), resource.content().kind()).id();
+                            "studio", actor, provenance.inheritedPurpose(key), resource.content().kind()).id();
                 } catch (IOException ex) {
                     throw failure(ex);
                 } finally {

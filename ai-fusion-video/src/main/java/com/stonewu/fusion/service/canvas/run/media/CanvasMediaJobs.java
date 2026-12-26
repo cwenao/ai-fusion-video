@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.canvas.run.media;
 
+import com.stonewu.fusion.service.supervision.DispatchGuard;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
@@ -48,6 +49,7 @@ public class CanvasMediaJobs {
     @Autowired
     private ArtifactProvenance provenance;
 
+    private final DispatchGuard dispatchGuard;
     private final CanvasMediaJobMapper canvasJobs;
     private final MediaJobMapper mediaJobs;
     private final ExecutionCoordinationMapper coordination;
@@ -95,6 +97,9 @@ public class CanvasMediaJobs {
         var context = ResourceCommandContext.user(run.actor(), run.canvasId());
         access.creation(run.plan().graph().projectId(), context);
         CanvasMediaRules.inputs(input.operation(), input.inputs());
+        if (CanvasMediaExecutor.AUDIO.contains(input.operation())) {
+            dispatchGuard.requireOpen();
+        }
         lockEdit(run.plan().graph().projectId(), input);
         String id = UUID.randomUUID().toString();
         mediaJobs.insertCanvasMedia(id, run.plan().graph().projectId(), run.actor().userId(),
@@ -158,6 +163,12 @@ public class CanvasMediaJobs {
         var input = input(job);
         lockEdit(job.projectId(), input);
         api(input);
+        // 作业可能已排队很久。创建新付费意图前复查，原意图仍可对账。
+        var existing = jobs.submission(job.id(), "audio");
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        dispatchGuard.requireOpen();
         canvasJobs.update(Wrappers.<CanvasMediaJobEntity>lambdaUpdate().eq(CanvasMediaJobEntity::getJobId, job.id())
                 .set(CanvasMediaJobEntity::getPermitHeld, true));
         return jobs.prepareSubmission(claim, "audio");
