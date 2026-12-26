@@ -415,6 +415,11 @@ public class VlmContinuityCriticService {
         // 先锁定治理行保证同一目标并发预审严格串行，再读取最新报告序号
         governanceService.lockTargetsForUpdate(projectId, List.of(
                 new TargetGovernanceService.TargetKey(targetKind, targetId)));
+        var beforeReport = dependencies.evaluationInput(projectId, targetKind, targetId);
+        boolean unchanged = reviewed.matches(beforeReport.targetVersion(), beforeReport.dependencyDigest());
+        if (!unchanged) {
+            throw ApprovalDependencyDigestService.stale();
+        }
         VlmCriticReportEntity previous = reportMapper.selectLatestForUpdate(projectId, targetKind, targetId);
         int nextAttempt = previous == null || previous.getAttemptNo() == null ? 1 : previous.getAttemptNo() + 1;
         int prevConsecutiveFail = previous == null || previous.getConsecutiveFailures() == null
@@ -543,11 +548,6 @@ public class VlmContinuityCriticService {
             verdict = VERDICT_ESCALATED;
         }
         // 在绑定审批依据前先保存本次视觉评分，回填决策编号和审计摘要不改变视觉依据。
-        var beforeReport = dependencies.evaluationInput(projectId, targetKind, targetId);
-        boolean unchanged = reviewed.matches(beforeReport.targetVersion(), beforeReport.dependencyDigest());
-        if (!unchanged && !runAutonomy) {
-            throw ApprovalDependencyDigestService.stale();
-        }
         VlmCriticReportEntity entity = VlmCriticReportEntity.builder()
                 .projectId(projectId)
                 .targetKind(targetKind)
@@ -628,7 +628,7 @@ public class VlmContinuityCriticService {
                                     violated.size(),
                                     0,
                                     matchedTasteTags,
-                                    summaryText, reviewed.targetVersion(), unchanged ? assessed.dependencyDigest() : null),
+                                    summaryText, reviewed.targetVersion(), assessed.dependencyDigest()),
                             actorId);
             mergedMetrics.put("autonomyAuditId", autonomyDecision.auditId());
             mergedMetrics.put("autonomyVerdict", autonomyDecision.verdict());

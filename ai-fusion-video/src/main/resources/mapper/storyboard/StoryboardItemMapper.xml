@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper">
+    <sql id="episodePredicate">
+        WHERE (storyboard_episode_id = #{episodeId} OR storyboard_scene_id IN (
+            SELECT id FROM afv_storyboard_scene WHERE episode_id = #{episodeId} AND deleted = FALSE
+        )) AND deleted = FALSE
+    </sql>
+    <select id="episodeShots" resultType="com.stonewu.fusion.entity.storyboard.StoryboardItem">
+        SELECT * FROM afv_storyboard_item
+        <include refid="episodePredicate"/>
+        ORDER BY storyboard_scene_id, sort_order, id
+    </select>
     <select id="totalDurationSeconds" resultType="long">
         SELECT CEILING(COALESCE(SUM(duration), 0)) FROM afv_storyboard_item
         WHERE storyboard_id = #{storyboardId} AND deleted = FALSE

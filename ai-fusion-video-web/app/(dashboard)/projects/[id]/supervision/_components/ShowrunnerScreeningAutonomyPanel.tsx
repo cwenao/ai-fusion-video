@@ -35,6 +35,7 @@ import {
   AUTONOMY_VERDICT_META,
   formatEpisodeTimecode,
   screeningCandidateMediaId,
+  screeningShotAt,
   SHOT_TIER_META,
 } from "@/lib/supervision-phase3b-helpers";
 
@@ -167,9 +168,7 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
       return;
     }
     const timecode = Math.max(0, Number(selectedTimecodeMs) || 0);
-    const reviewed = workspace?.timelineShots.find(
-      (shot) => shot.startTimeMs <= timecode && timecode < shot.endTimeMs,
-    );
+    const reviewed = workspace && screeningShotAt(workspace.timelineShots, timecode);
     if (actionType === "BATCH_SIGN_OFF_RANGE" && (!reviewed?.dependencyDigest || reviewed.targetVersion == null)) {
       toast.error("请在时间线上选择要签收的镜头");
       return;

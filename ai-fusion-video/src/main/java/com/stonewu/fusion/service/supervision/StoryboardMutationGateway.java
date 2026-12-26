@@ -126,6 +126,7 @@ public class StoryboardMutationGateway {
     }
 
     public void scenes(long board, long episode) {
+        evict("storyboardStatistics", board);
         evict("storyboardScene", "storyboard:" + board);
         evict("storyboardScene", "episode:" + episode);
     }

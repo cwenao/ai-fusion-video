@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
+import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
@@ -195,10 +197,13 @@ public class DecisionInboxService {
         return toView(entity);
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public boolean approvedAnimatic(Long projectId, Long decisionId, Long manifestId, String mediaId) {
         var entity = requireEntity(projectId, decisionId);
-        if (!"APPROVED_LOCKED".equals(entity.getStatus()) || !"ANIMATIC_PRE_VIZ".equals(entity.getCategory())) {
+        if (!"APPROVED_LOCKED".equals(entity.getStatus()) || !"ANIMATIC_PRE_VIZ".equals(entity.getCategory())
+                || !ApprovalScope.EPISODE_CUT.name().equals(entity.getApprovalScope())
+                || entity.getTargetVersion() == null || entity.getDependencyDigest() == null
+                || entity.getEvidenceSnapshotJson() == null || entity.getEvidenceJson() == null) {
             return false;
         }
         var proof = json.read(entity.getEvidenceJson(), MAP_TYPE);
@@ -206,8 +211,19 @@ public class DecisionInboxService {
                 || mediaId == null || !mediaId.equals(proof.get("animaticMediaId"))) {
             return false;
         }
-        dependencies.verify(entity, collectTargetIds(entity));
-        return true;
+        try {
+            return dependencies.current(entity, collectTargetIds(entity));
+        } catch (CanvasException missing) {
+            if (missing.getErrorCode() == CanvasErrorCode.RESOURCE_DELETED) {
+                return false;
+            }
+            throw missing;
+        } catch (SupervisionException drift) {
+            if ("APPROVAL_EVIDENCE_STALE".equals(drift.getErrorCode())) {
+                return false;
+            }
+            throw drift;
+        }
     }
 
     public List<DecisionView> list(Long projectId, String status, String decisionType) {

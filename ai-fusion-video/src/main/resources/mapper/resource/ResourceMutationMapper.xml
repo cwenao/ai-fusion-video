@@ -40,9 +40,7 @@
     </select>
     <select id="lockEpisodeShots" resultType="Long">
         SELECT id FROM afv_storyboard_item
-        WHERE (storyboard_episode_id = #{episodeId} OR storyboard_scene_id IN (
-            SELECT id FROM afv_storyboard_scene WHERE episode_id = #{episodeId} AND deleted = FALSE
-        )) AND deleted = FALSE ORDER BY id FOR UPDATE
+        <include refid="com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper.episodePredicate"/> ORDER BY id FOR UPDATE
     </select>
     <select id="lockProjectTitles" resultType="java.util.LinkedHashMap">
         SELECT id, version, title FROM <include refid="com.stonewu.fusion.mapper.resource.ResourceReadMapper.table"/>

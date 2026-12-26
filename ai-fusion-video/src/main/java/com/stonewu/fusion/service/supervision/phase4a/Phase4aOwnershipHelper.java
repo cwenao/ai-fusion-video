@@ -350,11 +350,7 @@ public class Phase4aOwnershipHelper {
         if (storyboardItemMapper == null || episodeId == null) {
             return List.of();
         }
-        return storyboardItemMapper.selectList(Wrappers.<StoryboardItem>lambdaQuery()
-                .eq(StoryboardItem::getStoryboardEpisodeId, episodeId)
-                .orderByAsc(StoryboardItem::getStoryboardSceneId)
-                .orderByAsc(StoryboardItem::getSortOrder)
-                .orderByAsc(StoryboardItem::getId));
+        return storyboardItemMapper.episodeShots(episodeId);
     }
 
     public List<StoryboardItem> findShotsByScene(Long projectId, Long sceneId) {

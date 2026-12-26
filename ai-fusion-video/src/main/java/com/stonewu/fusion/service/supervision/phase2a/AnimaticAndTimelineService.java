@@ -34,6 +34,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -798,6 +799,7 @@ public class AnimaticAndTimelineService {
         }
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PreVideoReadinessView getPreVideoReadiness(Long projectId, Long episodeId, Long sceneId) {
         if (ownershipValidator != null) {
             ownershipValidator.verifyOptionalEpisodeOwnership(projectId, episodeId);

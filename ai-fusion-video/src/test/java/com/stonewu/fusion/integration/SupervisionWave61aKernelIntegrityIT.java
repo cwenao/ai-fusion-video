@@ -27,7 +27,22 @@ import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticSer
 import com.stonewu.fusion.service.supervision.phase4a.SubShotSurgeryAndMangaFxService;
 import com.stonewu.fusion.service.supervision.phase4a.Phase4aMediaCompositorHelper.TimeRangeMs;
 import com.stonewu.fusion.service.supervision.phase5b.AttentionTriageAndCanvasRedlineService;
+import com.stonewu.fusion.mapper.supervision.phase2a.ShotPlanContinuityLinkMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.TimelineManifestMapper;
+import com.stonewu.fusion.service.supervision.phase2a.LocalDeterministicVisionAnalyzer;
+import com.stonewu.fusion.service.supervision.phase2a.MultimodalVisionProvider;
+import com.stonewu.fusion.service.supervision.phase2a.SeriesBibleService;
+import com.stonewu.fusion.service.supervision.phase2a.StoryboardPacingPlannerService;
+import com.stonewu.fusion.service.supervision.phase2a.VlmContinuityCriticService;
+import org.aopalliance.intercept.MethodInterceptor;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
+import org.springframework.aop.support.NameMatchMethodPointcut;
+import org.springframework.beans.factory.config.BeanDefinition;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Role;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -36,6 +51,7 @@ import org.springframework.cache.CacheManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.awt.Color;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.concurrent.Future;
@@ -88,6 +104,43 @@ class SupervisionWave61aKernelIntegrityIT extends SupervisionPhase5IntegrationSu
     private SubShotSurgeryAndMangaFxService surgery;
     @Autowired
     private TableReadSessionMapper sessions;
+
+    @Autowired
+    private VlmContinuityCriticService vlm;
+    @Autowired
+    private ShotPlanContinuityLinkMapper links;
+    @Autowired
+    private TimelineManifestMapper manifests;
+    @Autowired
+    private SeriesBibleService bible;
+
+    // 在真实 FFmpeg 采样和本地评分后提交一次换片，不替换评分结果。
+    private static final ThreadLocal<Runnable> AFTER_VISION = new ThreadLocal<>();
+
+    @TestConfiguration
+    static class VisionBarrier {
+        @Bean
+        @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
+        DefaultPointcutAdvisor driftBetweenEvaluationAndSave() {
+            var pointcut = new NameMatchMethodPointcut();
+            pointcut.setClassFilter(type -> LocalDeterministicVisionAnalyzer.class.isAssignableFrom(type)
+                    || StoryboardPacingPlannerService.class.isAssignableFrom(type));
+            pointcut.setMappedNames("evaluate", "attachTailFrameToOutgoingLinks");
+            return new DefaultPointcutAdvisor(pointcut, (MethodInterceptor) invocation -> {
+                var change = AFTER_VISION.get();
+                if (change != null && invocation.getMethod().getName().equals("attachTailFrameToOutgoingLinks")) {
+                    throw new AssertionError("过期尾帧不应进入衔接链");
+                }
+                var output = invocation.proceed();
+                if (change != null && output instanceof MultimodalVisionProvider.VisionEvaluation result) {
+                    assertThat(result.overallScore()).isGreaterThanOrEqualTo(80);
+                    assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                    change.run();
+                }
+                return output;
+            });
+        }
+    }
 
     private Fixture f;
     private User owner;
@@ -237,6 +290,7 @@ class SupervisionWave61aKernelIntegrityIT extends SupervisionPhase5IntegrationSu
         rigs.insert(rig);
         lock(source, "storyboardEpisode", source.episode(), owner);
         var request = new Handover(source.project(), source.episode(), f.episode(), Map.of(key, mapping));
+        assertThat(boards.getStatistics(f.board()).sceneCount()).isOne();
         assertThat(boards.listScenesByEpisode(f.episode())).hasSize(1);
         assertThat(boards.listScenesByStoryboard(f.board())).hasSize(1);
         for (String invalid : List.of(" ", "0", "-1", "01", "x", "9223372036854775808")) {
@@ -265,15 +319,22 @@ class SupervisionWave61aKernelIntegrityIT extends SupervisionPhase5IntegrationSu
         var bindings = mapper.readTree(audit.getInheritedManifestJson()).path("bindings");
         assertThat(bindings.path(key).asText()).isEqualTo(mapping);
         assertThat(bindings.path("ASSET:" + missing.getId()).asText()).startsWith("ASSET:").isNotEqualTo("ASSET:" + missing.getId());
+        assertThat(boards.getStatistics(f.board()).sceneCount()).isEqualTo(2);
         assertThat(boards.listScenesByEpisode(f.episode())).hasSize(2);
         assertThat(boards.listScenesByStoryboard(f.board())).hasSize(2);
     }
 
-    @Test
-    void tableReadIgnoresPricingAndRouteButRejectsDialogueVoiceOrBindingDrift() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void tableReadIgnoresPricingAndRouteButRejectsDialogueVoiceOrBindingDrift(boolean sceneOnly) throws Exception {
         long id = emptyShot(f).getId();
+        if (sceneOnly) {
+            storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
+                    .eq(StoryboardItem::getId, id).set(StoryboardItem::getStoryboardEpisodeId, null));
+            assertThat(storyboardItemMapper.episodeShots(f.episode())).extracting(StoryboardItem::getId).containsExactly(id);
+        }
         var hero = asset(f.project());
-        var audio = tempDir.resolve("voice.wav");
+        var audio = tempDir.resolve("voice-" + id + ".wav");
         mediaHelper.runFfmpeg(List.of("-f", "lavfi", "-i", "sine=frequency=440:duration=2", audio.toString()), 60);
         String sample = intake(audio, "voice.wav", "audio/wav", "voice", f.project(), actor);
         var voice = VoiceCastBindingEntity.builder().projectId(f.project()).characterAssetId(hero.getId())
@@ -293,6 +354,26 @@ class SupervisionWave61aKernelIntegrityIT extends SupervisionPhase5IntegrationSu
                 f.episode(), id, "A_CORE", null, 1, 30, true, 1, null, null, List.of(), null, 3.0, false, Map.of()));
         assertThat(dependencies.audio(f.project(), f.episode(), read.renderedAudioMediaId(), 1).dependencyDigest()).isEqualTo(digest);
         assertThat(vocal.getTableRead(f.project(), f.episode()).humanApproved()).isTrue();
+        // 原镜头已移除，仍归属本集的表演谱依然是渲染输入。
+        var removed = emptyShot(f);
+        storyboardItemMapper.deleteById(removed.getId());
+        var extra = VocalActingScoreEntity.builder().projectId(f.project()).shotId(removed.getId()).episodeId(f.episode())
+                .speakerCharacterId(hero.getId()).prosodyGatePassed(1).sourceAudioMediaId(sample)
+                .dialogueText("旁白").emotionTag("SAD").build();
+        scores.insert(extra);
+        assertThat(vocal.getTableRead(f.project(), f.episode()).humanApproved()).isFalse();
+        scores.deleteById(extra.getId());
+        assertThat(vocal.getTableRead(f.project(), f.episode()).humanApproved()).isTrue();
+        // 场次还未分配镜头时，声学环境也属于该集。删除新预设后应恢复原证据。
+        var second = StoryboardScene.builder().storyboardId(f.board()).episodeId(f.episode())
+                .sceneNumber("S2").sceneHeading("长廊").version(0).build();
+        storyboardSceneMapper.insert(second);
+        var room = SceneAcousticRigEntity.builder().projectId(f.project()).sceneId(second.getId())
+                .spacePreset("DRY_STUDIO").build();
+        acousticRigMapper.insert(room);
+        assertThat(vocal.getTableRead(f.project(), f.episode()).humanApproved()).isFalse();
+        acousticRigMapper.deleteById(room.getId());
+        assertThat(vocal.getTableRead(f.project(), f.episode()).humanApproved()).isTrue();
         storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate().eq(StoryboardItem::getId, id)
                 .set(StoryboardItem::getDialogue, "改词"));
         assertThat(vocal.getTableRead(f.project(), f.episode()).humanApproved()).isFalse();
@@ -308,6 +389,164 @@ class SupervisionWave61aKernelIntegrityIT extends SupervisionPhase5IntegrationSu
                 .set(VocalActingScoreEntity::getSourceAudioMediaId, read.renderedAudioMediaId()));
         assertThat(vocal.getTableRead(f.project(), f.episode()).humanApproved()).isFalse();
         assertThatThrownBy(() -> vocal.approveOrGetTableRead(f.project(), approve, owner.getId(), true)).hasMessageContaining("重新审阅");
+    }
+
+    @Test
+    void absentAddressCannotCollideWithLiteralValue() {
+        var absent = dependencies.fingerprint(f.project(), null);
+        assertThat(dependencies.fingerprint(f.project(), "  ")).isEqualTo(absent);
+        assertThat(dependencies.fingerprint(f.project(), "ABSENT")).isNotEqualTo(absent);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void changedSourceCannotPublishScoreTailFrameOrAutoApproval(boolean auto) throws Exception {
+        enable();
+        String original = video(25);
+        String replacement = video(24);
+        long id = shot(f, 1, original).getId();
+        var edge = ShotPlanContinuityLinkEntity.builder().projectId(f.project()).sceneId(f.scene())
+                .fromShotId(id).toShotId(shot(f, 2, original).getId()).chainGroupId("A")
+                .transitionLinkMode("TAIL_TO_HEAD_FRAME").build();
+        links.insert(edge);
+        var request = new VlmContinuityCriticService.CriticEvaluateRequest("shot", id, original, "2x2", 3,
+                60, 40, List.of(), auto, List.of(), "B_TRANSITION", null);
+        AFTER_VISION.set(() -> storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
+                .eq(StoryboardItem::getId, id).set(StoryboardItem::getVideoUrl, MediaReference.of(replacement))));
+        try {
+            assertThatThrownBy(() -> vlm.evaluate(f.project(), request, actor))
+                    .isInstanceOfSatisfying(SupervisionException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo("APPROVAL_EVIDENCE_STALE"));
+        } finally {
+            AFTER_VISION.remove();
+        }
+        assertThat(storyboardItemMapper.selectById(id).getVideoUrl()).isEqualTo(MediaReference.of(replacement));
+        assertThat(critics.selectCount(Wrappers.<VlmCriticReportEntity>lambdaQuery()
+                .eq(VlmCriticReportEntity::getProjectId, f.project()))).isZero();
+        assertThat(links.selectById(edge.getId()).getTailFrameMediaId()).isNull();
+        assertThat(countEvents(f.project(), "GENERATION_COMPLETED")).isZero();
+        assertThat(countEvents(f.project(), "CRITIC_SELF_HEAL_REQUIRED")).isZero();
+        assertThat(countEvents(f.project(), "AUTONOMY_AUTO_APPROVED")).isZero();
+        var current = dependencies.target(f.project(), "shot", id);
+        var retry = new AutonomyPolicyAndScreeningService.EvaluateAutonomyRequest(f.episode(), "shot", id,
+                null, "B_TRANSITION", null, true, 0, 0, List.of(), null,
+                current.targetVersion(), current.dependencyDigest());
+        assertThat(autonomy.evaluateAutonomyGate(f.project(), retry, owner.getId()).autoApproved()).isFalse();
+    }
+
+    @Test
+    void namedAndOverflowRigKeysRemainEvidenceWithoutBecomingAssetIds() {
+        var shot = emptyShot(f);
+        var hero = asset(f.project());
+        var rig = bible.upsertSceneRig(f.project(), new SeriesBibleService.SceneRigUpsertRequest(1, f.scene(),
+                "山门", null, "左侧", "暖色", "向东", null, Map.of("角色甲", "A",
+                "9223372036854775808", "B", hero.getId().toString(), "C"), List.of(), null, null), owner.getId());
+        var before = signOff.getTargetDiff(f.project(), "shot", shot.getId());
+        var evaluation = dependencies.evaluationInput(f.project(), "shot", shot.getId());
+        assertThat(evaluation.snapshot()).contains("角色甲", "9223372036854775808");
+        var change = new SeriesBibleService.SceneRigUpsertRequest(1, f.scene(), "山门", null, "左侧", "暖色",
+                "向东", null, Map.of("角色甲", "D", "9223372036854775808", "B", hero.getId().toString(), "C"),
+                List.of(), null, rig.version());
+        bible.upsertSceneRig(f.project(), change, owner.getId());
+        assertThat(signOff.getTargetDiff(f.project(), "shot", shot.getId()).dependencyDigest())
+                .isNotEqualTo(before.dependencyDigest());
+    }
+
+    @Test
+    void approvedAnimaticIsReadWithoutGovernanceLockAndLegacyOrDriftedRowsArePending() throws Exception {
+        long shotId = emptyShot(f).getId();
+        var manifest = TimelineManifestEntity.builder().projectId(f.project()).episodeId(f.episode())
+                .title("预演").scopeKey("EP:" + f.episode()).videoClipsJson("[]").animaticMediaId("preview").build();
+        manifests.insert(manifest);
+        var decision = decisions.submit(f.project(), new DecisionInboxService.SubmitDecisionRequest(
+                "MILESTONE_LOCK", "ANIMATIC_PRE_VIZ", "确认预演", null, TargetKinds.STORYBOARD_EPISODE, f.episode(),
+                List.of(f.episode()), Map.of("manifestId", manifest.getId(), "animaticMediaId", "preview"),
+                "DIRECTOR", null, false), owner.getId());
+        manifest.setAnimaticDecisionId(decision.id());
+        manifests.updateById(manifest);
+        decisions.decide(f.project(), decision.id(), new DecisionInboxService.DecideRequest(
+                "APPROVE_AND_LOCK", null, List.of(), null, null, null, 0), owner.getId());
+        // 其他事务独占治理行时，同集 GET 仍可完成，且不能为此写入任何状态。
+        try (var reader = Executors.newSingleThreadExecutor()) {
+            transaction.executeWithoutResult(status -> {
+                governanceService.lockRowForUpdate(f.project(), TargetKinds.STORYBOARD_EPISODE, f.episode());
+                var result = reader.submit(() -> timeline.getPreVideoReadiness(f.project(), f.episode(), null));
+                try {
+                    assertThat(result.get(5, TimeUnit.SECONDS).animaticApproved()).isTrue();
+                } catch (Exception failure) {
+                    throw new AssertionError("只读预演不应等待审批锁", failure);
+                }
+            });
+        }
+        var signed = inbox.selectById(decision.id());
+        inbox.update(null, Wrappers.<DecisionInboxEntity>lambdaUpdate().eq(DecisionInboxEntity::getId, decision.id())
+                .set(DecisionInboxEntity::getTargetVersion, null).set(DecisionInboxEntity::getDependencyDigest, null)
+                .set(DecisionInboxEntity::getEvidenceSnapshotJson, null).set(DecisionInboxEntity::getApprovalScope, null));
+        var legacy = timeline.getPreVideoReadiness(f.project(), f.episode(), null);
+        assertThat(legacy.animaticRendered()).isTrue();
+        assertThat(legacy.decisionStatus()).isEqualTo("APPROVED_LOCKED");
+        assertThat(legacy.animaticApproved()).isFalse();
+        String url = "/api/projects/" + f.project() + "/supervision/phase2a/timeline/pre-video-readiness?episodeId=" + f.episode();
+        var response = rawRequest(jwt(owner), "GET", url, null);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(mapper.readTree(response.body()).at("/data/animaticApproved").booleanValue()).isFalse();
+        inbox.updateById(signed);
+        assertThat(timeline.getPreVideoReadiness(f.project(), f.episode(), null).animaticApproved()).isTrue();
+        storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate().eq(StoryboardItem::getId, shotId)
+                .set(StoryboardItem::getVersion, 1));
+        var drifted = rawRequest(jwt(owner), "GET", url, null);
+        assertThat(drifted.statusCode()).isEqualTo(200);
+        assertThat(mapper.readTree(drifted.body()).at("/data/animaticApproved").booleanValue()).isFalse();
+    }
+
+    @Test
+    void lookdevUsesParentAssetAndOnlyMatchingTypedAnchors() {
+        var hero = asset(f.project());
+        var item = AssetItem.builder().id(90001L).assetId(hero.getId()).name("定妆").itemType("character").build();
+        assetItems.insert(item);
+        var variant = BibleCharacterVariantEntity.builder().id(80001L).projectId(f.project())
+                .characterAssetId(hero.getId()).variantCode("DUSK").variantName("黄昏").appearanceTraits("蓝衣").build();
+        variantMapper.insert(variant);
+        var look = anchor("CHARACTER_VARIANT", variant.getId());
+        var unrelatedProp = anchor("PROP", variant.getId());
+        var unrelatedCharacter = anchor("CHARACTER_VARIANT", hero.getId());
+        var prop = anchor("PROP", hero.getId());
+        var main = dependencies.target(f.project(), TargetKinds.ASSET, hero.getId());
+        var child = dependencies.target(f.project(), TargetKinds.ASSET_ITEM, item.getId());
+        for (var unrelated : List.of(unrelatedProp, unrelatedCharacter)) {
+            unrelated.setHeightCm(BigDecimal.valueOf(181));
+            anchors.updateById(unrelated);
+        }
+        assertThat(dependencies.target(f.project(), TargetKinds.ASSET, hero.getId())).isEqualTo(main);
+        assertThat(dependencies.target(f.project(), TargetKinds.ASSET_ITEM, item.getId())).isEqualTo(child);
+        var pendingMain = lookdevDecision(TargetKinds.ASSET, hero.getId());
+        var pendingChild = lookdevDecision(TargetKinds.ASSET_ITEM, item.getId());
+        for (var relevant : List.of(look, prop)) {
+            var previousMain = dependencies.target(f.project(), TargetKinds.ASSET, hero.getId());
+            var previousChild = dependencies.target(f.project(), TargetKinds.ASSET_ITEM, item.getId());
+            relevant.setHeightCm(BigDecimal.valueOf(183));
+            anchors.updateById(relevant);
+            assertThat(dependencies.target(f.project(), TargetKinds.ASSET, hero.getId()).dependencyDigest())
+                    .isNotEqualTo(previousMain.dependencyDigest());
+            assertThat(dependencies.target(f.project(), TargetKinds.ASSET_ITEM, item.getId()).dependencyDigest())
+                    .isNotEqualTo(previousChild.dependencyDigest());
+            if (relevant == look) {
+                refuse(pendingMain);
+                refuse(pendingChild);
+            }
+        }
+    }
+
+    private long lookdevDecision(String kind, long id) {
+        return decisions.submit(f.project(), new DecisionInboxService.SubmitDecisionRequest("MILESTONE_LOCK",
+                "ASSET_LOOKDEV", "定妆", null, kind, id, null, Map.of(), "DIRECTOR", null, false), owner.getId()).id();
+    }
+
+    private VisualAnchorMatrixEntity anchor(String kind, long id) {
+        var row = VisualAnchorMatrixEntity.builder().projectId(f.project()).targetKind(kind).targetId(id)
+                .completenessScore(100).gatePassed(1).build();
+        anchors.insert(row);
+        return row;
     }
 
     private void checkCaches(long id, int version) {

@@ -10,6 +10,9 @@ export interface ReviewShot {
   mediaId: string;
   version: number;
   evidence: string;
+  videoUrlDigest: string | null;
+  generatedVideoUrlDigest: string | null;
+  dependencyDigest: string | null;
   durationMs: number;
   color: "GREEN" | "AMBER" | "RED";
   reasons: string[];
