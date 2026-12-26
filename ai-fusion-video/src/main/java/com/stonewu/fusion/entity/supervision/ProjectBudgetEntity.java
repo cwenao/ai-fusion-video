@@ -29,4 +29,5 @@ public class ProjectBudgetEntity {
     private Integer hardStopEnabled;
     private Integer version;
     private LocalDateTime updateTime;
+    private Integer audioQuoteUpperBound;
 }

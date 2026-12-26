@@ -11,7 +11,12 @@ import java.util.Map;
 /** 服务端固定的项目生成范围，随内核快照持久化并传给子任务。 */
 public record ProjectGenerationScope(long projectId, ProjectMediaPipeline pipeline, Long sceneId,
                                      List<Long> targetIds, boolean regenerate, String requestHash, String principalKey,
-                                     Map<Long, String> routeDigests) {
+                                     Map<Long, String> routeDigests, Long productionRunId, Long runEpoch) {
+    public ProjectGenerationScope(long projectId, ProjectMediaPipeline pipeline, Long sceneId,
+            List<Long> targetIds, boolean regenerate, String requestHash, String principalKey, Map<Long, String> routeDigests) {
+        this(projectId, pipeline, sceneId, targetIds, regenerate, requestHash, principalKey, routeDigests, null, null);
+    }
+
     public ProjectGenerationScope(long projectId, ProjectMediaPipeline pipeline, Long sceneId,
                                   List<Long> targetIds, boolean regenerate, String requestHash, String principalKey) {
         this(projectId, pipeline, sceneId, targetIds, regenerate, requestHash, principalKey, Map.of());

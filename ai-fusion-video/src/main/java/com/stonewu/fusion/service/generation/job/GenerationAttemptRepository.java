@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.stonewu.fusion.entity.generation.GenerationAttemptEntity;
@@ -23,6 +24,7 @@ import java.time.LocalDateTime;
 @Repository
 @RequiredArgsConstructor
 public class GenerationAttemptRepository {
+    private final ChargeLedgerService charges;
     private final GenerationAttemptMapper attempts;
     private final RemoteGenerationJobMapper remoteJobs;
     private final CanvasJson json;
@@ -129,6 +131,7 @@ public class GenerationAttemptRepository {
             }
             return;
         }
+        charges.accepted(previous.jobId());
         attempts.acknowledge(receipt.providerTaskId(), receipt.result() == null ? null : json.write(receipt.result()),
                 id);
     }

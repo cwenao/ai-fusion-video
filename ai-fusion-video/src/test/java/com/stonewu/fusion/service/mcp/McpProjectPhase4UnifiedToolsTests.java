@@ -41,7 +41,7 @@ import static org.mockito.Mockito.mock;
  * 1. 全仓唯一注册 MCP 工具数精确为 198；
  * 2. 前四轮监督与 AI-Native MCP 工具精确为 112（81 + 15 + 16）；
  * 3. Schema 与 Handler 100% 一一注册、零重复、零缺失、零宿主机 localFilePath；
- * 4. SKILL.md 与 McpProjectTool.java（112 监督工具）及 Phase2bEventTypes.ALL（27 类事件）100% 精确对齐。
+ * 4. SKILL.md 与 McpProjectTool.java（112 监督工具）及 Phase2bEventTypes.ALL（28 类事件）100% 精确对齐。
  */
 class McpProjectPhase4UnifiedToolsTests {
     private static final List<String> PHASE1_TO_3_SUPERVISION_TOOLS = List.of(
@@ -212,10 +212,10 @@ class McpProjectPhase4UnifiedToolsTests {
         // END PHASE 5A
         assertThat(rpcUnique).containsAll(supervisionTools);
 
-        // 27 类 Outbox 事件在 Phase2bEventTypes.ALL 与订阅/拉取 Schema 100% 精确对齐
+        // 28 类 Outbox 事件在 Phase2bEventTypes.ALL 与订阅/拉取 Schema 100% 精确对齐
         // BEGIN PHASE 5A
         // BEGIN PHASE 5B
-        assertThat(Phase2bEventTypes.ALL).hasSize(27);
+        assertThat(Phase2bEventTypes.ALL).hasSize(28).contains("DISPATCH_PLAN_SETTLED");
         // END PHASE 5B
         // END PHASE 5A
         assertThat(Phase2bEventTypes.ALL).contains(
@@ -233,7 +233,7 @@ class McpProjectPhase4UnifiedToolsTests {
             assertThat(pullWire).as("EVENT_OUTBOX_PULL 缺失事件 %s", ev).contains("\"" + ev + "\"");
         }
 
-        // SKILL.md 100% 覆盖全部 112 个监督工具与全部 27 类事件，且零未知工具名
+        // SKILL.md 100% 覆盖全部 112 个监督工具与全部 28 类事件，且零未知工具名
         Path skillPath = Path.of("..", ".agents", "skills", "fusion-multi-model-orchestration", "SKILL.md");
         String skill = Files.readString(skillPath, StandardCharsets.UTF_8);
         assertThat(skill).contains("126 个监督与 AI-Native 工具").contains("198 个 MCP 工具");

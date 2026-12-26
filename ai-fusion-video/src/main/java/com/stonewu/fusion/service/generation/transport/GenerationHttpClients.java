@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.transport;
 
+import com.stonewu.fusion.service.supervision.kernel.ProviderBilling;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
 import okhttp3.MediaType;
@@ -43,7 +44,7 @@ public final class GenerationHttpClients {
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .addInterceptor(chain -> {
-                    var request = chain.request();
+                    var request = ProviderBilling.identify(chain.request());
                     var builder = request.newBuilder().tag(ExchangePermit.class, new ExchangePermit());
                     if (request.body() != null) {
                         builder.method(request.method(), new SingleUseBody(request.body()));

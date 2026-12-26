@@ -115,7 +115,7 @@ class SoniloAudioClientTests {
     }
 
     @Test
-    void awaitTaskPollsUntilSucceededAndExtractsTrack() {
+    void eachQueryReturnsImmediatelyAndExtractsFinalTrack() {
         AtomicInteger polls = new AtomicInteger();
         server.createContext("/v1/tasks/task-1", exchange -> {
             if (polls.incrementAndGet() < 3) {
@@ -126,7 +126,10 @@ class SoniloAudioClientTests {
             }
         });
 
-        var task = client.awaitTask(apiConfig, "task-1");
+        assertThat(client.queryOnce(apiConfig, "task-1").getStr("status")).isEqualTo("processing");
+        assertThat(polls.get()).isOne();
+        assertThat(client.queryOnce(apiConfig, "task-1").getStr("status")).isEqualTo("processing");
+        var task = client.queryOnce(apiConfig, "task-1");
         SoniloAudioTrack track = client.extractPrimaryTrack(task, "task-1");
 
         assertThat(polls.get()).isEqualTo(3);
@@ -143,12 +146,12 @@ class SoniloAudioClientTests {
     }
 
     @Test
-    void awaitTaskFailedThrowsReadableMessageWithRefundNote() {
+    void queryFailedThrowsReadableMessageWithRefundNote() {
         server.createContext("/v1/tasks/task-2", exchange ->
                 respond(exchange, 200, "{\"status\":\"failed\",\"refunded\":true,"
                         + "\"error\":{\"message\":\"video decode error\"}}"));
 
-        assertThatThrownBy(() -> client.awaitTask(apiConfig, "task-2"))
+        assertThatThrownBy(() -> client.queryOnce(apiConfig, "task-2"))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("video decode error")
                 .hasMessageContaining("费用已自动退还");
@@ -159,7 +162,7 @@ class SoniloAudioClientTests {
         server.createContext("/v1/tasks/task-3", exchange ->
                 respond(exchange, 200, "{\"status\":\"succeeded\"}"));
 
-        var task = client.awaitTask(apiConfig, "task-3");
+        var task = client.queryOnce(apiConfig, "task-3");
 
         assertThatThrownBy(() -> client.extractPrimaryTrack(task, "task-3"))
                 .isInstanceOf(BusinessException.class)

@@ -169,7 +169,9 @@ class McpProjectPhase3bSupervision {
             });
             case SEASON_DAG_CLAIM_NEXT -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
                 var result = seasonDagService.claimNextReadyNode(
-                        projectId, id(args, "batchId"), args.path("workerId").asText());
+                        projectId, id(args, "batchId"), args.path("workerId").asText(), grant.principal(),
+                        args.hasNonNull("linkedRunId") ? id(args, "linkedRunId") : null,
+                        args.hasNonNull("runEpoch") ? args.path("runEpoch").asLong() : null);
                 return json.object(result);
             });
             case SEASON_DAG_NODE_COMPLETE -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
@@ -177,9 +179,10 @@ class McpProjectPhase3bSupervision {
                         args.path("status").asText("SUCCEEDED"),
                         args.hasNonNull("actualUnits") ? args.path("actualUnits").intValue() : 0,
                         args.hasNonNull("linkedRunId") ? id(args, "linkedRunId") : null,
-                        args.path("workerId").asText(null));
+                        args.path("workerId").asText(null), args.path("attempt").asLong(),
+                        args.path("leaseToken").asText(null), args.path("runEpoch").asLong());
                 var batch = seasonDagService.completeDagNode(
-                        projectId, id(args, "batchId"), id(args, "nodeId"), req);
+                        projectId, id(args, "batchId"), id(args, "nodeId"), req, grant.principal());
                 return json.object(Map.of("batch", batch));
             });
             case SEASON_CIRCUIT_TRIP -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {

@@ -1,22 +1,15 @@
 package com.stonewu.fusion.integration;
 
-import com.stonewu.fusion.mapper.system.SystemConfigMapper;
-import com.stonewu.fusion.mapper.execution.ExecutionRecoveryDecisionMapper;
-
-import com.stonewu.fusion.mapper.production.DeviceGroupMapper;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
+import com.stonewu.fusion.service.supervision.kernel.EpisodeScheduleCircuitBreakerService;
 import com.stonewu.fusion.service.production.DeviceGroups;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.ai.AiModel;
-import com.stonewu.fusion.mapper.ai.AiModelMapper;
-import com.stonewu.fusion.mapper.canvas.CanvasRunMapper;
-import com.stonewu.fusion.mapper.canvas.CanvasTextJobMapper;
-import com.stonewu.fusion.mapper.execution.ExecutionCoordinationMapper;
-import com.stonewu.fusion.mapper.generation.AsyncOutboxMapper;
-import com.stonewu.fusion.mapper.generation.GenerationAttemptMapper;
-import com.stonewu.fusion.mapper.generation.GenerationSubmissionMapper;
+
 import com.stonewu.fusion.mapper.generation.RemoteGenerationJobMapper;
-import com.stonewu.fusion.mapper.media.MediaJobMapper;
+
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.generation.job.GenerationAttemptRepository;
@@ -128,14 +121,12 @@ class GenerationJobPersistenceIT {
         var manager = new DataSourceTransactionManager(source);
         transactions = new TransactionTemplate(manager);
         context = new AnnotationConfigApplicationContext();
-        MybatisTestSupport.register(context, source, GenerationSubmissionMapper.class, RemoteGenerationJobMapper.class,
-                DeviceGroupMapper.class, SystemConfigMapper.class, ExecutionRecoveryDecisionMapper.class,
-                GenerationAttemptMapper.class, AiModelMapper.class, ExecutionCoordinationMapper.class,
-                AsyncOutboxMapper.class, MediaJobMapper.class, CanvasRunMapper.class, CanvasTextJobMapper.class);
+        MybatisTestSupport.register(context, source);
         context.registerBean(JdbcTemplate.class, () -> jdbc);
         context.registerBean(PlatformTransactionManager.class, () -> manager);
         context.registerBean(TransactionTemplate.class, () -> transactions);
         context.registerBean(ObjectMapper.class, () -> new ObjectMapper().findAndRegisterModules());
+        context.register(ChargeLedgerService.class, RunEpochService.class, EpisodeScheduleCircuitBreakerService.class);
         context.register(Transactions.class, CanvasJson.class, DeviceGroups.class, GenerationJobRepository.class,
                 GenerationAttemptRepository.class, GenerationOutbox.class);
         context.refresh();

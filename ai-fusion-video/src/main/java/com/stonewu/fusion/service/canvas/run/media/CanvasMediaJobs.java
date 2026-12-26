@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.canvas.run.media;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
@@ -54,6 +55,7 @@ public class CanvasMediaJobs {
     private final MediaJobMapper mediaJobs;
     private final ExecutionCoordinationMapper coordination;
     private final CanvasJson json;
+    private final ChargeLedgerService charges;
     private final MediaJobRepository jobs;
     private final MediaJobFence fence;
     private final GenerationOutbox outbox;
@@ -210,6 +212,9 @@ public class CanvasMediaJobs {
                 json.write(checkpoint), claim.id(), claim.owner(), claim.epoch());
         if (changed != 1) {
             throw MediaJobFence.lost();
+        }
+        if ("UNKNOWN_SUBMISSION".equals(status)) {
+            charges.freezeUnknown(job.id());
         }
         canvasJobs.update(Wrappers.<CanvasMediaJobEntity>lambdaUpdate().eq(CanvasMediaJobEntity::getJobId, job.id())
                 .set(CanvasMediaJobEntity::getPermitHeld, holdPermit));

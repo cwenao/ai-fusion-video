@@ -32,4 +32,9 @@ public class SeasonEpisodeDagNodeEntity {
     private Integer actualUnits;
     private String freezeReason;
     private LocalDateTime updatedAt;
+    private String claimedPrincipalKey;
+    private Long claimAttempt;
+    private String claimedLeaseToken;
+    private Long claimedRunEpoch;
+    private LocalDateTime claimExpiresAt;
 }

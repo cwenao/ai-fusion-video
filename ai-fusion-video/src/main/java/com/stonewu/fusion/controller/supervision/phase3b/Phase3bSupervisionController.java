@@ -1,5 +1,6 @@
 package com.stonewu.fusion.controller.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import com.stonewu.fusion.common.CommonResult;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.CanvasActorResolver;
@@ -248,7 +249,7 @@ public class Phase3bSupervisionController {
         return CommonResult.success(seasonDagService.createAndStartBatch(projectId, req));
     }
 
-    public record ClaimNextReq(String workerId) {
+    public record ClaimNextReq(String workerId, Long linkedRunId, Long runEpoch) {
     }
 
     @Operation(summary = "并发安全领活下一个 READY 的 DAG 节点")
@@ -258,7 +259,8 @@ public class Phase3bSupervisionController {
             @PathVariable Long batchId,
             @RequestBody ClaimNextReq req) {
         access.requireProjectEditor(projectId, actors.current());
-        return CommonResult.success(seasonDagService.claimNextReadyNode(projectId, batchId, req.workerId()));
+        return CommonResult.success(seasonDagService.claimNextReadyNode(projectId, batchId, req.workerId(),
+                principal(), req.linkedRunId(), req.runEpoch()));
     }
 
     @Operation(summary = "回填 DAG 节点完成状态并自动解锁下游节点")
@@ -269,7 +271,7 @@ public class Phase3bSupervisionController {
             @PathVariable Long nodeId,
             @RequestBody SeasonBatchDagAndCircuitBreakerService.CompleteNodeRequest req) {
         access.requireProjectEditor(projectId, actors.current());
-        return CommonResult.success(seasonDagService.completeDagNode(projectId, batchId, nodeId, req));
+        return CommonResult.success(seasonDagService.completeDagNode(projectId, batchId, nodeId, req, principal()));
     }
 
     @Operation(summary = "触发跨集血缘实时熔断器冻结受波及其他集数节点")
@@ -293,5 +295,10 @@ public class Phase3bSupervisionController {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
         return CommonResult.success(seasonDagService.recoverCircuitBreaker(projectId, batchId, req, actor.userId()));
+    }
+
+    private ExecutionPrincipal principal() {
+        var actor = actors.current();
+        return new ExecutionPrincipal(actor.userId(), actor.teamId(), null);
     }
 }

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.json.JSONObject;
@@ -45,6 +46,7 @@ public class AudioTaskRunner {
     private final MediaResourceQueries resources;
     private final MediaIntakeService intake;
     private final CanvasJson json;
+    private final ChargeLedgerService charges;
     private final AudioTaskRepository tasks;
 
     public AudioTaskData.Received submit(AudioTask task) {
@@ -59,20 +61,28 @@ public class AudioTaskRunner {
             var resource = resources.get(MediaReference.id(reference), actor);
             sources.add(inputs.dataUri(reference, actor, resource.content().kind(), MediaIntakeService.MAX_UPLOAD_BYTES));
         }
-        tasks.assertActive(task);
         if (model.getCode().startsWith("lyria-realtime")) {
-            var response = live.generate(model, api, input.text(), config, () -> tasks.assertActive(task));
+            var response = live.generate(model, api, input.text(), config, () -> begin(task, input),
+                    () -> tasks.assertActive(task));
             return new AudioTaskData.Received("normalized", json.write(response));
         }
         var spec = GoogleAudioProtocol.request(model, input, sources, config, google.developerApi(api));
         String endpoint = "interactions".equals(spec.operation()) ? google.interactionsUrl(api)
                 : google.modelUrl(api, model.getCode(), spec.operation());
         var request = google.post(api, endpoint, spec.body());
-        tasks.assertActive(task);
+        begin(task, input);
         var response = google.execute(api, request);
         return new AudioTaskData.Received(spec.operation(), response.toString());
     }
 
+
+    private void begin(AudioTask task, AudioTaskData.Input input) {
+        tasks.assertActive(task);
+        if (task.getProjectId() != null) {
+            charges.startAudio(task.getProjectId(), task.getId(), "audio:" + json.hash(input), task.getUserId(),
+                    task.getProductionRunId(), task.getRunEpoch());
+        }
+    }
 
     private ApiConfig api(AudioTask task, JSONObject config) {
         var original = configs.getById(task.getApiConfigId());

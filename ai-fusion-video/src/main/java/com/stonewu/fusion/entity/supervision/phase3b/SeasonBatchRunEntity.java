@@ -31,4 +31,5 @@ public class SeasonBatchRunEntity {
     private Integer version;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
+    private Long productionRunId;
 }

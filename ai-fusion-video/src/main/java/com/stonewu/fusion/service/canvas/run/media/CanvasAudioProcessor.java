@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.canvas.run.media;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import cn.hutool.json.JSONUtil;
@@ -27,6 +28,7 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class CanvasAudioProcessor {
+    private final ChargeLedgerService charges;
     private final DispatchGuard dispatchGuard;
     private final CanvasMediaJobs tasks;
     private final MediaJobRepository jobs;
@@ -46,6 +48,9 @@ public class CanvasAudioProcessor {
         }
         if (!jobs.now().isBefore(job.deadline())) {
             boolean unknown = original.isPresent() && tasks.received(job.id()) == null;
+            if (unknown) {
+                charges.freezeUnknown(job.id());
+            }
             tasks.finish(job.claim(), unknown ? "UNKNOWN_SUBMISSION" : "FAILED",
                     unknown ? "远端结果未知，已结束音频任务的本地等待" : "音频处理超过等待期限", null, false);
             return;
@@ -76,11 +81,14 @@ public class CanvasAudioProcessor {
                 return;
             }
             String prompt = input.config().path("prompt").asText("");
+            charges.startAudio(job.projectId(), job.id(), "canvas:" + value.mediaId(),
+                    job.context().actor().userId(), null, null);
             String remoteId;
             try {
                 remoteId = input.operation() == CanvasNodeKind.MUSIC_GENERATION
                         ? sonilo.submitMusicTask(api, video, prompt) : sonilo.submitSfxTask(api, video, prompt);
             } catch (RuntimeException failure) {
+                charges.freezeUnknown(job.id());
                 var rejected = GenerationProviderFailure.find(failure);
                 if (rejected == null) {
                     throw failure;
@@ -90,11 +98,13 @@ public class CanvasAudioProcessor {
                 return;
             }
             jobs.acknowledge(intent.attempt(), remoteId);
+            charges.accepted(job.id());
             tasks.waitNext(job.claim(), "供应商已受理，等待音频", false);
             return;
         }
         var result = tasks.received(job.id());
         if (original.get().providerId() == null && result == null) {
+            charges.freezeUnknown(job.id());
             tasks.finish(job.claim(), "UNKNOWN_SUBMISSION", "远端结果未知，未取得可查询的音频回执，原请求不会自动重发",
                     null, false);
             return;
@@ -106,12 +116,13 @@ public class CanvasAudioProcessor {
                 return;
             }
             String state = response.getStr("status");
-            if (List.of("pending", "processing", "queued", "running").contains(state)) {
+            if (state != null && List.of("pending", "processing", "queued", "running").contains(state)) {
                 tasks.waitNext(job.claim(), job.cancelRequested() ? "供应商不支持取消，等待原任务结束" : "等待音频生成",
                         false);
                 return;
             }
             if (!"succeeded".equals(state) && !"failed".equals(state)) {
+                charges.freezeUnknown(job.id());
                 throw CanvasRunException.invalid("供应商未返回可识别的音频状态，远端结果未知");
             }
             result = json.read(response.toString(), ObjectNode.class);

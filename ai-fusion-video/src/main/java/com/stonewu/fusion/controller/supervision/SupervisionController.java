@@ -411,7 +411,8 @@ public class SupervisionController {
             Integer warningThresholdPct,
             Integer imageUnitCost,
             Integer videoUnitCost,
-            Boolean hardStopEnabled) {
+            Boolean hardStopEnabled,
+            Integer audioQuoteUpperBound) {
     }
 
     @Operation(summary = "获取项目级审美与连续性约束上下文")
@@ -490,6 +491,6 @@ public class SupervisionController {
                 req.warningThresholdPct(),
                 req.imageUnitCost(),
                 req.videoUnitCost(),
-                req.hardStopEnabled()));
+                req.hardStopEnabled(), req.audioQuoteUpperBound()));
     }
 }

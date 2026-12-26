@@ -151,7 +151,7 @@ final class FormalShootFixture {
                     .purpose(ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name())
                     .compiledDialectPrompt(shot.getVideoPrompt() == null || shot.getVideoPrompt().isBlank()
                             ? draft : shot.getVideoPrompt())
-                    .frozenQuoteJson(json.write(Map.of("duration", 4, "estimatedUnits", 10,
+                    .frozenQuoteJson(json.write(Map.of("duration", 4, "estimatedUnits", 10, "unitPrice", 2.5,
                             "modelId", model.getId(), "apiConfigId", model.getApiConfigId()))).build();
             plan.setRoutingDigest(ApprovalDependencyDigestService.routingDigest(json, plan));
             context.getBean(ShotTierRoutingPlanMapper.class).insert(plan);

@@ -33,7 +33,8 @@ public class GoogleLiveMusicClient {
             .readTimeout(0, TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build();
     private final GoogleNativeApi google;
 
-    public GoogleAudioProtocol.Output generate(AiModel model, ApiConfig api, String prompt, JSONObject config, Runnable active) {
+    public GoogleAudioProtocol.Output generate(AiModel model, ApiConfig api, String prompt, JSONObject config,
+                                               Runnable beforeSend, Runnable active) {
         MediaIoBoundary.requireOutsideTransaction();
         if (!google.developerApi(api)) {
             throw new BusinessException("此音乐模型需要 Gemini Developer API 渠道");
@@ -48,7 +49,10 @@ public class GoogleLiveMusicClient {
         var url = HttpUrl.get(google.developerBase(api)).newBuilder()
                 .encodedPath("/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateMusic")
                 .query(null).addQueryParameter("key", google.headers(api).get("x-goog-api-key")).build();
-        var socket = AiProxySupport.okHttpClient(CLIENT, api).newWebSocket(new Request.Builder().url(url).build(), new WebSocketListener() {
+        var client = AiProxySupport.okHttpClient(CLIENT, api);
+        var request = new Request.Builder().url(url).build();
+        beforeSend.run();
+        var socket = client.newWebSocket(request, new WebSocketListener() {
             @Override
             public void onOpen(WebSocket ws, Response response) {
                 ws.send(new JSONObject().set("setup", new JSONObject().set("model", "models/" + model.getCode())).toString());

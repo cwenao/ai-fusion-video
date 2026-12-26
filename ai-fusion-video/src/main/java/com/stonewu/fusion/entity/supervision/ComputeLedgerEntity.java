@@ -27,4 +27,5 @@ public class ComputeLedgerEntity {
     private String note;
     private Long actorId;
     private LocalDateTime createTime;
+    private Integer unallocatedUnits;
 }

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.kernel.ProviderBilling;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.entity.ai.ApiConfig;
@@ -34,6 +35,9 @@ import java.util.concurrent.Semaphore;
 public class RemoteGenerationWorker {
     @Autowired
     private PaidDispatchService paidDispatch;
+
+    @Autowired
+    private ProviderBilling billing;
 
     private final GenerationJobRepository jobs;
     private final GenerationAttemptRepository attempts;
@@ -146,6 +150,9 @@ public class RemoteGenerationWorker {
                 if (attempt.acknowledged()) {
                     job = attempts.applyReceipt(claim);
                 } else if (attempt.providerTaskId() == null) {
+                    if (job.projectId() != null) {
+                        billing.verify(api, submission.model().getConfig(), job.id(), true);
+                    }
                     lifecycle.fail(claim, "UNKNOWN_SUBMISSION", "UNKNOWN_SUBMISSION",
                             "远端结果未知，未取得可查询的受理回执，原请求不会自动重发");
                     return;
@@ -163,7 +170,9 @@ public class RemoteGenerationWorker {
                 }
             }
             if (job.phase().equals("POLLING")) {
-                if (job.cancelRequested() && !job.cancelSent() && requestRemoteCancel(job, submission, api)) {
+                var polling = job;
+                if (!job.cancelSent() && billing.requestCancel(job.id(), job.cancelRequested(),
+                        () -> requestRemoteCancel(polling, submission, api))) {
                     lifecycle.cancellationSent(claim);
                 }
                 var result = query(job, submission, api);
@@ -176,6 +185,9 @@ public class RemoteGenerationWorker {
             }
             if (!job.phase().equals("INGESTING") || job.result() == null) {
                 throw new IllegalStateException("未登记的生成执行阶段");
+            }
+            if (job.projectId() != null) {
+                billing.verify(api, submission.model().getConfig(), job.id(), false);
             }
             if (job.cancelRequested() || job.result().state() == RemoteGenerationResult.State.CANCELLED) {
                 lifecycle.fail(claim, "CANCELLED", "GENERATION_CANCELLED",
@@ -212,10 +224,19 @@ public class RemoteGenerationWorker {
         }
         try (prepared) {
             verifyBeforeSubmission(job, submission);
-            paidDispatch.beforeSend(submission, job);
-            var attempt = attempts.begin(job.claim(), prepared.intent());
+            var attempt = paidDispatch.beginSubmission(submission, job, prepared.intent());
             log.debug("生成请求开始提交: jobId={}, attemptId={}", job.id(), attempt.id());
-            var receipt = prepared.submit();
+            GenerationProviderReceipt receipt;
+            try {
+                receipt = job.projectId() == null ? prepared.submit()
+                        : ProviderBilling.submit(api, job.id(), prepared::submit);
+            } catch (RuntimeException failure) {
+                // 配置已核验且确实进入传输才查单。预分配任务号由原轮询协议确认。
+                if (job.projectId() != null && attempt.providerTaskId() == null) {
+                    billing.verify(api, submission.model().getConfig(), job.id(), true);
+                }
+                throw failure;
+            }
             log.debug("生成请求已收到响应: jobId={}, attemptId={}, responseType={}", job.id(), attempt.id(),
                     receipt.result() == null ? "异步受理" : "同步结果");
             attempts.acknowledge(attempt.id(), receipt);
@@ -280,7 +301,9 @@ public class RemoteGenerationWorker {
             log.debug("生成执行发生异常: jobId={}, phase={}, code={}, errorType={}, stack={}",
                     claim.id(), current.phase(), code, failure.getClass().getSimpleName(),
                     Arrays.toString(failure.getStackTrace()));
-            if (code.equals("GENERATION_LATE_RECEIPT")) {
+            if (code.equals("STALE_EPOCH_SUPERSEDED")) {
+                lifecycle.fail(claim, "FAILED", code, message);
+            } else if (code.equals("GENERATION_LATE_RECEIPT")) {
                 lifecycle.fail(claim, "UNKNOWN_SUBMISSION", code, "远端结果未知：" + message);
             } else if (current.phase().equals("NEW") || current.phase().equals("PREPARING")) {
                 lifecycle.fail(claim, current.cancelRequested() ? "CANCELLED" : "FAILED", code, message);

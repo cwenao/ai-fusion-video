@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import com.stonewu.fusion.service.supervision.LayeredModelDefaultPolicyService;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.stonewu.fusion.service.supervision.ApprovalScope;
@@ -384,7 +385,7 @@ class Phase3bSupervisionServicesTests {
                 List.of("BIBLE_LOCK", "ANIMATIC_PRE_VIZ", "EPISODE_FINAL_CUT"), 18, 15, true, 1, null));
         when(routerService.listProfiles(1L)).thenReturn(List.of());
         when(budgetService.getBudgetStatus(1L)).thenReturn(new BudgetObservabilityService.BudgetStatus(
-                1L, 500, 80, 100, 400, 20.0, 10, 50, 0, 0, true, false, false, 0, List.of()));
+                1L, 500, 80, 100, 400, 20.0, 10, 50, 0, 0, true, false, false, 0, List.of(), null));
         AtomicLong dryId = new AtomicLong(1);
         doAnswer(inv -> {
             SeasonDryRunReportEntity e = inv.getArgument(0);
@@ -465,7 +466,8 @@ class Phase3bSupervisionServicesTests {
                 .thenThrow(new SupervisionException(403, "ACCESS_DENIED", "Production Run 不属于当前项目", Map.of()));
         assertThatThrownBy(() -> service.completeDagNode(
                 1L, 10L, 103L,
-                new SeasonBatchDagAndCircuitBreakerService.CompleteNodeRequest("SUCCEEDED", 10, 7777L, "w1")))
+                new SeasonBatchDagAndCircuitBreakerService.CompleteNodeRequest("SUCCEEDED", 10, 7777L, "w1", 1L, "token", 1L),
+                new ExecutionPrincipal(1L, null, null)))
                 .isInstanceOf(SupervisionException.class)
                 .satisfies(ex -> assertThat(((SupervisionException) ex).getCode()).isEqualTo(403));
         verify(nodeMapper, never()).updateById(nEp3Indep);

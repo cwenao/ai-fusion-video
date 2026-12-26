@@ -1,14 +1,15 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
+import java.math.RoundingMode;
 import com.stonewu.fusion.service.generation.ProjectMediaVersions;
 import java.math.BigDecimal;
 import java.util.stream.Collectors;
 import java.util.LinkedHashMap;
-import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
 import java.util.Objects;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import com.stonewu.fusion.entity.supervision.ProjectBudgetEntity;
 import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
 import java.util.Map;
 import java.util.ArrayList;
@@ -43,6 +44,9 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class PaidDispatchService {
     private final ProjectBudgetMapper budgets;
+    private final GenerationAttemptRepository attempts;
+    private final ChargeLedgerService charges;
+    private final RunEpochService epochs;
     private final DispatchGuard guard;
     private final GenerationModelSnapshot models;
     private final FormalAdmissionService admission;
@@ -169,10 +173,8 @@ public class PaidDispatchService {
         }
         var snapshot = json.object(task);
         if (project != null) {
-            var budget = budgets.selectOne(Wrappers.<ProjectBudgetEntity>lambdaQuery()
-                    .eq(ProjectBudgetEntity::getProjectId, project));
-            int units = budget == null ? BudgetObservabilityService.DEFAULT_IMAGE_COST : budget.getImageUnitCost();
-            snapshot.putObject("frozenQuote").put("unitPrice", units).put("quantity", task.getCount());
+            var budget = budgets.ensurePool(project);
+            snapshot.putObject("frozenQuote").put("unitPrice", budget.getImageUnitCost()).put("quantity", task.getCount());
         }
         snapshot.put("purpose", purpose.name()).put("planVersion", 1).put("tier", "B_TRANSITION");
         snapshot.putArray("orderedFallbackChain").add(task.getModelId());
@@ -189,6 +191,8 @@ public class PaidDispatchService {
         }
         verifyAssetPreview(task.getProjectId(), task.getGuideAssetItemId(), task.getTargetVersion(), frozen);
         var snapshot = json.object(task);
+        var pool = budgets.ensurePool(task.getProjectId());
+        snapshot.putObject("frozenQuote").put("unitPrice", pool.getVideoUnitCost());
         snapshot.put("purpose", ArtifactPurpose.PRE_PRODUCTION_GUIDE.name()).put("planVersion", 1)
                 .put("modelCode", frozen.getCode()).put("dialect", frozen.getModelProtocol());
         snapshot.putArray("orderedFallbackChain").add(frozen.getId());
@@ -284,8 +288,19 @@ public class PaidDispatchService {
     }
 
     // 只拦截全新供应商意图，轮询、已受理回执和文件入库均可继续。
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public void beforeSend(GenerationSubmission submission, RemoteGenerationJob job) {
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
+    public GenerationAttemptRepository.Attempt beginSubmission(GenerationSubmission submission,
+            RemoteGenerationJob job, GenerationPreparedRequest request) {
+        var binding = beforeSend(submission, job);
+        if (submission.projectId() != null) {
+            reserve(submission, job, binding);
+        }
+        // 租约、取消和尝试状态的最终校验与预占共用事务，失败不会留下未外发的预占。
+        return attempts.begin(job.claim(), request);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public JsonNode beforeSend(GenerationSubmission submission, RemoteGenerationJob job) {
         guard.requireOpen();
         var row = submissions.selectById(submission.id());
         if (row.getPurpose() == null || row.getRoutingSnapshotJson() == null) {
@@ -327,7 +342,7 @@ public class PaidDispatchService {
                     && !binding.hasNonNull("productionShots")) {
                 verifyAssetPreview(row.getProjectId(), binding.path("guideAssetItemId").asLong(),
                         binding.path("targetVersion").asInt(-1), submission.model());
-                return;
+                return binding;
             }
             if (!binding.path("plans").isArray() || binding.path("plans").isEmpty()) {
                 throw stale();
@@ -341,6 +356,57 @@ public class PaidDispatchService {
                     throw stale();
                 }
             }
+        }
+        return binding;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void verifyRun(long project, Long runId, Long epoch) {
+        if ((runId == null) != (epoch == null)) {
+            throw RunEpochService.stale();
+        }
+        if (runId != null) {
+            var run = epochs.lock(project, runId, epoch);
+            if (!"RUNNING".equals(run.getStatus())) {
+                throw RunEpochService.stale();
+            }
+        }
+    }
+
+    private void reserve(GenerationSubmission submission, RemoteGenerationJob job, JsonNode binding) {
+        Long runId = binding.hasNonNull("productionRunId") ? binding.get("productionRunId").asLong() : null;
+        Long epoch = binding.hasNonNull("runEpoch") ? binding.get("runEpoch").asLong() : null;
+        String target = "prompt:" + json.hash(binding.path("prompt"));
+        for (String field : List.of("shotId", "guideShotId", "assetItemId", "guideAssetItemId", "productionShots")) {
+            if (binding.hasNonNull(field)) {
+                target = field + ":" + json.hash(binding.get(field));
+                if ("guideShotId".equals(field)) {
+                    target += ":" + binding.path("guideFrame").asText();
+                }
+                break;
+            }
+        }
+        BigDecimal unit = binding.path("frozenQuote").path("unitPrice").decimalValue();
+        if (binding.has("plans")) {
+            BigDecimal maxPrice = BigDecimal.ZERO;
+            for (var plan : binding.path("plans")) {
+                var quote = json.read(plan.path("frozenQuoteJson").asText(), JsonNode.class);
+                BigDecimal price = quote.path("unitPrice").decimalValue();
+                if (price.signum() <= 0) {
+                    maxPrice = BigDecimal.ZERO;
+                    break;
+                }
+                maxPrice = maxPrice.max(price);
+            }
+            unit = maxPrice.multiply(binding.path("duration").decimalValue());
+        }
+        var amount = unit.multiply(BigDecimal.valueOf(job.itemIds().size())).setScale(0, RoundingMode.CEILING);
+        Integer bound = amount.signum() > 0 && amount.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) <= 0
+                ? amount.intValueExact() : null;
+        charges.reserveAndBegin(new ChargeLedgerService.Intent(submission.projectId(), runId, epoch, job.id(), target,
+                submission.kind().name(), bound, submission.userId()), binding.path("prepaidRun").textValue());
+        if (runId != null && binding.has("plans")) {
+            epochs.verifyRoutes(epochs.lock(submission.projectId(), runId, epoch), binding.get("plans"));
         }
     }
 

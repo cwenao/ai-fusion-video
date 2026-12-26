@@ -155,6 +155,8 @@ final class McpProjectPhase3bSchemas {
             case SEASON_DAG_CLAIM_NEXT -> {
                 required(params, required, "batchId", ID);
                 required(params, required, "workerId", SHORT_TOKEN);
+                params.put("linkedRunId", ID);
+                params.put("runEpoch", Map.of("type", "integer", "minimum", 1));
             }
             case SEASON_DAG_NODE_COMPLETE -> {
                 required(params, required, "batchId", ID);
@@ -163,6 +165,9 @@ final class McpProjectPhase3bSchemas {
                 params.put("actualUnits", integer(0, 10_000_000));
                 params.put("linkedRunId", ID);
                 params.put("workerId", SHORT_TOKEN);
+                required(params, required, "attempt", Map.of("type", "integer", "minimum", 1));
+                required(params, required, "runEpoch", Map.of("type", "integer", "minimum", 1));
+                required(params, required, "leaseToken", SHORT_TOKEN);
             }
             case SEASON_CIRCUIT_TRIP -> {
                 required(params, required, "batchId", ID);

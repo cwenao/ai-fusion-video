@@ -1,0 +1,31 @@
+package com.stonewu.fusion.entity.supervision;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import java.time.LocalDateTime;
+import lombok.Data;
+
+@Data
+@TableName("afv_charge_reservation")
+public class ChargeReservation {
+    @TableId(type = IdType.AUTO)
+    private Long id;
+    private Long projectId;
+    private Long budgetPoolId;
+    private Long runId;
+    private Long runEpoch;
+    private String submissionKey;
+    private String targetKey;
+    private String modality;
+    private Integer quoteUpperBound;
+    private Integer actualUnits;
+    private String status;
+    private String externalBillingId;
+    private String evidence;
+    private String terminalState;
+    private String auditNote;
+    private Long reviewedBy;
+    private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
+}

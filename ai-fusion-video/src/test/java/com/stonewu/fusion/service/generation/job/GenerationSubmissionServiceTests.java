@@ -81,7 +81,7 @@ class GenerationSubmissionServiceTests {
             images, videos, mock(GenerationJobRepository.class), mock(GenerationOutbox.class),
             mock(GenerationRequestRepository.class), imageProtocols, videoProtocols,
             mock(GenerationInputVersions.class), mock(CanvasAgentNodeGeneration.class), mock(GenerationReviewAdmission.class),
-            assetReferences, new GenerationStorage(runs, storage), mock(EditorEditPolicy.class));
+            assetReferences, new GenerationStorage(runs, storage), mock(EditorEditPolicy.class), runs);
 
     @BeforeEach
     void configure() {

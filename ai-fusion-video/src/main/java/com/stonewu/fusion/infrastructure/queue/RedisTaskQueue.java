@@ -93,59 +93,6 @@ public class RedisTaskQueue {
     }
 
     /**
-     * 阻塞式获取执行许可（不涉及队列，仅控制并发数）
-     * <p>
-     * 适用于 AI Agent 工具等需要同步等待结果的场景。
-     * 与 {@link #acquireAndPop} 共享同一个并发计数器，
-     * 确保两条路径（Agent 生图 + Consumer 异步生图）的总并发不超限。
-     *
-     * @param queueName      队列名（用于定位并发计数器 key）
-     * @param timeoutMs      最大等待时间（毫秒）
-     * @param pollIntervalMs 轮询间隔（毫秒）
-     * @return 是否成功获取许可
-     * @throws InterruptedException 如果等待过程中线程被中断
-     */
-    public boolean acquire(String queueName, long timeoutMs, long pollIntervalMs) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        String concurrentKey = getConcurrentKey(queueName);
-
-        while (System.currentTimeMillis() < deadline) {
-            int maxConcurrent = getMaxConcurrent(queueName);
-
-            // 先递增，再检查是否超限（原子操作保证并发安全）
-            Long current = stringRedisTemplate.opsForValue().increment(concurrentKey);
-            if (current != null && current <= maxConcurrent) {
-                stringRedisTemplate.expire(concurrentKey, 10, TimeUnit.MINUTES);
-                log.info("[acquire] 获取许可成功，queue:{}, concurrent:{}/{}",
-                        queueName, current, maxConcurrent);
-                return true;
-            }
-
-            // 超限，撤销递增
-            if (current != null) {
-                stringRedisTemplate.opsForValue().decrement(concurrentKey);
-            }
-
-            // 等待后重试
-            long remaining = deadline - System.currentTimeMillis();
-            if (remaining <= 0) {
-                break;
-            }
-            Thread.sleep(Math.min(pollIntervalMs, remaining));
-        }
-
-        log.warn("[acquire] 获取许可超时，queue:{}, waited:{}ms", queueName, timeoutMs);
-        return false;
-    }
-
-    /**
-     * 阻塞式获取执行许可（默认 2 秒轮询间隔）
-     */
-    public boolean acquire(String queueName, long timeoutMs) throws InterruptedException {
-        return acquire(queueName, timeoutMs, 2000);
-    }
-
-    /**
      * 释放执行许可
      */
     public void release(String queueName) {

@@ -1,5 +1,9 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
+import com.stonewu.fusion.service.supervision.kernel.EpisodeScheduleCircuitBreakerService;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.service.generation.transport.GenerationProviderFailure;
 
@@ -79,12 +83,18 @@ class MediaJobIT extends MediaResourceTestContext {
         context.getBeanFactory().registerSingleton("soniloAudioClient", sonilo);
         context.getBeanFactory().registerSingleton("providerMediaFetcher", fetcher);
         RetakeChecks.register(context);
+        context.register(ChargeLedgerService.class, RunEpochService.class, EpisodeScheduleCircuitBreakerService.class);
         context.register(StoryboardReadRepository.class, ResourceHistoryCache.class, StoryboardResourceQueryService.class,
                 DispatchGuard.class, EpisodeBgmProperties.class, EpisodeBgmService.class, VideoComposeService.class,
                 MediaJobOutputs.class, MediaJobQueries.class, MediaJobCompletion.class,
                 ComposeClipNormalizer.class, ComposeVideoProcessor.class, ComposeBgmProcessor.class,
                 EpisodeAudioJobs.class, MediaJobWorker.class,
                 EpisodeAudioReviewService.class, EpisodeComposeGuard.class);
+        // 集成用例使用明确的每轨报价，缺价拦截由自治内核混沌场景覆盖。
+        var pools = context.getBean(ProjectBudgetMapper.class);
+        var budget = pools.ensurePool(71L);
+        budget.setAudioQuoteUpperBound(5);
+        pools.updateById(budget);
         jobs = context.getBean(MediaJobRepository.class);
         compose = context.getBean(VideoComposeService.class);
         worker = context.getBean(MediaJobWorker.class);

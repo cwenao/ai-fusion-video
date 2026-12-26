@@ -33,6 +33,8 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - 开工前由导演或初始化 worker 调用 `fusion_run_create_or_get` 创建/幂等获取平台原生 `Production Run`（含 11 道工序状态机），随后在首次启动唯一 Gemini 评审会话时通过 `fusion_run_bind_reviewer` 锁定唯一 `reviewerSessionId`，防止任何环节误开第二条评审会话。
 - **剧本前期叙事与知情权硬门禁**：逐集通过 `fusion_narrative_contract_upsert` 锁定开场 3s 钩子/爽点间隔/纯对白上限/集末断章，用 `fusion_narrative_beat_upsert` 登记 `OPENING_3S_HOOK` / `REVERSAL_PAYOFF` / `CLIFFHANGER_CUT` 等结构化节拍，用 `fusion_foreshadow_ledger_upsert` 管理跨集伏笔投放与回收账本，用 `fusion_epistemic_state_upsert` 维护角色 `UNKNOWN` / `SUSPECTS` / `KNOWS_TRUTH` / `MISLED` 知情权矩阵与防泄露关键词；开工前强制运行 `fusion_narrative_gate_evaluate`（支持 `includeSeasonMap` 与 `includeContextSlice`），拦截未达标钩子、站桩对白与知情权穿帮（触发 `NARRATIVE_EPISTEMIC_BLOCKED` 事件）。
 - **整季多集并行排产与跨集熔断**：开工前先调用 `fusion_season_batch_dry_run` 执行零算力沙盒试算（输出算力区间、预算缺口与人类停靠点清单）；经总导演确认后通过 `fusion_season_batch_create_and_start` 启动整季 DAG 批次（配置 `maxParallelEpisodes` 与 `episodeSharedAssetIds`），多 worker 并发调用 `fusion_season_dag_claim_next` / `fusion_season_dag_node_complete` 领活与回填。当某个共享资产因 L3 返修标脏时，系统同事务自动触发跨集血缘实时熔断冻结其他并行集数依赖节点（亦可显式调用 `fusion_season_circuit_trip`），待上游恢复清洁后再通过 `fusion_season_circuit_recover` 精准解冻。
+- 关联生产批次时，首次认领携带 `linkedRunId` 和 `runEpoch`。用同一认证凭证回填原 `linkedRunId`、`attempt`、`leaseToken` 和 `runEpoch`。遇到 `STALE_EPOCH_SUPERSEDED` 或 `STALE_ATTEMPT_SUPERSEDED` 后停止原请求，读取当前批次并重新领取。遇到 `FROZEN_UNKNOWN_CHARGE` 后交由管理员核账，禁止重发。
+- 项目图像和视频生成可携带 `productionRunId` 和 `runEpoch`。收到 `QUEUED` 时保存原 `runId`，通过 `fusion_generation_get` 查询受理和执行状态。
 - 每道工序推进与修订计数统一同步到 `fusion_run_stage_advance`（内置 5 轮上限自动升级至人类决策台），确保平台台账与 Orca Run 双侧一致。
 - 跨机或并行写入前必须先通过 `fusion_governance_lease_acquire`（或 `fusion_workbench_checkout`）申请目标级带 TTL 写入租约（长任务用 `fusion_governance_lease_renew` 续期，完工用 `fusion_governance_lease_release` 释放，状态用 `fusion_governance_lease_list` 核查），并在写工具携带原 `holderId`、`leaseToken`（多目标用 `leaseTokens`）及可选 `dispatchId`；已锁稿对象（`LOCKED`）未经人类决策台签发 `overrideToken` 严禁覆写。状态读回使用 `fusion_governance_state_get` / `fusion_governance_state_transition`，决策单管理使用 `fusion_decision_submit` / `fusion_decision_list` / `fusion_decision_get`，算力漏斗使用 `fusion_observability_funnel_get`。
 
@@ -42,7 +44,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - 只有申请、续期与工作台检出成功时才会返回租约令牌及编号。使用同一主体、持有者与令牌续期、自释或写入。REST 写入通过 `X-Fusion-Holder-Id` 和 `X-Fusion-Lease-Token` 提交，多枚令牌用逗号分隔。工作台提交或中止时回传检出的令牌列表，查询会话须指定 `holderId`。
 - 租约列表和目标治理快照只读回 `leaseId`、`targetKey`、`holderId`、用途、状态、到期时间和归属等公开摘要。工作台列表只返回当前主体及执行者的会话和 `leaseIds`。仅项目管理员可在 Web 按 `leaseId` 强制释放。私密回执仅由执行者保管，禁止写入任务书、提示词、日志或 Git。
 - 幂等键由项目、授权主体、操作与 `requestId` 组成。重试保留原编号及业务参数，`projectId`、`requestId`、`holderId`、`dispatchId`、`overrideToken` 不参与业务指纹。租约及工作台回执仍绑定原执行者。相同请求处理中返回 `REQUEST_IN_PROGRESS`，稍后原样重试。已受理时重放回执，失败或占位过期后可重新抢占。参数冲突返回 `IDEMPOTENCY_CONFLICT`，更改业务参数应换新编号。生成任务须使用提交它的凭证查询。
-- 七个工作台工序各保留 10 个工具，全仓 198 个唯一工具，其中监督工具 126 个，Outbox 共 27 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
+- 七个工作台工序各保留 10 个工具，全仓 198 个唯一工具，其中监督工具 126 个，Outbox 共 28 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
 
 ### 2. 跨集世界状态防漂移、多视角定妆锚点与上下文聚合
 - **跨集 `World-State` 连续性硬门禁与 `Golden Drift` 熔断雷达**：每集开工与收官必须调用 `fusion_world_state_delta_apply` 登记位置/变体/伤势/道具/关系张力变更并确定性结算 `EXIT` 快照与 SHA-256 指纹；跨集切换前强制通过 `fusion_world_state_continuity_gate` 校验 `Ep(N).EXIT` 与 `Ep(N+1).ENTRY`，硬拦截 `PROP_RESURRECTED`、`INJURY_RESET`、`LOCATION_TELEPORT` 与 `VARIANT_MISMATCH`。每集渲染完成后调用 `fusion_golden_drift_evaluate` 在事务外对比第 1 集黄金基准帧的 RGB/亮度/饱和度直方图漂移、外观特征偏离与口癖违规率，超阈时自动停用自动驾驶并发布 `GOLDEN_DRIFT_CIRCUIT_TRIPPED` 事件。
@@ -85,11 +87,12 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | ASSET_ANCHOR | Studio IP Vault 和续季交接要求源项目与目标项目的 `(ownerType, ownerId)` 完全一致，个人空间为 `ownerType=1`，团队空间为 `ownerType=2`。调用方须可查看来源项目并可编辑目标项目。用 `fusion_studio_ip_vault_fork` 独立深拷贝并保留来源，含动作链时按顺序填写目标连续镜头 `targetShotIds`，动效目标须对应原位置。用 `fusion_season_canon_handover` 将上季锁定终集 EXIT 原子交接为续季首集 ENTRY。跨租户一律返回 403。 |
 
 ### 7. 零轮询反应式事件唤醒与 Orca 派工纪律
-- 平台在全链路关键状态变迁时同事务写入 `Event Outbox`，覆盖以下全部 **27 类标准事件**：
+- 平台在全链路关键状态变迁时同事务写入 `Event Outbox`，覆盖以下全部 **28 类标准事件**：
   - 编排与治理：`RUN_STAGE_UPDATED`、`REVIEW_REQUESTED`、`GENERATION_COMPLETED`、`CRITIC_SELF_HEAL_REQUIRED`、`DECISION_RESOLVED`、`TOURNAMENT_RESOLVED`、`REPAIR_PRESCRIPTION_ISSUED`、`LINEAGE_DIRTY_PROPAGATED`
   - 叙事、舞台与母带：`EPISODE_MASTER_RENDERED`、`NARRATIVE_EPISTEMIC_BLOCKED`、`STAGE_AXIS_CROSS_BLOCKED`
   - 路由、自动驾驶与熔断：`MODEL_ROUTE_DEGRADED`、`AUTONOMY_AUTO_APPROVED`、`TASTE_CALIBRATION_UPDATED`、`CROSS_EPISODE_CIRCUIT_TRIPPED`、`CROSS_EPISODE_CIRCUIT_RECOVERED`
   - 第四轮工作台、防漂移、拍板、手令、投放与微创听审：`WORKBENCH_STAGE_COMMITTED`、`GOLDEN_DRIFT_CIRCUIT_TRIPPED`、`EXECUTIVE_BRIEF_RESOLVED`、`DIRECTOR_DIRECTIVE_EXECUTED`、`RELEASE_BUNDLE_PACKAGED`、`SUBSHOT_SURGERY_SPLICED`、`TABLE_READ_APPROVED`
+  - 异步受理和延迟重试完成后，使用 `DISPATCH_PLAN_SETTLED` 获取原作业号、受理状态和下游任务号。
   - 第五轮剧本、通道、拍板与续季交接覆盖 `SCRIPT_IR_LOCKED_AND_DERIVED`、`PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED`、`ATTENTION_TRIAGE_DECIDED`、`SEASON_CANON_HANDOVER_COMPLETED`
 - 外部编排器与执行 worker **优先通过 Webhook（`fusion_event_subscription_upsert`，HMAC-SHA256 验签）、SSE 推送流或游标增量拉取（`fusion_event_outbox_pull` + `fusion_event_cursor_ack`）实现零轮询唤醒**，避免频繁全表轮询。
 - 在本地 MBP 或目标节点指定导演、执行和评审落点。本机显式用 `--environment local`。评审选定后固定机器、Gemini 模型和会话。

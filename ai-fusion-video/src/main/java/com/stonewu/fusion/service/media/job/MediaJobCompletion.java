@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.media.job;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.mapper.media.MediaJobMapper;
 import com.stonewu.fusion.mapper.media.EpisodeAudioJobMapper;
 import com.stonewu.fusion.entity.media.EpisodeAudioJobEntity;
@@ -26,6 +27,7 @@ public class MediaJobCompletion {
     private final MediaJobFence fence;
     private final ResourceCommandService commands;
     private final MediaJobNotifications notifications;
+    private final ChargeLedgerService charges;
     private final EpisodeAudioJobs audio;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -63,13 +65,17 @@ public class MediaJobCompletion {
             throw MediaException.invalid("无效的媒体终态");
         }
         mediaJobs.lock(claim.id());
-        boolean unresolved = !audio.unresolved(claim.id()).isEmpty();
-        if (unresolved && !status.equals("UNKNOWN_SUBMISSION")) {
+        var unresolved = audio.unresolved(claim.id());
+        if (!unresolved.isEmpty() && !status.equals("UNKNOWN_SUBMISSION")) {
             throw new MediaException(409, "MEDIA_AUDIO_UNRESOLVED", "原音频请求尚未确认结束，必须保留远端结果未知");
         }
         int changed = mediaJobs.terminal(status, status.equals("SUCCEEDED") ? "合成完成" : status.equals(
                 "UNKNOWN_SUBMISSION") ? "远端结果未知" : "处理已结束", error, claim.id(), claim.owner(), claim.epoch());
         if (changed == 1) {
+            // 入口撤权或通道失效可能在进入轮询器前就终结，此时仍须冻结所有未决轨道。
+            for (var step : unresolved) {
+                charges.freezeUnknown(claim.id() + "-" + step);
+            }
             audioJobs.update(
                     Wrappers.<EpisodeAudioJobEntity>lambdaUpdate().eq(EpisodeAudioJobEntity::getJobId, claim.id())
                             .set(EpisodeAudioJobEntity::getPermitHeld, false));
