@@ -312,9 +312,11 @@ class SupervisionPhase5UnifiedSynergyIT extends SupervisionPhase5IntegrationSupp
                             "targetKind", "PROP", "targetId", prop.getId(), "mediaId", frame, "slotKind", "PROP_DETAIL")))).build());
             assertThat(precheck.runPrecheck(new MediaPrecheckService.PrecheckRequest(f.project(), TargetKinds.SHOT,
                     shot.getId(), media, null, 3.0, null, null, true, owner.getId()), actor).passed()).isTrue();
-            critics.insert(VlmCriticReportEntity.builder().projectId(f.project()).targetKind(TargetKinds.SHOT)
-                    .targetId(shot.getId()).mediaResourceId(media).providerMode("LOCAL_DETERMINISTIC")
-                    .overallScore(98).verdict("PASS").defectFramesJson("[]").build());
+            BlindLabelFixture.measuredPrecheck(labelContext, f.project(), shot.getId(), media);
+            if (shots.isEmpty()) {
+                BlindLabelFixture.calibrate(labelContext, f.project(), shot.getId(), media, actor);
+            }
+            critics.insert(BlindLabelFixture.report(labelContext, f.project(), shot.getId(), media, true));
             shots.add(shot);
         }
         return shots;

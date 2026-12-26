@@ -160,7 +160,8 @@ final class McpProjectPhase2bSchemas {
                 params.put("maxRetries", integer(1, 10));
             }
             case EVENT_OUTBOX_PULL -> {
-                params.put("afterEventId", integer(0, Integer.MAX_VALUE));
+                params.put("afterEventId", Map.of("type", "integer", "minimum", 0, "maximum", Long.MAX_VALUE));
+                params.put("afterCursor", Map.of("type", "integer", "minimum", 0, "maximum", Long.MAX_VALUE));
                 params.put("eventTypes", array(EVENT_TYPE, 0, 32));
                 params.put("runId", ID);
                 params.put("consumerId", SHORT_TOKEN);
@@ -168,7 +169,7 @@ final class McpProjectPhase2bSchemas {
             }
             case EVENT_CURSOR_ACK -> {
                 required(params, required, "consumerId", SHORT_TOKEN);
-                required(params, required, "lastEventId", integer(0, Integer.MAX_VALUE));
+                required(params, required, "lastEventId", Map.of("type", "integer", "minimum", 0, "maximum", Long.MAX_VALUE));
             }
             case TRAJECTORY_RECORD -> {
                 required(params, required, "targetKind", GOVERNANCE_TARGET_KIND);

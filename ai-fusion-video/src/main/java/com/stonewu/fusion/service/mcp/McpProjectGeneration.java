@@ -1,5 +1,23 @@
 package com.stonewu.fusion.service.mcp;
 
+import java.util.Set;
+import com.stonewu.fusion.mapper.generation.ImageItemMapper;
+import com.stonewu.fusion.mapper.generation.AudioTaskMapper;
+import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.generation.audio.AudioTaskRepository;
+import com.stonewu.fusion.entity.generation.AudioTask;
+import com.stonewu.fusion.service.supervision.FormalAdmissionService;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import com.stonewu.fusion.service.generation.job.GenerationSubmissionService;
+import com.stonewu.fusion.service.generation.job.GenerationJobRepository;
+import com.stonewu.fusion.service.generation.audio.AudioTaskService;
+import com.stonewu.fusion.service.generation.audio.AudioTaskData;
+import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
+import com.stonewu.fusion.entity.generation.ImageTask;
+import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.TransactionDefinition;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
@@ -54,6 +72,25 @@ class McpProjectGeneration {
     @Autowired
     private ChargeLedgerService charges;
 
+
+    @Autowired
+    private FormalAdmissionService admission;
+    @Autowired
+    private PlatformTransactionManager transactions;
+    @Autowired
+    private AudioTaskService audio;
+    @Autowired
+    private AudioTaskRepository audioTasks;
+    @Autowired
+    private AudioTaskMapper voices;
+    @Autowired
+    private ImageItemMapper images;
+    @Autowired
+    private GenerationSubmissionService submissions;
+    @Autowired
+    private GenerationJobRepository jobs;
+    @Autowired
+    private ProjectBudgetMapper budgets;
 
     private final AgentScopePipelineRunService pipelines;
     private final AgentRunRepository runs;
@@ -110,6 +147,82 @@ class McpProjectGeneration {
                 args.path("requestId").asText(), McpSupervisionArguments.payload(args),
                 () -> new LedgerResult(null, action.get(), false));
         return result.replayed() ? result.receipt().deepCopy().put("replayed", true) : result.receipt();
+    }
+
+    ObjectNode submitShot(ProjectGrant grant, McpProjectTool tool, ObjectNode args, String key) {
+        var tx = new TransactionTemplate(transactions);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        return confirmed(grant, tool, args, () -> {
+            dispatchGuard.requireOpen();
+            long project = grant.projectId();
+            long shotId = id(args, "shotId");
+            long run = id(args, "productionRunId");
+            long epoch = args.path("runEpoch").longValue();
+            var purpose = ArtifactPurpose.valueOf(args.path("purpose").asText());
+            String request = json.hash(List.of(grant.principal().key(), key));
+            var voiceTask = tool == McpProjectTool.DIALOGUE_TTS_SUBMIT
+                    ? prepareVoice(grant, args, shotId, run, epoch, request, purpose) : null;
+            try {
+                return tx.execute(status -> {
+                    dispatchGuard.requireOpen();
+                    budgets.ensurePool(project);
+                    budgets.selectByProjectIdForUpdate(project);
+                    paid.verifyRun(project, run, epoch);
+                    leaseService.requireWriteAllowed(project, TargetKinds.SHOT, shotId, args.path("holderId").asText(null));
+                    var shot = purpose == ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT
+                            ? admission.require(project, shotId) : admission.owned(project, shotId);
+                    if (shot.getVersion() != args.path("expectedVersion").intValue()) {
+                        throw new SupervisionException(409, "VERSION_CONFLICT", "请重新读取镜头版本", Map.of());
+                    }
+                    governanceService.requireWritable(project, TargetKinds.SHOT, shotId, true, false,
+                            args.path("overrideToken").asText(null), false);
+                    String job;
+                    if (tool == McpProjectTool.STORYBOARD_FRAME_GENERATE) {
+                        String frame = args.path("frameType").asText();
+                        String prompt = "first".equals(frame) ? shot.getFirstFramePrompt() : shot.getLastFramePrompt();
+                        var task = ImageTask.builder().projectId(project).userId(grant.actor().userId())
+                                .mcpCredentialId(grant.credentialId()).guideShotId(shotId).guideFrame(frame).targetVersion(shot.getVersion())
+                                .formalFrame(purpose == ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT)
+                                .productionRunId(run).runEpoch(epoch).modelId(id(args, "imageModelId"))
+                                .prompt(prompt).count(1).build();
+                        var submission = submissions.image(task, request, ResourceCommandContext.user(grant.actor(), null), null);
+                        var remote = jobs.jobs(submission.id()).getFirst();
+                        paid.reserveFrame(submission, remote);
+                        job = remote.id();
+                    } else {
+                        if (voiceTask.getCreateTime() == null) {
+                            if (!voiceTask.getShotVersion().equals(shot.getVersion())) {
+                                throw SupervisionException.versionConflict(TargetKinds.SHOT, shotId,
+                                        voiceTask.getShotVersion(), shot.getVersion());
+                            }
+                            voiceTask.setMcpCredentialId(grant.credentialId());
+                            audioTasks.insert(voiceTask);
+                        }
+                        job = voiceTask.getId();
+                        charges.reserve(new ChargeLedgerService.Intent(project, run, epoch, job, "dialogue:" + shotId,
+                                "AUDIO", budgets.ensurePool(project).getAudioQuoteUpperBound(), grant.actor().userId()), null);
+                    }
+                    return json.object(Map.of("jobId", job, "status", "QUEUED", "purpose", purpose,
+                            "shotId", Long.toString(shotId), "productionRunId", Long.toString(run), "runEpoch", epoch));
+                });
+            } catch (RunEpochService.Held hold) {
+                // 入队、预算和一次性授权一并回滚后，再在同一代次持久化停机裁决。
+                throw tx.execute(status -> epochs.suspend(project, epochs.lock(project, run, epoch),
+                        hold.getErrorCode(), grant.actor().userId()));
+            }
+        });
+    }
+
+    private AudioTask prepareVoice(ProjectGrant grant, ObjectNode args, long shotId, long run, long epoch,
+                                   String request, ArtifactPurpose purpose) {
+        var shot = admission.owned(grant.projectId(), shotId);
+        String text = shot.getDialogue();
+        if (text == null || text.isBlank() || text.length() > 16000) {
+            throw SupervisionException.invalid("请先填写镜头对白");
+        }
+        var input = new AudioTaskData.Input(text, List.of(), args.path("voice").asText(null));
+        var create = new AudioTaskData.Create(id(args, "audioModelId"), request, input, grant.projectId(), run, epoch);
+        return audio.prepareDialogue(create, grant.actor(), shotId, shot.getVersion(), purpose);
     }
 
     private ObjectNode submit(ProjectGrant grant, McpProjectTool tool, ObjectNode args, String runId,
@@ -217,6 +330,39 @@ class McpProjectGeneration {
             }
             throw failure;
         }
+    }
+
+    ObjectNode shotStatus(ProjectGrant grant, String id) {
+        var reservation = charges.find(id);
+        if (reservation == null || reservation.getProjectId() != grant.projectId()) {
+            throw McpProjectFailure.missing();
+        }
+        var data = json.object(Map.of("jobId", id, "chargeStatus", reservation.getStatus()));
+        if ("AUDIO".equals(reservation.getModality())) {
+            var task = voices.selectById(id);
+            if (task == null || !grant.credentialId().equals(task.getMcpCredentialId())) {
+                throw McpProjectFailure.denied();
+            }
+            data.put("purpose", task.getPurpose()).put("status", task.getState())
+                    .put("terminal", !Set.of("QUEUED", "RUNNING", "INGESTING").contains(task.getState()));
+            if ("COMPLETED".equals(task.getState())) {
+                var result = json.read(task.getResultJson(), AudioTaskData.Result.class);
+                data.set("mediaResourceIds", json.object(Map.of("ids",
+                        result.audio().stream().map(MediaReference::id).toList())).get("ids"));
+            }
+        } else {
+            var job = jobs.get(id);
+            if (!grant.credentialId().equals(job.input().path("mcpCredentialId").asText())) {
+                throw McpProjectFailure.denied();
+            }
+            data.put("purpose", job.input().path("formalFrame").asBoolean()
+                    ? "FORMAL_PRINCIPAL_SHOOT" : "ANIMATIC_GUIDE_FRAME")
+                    .put("status", job.state()).put("terminal", job.terminal());
+            if ("SUCCEEDED".equals(job.state())) {
+                data.putArray("mediaResourceIds").add(MediaReference.id(images.selectById(job.itemId()).getImageUrl()));
+            }
+        }
+        return data;
     }
 
     ObjectNode status(ProjectGrant grant, String runId) {

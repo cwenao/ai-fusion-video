@@ -1,5 +1,6 @@
 package com.stonewu.fusion.entity.generation;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.baomidou.mybatisplus.annotation.*;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -154,6 +155,14 @@ public class ImageTask extends BaseEntity {
     @TableField(exist = false)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Long guideShotId;
+
+    @TableField(exist = false)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean formalFrame;
+
+    @TableField(exist = false)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String mcpCredentialId;
     @TableField(exist = false)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String guideFrame;

@@ -6,10 +6,17 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
+import com.stonewu.fusion.entity.ai.AiModel;
+import com.stonewu.fusion.entity.ai.ApiConfig;
+import com.stonewu.fusion.mapper.ai.AiModelMapper;
+import com.stonewu.fusion.service.ai.ApiConfigService;
+import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
+import com.stonewu.fusion.service.media.MediaIoBoundary;
+import okhttp3.MediaType;
+import okhttp3.Request;
+import okhttp3.RequestBody;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -29,10 +36,43 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
     private final String endpoint;
     private final String apiKey;
     private final String model;
-    private final HttpClient httpClient;
+    private final ApiConfigService configs;
+    private final AiModelMapper models;
+    private final OutboundPolicy policy;
+
+    private record Channel(ApiConfig config, String url, String model) {
+    }
+
+    private Channel channel() {
+        for (var candidate : models.selectList(Wrappers.<AiModel>lambdaQuery()
+                .eq(AiModel::getModelType, 1).eq(AiModel::getSupportVision, true)
+                .eq(AiModel::getStatus, 1).isNotNull(AiModel::getApiConfigId)
+                .orderByDesc(AiModel::getDefaultModel).orderByAsc(AiModel::getSort, AiModel::getId))) {
+            var config = configs.getById(candidate.getApiConfigId());
+            if (config != null && Integer.valueOf(1).equals(config.getStatus())) {
+                if (config.getApiUrl() == null || config.getApiUrl().isBlank() || config.getApiKey() == null
+                        || config.getApiKey().isBlank()) {
+                    return null;
+                }
+                String base = config.getApiUrl().replaceAll("/+$", "");
+                if (!base.endsWith("/chat/completions")) {
+                    if (Boolean.TRUE.equals(config.getAutoAppendV1Path()) && !base.endsWith("/v1")) {
+                        base += "/v1";
+                    }
+                    base += "/chat/completions";
+                }
+                return new Channel(config, base, candidate.getCode());
+            }
+        }
+        if (endpoint.isBlank() || apiKey.isBlank()) {
+            return null;
+        }
+        return new Channel(ApiConfig.builder().apiKey(apiKey).apiUrl(endpoint).outboundPolicy(policy).build(),
+                endpoint, model);
+    }
 
     public OpenAiCompatibleVisionProvider(
-            ObjectMapper objectMapper,
+            ObjectMapper objectMapper, ApiConfigService configs, AiModelMapper models, OutboundPolicy policy,
             @Value("${app.supervision.vlm.endpoint:}") String endpoint,
             @Value("${app.supervision.vlm.api-key:}") String apiKey,
             @Value("${app.supervision.vlm.model:gemini-2.5-flash}") String model) {
@@ -40,14 +80,14 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
         this.endpoint = endpoint == null ? "" : endpoint.trim();
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.model = model == null || model.isBlank() ? "gemini-2.5-flash" : model.trim();
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
+        this.models = models;
+        this.configs = configs;
+        this.policy = policy;
     }
 
     @Override
     public boolean isAvailable() {
-        return !endpoint.isBlank() && !apiKey.isBlank();
+        return channel() != null;
     }
 
     @Override
@@ -57,9 +97,14 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
 
     @Override
     public VisionEvaluation evaluate(VisionEvaluationInput input) {
-        if (!isAvailable()) {
+        MediaIoBoundary.requireOutsideTransaction();
+        var selected = channel();
+        if (selected == null) {
             throw new IllegalStateException("远程多模态视觉模型端点未配置");
         }
+        policy.resolve(selected.url());
+        var client = AiProxySupport.providerBuilder(selected.config())
+                .callTimeout(Duration.ofSeconds(60)).retryOnConnectionFailure(false).build();
         try {
             byte[] sheetBytes = Files.readAllBytes(input.contactSheetFile());
             String base64Sheet = Base64.getEncoder().encodeToString(sheetBytes);
@@ -72,7 +117,11 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                     "image_url", Map.of("url", "data:image/png;base64," + base64Sheet)));
 
             Map<String, Object> body = new LinkedHashMap<>();
-            body.put("model", model);
+            if (input.audio() != null) {
+                String audio = Base64.getEncoder().encodeToString(Files.readAllBytes(input.audio()));
+                contentParts.add(Map.of("type", "input_audio", "input_audio", Map.of("data", audio, "format", "wav")));
+            }
+            body.put("model", selected.model());
             body.put("temperature", 0.1);
             body.put("response_format", Map.of("type", "json_object"));
             body.put("messages", List.of(
@@ -80,31 +129,54 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                             "You are a strict film continuity & visual QC critic. Return pure JSON only."),
                     Map.of("role", "user", "content", contentParts)));
 
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(endpoint))
-                    .timeout(Duration.ofSeconds(60))
-                    .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
+            Request request = new Request.Builder().url(selected.url())
+                    .header("Authorization", "Bearer " + selected.config().getApiKey())
+                    .post(RequestBody.create(objectMapper.writeValueAsBytes(body), MediaType.get("application/json")))
                     .build();
-
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new IllegalStateException("远程视觉评审接口返回状态码 " + response.statusCode());
+            JsonNode root;
+            try (var response = client.newCall(request).execute()) {
+                if (!response.isSuccessful() || response.body() == null) {
+                    throw new IllegalStateException("视觉预审请求失败");
+                }
+                root = objectMapper.readTree(response.body().byteStream());
             }
-            JsonNode root = objectMapper.readTree(response.body());
             String content = root.at("/choices/0/message/content").asText("");
             JsonNode parsed = objectMapper.readTree(content);
 
-            int charScore = clamp(parsed.path("characterConsistency").asInt(80));
-            int sceneScore = clamp(parsed.path("sceneLightingContinuity").asInt(80));
-            int framingScore = clamp(parsed.path("framingCameraAdherence").asInt(80));
-            int actionScore = clamp(parsed.path("actionBeatCompletion").asInt(80));
-            int motionScore = clamp(parsed.path("motionAnatomyIntegrity").asInt(80));
-            int overall = parsed.has("overallScore")
-                    ? clamp(parsed.path("overallScore").asInt(80))
-                    : (int) Math.round(charScore * 0.24 + sceneScore * 0.20 + framingScore * 0.18
-                    + actionScore * 0.20 + motionScore * 0.18);
+            int charScore = score(parsed, "characterConsistency");
+            int sceneScore = score(parsed, "sceneLightingContinuity");
+            int framingScore = score(parsed, "framingCameraAdherence");
+            int actionScore = score(parsed, "actionBeatCompletion");
+            int motionScore = score(parsed, "motionAnatomyIntegrity");
+            int overall = score(parsed, "overallScore");
+            var missing = new ArrayList<String>();
+            var violated = new ArrayList<String>();
+            if (input.audio() == null) {
+                missing.add("AUDIO");
+            }
+            for (String check : List.of("transcription", "timbre", "lipsync", "subtitle", "dynamics")) {
+                String result = parsed.path("checks").path(check).textValue();
+                if ("FAIL".equals(result)) {
+                    violated.add(check);
+                } else if (!"PASS".equals(result)) {
+                    missing.add(check);
+                }
+            }
+            if (!parsed.path("defectFrames").isArray()) {
+                missing.add("DEFECT_FRAMES");
+            } else if (!parsed.path("defectFrames").isEmpty()) {
+                violated.add("DEFECT_FRAMES");
+            }
+            var strata = new LinkedHashMap<String, String>();
+            for (String key : List.of("dialect", "occlusion", "multi_character_frame", "art_style")) {
+                String value = parsed.path("strata").path(key).textValue();
+                if (value == null || value.isBlank() || value.length() > 48 || value.contains("|")
+                        || value.contains("=") || "UNKNOWN".equalsIgnoreCase(value.strip())) {
+                    missing.add(key);
+                } else {
+                    strata.put(key, value.strip());
+                }
+            }
 
             List<DefectFrame> defects = new ArrayList<>();
             for (JsonNode d : parsed.path("defectFrames")) {
@@ -121,7 +193,6 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                         r.path("dimension").asText("actionBeatCompletion"),
                         r.path("instruction").asText("")));
             }
-            List<String> violated = new ArrayList<>();
             if (charScore < 70) {
                 violated.add("characterConsistency");
             }
@@ -149,11 +220,15 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                     defects,
                     violated,
                     repairs,
-                    Map.of("model", model, "remoteStatus", response.statusCode()),
+                    Map.of("model", selected.model(), "missing", missing, "strata", strata,
+                            "previous", parsed.path("previous").asText("UNKNOWN"),
+                            "next", parsed.path("next").asText("UNKNOWN"),
+                            "originalCheck", parsed.path("originalCheck").asText("UNKNOWN"),
+                            "ocr", parsed.path("ocr").asText(""),
+                            "ocrConfidence", parsed.path("ocrConfidence").asDouble(0)),
                     summary);
         } catch (Exception ex) {
-            log.warn("远程视觉预审调用异常 endpoint={} message={}", endpoint, ex.getMessage());
-            throw new IllegalStateException("远程视觉预审调用失败: " + ex.getMessage(), ex);
+            throw new IllegalStateException("远程视觉预审调用失败", ex);
         }
     }
 
@@ -164,6 +239,9 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
         sb.append("actionBeatCompletion(0-100), motionAnatomyIntegrity(0-100), overallScore(0-100), ");
         sb.append("defectFrames([{frameIndex,timestampSec,code,detail}]), ");
         sb.append("slotRepairSuggestions([{slotName,dimension,instruction}]), summary。\n");
+        sb.append("请同时核查原声和画面。返回 checks 对象，逐项填写 transcription、timbre、lipsync、subtitle、dynamics，")
+                .append("只允许 PASS、FAIL、UNKNOWN。证据不足填 UNKNOWN。返回 strata 对象，")
+                .append("用短字符串标记 dialect、occlusion、multi_character_frame、art_style。");
         if (input.promptSpec() != null && input.promptSpec().compiledPrompt() != null) {
             sb.append("【8维编译视频提示词】\n").append(input.promptSpec().compiledPrompt()).append("\n");
         }
@@ -173,7 +251,11 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
         return sb.toString();
     }
 
-    private int clamp(int val) {
-        return Math.max(0, Math.min(100, val));
+    private int score(JsonNode parsed, String key) {
+        JsonNode value = parsed.path(key);
+        if (!value.isIntegralNumber() || !value.canConvertToInt() || value.intValue() < 0 || value.intValue() > 100) {
+            throw new IllegalArgumentException("视觉评分缺失或越界");
+        }
+        return value.intValue();
     }
 }

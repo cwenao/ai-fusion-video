@@ -8,4 +8,89 @@
             last_event_id = GREATEST(last_event_id, VALUES(last_event_id)),
             update_time = NOW()
     </insert>
+    <!-- 在分配自增编号之前串行化同项目提交，避免慢事务晚提交造成游标空洞。 -->
+    <insert id="fence">
+        INSERT INTO afv_event_project_stream(project_id) VALUES(#{projectId})
+        ON DUPLICATE KEY UPDATE project_id = VALUES(project_id)
+    </insert>
+    <update id="published">
+        UPDATE afv_event_project_stream SET first_id = COALESCE(first_id, #{eventId}), latest_id = #{eventId}
+        WHERE project_id = #{projectId}
+    </update>
+    <insert id="remember">
+        INSERT INTO afv_event_consumer_dedupe(project_id,consumer_id,event_id)
+        SELECT project_id, #{consumerId}, id FROM afv_event_outbox
+        WHERE project_id=#{projectId} AND id &gt; #{start} AND id &lt;= #{end}
+        ON DUPLICATE KEY UPDATE event_id=VALUES(event_id)
+    </insert>
+    <select id="latest" resultType="long">
+        SELECT GREATEST(COALESCE(MAX(id),0),COALESCE((SELECT latest_id FROM afv_event_project_stream
+            WHERE project_id=#{projectId}),0)) FROM afv_event_outbox WHERE project_id=#{projectId}
+    </select>
+    <select id="confirmed" resultType="long">
+        SELECT COUNT(*) FROM afv_event_consumer_dedupe WHERE project_id=#{projectId} AND consumer_id=#{consumerId}
+    </select>
+    <select id="pruned" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM afv_event_project_stream WHERE project_id=#{projectId} AND first_id &lt; #{oldest})
+    </select>
+    <select id="oldest" resultType="long">
+        SELECT MIN(id) FROM afv_event_outbox WHERE project_id=#{projectId}
+    </select>
+    <select id="shots" resultType="long">
+        SELECT i.id FROM afv_storyboard_item i JOIN afv_storyboard b ON b.id=i.storyboard_id
+        WHERE b.project_id=#{projectId} AND b.deleted=0 AND i.deleted=0 AND i.id &gt; #{cursor}
+        ORDER BY i.id LIMIT #{limit}
+    </select>
+    <sql id="runFilter">
+        <if test="runId != null">AND run_id=#{runId}</if>
+    </sql>
+    <select id="totals" resultType="map">
+        SELECT modality, status, COUNT(*) AS entries, SUM(quote_upper_bound) AS quotedUnits,
+               SUM(actual_units) AS actualUnits FROM afv_charge_reservation
+        WHERE project_id=#{projectId} <include refid="runFilter"/> GROUP BY modality,status ORDER BY modality,status
+    </select>
+    <select id="page" resultType="map">
+        <choose>
+            <when test="kind == 'runs/snapshots'">
+                SELECT id, run_id AS runId, run_epoch AS runEpoch, run_version AS runVersion,
+                       parent_snapshot_id AS parentSnapshotId, stage_code AS stageCode, status,
+                       prompt_digest AS promptDigest, routing_digest AS routingDigest, decision_digest AS decisionDigest
+                FROM afv_run_snapshot WHERE project_id=#{projectId} <include refid="runFilter"/>
+            </when>
+            <when test="kind == 'budget-schedule/ledger'">
+                SELECT id, run_id AS runId, run_epoch AS runEpoch, modality, target_key AS targetKey,
+                       quote_upper_bound AS quoteUpperBound, actual_units AS actualUnits, status
+                FROM afv_charge_reservation WHERE project_id=#{projectId} <include refid="runFilter"/>
+            </when>
+            <when test="kind == 'events/cursors'">
+                SELECT c.id, c.consumer_id AS consumerId, c.last_event_id AS ackedCursorId,
+                    (SELECT COUNT(*) FROM afv_event_outbox e WHERE e.project_id=c.project_id
+                        AND e.id &gt; c.last_event_id) AS lagCount
+                FROM afv_event_consumer_cursor c WHERE c.project_id=#{projectId}
+            </when>
+            <when test="kind == 'lineage-canon/summary'">
+                SELECT id, target_kind AS targetKind, target_id AS targetId, state, dirty_reason AS dirtyReason,
+                       dirty_source_kind AS dirtySourceKind, dirty_source_id AS dirtySourceId
+                FROM afv_target_governance WHERE project_id=#{projectId}
+            </when>
+            <when test="kind == 'edges'">
+                SELECT id, upstream_kind AS upstreamKind, upstream_id AS upstreamId, downstream_kind AS downstreamKind,
+                       downstream_id AS downstreamId, relation_type AS relationType
+                FROM afv_target_lineage WHERE project_id=#{projectId}
+            </when>
+            <when test="kind == 'canon'">
+                SELECT id, lineage_kind AS lineageKind, target_entry_episode_id AS episodeId
+                FROM afv_studio_canon_lineage WHERE target_project_id=#{projectId}
+            </when>
+            <when test="kind == 'inbox'">
+                SELECT id, category, title, target_kind AS targetKind, target_id AS targetId
+                FROM afv_decision_inbox WHERE project_id=#{projectId} AND status='PENDING'
+            </when>
+            <otherwise>
+                SELECT id, run_epoch AS runEpoch, snapshot_id AS snapshotId, current_stage_code AS stageCode, status
+                FROM afv_production_run WHERE project_id=#{projectId}
+            </otherwise>
+        </choose>
+        AND id &gt; #{cursor} ORDER BY id LIMIT #{limit}
+    </select>
 </mapper>

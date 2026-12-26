@@ -48,6 +48,8 @@ final class McpProjectPhase4bSchemas {
                 params.put("dispatchId", SHORT_TOKEN);
                 params.put("episodeNo", integer(1, 1000));
                 params.put("tokenBudget", integer(400, 16000));
+                params.put("maxBytes", integer(128, 64000));
+                params.put("maxEstimatedTokens", integer(64, 16000));
                 params.put("leaseTtlSeconds", integer(30, 3600));
             }
             case WORKBENCH_COMMIT_STAGE -> {

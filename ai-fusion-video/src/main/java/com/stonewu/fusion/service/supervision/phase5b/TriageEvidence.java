@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
+import com.stonewu.fusion.service.supervision.BlindLabelCalibrationService;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -38,6 +39,7 @@ class TriageEvidence {
     private final Phase4aOwnershipHelper craft;
     private final Phase2aManagedMediaHelper media;
     private final CanvasJson json;
+    private final BlindLabelCalibrationService calibration;
 
     record Finding(long shotId, String mediaId, int version, String color, List<String> reasons,
                    boolean hero, String evidence, Long start, Long end, String category,
@@ -112,6 +114,9 @@ class TriageEvidence {
                 && (!alignedToCurrent || lines.isEmpty()
                 || lines.stream().anyMatch(line -> line.getProsodyGatePassed() != 1))) {
             reasons.add("待对白核验");
+        }
+        if (!calibration.trusted(project, id, null)) {
+            reasons.add("实测证据或分层校准不足");
         }
         if (hero) {
             reasons.add("S 级主戏");

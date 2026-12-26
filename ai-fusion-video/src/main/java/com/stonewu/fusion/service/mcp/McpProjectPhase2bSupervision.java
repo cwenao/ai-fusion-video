@@ -179,7 +179,8 @@ class McpProjectPhase2bSupervision {
                 return json.object(Map.of("subscription", sub));
             });
             case EVENT_OUTBOX_PULL -> {
-                Long afterEventId = args.hasNonNull("afterEventId") ? args.path("afterEventId").longValue() : null;
+                String cursor = args.hasNonNull("afterCursor") ? "afterCursor" : "afterEventId";
+                Long afterEventId = args.hasNonNull(cursor) ? args.path(cursor).longValue() : null;
                 List<String> eventTypes = readStringList(args.get("eventTypes"));
                 Long runId = args.hasNonNull("runId") ? id(args, "runId") : null;
                 String consumerId = args.path("consumerId").asText(null);

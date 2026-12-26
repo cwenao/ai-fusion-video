@@ -138,6 +138,9 @@ public class GenerationJobLifecycle {
         // 清理已失去业务权限的运行只写自身任务，不发布业务内容。
         lockTask(submission);
         var job = jobs.leased(claim, true);
+        if ("NEW".equals(job.phase()) || "PREPARING".equals(job.phase())) {
+            charges.releaseUnsent(job.id());
+        }
         if ("UNKNOWN_SUBMISSION".equals(state)) {
             charges.freezeUnknown(job.id());
         }

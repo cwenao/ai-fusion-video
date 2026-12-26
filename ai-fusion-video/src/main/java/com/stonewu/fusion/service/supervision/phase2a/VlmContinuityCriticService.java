@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import lombok.extern.slf4j.Slf4j;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
@@ -48,6 +49,7 @@ import java.util.Map;
  * 严格遵循 I/O 边界：FFmpeg 抽帧/拼装宫格/尾帧提取、托管媒体入库与视觉模型评审均在数据库事务外完成；
  * 仅在短事务内持行锁完成轮次计数、结果持久化、尾帧回填与超限升级决策台。
  */
+@Slf4j
 @Service
 public class VlmContinuityCriticService {
     @Autowired
@@ -56,7 +58,7 @@ public class VlmContinuityCriticService {
     public static final String VERDICT_PASS = "PASS";
     public static final String VERDICT_SELF_HEAL = "SELF_HEAL_REQUIRED";
     public static final String VERDICT_ESCALATED = "ESCALATED_TO_HUMAN";
-    public static final int DEFAULT_MAX_SELF_HEAL = 3;
+    public static final int DEFAULT_MAX_SELF_HEAL = 2;
     public static final int DEFAULT_MIN_OVERALL_SCORE = 80;
     public static final int DEFAULT_MIN_DIMENSION_SCORE = 70;
 
@@ -182,6 +184,8 @@ public class VlmContinuityCriticService {
     }
 
     public record CriticReportView(
+            String evidenceGrade,
+            String missingMandatoryChecksJson,
             Long id,
             Long projectId,
             String targetKind,
@@ -223,7 +227,7 @@ public class VlmContinuityCriticService {
 
         int maxSelfHeal = req.maxSelfHealAttempts() == null
                 ? DEFAULT_MAX_SELF_HEAL
-                : Math.max(1, Math.min(5, req.maxSelfHealAttempts()));
+                : Math.max(1, Math.min(DEFAULT_MAX_SELF_HEAL, req.maxSelfHealAttempts()));
         int minOverall = req.minOverallScore() == null
                 ? DEFAULT_MIN_OVERALL_SCORE
                 : Math.max(50, Math.min(100, req.minOverallScore()));
@@ -303,6 +307,13 @@ public class VlmContinuityCriticService {
             List<String> avoidanceRules = aesthetic.avoidanceRules().stream()
                     .map(r -> r.getTitle() + "：" + r.getContent()).toList();
 
+            Path audio = null;
+            if (isVideo && probe.hasAudio() && probe.durationSec() <= 90 && remoteVisionProvider.isAvailable()) {
+                audio = Files.createTempFile("critic-", ".wav");
+                tempCleanup.add(audio);
+                mediaHelper.runFfmpeg(List.of("-i", tempSource.toString(), "-vn", "-ac", "1", "-ar", "16000",
+                        "-t", "90", audio.toString()), 30);
+            }
             MultimodalVisionProvider.VisionEvaluationInput evalInput = new MultimodalVisionProvider.VisionEvaluationInput(
                     projectId,
                     normalizedKind,
@@ -315,11 +326,20 @@ public class VlmContinuityCriticService {
                     sampledFrames,
                     refImages,
                     promptSpec,
-                    avoidanceRules);
+                    avoidanceRules, audio);
 
             MultimodalVisionProvider provider = remoteVisionProvider.isAvailable()
                     ? remoteVisionProvider : localVisionAnalyzer;
-            MultimodalVisionProvider.VisionEvaluation evaluation = provider.evaluate(evalInput);
+            MultimodalVisionProvider.VisionEvaluation evaluation;
+            try {
+                evaluation = provider.evaluate(evalInput);
+            } catch (IllegalStateException | IllegalArgumentException unavailable) {
+                if (provider == localVisionAnalyzer) {
+                    throw unavailable;
+                }
+                log.warn("远程预审不可用，转辅助检查 project={} type={}", projectId, unavailable.getClass().getSimpleName());
+                evaluation = localVisionAnalyzer.evaluate(evalInput);
+            }
 
             String finalTailMediaId = tailFrameMediaId;
             return persistEvaluationTransaction(
@@ -433,6 +453,8 @@ public class VlmContinuityCriticService {
         AutonomyPolicyAndScreeningService autonomyService = autonomyServiceProvider == null
                 ? null : autonomyServiceProvider.getIfAvailable();
         Map<String, Object> mergedMetrics = new LinkedHashMap<>(eval.signalMetrics());
+        mergedMetrics.put("evaluatedInputDigest", reviewed.dependencyDigest());
+        mergedMetrics.put("evaluatedVersion", reviewed.targetVersion());
         int rawOverallScore = eval.overallScore();
         int effectiveOverallScore = rawOverallScore;
         int charScore = eval.characterConsistencyScore();
@@ -552,7 +574,13 @@ public class VlmContinuityCriticService {
             verdict = VERDICT_ESCALATED;
         }
         // 在绑定审批依据前先保存本次视觉评分，回填决策编号和审计摘要不改变视觉依据。
+        boolean remote = "REMOTE_VISION".equals(eval.providerMode());
+        Object missing = remote ? eval.signalMetrics().get("missing") : List.of("VLM", "AUDIO");
+        boolean measured = remote && missing instanceof List<?> checks && checks.isEmpty();
         VlmCriticReportEntity entity = VlmCriticReportEntity.builder()
+                .evidenceGrade(measured ? "REAL_VLM_AUDIO" : "HEURISTIC_DEGRADED")
+                .missingMandatoryChecksJson(json.write(missing))
+                .strataJson(json.write(eval.signalMetrics().getOrDefault("strata", Map.of())))
                 .projectId(projectId)
                 .targetKind(targetKind)
                 .targetId(targetId)
@@ -580,6 +608,13 @@ public class VlmContinuityCriticService {
                 .createTime(LocalDateTime.now())
                 .build();
         reportMapper.insert(entity);
+        if (!runAutonomy && !measured && VERDICT_PASS.equals(verdict)) {
+            var review = new DecisionInboxService.SubmitDecisionRequest("EXCEPTION_ESCALATION", "EPISODE_CUT",
+                    "音画证据待复核", "请核对缺失的必检项并审阅原片", targetKind, targetId, List.of(targetId),
+                    Map.of("reportId", entity.getId(), "evidenceGrade", entity.getEvidenceGrade(),
+                            "missingMandatoryChecks", missing), "VLM_CONTINUITY_CRITIC", null, false);
+            decisionId = decisionInboxService.submit(projectId, review, actorId).id();
+        }
         if (VERDICT_ESCALATED.equals(verdict)) {
             if (!runAutonomy) {
                 Map<String, Object> evidence = new LinkedHashMap<>();
@@ -657,7 +692,10 @@ public class VlmContinuityCriticService {
                     ? Phase2bEventTypes.GENERATION_COMPLETED
                     : Phase2bEventTypes.CRITIC_SELF_HEAL_REQUIRED;
             Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("stage", passed ? "VLM_CRITIC_PASSED" : "VLM_CRITIC_REVIEW");
+            payload.put("stage", passed && measured ? "VLM_CRITIC_PASSED" : "VLM_CRITIC_REVIEW");
+            payload.put("evidenceGrade", entity.getEvidenceGrade());
+            payload.put("missingMandatoryChecks", missing);
+            payload.put("requiresHumanReview", !measured || decisionId != null);
             payload.put("reportId", entity.getId());
             payload.put("targetKind", targetKind);
             payload.put("targetId", targetId);
@@ -680,6 +718,51 @@ public class VlmContinuityCriticService {
         }
 
         return toView(entity);
+    }
+
+    /** 候选不写线上预审表，不触发签收。前后镜只读抽样，单独返回两侧连续性。 */
+    public MultimodalVisionProvider.VisionEvaluation inspectCandidate(long project, long shot, Path candidate,
+            Path previous, Path next, String fault, long start, long end, String region) throws IOException {
+        var files = new ArrayList<Path>();
+        try {
+            var probe = mediaHelper.probeFile(candidate);
+            if (!probe.hasAudio() || probe.durationSec() > 90 || !remoteVisionProvider.isAvailable()) {
+                throw new IllegalStateException("缺少候选音画证据");
+            }
+            var frames = new ArrayList<MultimodalVisionProvider.SampledFrame>();
+            if (previous != null) {
+                sample(previous, Math.max(0, mediaHelper.probeFile(previous).durationSec() - 0.15), frames, files);
+            }
+            for (double at : List.of(0.0, start / 1000.0, (start + end) / 2000.0,
+                    Math.max(0, end / 1000.0 - 0.1), Math.max(0, probe.durationSec() - 0.15))) {
+                sample(candidate, at, frames, files);
+            }
+            if (next != null) {
+                sample(next, 0, frames, files);
+            }
+            var sheet = Files.createTempFile("review-", ".png");
+            files.add(sheet);
+            renderTimestampedContactSheet(frames, 3, (frames.size() + 2) / 3, sheet);
+            var audio = Files.createTempFile("review-", ".wav");
+            files.add(audio);
+            mediaHelper.runFfmpeg(List.of("-i", candidate.toString(), "-vn", "-ac", "1", "-ar", "16000", audio.toString()), 30);
+            String instruction = "复验故障 " + fault + "，时间 " + start + " 至 " + end + " 毫秒，区域 " + region
+                    + "。前镜末帧在首格 " + (previous != null) + "，后镜首帧在最后一格 " + (next != null)
+                    + "。返回 originalCheck、previous、next，逐项填 PASS、FAIL 或 UNKNOWN，并将画面字幕逐字填入 ocr，ocrConfidence 填 0 至 1 的识别置信度。";
+            return remoteVisionProvider.evaluate(new MultimodalVisionProvider.VisionEvaluationInput(project,
+                    TargetKinds.SHOT, shot, true, probe.durationSec(), probe.width(), probe.height(), sheet,
+                    frames, List.of(), null, List.of(instruction), audio));
+        } finally {
+            files.forEach(mediaHelper::deleteQuietly);
+        }
+    }
+
+    private void sample(Path file, double at, List<MultimodalVisionProvider.SampledFrame> frames,
+                        List<Path> files) throws IOException {
+        var image = Files.createTempFile("review-", ".png");
+        files.add(image);
+        extractFrameAt(file, at, image);
+        frames.add(new MultimodalVisionProvider.SampledFrame(frames.size(), at, ImageIO.read(image.toFile())));
     }
 
     private void extractFrameAt(Path videoFile, double tsSec, Path outPng) throws IOException {
@@ -773,6 +856,7 @@ public class VlmContinuityCriticService {
         Map<String, Object> metrics = (e.getSignalMetricsJson() == null || e.getSignalMetricsJson().isBlank())
                 ? Map.of() : json.read(e.getSignalMetricsJson(), MAP_TYPE);
         return new CriticReportView(
+                e.getEvidenceGrade(), e.getMissingMandatoryChecksJson(),
                 e.getId(),
                 e.getProjectId(),
                 e.getTargetKind(),

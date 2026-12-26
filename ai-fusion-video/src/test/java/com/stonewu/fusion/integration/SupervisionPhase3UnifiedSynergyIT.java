@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import org.springframework.context.ApplicationContext;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -99,6 +100,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionPhase3UnifiedSynergyIT {
+    @Autowired
+    ApplicationContext labelContext;
     @Autowired
     private ApprovalDependencyDigestService dependencies;
 
@@ -423,12 +426,26 @@ class SupervisionPhase3UnifiedSynergyIT {
         assertThat(negVlm.signalMetrics()).containsEntry("autonomyVerdict", "ESCALATED_TASTE_CONFLICT");
         assertThat(countEvents(projectId, Phase2bEventTypes.AUTONOMY_AUTO_APPROVED)).isEqualTo(0L);
 
-        // 正向校准 + 自动放行：B_TRANSITION 镜头通过策略评估自动签收并发布 1 条 AUTONOMY_AUTO_APPROVED
+        // 客户端不得将已路由的 S 级镜头降报为 B 级来逃避人工把关。
         var reviewed = dependencies.target(projectId, TargetKinds.SHOT, shot1.getId());
-        var posDecision = autonomyService.evaluateAutonomyGate(projectId,
+        var disguised = autonomyService.evaluateAutonomyGate(projectId,
                 new AutonomyPolicyAndScreeningService.EvaluateAutonomyRequest(
                         sbEp.getId(), TargetKinds.SHOT, shot1.getId(), null, "B_TRANSITION",
-                        88, true, 0, 0, List.of(), "B级过审测试", reviewed.targetVersion(), reviewed.dependencyDigest()), user.getId());
+                        88, true, 0, 0, List.of(), null, reviewed.targetVersion(), reviewed.dependencyDigest()), user.getId());
+        assertThat(disguised.verdict()).isEqualTo(AutonomyPolicyAndScreeningService.VERDICT_HELD_S_TIER);
+        assertThat(countEvents(projectId, Phase2bEventTypes.AUTONOMY_AUTO_APPROVED)).isZero();
+
+        // 另用具备独立证据的过渡镜验证签收与事件，不沿用缺少音画复验的主戏。
+        var transition = StoryboardItem.builder().storyboardId(sb.getId()).storyboardEpisodeId(sbEp.getId())
+                .storyboardSceneId(sbScene.getId()).sortOrder(2).shotNumber("1-3").shotType("WS")
+                .duration(BigDecimal.valueOf(2)).content("山门远景").videoUrl(MediaReference.of(vividMp4)).version(0).build();
+        storyboardItemMapper.insert(transition);
+        BlindLabelFixture.calibrate(labelContext, projectId, transition.getId(), vividMp4, actor);
+        var eligible = dependencies.target(projectId, TargetKinds.SHOT, transition.getId());
+        var posDecision = autonomyService.evaluateAutonomyGate(projectId,
+                new AutonomyPolicyAndScreeningService.EvaluateAutonomyRequest(
+                        sbEp.getId(), TargetKinds.SHOT, transition.getId(), null, "B_TRANSITION",
+                        88, true, 0, 0, List.of(), "B级过审测试", eligible.targetVersion(), eligible.dependencyDigest()), user.getId());
         assertThat(posDecision.autoApproved()).isTrue();
         assertThat(countEvents(projectId, Phase2bEventTypes.AUTONOMY_AUTO_APPROVED)).isEqualTo(1L);
 

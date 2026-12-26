@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.job;
 
+import org.springframework.beans.factory.ObjectProvider;
+import com.stonewu.fusion.service.mcp.McpProjectCredentials;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import java.math.RoundingMode;
@@ -43,6 +45,7 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class PaidDispatchService {
+    private final ObjectProvider<McpProjectCredentials> credentials;
     private final ProjectBudgetMapper budgets;
     private final GenerationAttemptRepository attempts;
     private final ChargeLedgerService charges;
@@ -150,6 +153,13 @@ public class PaidDispatchService {
         Long project = task.getProjectId();
         var purpose = task.getGuideShotId() == null ? ArtifactPurpose.PRE_PRODUCTION_GUIDE
                 : ArtifactPurpose.ANIMATIC_GUIDE_FRAME;
+        if (Boolean.TRUE.equals(task.getFormalFrame())) {
+            if (task.getGuideShotId() == null || task.getRefImageUrls() != null || task.getProductionRunId() == null) {
+                throw ambiguous();
+            }
+            admission.require(project, task.getGuideShotId());
+            purpose = ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT;
+        }
         if (task.getGuideShotId() != null && task.getAssetItemId() != null) {
             throw ambiguous();
         }
@@ -293,7 +303,7 @@ public class PaidDispatchService {
             RemoteGenerationJob job, GenerationPreparedRequest request) {
         var binding = beforeSend(submission, job);
         if (submission.projectId() != null) {
-            reserve(submission, job, binding);
+            reserve(submission, job, binding, true);
         }
         // 租约、取消和尝试状态的最终校验与预占共用事务，失败不会留下未外发的预占。
         return attempts.begin(job.claim(), request);
@@ -322,7 +332,17 @@ public class PaidDispatchService {
                     throw stale();
                 }
             }
+            if (binding.hasNonNull("mcpCredentialId")) {
+                credentials.getObject().recheckPrincipal(binding.get("mcpCredentialId").asText(),
+                        row.getProjectId(), submission.context().actor(), true);
+            }
             boolean guide = binding.hasNonNull("guideShotId");
+            if (ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name().equals(row.getPurpose())) {
+                var shot = admission.require(row.getProjectId(), binding.required("guideShotId").asLong());
+                if (shot.getVersion() != binding.required("targetVersion").asInt()) {
+                    throw stale();
+                }
+            }
             if (guide || binding.hasNonNull("assetItemId")) {
                 var header = resources.require(guide ? CanvasValueType.SHOT : CanvasValueType.ASSET_ITEM,
                         binding.path(guide ? "guideShotId" : "assetItemId").asLong(), false);
@@ -373,7 +393,11 @@ public class PaidDispatchService {
         }
     }
 
-    private void reserve(GenerationSubmission submission, RemoteGenerationJob job, JsonNode binding) {
+    public void reserveFrame(GenerationSubmission submission, RemoteGenerationJob job) {
+        reserve(submission, job, beforeSend(submission, job), false);
+    }
+
+    private void reserve(GenerationSubmission submission, RemoteGenerationJob job, JsonNode binding, boolean begin) {
         Long runId = binding.hasNonNull("productionRunId") ? binding.get("productionRunId").asLong() : null;
         Long epoch = binding.hasNonNull("runEpoch") ? binding.get("runEpoch").asLong() : null;
         String target = "prompt:" + json.hash(binding.path("prompt"));
@@ -403,8 +427,13 @@ public class PaidDispatchService {
         var amount = unit.multiply(BigDecimal.valueOf(job.itemIds().size())).setScale(0, RoundingMode.CEILING);
         Integer bound = amount.signum() > 0 && amount.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) <= 0
                 ? amount.intValueExact() : null;
-        charges.reserveAndBegin(new ChargeLedgerService.Intent(submission.projectId(), runId, epoch, job.id(), target,
-                submission.kind().name(), bound, submission.userId()), binding.path("prepaidRun").textValue());
+        var intent = new ChargeLedgerService.Intent(submission.projectId(), runId, epoch, job.id(), target,
+                submission.kind().name(), bound, submission.userId());
+        if (begin) {
+            charges.reserveAndBegin(intent, binding.path("prepaidRun").textValue());
+        } else {
+            charges.reserve(intent, null);
+        }
         if (runId != null && binding.has("plans")) {
             epochs.verifyRoutes(epochs.lock(submission.projectId(), runId, epoch), binding.get("plans"));
         }

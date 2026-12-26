@@ -1,5 +1,10 @@
 package com.stonewu.fusion.service.mcp;
 
+import io.modelcontextprotocol.spec.McpSchema.*;
+import io.modelcontextprotocol.server.McpStatelessServerFeatures.*;
+import io.modelcontextprotocol.util.DefaultMcpUriTemplateManager;
+import com.stonewu.fusion.service.supervision.phase2b.ProjectReadModel;
+import java.util.List;
 import com.stonewu.fusion.security.McpProjectSecurity;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials.Grant;
 import io.modelcontextprotocol.common.McpTransportContext;
@@ -33,21 +38,48 @@ class McpProjectEndpoint {
     private final HttpServletStatelessServerTransport transport;
     private final McpStatelessSyncServer server;
 
+    private static final Map<String, String> PROMPTS = Map.of(
+            "fusion_prompt_kickoff", "读取当前批次快照、开拍缺口和账本，列出单集开工顺序、听审及预演待批项。",
+            "fusion_prompt_retake_resume", "核对切代来源、已确认游标与血缘标脏范围，列出补拍目标和重新领取步骤。未知扣费交人工核账。",
+            "fusion_prompt_self_heal_review", "汇总原缺陷与邻镜复验、模型分级、跨分支轮数和同码熔断，生成待人工裁决简报。");
+
     McpProjectEndpoint(McpProjectTools tools, McpProjectToolSchemas schemas) {
         var mapper = McpJsonDefaults.getMapper();
         transport = HttpServletStatelessServerTransport.builder().jsonMapper(mapper)
                 .messageEndpoint(McpProjectSecurity.ENDPOINT)
-                .contextExtractor(request -> McpTransportContext.create(Map.of(GRANT_KEY, McpProjectSecurity.grant(request))))
+                .contextExtractor(request -> McpTransportContext.create(Map.of(GRANT_KEY, McpProjectSecurity.grant(request),
+                        "compact", "compact".equals(request.getHeader("X-Fusion-Envelope")))))
                 .build();
         var specification = McpServer.sync(transport).jsonMapper(mapper).serverInfo("fusion-project-mcp", "1.0.0")
-                .capabilities(ServerCapabilities.builder().tools(false).build()).requestTimeout(Duration.ofSeconds(30));
+                .uriTemplateManagerFactory(QueryTemplate::new)
+                .capabilities(ServerCapabilities.builder().tools(false).resources(false, false).prompts(false).build())
+                .requestTimeout(Duration.ofSeconds(30));
+        for (String path : ProjectReadModel.PATHS) {
+            String template = "fusion://projects/{projectId}/" + path;
+            specification.resourceTemplates(new SyncResourceTemplateSpecification(
+                    new ResourceTemplate(template, path, "项目只读数据", "application/json", null),
+                    (context, request) -> tools.read((Grant) context.get(GRANT_KEY), request.uri())));
+            specification.resources(new SyncResourceSpecification(
+                    new Resource("fusion://current/" + path, path, "当前项目只读数据", "application/json", null),
+                    (context, request) -> tools.read((Grant) context.get(GRANT_KEY), request.uri())));
+        }
+        PROMPTS.forEach((name, text) -> specification.prompts(new SyncPromptSpecification(
+                new Prompt(name, text, List.of()), (context, request) -> new GetPromptResult(text,
+                List.of(new PromptMessage(Role.USER, new TextContent("仅作只读分析，不执行写入或审批。" + text)))))));
         for (var operation : McpProjectTool.values()) {
             var contract = Tool.builder().name(operation.toolName()).description(operation.description)
                     .inputSchema(mapper, schemas.contract(operation).wire())
                     .annotations(new ToolAnnotations(null, !operation.write, operation.canReplaceContent(), true, false, false))
                     .build();
             specification.toolCall(contract,
-                    (context, request) -> tools.call(operation, (Grant) context.get(GRANT_KEY), request.arguments()));
+                    (context, request) -> {
+                        var result = tools.call(operation, (Grant) context.get(GRANT_KEY), request.arguments());
+                        if (Boolean.TRUE.equals(context.get("compact"))) {
+                            return CallToolResult.builder().isError(result.isError()).structuredContent(result.structuredContent())
+                                    .content(List.of()).build();
+                        }
+                        return result;
+                    });
         }
         server = specification.build();
     }
@@ -62,6 +94,17 @@ class McpProjectEndpoint {
             return;
         }
         transport.service((ServletRequest) request, response);
+    }
+
+    private static class QueryTemplate extends DefaultMcpUriTemplateManager {
+        QueryTemplate(String template) {
+            super(template);
+        }
+
+        @Override
+        public boolean matches(String uri) {
+            return super.matches(uri.split("\\?", 2)[0]);
+        }
     }
 
     @PreDestroy

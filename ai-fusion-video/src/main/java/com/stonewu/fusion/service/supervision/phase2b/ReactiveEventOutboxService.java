@@ -1,5 +1,10 @@
 package com.stonewu.fusion.service.supervision.phase2b;
 
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.transaction.annotation.Isolation;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -26,8 +31,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -42,7 +45,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -76,7 +78,10 @@ public class ReactiveEventOutboxService {
     private final CanvasJson json;
     private final OkHttpClient httpClient;
     private final CredentialCipher cipher;
-    private final Map<Long, CopyOnWriteArrayList<SseEmitter>> sseEmitters = new ConcurrentHashMap<>();
+    @Autowired
+    @Lazy
+    private ProjectReadModel readModel;
+    private final Map<SseEmitter, Stream> streams = new ConcurrentHashMap<>();
 
     @Autowired
     public ReactiveEventOutboxService(
@@ -152,7 +157,15 @@ public class ReactiveEventOutboxService {
             long acknowledgedCursor,
             long nextCursor,
             boolean hasMore,
-            List<OutboxEventView> events) {
+            List<OutboxEventView> events,
+            String status,
+            Long retentionMinEventId,
+            Map<String, Object> snapshot) {
+        @JsonProperty
+        public long ackedCursorId() {
+            return acknowledgedCursor;
+        }
+
     }
 
     public record DispatchSummary(
@@ -163,7 +176,7 @@ public class ReactiveEventOutboxService {
     }
 
     /**
-     * 在当前业务事务内写入事务级 Outbox 事件；事务提交后自动向在线 SSE 客户端广播。
+     * 在当前业务事务内写入事务级 Outbox 事件；事务提交后由各实例按游标读取。
      */
     @Transactional(rollbackFor = Exception.class)
     public OutboxEventView publishEvent(Long projectId, Long runId, String eventType,
@@ -191,9 +204,10 @@ public class ReactiveEventOutboxService {
                 .createTime(now)
                 .updateTime(now)
                 .build();
+        cursorMapper.fence(projectId);
         outboxMapper.insert(entity);
+        cursorMapper.published(projectId, entity.getId());
         OutboxEventView view = toEventView(entity);
-        notifySseAfterCommit(projectId, view);
         return view;
     }
 
@@ -280,11 +294,15 @@ public class ReactiveEventOutboxService {
         return deliveryLogMapper.selectList(query);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PullEventsResult pullEvents(Long projectId, Long afterEventId, List<String> eventTypes,
                                        Long runId, String consumerId, Integer limit) {
         int safeLimit = limit == null ? 50 : Math.min(Math.max(limit, 1), 200);
         long ackCursor = 0L;
-        if (consumerId != null && !consumerId.isBlank()) {
+        if (consumerId != null && (consumerId.isBlank() || consumerId.trim().length() > 128)) {
+            throw SupervisionException.invalid("消费者标识无效");
+        }
+        if (consumerId != null) {
             EventConsumerCursorEntity cursorRow = cursorMapper.selectOne(
                     Wrappers.<EventConsumerCursorEntity>lambdaQuery()
                             .eq(EventConsumerCursorEntity::getProjectId, projectId)
@@ -293,7 +311,20 @@ public class ReactiveEventOutboxService {
                 ackCursor = cursorRow.getLastEventId();
             }
         }
-        long effectiveAfter = afterEventId != null ? afterEventId : ackCursor;
+        long effectiveAfter = afterEventId == null ? ackCursor : Math.max(ackCursor, afterEventId);
+        Long oldest = cursorMapper.oldest(projectId);
+        long high = cursorMapper.latest(projectId);
+        if (afterEventId != null && afterEventId < 0 || effectiveAfter > high) {
+            throw SupervisionException.invalid("事件位点超出项目范围");
+        }
+        boolean prunedBeginning = effectiveAfter == 0 && high > 0
+                && (oldest == null || cursorMapper.pruned(projectId, oldest));
+        if (prunedBeginning || effectiveAfter > 0 && effectiveAfter < (oldest == null ? high : oldest)) {
+            var snapshot = readModel.rebuild(projectId);
+            return new PullEventsResult(projectId, consumerId, ackCursor,
+                    ((Number) snapshot.get("rebuiltCursorId")).longValue(), false, List.of(),
+                    "SNAPSHOT_REBUILD_REQUIRED", oldest, snapshot);
+        }
 
         var query = Wrappers.<EventOutboxEntity>lambdaQuery()
                 .eq(EventOutboxEntity::getProjectId, projectId)
@@ -317,7 +348,7 @@ public class ReactiveEventOutboxService {
         List<EventOutboxEntity> page = hasMore ? rows.subList(0, safeLimit) : rows;
         List<OutboxEventView> views = page.stream().map(this::toEventView).toList();
         long nextCursor = views.isEmpty() ? effectiveAfter : views.getLast().id();
-        return new PullEventsResult(projectId, consumerId, ackCursor, nextCursor, hasMore, views);
+        return new PullEventsResult(projectId, consumerId, ackCursor, nextCursor, hasMore, views, "OK", oldest, null);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -329,7 +360,19 @@ public class ReactiveEventOutboxService {
             throw SupervisionException.invalid("lastEventId 不能为负数");
         }
         String trimmed = consumerId.trim();
-        cursorMapper.upsertMonotonicCursor(projectId, trimmed, lastEventId);
+        if (trimmed.length() > 128 || lastEventId > 0 && lastEventId != cursorMapper.latest(projectId)
+                && !outboxMapper.exists(Wrappers.<EventOutboxEntity>lambdaQuery()
+                .eq(EventOutboxEntity::getProjectId, projectId).eq(EventOutboxEntity::getId, lastEventId))) {
+            throw SupervisionException.invalid("消费者或事件位点无效");
+        }
+        cursorMapper.upsertMonotonicCursor(projectId, trimmed, 0);
+        var previous = cursorMapper.selectOne(Wrappers.<EventConsumerCursorEntity>lambdaQuery()
+                .eq(EventConsumerCursorEntity::getProjectId, projectId)
+                .eq(EventConsumerCursorEntity::getConsumerId, trimmed).last("FOR UPDATE"));
+        if (lastEventId > previous.getLastEventId()) {
+            cursorMapper.remember(projectId, trimmed, previous.getLastEventId(), lastEventId);
+            cursorMapper.upsertMonotonicCursor(projectId, trimmed, lastEventId);
+        }
         return cursorMapper.selectOne(Wrappers.<EventConsumerCursorEntity>lambdaQuery()
                 .eq(EventConsumerCursorEntity::getProjectId, projectId)
                 .eq(EventConsumerCursorEntity::getConsumerId, trimmed));
@@ -358,36 +401,86 @@ public class ReactiveEventOutboxService {
      * 打开项目 SSE 实时事件流，补发 afterEventId 之后的积压事件并订阅后续实时事件。
      */
     public SseEmitter openEventStream(Long projectId, Long afterEventId) {
-        SseEmitter emitter = new SseEmitter(0L);
-        CopyOnWriteArrayList<SseEmitter> list = sseEmitters.computeIfAbsent(projectId,
-                ignored -> new CopyOnWriteArrayList<>());
-        list.add(emitter);
-        Runnable cleanup = () -> list.remove(emitter);
-        emitter.onCompletion(cleanup);
-        emitter.onTimeout(() -> {
-            cleanup.run();
-            emitter.complete();
-        });
-        emitter.onError(ignored -> cleanup.run());
+        return openEventStream(projectId, afterEventId, null);
+    }
 
+    public SseEmitter openEventStream(Long projectId, Long after, String consumer) {
+        var stream = new Stream(projectId, after, consumer);
+        var emitter = stream.emitter;
+        emitter.onCompletion(() -> streams.remove(emitter));
+        emitter.onTimeout(emitter::complete);
+        emitter.onError(error -> streams.remove(emitter));
         try {
-            emitter.send(SseEmitter.event()
-                    .name("CONNECTED")
-                    .data(Map.of("projectId", projectId, "timestamp", LocalDateTime.now().toString())));
-            if (afterEventId != null && afterEventId >= 0) {
-                PullEventsResult backlog = pullEvents(projectId, afterEventId, null, null, null, 50);
-                for (OutboxEventView event : backlog.events()) {
-                    emitter.send(SseEmitter.event()
-                            .id(String.valueOf(event.id()))
-                            .name(event.eventType())
-                            .data(event));
-                }
-            }
-        } catch (IOException ex) {
-            cleanup.run();
-            emitter.completeWithError(ex);
+            emitter.send(SseEmitter.event().name("CONNECTED").data(Map.of("projectId", projectId)));
+            streams.put(emitter, stream);
+            stream.drain();
+        } catch (IOException | RuntimeException error) {
+            streams.remove(emitter);
+            emitter.completeWithError(error);
         }
         return emitter;
+    }
+
+    @EventListener(ContextClosedEvent.class)
+    public void closeStreams() {
+        streams.keySet().forEach(SseEmitter::complete);
+        streams.clear();
+    }
+
+    @Scheduled(fixedDelayString = "${app.supervision.events.catchup-ms:500}")
+    public void catchUpStreams() {
+        streams.forEach((emitter, stream) -> {
+            if (stream.busy.compareAndSet(false, true)) {
+                Thread.startVirtualThread(() -> {
+                    try {
+                        stream.drain();
+                    } catch (IOException | IllegalStateException closed) {
+                        streams.remove(emitter);
+                        log.debug("事件流连接已关闭 project={}", stream.project);
+                    } catch (RuntimeException error) {
+                        streams.remove(emitter);
+                        emitter.completeWithError(error);
+                    } finally {
+                        stream.busy.set(false);
+                    }
+                });
+            }
+        });
+    }
+
+    // 一个连接只有一条数据库读取路径。提交与订阅之间的空窗也由同一游标补齐。
+    private final class Stream {
+        private final SseEmitter emitter = new SseEmitter(0L);
+        private final AtomicBoolean busy = new AtomicBoolean();
+        private long heartbeat = System.nanoTime();
+        private final long project;
+        private final String consumer;
+        private Long after;
+
+        Stream(long project, Long after, String consumer) {
+            this.project = project;
+            this.consumer = consumer;
+            this.after = after;
+        }
+
+        synchronized void drain() throws IOException {
+            if (System.nanoTime() - heartbeat >= TimeUnit.SECONDS.toNanos(15)) {
+                emitter.send(SseEmitter.event().comment("keep-alive"));
+                heartbeat = System.nanoTime();
+            }
+            PullEventsResult page;
+            do {
+                page = runInTransaction(() -> pullEvents(project, after, null, null, consumer, 200));
+                if (page.snapshot() != null) {
+                    emitter.send(SseEmitter.event().name(page.status()).id(Long.toString(page.nextCursor()))
+                            .data(page.snapshot()));
+                }
+                for (var event : page.events()) {
+                    emitter.send(SseEmitter.event().id(event.id().toString()).name(event.eventType()).data(event));
+                }
+                after = page.nextCursor();
+            } while (page.hasMore() && streams.containsKey(emitter));
+        }
     }
 
     @Scheduled(fixedDelayString = "${app.supervision.phase2b.outbox.poll-ms:3000}")
@@ -614,37 +707,6 @@ public class ReactiveEventOutboxService {
         envelope.put("payload", parsePayload(event.getPayloadJson()));
         envelope.put("createdAt", event.getCreateTime() == null ? null : event.getCreateTime().toString());
         return json.write(envelope);
-    }
-
-    private void notifySseAfterCommit(Long projectId, OutboxEventView view) {
-        Runnable broadcast = () -> broadcastSse(projectId, view);
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    broadcast.run();
-                }
-            });
-        } else {
-            broadcast.run();
-        }
-    }
-
-    private void broadcastSse(Long projectId, OutboxEventView view) {
-        CopyOnWriteArrayList<SseEmitter> list = sseEmitters.get(projectId);
-        if (list == null || list.isEmpty()) {
-            return;
-        }
-        for (SseEmitter emitter : list) {
-            try {
-                emitter.send(SseEmitter.event()
-                        .id(String.valueOf(view.id()))
-                        .name(view.eventType())
-                        .data(view));
-            } catch (IOException | IllegalStateException ex) {
-                list.remove(emitter);
-            }
-        }
     }
 
     private <T> T runInTransaction(Supplier<T> action) {

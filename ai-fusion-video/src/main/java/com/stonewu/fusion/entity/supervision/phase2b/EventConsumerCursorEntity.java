@@ -1,5 +1,6 @@
 package com.stonewu.fusion.entity.supervision.phase2b;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -22,4 +23,9 @@ public class EventConsumerCursorEntity {
     private String consumerId;
     private Long lastEventId;
     private LocalDateTime updateTime;
+
+    @JsonProperty
+    public Long ackedCursorId() {
+        return lastEventId;
+    }
 }

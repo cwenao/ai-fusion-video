@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.BlindLabelCalibrationService;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import com.stonewu.fusion.service.supervision.LayeredModelDefaultPolicyService;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
@@ -288,6 +289,9 @@ class Phase3bSupervisionServicesTests {
 
         var dependencies = mock(ApprovalDependencyDigestService.class);
         ReflectionTestUtils.setField(service, "dependencies", dependencies);
+        var labels = mock(BlindLabelCalibrationService.class);
+        ReflectionTestUtils.setField(service, "blindLabels", labels);
+        when(labels.trusted(1L, 11L, 86)).thenReturn(true);
         when(dependencies.hasVerifiedSources(1L, 11L)).thenReturn(true);
         when(dependencies.target(1L, "shot", 11L)).thenReturn(
                 new ApprovalDependencyDigestService.Evidence(ApprovalScope.SHOT_SIGNOFF, 2, "digest", "{}"));

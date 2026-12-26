@@ -18,6 +18,9 @@ import java.time.LocalDateTime;
 public class PerformanceDialogueTrackEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private String evidenceGrade;
+    private String missingMandatoryChecksJson;
+
     private Long projectId;
     private Long shotId;
     private Long characterAssetId;

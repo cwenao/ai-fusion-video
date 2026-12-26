@@ -217,8 +217,8 @@ class SupervisionWave61aKernelIntegrityIT extends SupervisionPhase5IntegrationSu
         packs.insert(pack);
         assertThat(precheck.runPrecheck(new MediaPrecheckService.PrecheckRequest(f.project(), "shot",
                 id, original, null, 3.0, null, null, true, owner.getId()), actor).passed()).isTrue();
-        critics.insert(VlmCriticReportEntity.builder().projectId(f.project()).targetKind("shot").targetId(id)
-                .mediaResourceId(original).providerMode("LOCAL_DETERMINISTIC").overallScore(98).verdict("PASS").build());
+        BlindLabelFixture.measuredPrecheck(labelContext, f.project(), id, original);
+        BlindLabelFixture.calibrate(labelContext, f.project(), id, original, actor);
         var wall = triage.buildAttentionTriage(f.project(), new Build(f.episode()), actor);
         assertThat(wall.shots()).singleElement().satisfies(item -> assertThat(item.color()).isEqualTo("GREEN"));
         var diff = signOff.getTargetDiff(f.project(), "shot", id);
@@ -251,7 +251,9 @@ class SupervisionWave61aKernelIntegrityIT extends SupervisionPhase5IntegrationSu
     void missingEvidenceNeverApprovesButFreshEvidenceDoes() throws Exception {
         flyway.validate();
         enable();
-        long id = shot(f, 1, video(25)).getId();
+        String original = video(25);
+        long id = shot(f, 1, original).getId();
+        BlindLabelFixture.calibrate(labelContext, f.project(), id, original, actor);
         long decision = pending(id);
         inbox.update(null, Wrappers.<DecisionInboxEntity>lambdaUpdate().eq(DecisionInboxEntity::getId, decision)
                 .set(DecisionInboxEntity::getDependencyDigest, null));

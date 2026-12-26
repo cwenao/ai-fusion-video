@@ -235,6 +235,10 @@ class McpProjectToolSchemas {
         if (tool.retake != null) {
             return tool.retake.schema();
         }
+        if (tool == McpProjectTool.PROJECT_CREATE) {
+            return object(properties("name", Map.of("type", "string", "maxLength", 100, "pattern", "\\S"),
+                    "requestId", pattern(REQUEST_PATTERN)), "name", "requestId");
+        }
         Map<String, Object> params = properties("projectId", ID);
         var required = new ArrayList<>(List.of("projectId"));
         if (tool.write) {
@@ -429,6 +433,21 @@ class McpProjectToolSchemas {
                         "expectedParentVersion", described(VERSION, "删除子资产时填写主资产当前版本")));
                 return assetParentSchema(params, required);
             }
+            case STORYBOARD_FRAME_GENERATE, DIALOGUE_TTS_SUBMIT -> {
+                required(params, required, "shotId", ID);
+                required(params, required, "expectedVersion", VERSION);
+                required(params, required, "productionRunId", ID);
+                required(params, required, "runEpoch", Map.of("type", "integer", "minimum", 1));
+                if (tool == McpProjectTool.STORYBOARD_FRAME_GENERATE) {
+                    required(params, required, "imageModelId", ID);
+                    required(params, required, "frameType", choice("first", "last"));
+                    required(params, required, "purpose", choice("ANIMATIC_GUIDE_FRAME", "FORMAL_PRINCIPAL_SHOOT"));
+                } else {
+                    required(params, required, "audioModelId", ID);
+                    required(params, required, "purpose", choice("TABLE_READ_VOICE_SAMPLE", "FORMAL_PRINCIPAL_SHOOT"));
+                    params.put("voice", Map.of("type", "string", "maxLength", 100));
+                }
+            }
             case ASSET_IMAGE_GENERATE, ASSET_IMAGE_BATCH_GENERATE -> {
                 params.put("productionRunId", ID);
                 params.put("runEpoch", Map.of("type", "integer", "minimum", 1));
@@ -436,7 +455,13 @@ class McpProjectToolSchemas {
                 required(params, required, "imageModelId", described(ID, "已启用的生图模型 ID"));
                 params.putAll(properties("aspectRatio", GENERATION_DIMENSION, "resolution", GENERATION_DIMENSION));
             }
-            case GENERATION_GET -> required(params, required, "runId", pattern(ProjectGenerationScope.RUN_ID_PATTERN));
+            case GENERATION_GET -> {
+                params.put("runId", pattern(ProjectGenerationScope.RUN_ID_PATTERN));
+                params.put("jobId", MEDIA_ID);
+                var read = new LinkedHashMap<>(object(params, "projectId"));
+                read.put("oneOf", List.of(Map.of("required", List.of("runId")), Map.of("required", List.of("jobId"))));
+                return read;
+            }
             case MEDIA_GET -> required(params, required, "mediaResourceId", MEDIA_ID);
             case MEDIA_BATCH_GET -> required(params, required, "mediaResourceIds", batchIds(MEDIA_ID));
             case MEDIA_BIND -> {

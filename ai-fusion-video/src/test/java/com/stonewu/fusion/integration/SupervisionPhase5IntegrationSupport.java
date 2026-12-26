@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import org.springframework.context.ApplicationContext;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -121,6 +122,8 @@ abstract class SupervisionPhase5IntegrationSupport {
     @LocalServerPort
     int port;
 
+    @Autowired
+    ApplicationContext labelContext;
     @Autowired
     ObjectMapper mapper;
     @Autowired

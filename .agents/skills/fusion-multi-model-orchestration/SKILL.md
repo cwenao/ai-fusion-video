@@ -1,6 +1,6 @@
 ---
 name: fusion-multi-model-orchestration
-description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、多视角定妆锚点与机位感知参考包、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、前置 Table Read 听审与 2D Animatic 预演、审美校准 VLM 预审、L1.5 亚镜头微创与漫剧原生分格动效、多轨声景 -14 LUFS 母带、跨集世界状态防漂移雷达、10 秒拍板简报与全局导演手令、多端安全区发行包到观众留存时间码归因飞轮的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（126 个监督与 AI-Native 工具，全仓 198 个 MCP 工具）协同的项目。
+description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、多视角定妆锚点与机位感知参考包、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、前置 Table Read 听审与 2D Animatic 预演、审美校准 VLM 预审、L1.5 亚镜头微创与漫剧原生分格动效、多轨声景 -14 LUFS 母带、跨集世界状态防漂移雷达、10 秒拍板简报与全局导演手令、多端安全区发行包到观众留存时间码归因飞轮的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（126 个监督与 AI-Native 工具，全仓 201 个 MCP 工具）协同的项目。
 ---
 
 ## 角色分工表
@@ -44,7 +44,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - 只有申请、续期与工作台检出成功时才会返回租约令牌及编号。使用同一主体、持有者与令牌续期、自释或写入。REST 写入通过 `X-Fusion-Holder-Id` 和 `X-Fusion-Lease-Token` 提交，多枚令牌用逗号分隔。工作台提交或中止时回传检出的令牌列表，查询会话须指定 `holderId`。
 - 租约列表和目标治理快照只读回 `leaseId`、`targetKey`、`holderId`、用途、状态、到期时间和归属等公开摘要。工作台列表只返回当前主体及执行者的会话和 `leaseIds`。仅项目管理员可在 Web 按 `leaseId` 强制释放。私密回执仅由执行者保管，禁止写入任务书、提示词、日志或 Git。
 - 幂等键由项目、授权主体、操作与 `requestId` 组成。重试保留原编号及业务参数，`projectId`、`requestId`、`holderId`、`dispatchId`、`overrideToken` 不参与业务指纹。租约及工作台回执仍绑定原执行者。相同请求处理中返回 `REQUEST_IN_PROGRESS`，稍后原样重试。已受理时重放回执，失败或占位过期后可重新抢占。参数冲突返回 `IDEMPOTENCY_CONFLICT`，更改业务参数应换新编号。生成任务须使用提交它的凭证查询。
-- 七个工作台工序各保留 10 个工具，全仓 198 个唯一工具，其中监督工具 126 个，Outbox 共 28 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
+- 七个工作台工序各保留 10 个工具，全仓 201 个唯一工具，其中监督工具 126 个，Outbox 共 28 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
 
 ### 2. 跨集世界状态防漂移、多视角定妆锚点与上下文聚合
 - **跨集 `World-State` 连续性硬门禁与 `Golden Drift` 熔断雷达**：每集开工与收官必须调用 `fusion_world_state_delta_apply` 登记位置/变体/伤势/道具/关系张力变更并确定性结算 `EXIT` 快照与 SHA-256 指纹；跨集切换前强制通过 `fusion_world_state_continuity_gate` 校验 `Ep(N).EXIT` 与 `Ep(N+1).ENTRY`，硬拦截 `PROP_RESURRECTED`、`INJURY_RESET`、`LOCATION_TELEPORT` 与 `VARIANT_MISMATCH`。每集渲染完成后调用 `fusion_golden_drift_evaluate` 在事务外对比第 1 集黄金基准帧的 RGB/亮度/饱和度直方图漂移、外观特征偏离与口癖违规率，超阈时自动停用自动驾驶并发布 `GOLDEN_DRIFT_CIRCUIT_TRIPPED` 事件。
@@ -101,6 +101,14 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - 首次具备送审条件时，用 `worker-start --run <Run ID> --keep-open --agent antigravity --model <Gemini 模型 ID> --spec-file <评审任务书>` 启动唯一评审会话，并立即调用 `fusion_run_bind_reviewer` 写入唯一评审会话锁。后续等上一轮 `worker_done` 并裁定后复用同一评审会话发送下一轮，严禁另起会话。
 - 评审 worker 只读核验本轮，按项一次回报工序、轮次、版本、预期值、实测值、证据和阻塞项，通过 `worker_done` 结束本轮。本轮约定范围全部交付或流程已取消后，按 Orca 指南执行 `worker-release`。
 
+### 8. 单集闭环与只读协作
+
+- 仅全范围写凭证可用 `fusion_project_create`，传入 `name`、`requestId`。项目归属取签发身份，保存回执的 `projectId` 和 `workspace`。
+- `fusion_storyboard_frame_generate` 传 `imageModelId`、`frameType`（first 或 last），用途 `purpose` 选 `ANIMATIC_GUIDE_FRAME` 或 `FORMAL_PRINCIPAL_SHOOT`。`fusion_dialogue_tts_submit` 传 `audioModelId` 和可选 `voice`，用途选 `TABLE_READ_VOICE_SAMPLE` 或 `FORMAL_PRINCIPAL_SHOOT`。两者都携带 `projectId`、`shotId`、`expectedVersion`、`productionRunId`、`runEpoch`、稳定 `requestId` 和目标租约。只使用已保存的提示词或台词，通过 `fusion_generation_get` 携带 `jobId` 查询产物，前置件不得进入母带。
+- 选择 `X-Fusion-Envelope: compact` 后读取 structuredContent 的 `nextAction` 和 `retryable`。以消费者独立保存已处理位点，断连后携带 Last-Event-ID，收到 `SNAPSHOT_REBUILD_REQUIRED` 时先应用快照再确认新游标。
+- `resources/read` 使用项目地址 `fusion://projects/{projectId}/` 加 `runs/snapshots`、`admission/gaps`、`budget-schedule/ledger`、`events/cursors` 或 `lineage-canon/summary`。分页使用 cursor、limit，批次使用 runId。单项目凭证也可用 `fusion://current/`。
+- `prompts/get` 选择 `fusion_prompt_kickoff`、`fusion_prompt_retake_resume` 或 `fusion_prompt_self_heal_review`。模板只做分析。降级、缺检或校准失效交人工，修复不升 S，最多两轮，同集连续三镜同码停机。
+
 ## 工序与关卡
 
 开工前由导演锁定集数、目标清单、上游版本和交付范围。按表顺序推进，导演记录 Gate 通过或人类在决策台明确放行后才派下一道工序。评审通过要求当前版本的执行回报 1 份、同一评审会话的 Gemini 回报 1 份、必审项覆盖率 100% 和未解决阻塞项 0。初稿为第 0 轮，最多修订 5 次。
@@ -127,7 +135,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | 局部镜头缺陷 | 优先使用 `L1` 时间线微调或 `L1.5` 亚镜头微创缝合 / `Manga-FX` 遮罩挽救（免整镜重生成）；仅整体光影/动作崩溃时升级 `L2`/`L3`。 |
 | 跨集批量修订撞锁 | `fusion_director_directive_dry_run` 显示撞锁数 > 0 时禁止静默覆盖，必须人类显式传 `confirmBreakLocks: true` 签发统一 `batchOverrideToken`。 |
 | 评审限流、原会话不可复用或回执丢失 | 暂停并报告，保留原 Run 与评审会话锁，禁止自动另开评审会话。 |
-| 预算池超限或工具契约不匹配 | 启动前核实 Fusion MCP **126 个监督与 AI-Native 工具（全仓 198 个 MCP 工具）** 与目标模型可用性；超限走 `BUDGET_EXCEEDED` 决策单等待提额。 |
+| 预算池超限或工具契约不匹配 | 启动前核实 Fusion MCP **126 个监督与 AI-Native 工具（全仓 201 个 MCP 工具）** 与目标模型可用性；超限走 `BUDGET_EXCEEDED` 决策单等待提额。 |
 
 ## 护栏
 

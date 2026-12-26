@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase4b;
 
+import java.nio.charset.StandardCharsets;
 import com.stonewu.fusion.service.supervision.WorkbenchEvidence;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -263,7 +264,13 @@ public class AgentWorkbenchAndWorldContinuityService {
             String dispatchId,
             Integer episodeNo,
             Integer tokenBudget,
-            Integer leaseTtlSeconds) {
+            Integer leaseTtlSeconds,
+            Integer maxBytes,
+            Integer maxEstimatedTokens) {
+        public CheckoutRequest(Long runId, String stageCode, String scopeTargetKey, String holderId, String dispatchId,
+                               Integer episodeNo, Integer tokenBudget, Integer leaseTtlSeconds) {
+            this(runId, stageCode, scopeTargetKey, holderId, dispatchId, episodeNo, tokenBudget, leaseTtlSeconds, null, null);
+        }
     }
 
     public record CommitRequest(
@@ -461,8 +468,13 @@ public class AgentWorkbenchAndWorldContinuityService {
         List<String> curatedTools = STAGE_CURATED_TOOLS.get(stageCode);
         List<String> gateChecklist = STAGE_GATES.get(stageCode);
         int tokenBudget = req.tokenBudget() == null ? 2400 : Math.max(400, Math.min(16000, req.tokenBudget()));
-        Map<String, Object> compressedContext = buildCompressedContext(
-                projectId, stageCode, canonicalKey, req.episodeNo(), tokenBudget);
+        int bytes = req.maxBytes() == null ? tokenBudget * 4 : Math.min(req.maxBytes(), tokenBudget * 4);
+        int tokens = req.maxEstimatedTokens() == null ? tokenBudget : Math.min(req.maxEstimatedTokens(), tokenBudget);
+        if (bytes < 128 || tokens < 64) {
+            throw SupervisionException.invalid("上下文至少需要 128 字节和 64 个预估令牌");
+        }
+        var compressedContext = boundContext(buildCompressedContext(projectId, stageCode, canonicalKey,
+                req.episodeNo(), tokenBudget), bytes, tokens);
 
         LocalDateTime now = LocalDateTime.now();
         AgentWorkbenchSessionEntity entity = AgentWorkbenchSessionEntity.builder()
@@ -1034,7 +1046,6 @@ public class AgentWorkbenchAndWorldContinuityService {
     private Map<String, Object> buildCompressedContext(Long projectId, String stageCode,
                                                        String scopeTargetKey, Integer episodeNo,
                                                        int tokenBudget) {
-        int charBudget = tokenBudget * 2;
         Map<String, Object> ctx = new LinkedHashMap<>();
         ctx.put("stageCode", stageCode);
         ctx.put("scopeTargetKey", scopeTargetKey);
@@ -1184,24 +1195,38 @@ public class AgentWorkbenchAndWorldContinuityService {
             }
         }
 
-        // 按字符预算确定性裁剪非关键摘要，确保始终保留死胡同避坑指令与关键门禁摘要
-        boolean trimmed = false;
-        String serialized = json.write(ctx);
-        if (serialized.length() > charBudget) {
-            ctx.put("aestheticHighlights", List.of());
-            ctx.put("topRecipes", List.of());
-            trimmed = true;
-            serialized = json.write(ctx);
-        }
-        if (serialized.length() > charBudget) {
-            ctx.put("bibleVariants", List.of());
-            if (ctx.containsKey("retentionPlaybook")) {
-                ctx.put("retentionPlaybook", Map.of("trimmed", true));
-            }
-            trimmed = true;
-        }
-        ctx.put("trimmedForTokenBudget", trimmed);
         return ctx;
+    }
+
+    // 以 UTF-8 字节数 / 2 向上取整估算 Token。最后一次复验包含裁剪标记和摘要本身。
+    Map<String, Object> boundContext(Map<String, Object> ctx, int maxBytes, int maxEstimatedTokens) {
+        int limit = Math.min(maxBytes, Math.multiplyExact(maxEstimatedTokens, 2));
+        var result = new LinkedHashMap<>(ctx);
+        result.put("truncated", false);
+        result.put("trimmedForTokenBudget", false);
+        var omitted = new ArrayList<String>();
+        for (String key : List.of("aestheticHighlights", "topRecipes", "bibleVariants", "retentionPlaybook",
+                "worldStateEntry", "viewAwareRefPack", "deadEndAvoidances", "tableReadReadiness", "scopeTargetKey")) {
+            if (json.write(result).getBytes(StandardCharsets.UTF_8).length <= limit) {
+                return result;
+            }
+            if (result.remove(key) != null) {
+                result.put("truncated", true);
+                result.put("trimmedForTokenBudget", true);
+                omitted.add(key);
+                result.put("remainingSummary", omitted);
+            }
+        }
+        if (json.write(result).getBytes(StandardCharsets.UTF_8).length > limit) {
+            result.clear();
+            result.put("truncated", true);
+            result.put("trimmedForTokenBudget", true);
+            result.put("remainingSummary", ctx.size());
+            if (json.write(result).getBytes(StandardCharsets.UTF_8).length > limit) {
+                throw SupervisionException.invalid("上下文预算不足，请提高预算");
+            }
+        }
+        return result;
     }
 
     private static final TypeReference<List<Map<String, Object>>> MAP_TYPE_LIST = new TypeReference<>() {

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.BlindLabelCalibrationService;
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -61,6 +62,8 @@ import java.util.Set;
  */
 @Service
 public class AutonomyPolicyAndScreeningService {
+    @Autowired
+    private BlindLabelCalibrationService blindLabels;
     @Autowired
     private ApprovalDependencyDigestService dependencies;
 
@@ -779,6 +782,10 @@ public class AutonomyPolicyAndScreeningService {
                 reason = "校准后 VLM 分数 " + calibration.calibratedScore() + "（原始 " + rawScore
                         + "，偏移 " + calibration.totalDelta() + "）低于 " + shotTier + " 自动放行阈值 " + requiredMin;
                 inboxCategory = "REWORK_LIMIT";
+            } else if (!blindLabels.trusted(projectId, req.targetId(), rawScore)) {
+                verdict = VERDICT_ESCALATED_SCORE;
+                reason = "实测证据或分层校准不足，请人工复核";
+                inboxCategory = "REWORK_LIMIT";
             } else {
                 verdict = VERDICT_AUTO_APPROVED;
                 reason = shotTier + " 镜头通过全部确定性门禁与审美校准（" + calibration.calibratedScore()
@@ -1257,6 +1264,11 @@ public class AutonomyPolicyAndScreeningService {
             String upper = explicitTier.trim().toUpperCase(Locale.ROOT);
             if (!ModelTierCapabilityRouterService.VALID_TIERS.contains(upper)) {
                 throw SupervisionException.invalid("不支持的算力等级: " + explicitTier);
+            }
+            if (plan != null && (ModelTierCapabilityRouterService.TIER_S.equals(plan.getShotTier())
+                    || ModelTierCapabilityRouterService.TIER_A.equals(plan.getShotTier())
+                    && ModelTierCapabilityRouterService.TIER_B.equals(upper))) {
+                return plan.getShotTier();
             }
             return upper;
         }

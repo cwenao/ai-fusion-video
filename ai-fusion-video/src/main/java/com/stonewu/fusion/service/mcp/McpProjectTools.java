@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.phase2b.ProjectReadModel;
+import io.modelcontextprotocol.spec.McpSchema.ReadResourceResult;
+import io.modelcontextprotocol.spec.McpSchema.TextResourceContents;
+import java.util.regex.Pattern;
 import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.common.BusinessException;
@@ -41,6 +45,33 @@ import static com.stonewu.fusion.service.resource.AssetFields.IMAGE_PROMPT;
 @ConditionalOnProperty(name = "app.project-mcp.enabled", havingValue = "true")
 class McpProjectTools {
     private static final Set<String> SHOT_PROMPTS = Set.of("firstFramePrompt", "lastFramePrompt", "videoPrompt");
+
+    private static final Pattern RESOURCE = Pattern.compile(
+            "fusion://(?:projects/([1-9][0-9]{0,18})|current)/([a-z/-]+)(?:\\?([a-zA-Z0-9=&]+))?");
+    @Autowired
+    private ProjectReadModel readModel;
+
+    ReadResourceResult read(Grant grant, String uri) {
+        var match = RESOURCE.matcher(uri);
+        if (!match.matches()) {
+            throw McpProjectFailure.invalid("uri", "资源地址无效");
+        }
+        long project = match.group(1) == null ? grant.projectId() : Long.parseLong(match.group(1));
+        credentials.recheckRead(grant, project);
+        Map<String, Long> params = new LinkedHashMap<>();
+        if (match.group(3) != null) {
+            for (String pair : match.group(3).split("&", -1)) {
+                var field = pair.split("=", -1);
+                if (field.length != 2 || !Set.of("limit", "cursor", "runId").contains(field[0])
+                        || !field[1].matches("[0-9]{1,19}") || params.put(field[0], Long.parseLong(field[1])) != null) {
+                    throw McpProjectFailure.invalid("uri", "资源分页参数无效");
+                }
+            }
+        }
+        var page = readModel.read(project, match.group(2), params.get("runId"), params.getOrDefault("cursor", 0L),
+                Math.toIntExact(params.getOrDefault("limit", 50L)));
+        return new ReadResourceResult(List.of(new TextResourceContents(uri, "application/json", json.write(page))));
+    }
 
     private final McpProjectCredentials credentials;
     private final McpProjectToolSchemas schemas;
@@ -236,6 +267,21 @@ class McpProjectTools {
                 McpSupervisionArguments.omitOptionalNulls(args, contract.definition());
             }
             McpProjectToolSchemas.validate(contract.validator(), args, "arguments");
+            if (tool == McpProjectTool.PROJECT_CREATE) {
+                credentials.requireCreation(grant);
+                requestId = args.path("requestId").asText();
+                String createKey = McpProjectValues.requestKey(json, 0, grant.credentialId(), requestId);
+                var fields = json.object(Map.of("name", args.path("name").asText().strip()));
+                var receipt = commands.execute(new ResourceCreateCommand(createKey, PROJECT, null, fields),
+                        ResourceCommandContext.user(grant.actor(), null));
+                projectId = receipt.result().required("id").longValue();
+                var created = credentials.authorizeProject(grant, projectId, true);
+                var data = json.object(Map.of("projectId", projectId.toString(),
+                        "workspace", resources.workspace(created, true)));
+                audit(grant, projectId, tool, requestId, receipt.commandId(), "OK");
+                return result(json.object(Map.of("ok", true, "data", data, "requestId", requestId,
+                        "commandId", receipt.commandId())), false);
+            }
             projectId = id(args, "projectId");
             var target = credentials.authorizeProject(grant, projectId, tool.write);
             if (tool == McpProjectTool.TOURNAMENT_RESOLVE || tool == McpProjectTool.AUTONOMY_POLICY_UPSERT
@@ -293,6 +339,9 @@ class McpProjectTools {
                  PRODUCTION_PROPOSE, EDITOR_CAMERA_LIST, EDITOR_CAMERA_SUGGEST,
                  EDITOR_DOCUMENT_LIST, EDITOR_DOCUMENT_GET,
                  EDITOR_PROPOSAL_GET -> Outcome.read(production.execute(tool, grant, args, key));
+            case PROJECT_CREATE -> throw new IllegalStateException("创建项目无需指定已有项目");
+            case STORYBOARD_FRAME_GENERATE, DIALOGUE_TTS_SUBMIT ->
+                    Outcome.read(generation.submitShot(grant, tool, args, key));
             case WORKSPACE_GET -> Outcome.read(resources.workspace(grant, credentials.canWrite(grant)));
             case WORKSPACE_INITIALIZE -> initialize(grant, args, key);
             case SCRIPT_LIST -> list(grant, McpProjectValues.script(kind), args, null);
@@ -338,7 +387,9 @@ class McpProjectTools {
                  STORYBOARD_RETAKE_UNDO, STORYBOARD_RETAKE_CANCEL, STORYBOARD_RETAKE_APPLY,
                  STORYBOARD_RETAKE_MEASURE, STORYBOARD_RETAKE_RESTORE ->
                     Outcome.read(retakes.execute(tool.retake, args, grant.actor()));
-            case GENERATION_GET -> Outcome.read(generation.status(grant, args.path("runId").textValue()));
+            case GENERATION_GET -> Outcome.read(args.has("jobId")
+                    ? generation.shotStatus(grant, args.path("jobId").asText())
+                    : generation.status(grant, args.path("runId").textValue()));
             case PROMPT_GET -> prompt(grant, args, null);
             case PROMPT_SET -> prompt(grant, args, key);
             case PROMPT_BATCH_GET, PROMPT_BATCH_SET -> batchPrompt(grant, args, key);
@@ -859,7 +910,28 @@ class McpProjectTools {
     }
 
     private CallToolResult result(ObjectNode value, boolean error) {
+        String code = value.at("/error/code").asText();
+        String action = switch (code) {
+            case "REQUEST_IN_PROGRESS" -> "WAIT_ASYNC";
+            case "VERSION_CONFLICT", "LEASE_CONFLICT", "STALE_EPOCH_SUPERSEDED", "STALE_ATTEMPT_SUPERSEDED",
+                 "ROUTING_PLAN_STALE" -> "RECHECKOUT";
+            case "HUMAN_APPROVAL_REQUIRED", "FROZEN_UNKNOWN_CHARGE", "BUDGET_EXCEEDED", "DISPATCH_GUARD_ACTIVE",
+                 "TARGET_LOCKED", "QUOTE_UNBOUNDED", "SCHEDULE_DEADLINE_BREACH" -> "HUMAN_REVIEW";
+            case "INTERNAL_ERROR", "ACCESS_DENIED" -> "ABORT";
+            default -> error ? "FIX_INPUT" : nextStatus(value);
+        };
+        value.put("nextAction", action).put("retryable", error && "REQUEST_IN_PROGRESS".equals(code));
         return CallToolResult.builder().isError(error).structuredContent(value).addTextContent(json.write(value)).build();
+    }
+
+    private String nextStatus(ObjectNode value) {
+        return switch (value.at("/data/status").asText()) {
+            case "FAILED", "CANCELLED", "NO_OUTPUT" -> "ABORT";
+            case "UNKNOWN", "UNKNOWN_SUBMISSION", "HELD", "PAUSED" -> "HUMAN_REVIEW";
+            default -> "QUEUED".equals(value.at("/data/status").asText())
+                    || value.at("/data/terminal").isBoolean() && !value.at("/data/terminal").asBoolean()
+                    ? "WAIT_ASYNC" : "DONE";
+        };
     }
 
     private void audit(Grant grant, Long projectId, McpProjectTool tool, String requestId, String commandId, String code) {

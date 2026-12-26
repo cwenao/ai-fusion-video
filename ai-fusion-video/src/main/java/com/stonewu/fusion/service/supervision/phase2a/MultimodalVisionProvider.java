@@ -47,7 +47,15 @@ public interface MultimodalVisionProvider {
             List<SampledFrame> frames,
             List<BufferedImage> referenceAnchorImages,
             VideoPromptCompilerService.PromptShotSpecView promptSpec,
-            List<String> aestheticAvoidanceRules) {
+            List<String> aestheticAvoidanceRules,
+            Path audio) {
+        public VisionEvaluationInput(Long projectId, String targetKind, Long targetId, boolean isVideo,
+                                     double durationSec, Integer width, Integer height, Path contactSheetFile,
+                                     List<SampledFrame> frames, List<BufferedImage> referenceAnchorImages,
+                                     VideoPromptCompilerService.PromptShotSpecView promptSpec, List<String> rules) {
+            this(projectId, targetKind, targetId, isVideo, durationSec, width, height, contactSheetFile,
+                    frames, referenceAnchorImages, promptSpec, rules, null);
+        }
     }
 
     record VisionEvaluation(

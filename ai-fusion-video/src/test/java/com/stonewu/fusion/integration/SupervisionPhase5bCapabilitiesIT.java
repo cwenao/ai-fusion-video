@@ -148,11 +148,15 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
         assertThat(precheck.runPrecheck(new MediaPrecheckService.PrecheckRequest(f.project(), TargetKinds.SHOT,
                 green.getId(), media, null, 3.0, null, null, true, owner.getId()), actor).passed()).isTrue();
         for (var item : List.of(green, red, mask)) {
-            boolean pass = item == green;
+            if (item == green) {
+                BlindLabelFixture.measuredPrecheck(labelContext, f.project(), item.getId(), media);
+                BlindLabelFixture.calibrate(labelContext, f.project(), item.getId(), media, actor);
+                continue;
+            }
             critics.insert(VlmCriticReportEntity.builder().projectId(f.project()).targetKind(TargetKinds.SHOT)
                     .targetId(item.getId()).mediaResourceId(media).providerMode("LOCAL_DETERMINISTIC")
-                    .overallScore(pass ? 98 : 30).verdict(pass ? "PASS" : "SELF_HEAL_REQUIRED")
-                    .defectFramesJson(pass ? "[]" : mapper.writeValueAsString(List.of(Map.of(
+                    .overallScore(30).verdict("SELF_HEAL_REQUIRED")
+                    .defectFramesJson(mapper.writeValueAsString(List.of(Map.of(
                             "timestampSec", item == red ? 2.85 : 1.2, "code", "IDENTITY_BLEED")))).build());
         }
         var before = ledger.selectCount(null);

@@ -18,6 +18,10 @@ import java.time.LocalDateTime;
 public class VlmCriticReportEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private String evidenceGrade;
+    private String missingMandatoryChecksJson;
+    private String strataJson;
+
     private Long projectId;
     private String targetKind;
     private Long targetId;
