@@ -26,15 +26,31 @@ public class LayeredModelDefaultPolicyService {
     private final ApiConfigMapper channels;
     private final SupervisionPrincipalResolver principals;
 
-    @Transactional
-    public void put(long project, Layer layer, String subject, GenerationKind kind, long modelId) {
+    public record Entry(String layer, String subject, String modality, String modelId, String apiConfigId) {
+    }
+
+    private void requireManager(long project) {
         var principal = principals.require(project, true);
-        if (!principals.canForceRelease(project, principal)
-                && !(layer == Layer.USER && principal.credentialId() == null
-                && Long.toString(principal.userId()).equals(subject))) {
+        if (!principals.canForceRelease(project, principal)) {
             throw new SupervisionException(403, "MODEL_POLICY_DENIED", "请联系项目管理员配置模型", Map.of());
         }
-        if (subject == null || subject.isBlank() || !subject.equals(subject.trim())
+    }
+
+    public List<Entry> list(long project) {
+        requireManager(project);
+        return defaults.selectList(Wrappers.<ModelDefaultPolicy>lambdaQuery()
+                        .eq(ModelDefaultPolicy::getProjectId, project).orderByAsc(ModelDefaultPolicy::getId))
+                .stream().map(row -> new Entry(row.getLayer(), row.getSubjectKey(), row.getModality(),
+                        row.getModelId().toString(), row.getApiConfigId().toString())).toList();
+    }
+
+    @Transactional
+    public void put(long project, Layer layer, String subject, GenerationKind kind, long modelId) {
+        requireManager(project);
+        if (layer == null || kind == null || modelId <= 0) {
+            throw SupervisionException.invalid("请指定有效的策略层级、生成类型和模型编号");
+        }
+        if (subject == null || subject.length() > 96 || subject.isBlank() || !subject.equals(subject.trim())
                 || (layer == Layer.PROJECT || layer == Layer.SYSTEM) && !"*".equals(subject)
                 || layer == Layer.PERMIT && !Long.toString(modelId).equals(subject)
                 || layer == Layer.USER && !subject.matches("[1-9][0-9]*")) {
@@ -100,6 +116,11 @@ public class LayeredModelDefaultPolicyService {
                 .eq(ModelDefaultPolicy::getLayer, Layer.PERMIT.name()));
     }
 
+    public boolean hasVideoCatalog(long project) {
+        return restricted(project, GenerationKind.VIDEO)
+                || models.exists(Wrappers.<AiModel>lambdaQuery().eq(AiModel::getModelType, 3));
+    }
+
     public Optional<AiModel> video(long project, String code) {
         var candidates = models.selectList(Wrappers.<AiModel>lambdaQuery()
                         .eq(AiModel::getCode, code).eq(AiModel::getModelType, 3).eq(AiModel::getStatus, 1))
@@ -119,6 +140,9 @@ public class LayeredModelDefaultPolicyService {
     }
 
     private boolean permitted(long project, AiModel model, GenerationKind kind) {
+        if (!restricted(project, kind)) {
+            return true;
+        }
         var permit = lookup(project, Layer.PERMIT, model.getId().toString(), kind);
         return permit != null && permit.getApiConfigId().equals(model.getApiConfigId());
     }

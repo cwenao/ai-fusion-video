@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase5a;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.TimeRemap;
 import com.stonewu.fusion.entity.supervision.phase4a.MangaFxLayerSpecEntity;
@@ -117,7 +119,8 @@ class HitStopCompositor {
             if (!result.hasVideo() || !result.hasAudio() || Math.abs(result.durationSec() - total / (double) FPS) > 0.06) {
                 throw new IOException("合成轨道或时长异常，预期帧数 " + total + "，实际 " + result);
             }
-            return media.ingestArtifact(project, output, "hit-stop.mp4", "video/mp4", "hitstop", actor).id();
+            return media.ingestGuide(project, output, "hit-stop.mp4", "video/mp4", "hitstop", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO).id();
         } catch (IOException e) {
             log.warn("项目 {} 动作序列合成失败", project, e);
             throw new SupervisionException(422, "RENDER_FAILED", "动作合成失败，请检查镜头视频与音轨", Map.of());

@@ -51,6 +51,7 @@ public class CanvasAudioProcessor {
         if (original.isEmpty()) {
             var value = input.inputs().at("video").getFirst();
             sources.authorize(value, job.context().actor(), true);
+            tasks.requireLocalEdit(job.projectId(), input);
             var resource = media.get(value.mediaId(), job.context().actor());
             long maximum = input.operation() == CanvasNodeKind.MUSIC_GENERATION ? 360000 : 180000;
             if (resource.content().durationMs() == null || resource.content().durationMs() < 3000 || resource.content()

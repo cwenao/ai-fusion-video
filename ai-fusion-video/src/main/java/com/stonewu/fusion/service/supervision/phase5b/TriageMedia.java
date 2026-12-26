@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.entity.supervision.phase5b.RedShotZeroCostPreviewEntity;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
@@ -28,6 +32,9 @@ import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
 @Component
 @RequiredArgsConstructor
 class TriageMedia {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final Phase2aManagedMediaHelper media;
 
     record Render(List<Shot> shots, String strip, String reel, Integer duration,
@@ -78,6 +85,7 @@ class TriageMedia {
             List<Shot> shots = new ArrayList<>();
             List<Boolean> audio = new ArrayList<>();
             for (Finding finding : findings) {
+                provenance.requireFinal(finding.mediaId());
                 Path path = media.copyManagedMediaToTemp(project, finding.mediaId(), actor, "triage-", ".mp4");
                 paths.add(path);
                 var probe = media.probeFile(path);
@@ -95,7 +103,8 @@ class TriageMedia {
                 Path output = temp(paths, ".mp4");
                 concatenate(clips, paths, audio, output);
                 duration = verify(output, 90000);
-                reel = media.ingestArtifact(project, output, "highlights.mp4", "video/mp4", "amber", actor).id();
+                reel = media.ingestGuide(project, output, "highlights.mp4", "video/mp4", "amber", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO).id();
             }
             List<RedShotZeroCostPreviewEntity> previews = new ArrayList<>();
             for (int i = 0; i < shots.size(); i++) {
@@ -158,7 +167,8 @@ class TriageMedia {
         }
         Path png = temp(paths, ".png");
         ImageIO.write(board, "png", png.toFile());
-        return media.ingestArtifact(project, png, "hero-strip.png", "image/png", "green", actor).id();
+        return media.ingestGuide(project, png, "hero-strip.png", "image/png", "green", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.IMAGE).id();
     }
 
     private void concatenate(List<Clip> clips, List<Path> paths, List<Boolean> audio, Path out) throws IOException {
@@ -214,7 +224,8 @@ class TriageMedia {
         args.addAll(List.of("-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", out.toString()));
         media.runFfmpeg(args, 180);
         verify(out, Integer.MAX_VALUE);
-        String preview = media.ingestArtifact(project, out, "repair.mp4", "video/mp4", "red", actor).id();
+        String preview = media.ingestGuide(project, out, "repair.mp4", "video/mp4", "red", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO).id();
         return RedShotZeroCostPreviewEntity.builder().projectId(project).episodeId(episode).shotId(shot.shotId())
                 .defectWindowStartMs(start).defectWindowEndMs(end).defectCategory(finding.category())
                 .zeroCostStrategy(strategy).previewMediaId(preview).paidCreditCost(BigDecimal.ZERO.setScale(4))

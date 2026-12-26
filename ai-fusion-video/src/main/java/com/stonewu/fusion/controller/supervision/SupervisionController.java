@@ -1,5 +1,8 @@
 package com.stonewu.fusion.controller.supervision;
 
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.generation.GenerationKind;
+import com.stonewu.fusion.service.supervision.LayeredModelDefaultPolicyService;
 import com.stonewu.fusion.service.supervision.FormalAdmissionService;
 import com.stonewu.fusion.common.CommonResult;
 import com.stonewu.fusion.entity.supervision.AestheticMemoryEntity;
@@ -54,6 +57,27 @@ public class SupervisionController {
     private final TargetLeaseService leaseService;
     private final DeterministicGateService gateService;
     private final FormalAdmissionService admission;
+    private final LayeredModelDefaultPolicyService modelPolicies;
+
+    public record ModelPolicyRequest(LayeredModelDefaultPolicyService.Layer layer, String subject,
+                                     GenerationKind modality, Long modelId) {
+    }
+
+    @Operation(summary = "查看项目模型许可与默认策略")
+    @GetMapping("/model-policies")
+    public CommonResult<List<LayeredModelDefaultPolicyService.Entry>> modelPolicies(@PathVariable Long projectId) {
+        return CommonResult.success(modelPolicies.list(projectId));
+    }
+
+    @Operation(summary = "配置项目模型许可或默认策略")
+    @PutMapping("/model-policies")
+    public CommonResult<Boolean> putModelPolicy(@PathVariable Long projectId, @RequestBody ModelPolicyRequest request) {
+        if (request.modelId() == null) {
+            throw SupervisionException.invalid("请选择模型");
+        }
+        modelPolicies.put(projectId, request.layer(), request.subject(), request.modality(), request.modelId());
+        return CommonResult.success(true);
+    }
     private final MediaPrecheckService precheckService;
     private final DecisionInboxService decisionService;
     private final ImpactLineageService lineageService;

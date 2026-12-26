@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -310,6 +312,8 @@ public class PerformanceSoundscapeMasteringService {
         String deliveryMode = normalizeEnum(req.deliveryMode(), VALID_DELIVERY_MODES, "deliveryMode");
         String audioMediaId = ownership.verifyOptionalManagedMedia(projectId, req.dialogueAudioMediaId());
         String videoMediaId = ownership.verifyOptionalManagedMedia(projectId, req.lipsyncVideoMediaId());
+        provenance.requireFinal(audioMediaId);
+        provenance.requireFinal(videoMediaId);
         boolean syncPrompt = Boolean.TRUE.equals(req.syncToPromptSpec());
         if (syncPrompt) {
             ownership.requireControlledWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(),
@@ -485,6 +489,8 @@ public class PerformanceSoundscapeMasteringService {
         String videoMediaId = req.lipsyncVideoMediaId() != null && !req.lipsyncVideoMediaId().isBlank()
                 ? ownership.verifyOptionalManagedMedia(projectId, req.lipsyncVideoMediaId())
                 : snapshot.getLipsyncVideoMediaId();
+        provenance.requireFinal(audioMediaId);
+        provenance.requireFinal(videoMediaId);
 
         List<Path> temps = new ArrayList<>();
         Phase3aMediaSignalHelper.AudioEnvelope audioEnv = null;
@@ -636,11 +642,13 @@ public class PerformanceSoundscapeMasteringService {
                 signalHelper.synthesizeSoundscapeCueWav(req.synthesizePreset(), dur, temp);
                 Phase2aManagedMediaHelper.ProbeSummary probe = mediaHelper.probeFile(temp);
                 durationMs = (int) Math.round(probe.durationSec() * 1000.0);
-                MediaResource ingested = mediaHelper.ingestArtifact(
-                        projectId, temp, "cue-" + code + ".wav", "audio/wav", "p3a-cue-synth", actor);
+                MediaResource ingested = mediaHelper.ingestGuide(
+                        projectId, temp, "cue-" + code + ".wav", "audio/wav", "p3a-cue-synth", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.AUDIO);
                 audioMediaId = ingested.id();
             } else {
                 audioMediaId = ownership.verifyRequiredManagedMedia(projectId, req.audioMediaId(), "audioMediaId");
+                provenance.requireFinal(audioMediaId);
                 temp = mediaHelper.copyManagedMediaToTemp(projectId, audioMediaId, actor, "afv-p3a-cue-p-", ".aud");
                 Phase2aManagedMediaHelper.ProbeSummary probe = mediaHelper.probeFile(temp);
                 if (!probe.hasAudio()) {
@@ -741,14 +749,14 @@ public class PerformanceSoundscapeMasteringService {
         }
         List<BgmSegment> bgmSegments = req.bgmSegments() == null ? List.of() : req.bgmSegments();
         for (BgmSegment seg : bgmSegments) {
-            ownership.requireOwnedCue(projectId, seg.cueId());
+            provenance.requireFinal(ownership.requireOwnedCue(projectId, seg.cueId()).getAudioMediaId());
             if (seg.endMs() <= seg.startMs() || seg.startMs() < 0) {
                 throw SupervisionException.invalid("BGM 段落时间区间无效: startMs=" + seg.startMs() + ", endMs=" + seg.endMs());
             }
         }
         List<SfxEvent> sfxEvents = req.sfxEvents() == null ? List.of() : req.sfxEvents();
         for (SfxEvent evt : sfxEvents) {
-            ownership.requireOwnedCue(projectId, evt.cueId());
+            provenance.requireFinal(ownership.requireOwnedCue(projectId, evt.cueId()).getAudioMediaId());
             ownership.verifyOptionalShotOwnership(projectId, evt.shotId());
             if (evt.triggerMs() < 0) {
                 throw SupervisionException.invalid("SFX 触发时间码 triggerMs 不能为负数");
@@ -880,10 +888,12 @@ public class PerformanceSoundscapeMasteringService {
         List<SfxEvent> sfxEvents = mixPlan == null ? List.of() : readSfxEvents(mixPlan.getSfxEventsJson());
         Map<Long, SoundscapeCueAssetEntity> cueMap = new HashMap<>();
         for (BgmSegment seg : bgmSegments) {
-            cueMap.computeIfAbsent(seg.cueId(), id -> ownership.requireOwnedCue(projectId, id));
+            var cue = cueMap.computeIfAbsent(seg.cueId(), id -> ownership.requireOwnedCue(projectId, id));
+            provenance.requireFinal(cue.getAudioMediaId());
         }
         for (SfxEvent evt : sfxEvents) {
-            cueMap.computeIfAbsent(evt.cueId(), id -> ownership.requireOwnedCue(projectId, id));
+            var cue = cueMap.computeIfAbsent(evt.cueId(), id -> ownership.requireOwnedCue(projectId, id));
+            provenance.requireFinal(cue.getAudioMediaId());
         }
 
         List<StoryboardItem> shots = ownership.findProjectShotsByEpisode(projectId, req.episodeId());
@@ -1091,9 +1101,10 @@ public class PerformanceSoundscapeMasteringService {
 
             Phase2aManagedMediaHelper.ProbeSummary probe = mediaHelper.probeFile(masteredMp4);
             Phase3aMediaSignalHelper.LoudnessMeasurement loudness = signalHelper.measureLoudnessEbur128(masteredMp4);
-            MediaResource ingested = mediaHelper.ingestArtifact(
+            MediaResource ingested = mediaHelper.ingestGuide(
                     projectId, masteredMp4, "mastered-ep-" + req.episodeId() + ".mp4", "video/mp4",
-                    "p3a-master-ep", actor);
+                    "p3a-master-ep", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO);
 
             int durationMs = (int) Math.round(probe.durationSec() * 1000.0);
             boolean hasAnySignal = !duckingWindows.isEmpty() || !bgmSegments.isEmpty() || sfxMixedCount > 0;

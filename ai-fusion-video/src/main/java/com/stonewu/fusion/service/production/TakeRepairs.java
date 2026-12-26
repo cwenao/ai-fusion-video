@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.service.production.LocalModelCatalog.Tool;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -42,6 +45,9 @@ import static com.stonewu.fusion.service.production.ProductionStore.ref;
 @Component
 @RequiredArgsConstructor
 public class TakeRepairs {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final ProductionStore db;
     private final ProductionScenes scenes;
     private final ProductionInbox inbox;
@@ -153,6 +159,7 @@ public class TakeRepairs {
         }
         var facts = base.facts();
         db.verify(s, facts.source(), "VIDEO");
+        provenance.requireFinal(facts.source().mediaId());
         if ((long) (segment.end() - segment.start()) * facts.fpsDen() > (long) request.durationSeconds() * facts.fpsNum()) {
             throw invalid("生成时长不能短于补拍范围");
         }
@@ -280,6 +287,7 @@ public class TakeRepairs {
                     checkCandidate(s, takeId, input.cutMap(), edit);
                 }
                 var material = db.verify(s, edit.source(), "VIDEO");
+                provenance.requireFinal(edit.source().mediaId());
                 if (!original.content().width().equals(material.content().width())
                         || !original.content().height().equals(material.content().height())) {
                     throw invalid("替换素材须与原片尺寸一致");
@@ -345,7 +353,8 @@ public class TakeRepairs {
             // 在临时文件上完成逐帧分析。入库时才获得媒体编号，核对摘要后与测量结果一起提交。
             var measured = index.measure(output.master(), active);
             intake.result(output.master(), "整场修订.mp4", "video/mp4", job.getId(), s.project(),
-                    ResourceCommandContext.user(s.actor(), null), register -> queue.publish(job, register, "VIDEO", source -> {
+                    ResourceCommandContext.user(s.actor(), null),
+                    ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, register -> queue.publish(job, register, "VIDEO", source -> {
                         recheck(s, plan);
                         return ProductionInbox.Measured.from(source, measured.bind(source.editor()));
                     }));
@@ -355,6 +364,7 @@ public class TakeRepairs {
     }
 
     private Path copy(Scope s, Source source, Path file, Runnable active) throws IOException {
+        provenance.requireFinal(source.mediaId());
         reader.copy(source.mediaId(), s.actor(), file, 512L * 1024 * 1024, active);
         if (!MediaIndex.hash(file).equals(source.sha256())) {
             throw new IOException("修订素材摘要不一致");

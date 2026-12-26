@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.service.editor.EditorProtocol.Scope;
 
 import com.stonewu.fusion.service.production.ProductionTimelines.Span;
@@ -30,6 +33,9 @@ import static com.stonewu.fusion.service.production.ProductionQueue.scope;
 @Component
 @RequiredArgsConstructor
 public class DeliveryRenderer {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final MediaContentReader reader;
     private final MediaProcessRunner processes;
     private final MediaIntakeService intake;
@@ -57,7 +63,7 @@ public class DeliveryRenderer {
                 active.run();
                 intake.result(path, "画面剪辑表-v" + delivery.request().timeline().version() + ".edl",
                         "text/plain", job.getId(), s.project(), ResourceCommandContext.user(s.actor(), null),
-                        register -> queue.publish(job, register, "TEXT", output -> output));
+                    ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, register -> queue.publish(job, register, "TEXT", output -> output));
                 return;
             }
             String name = edl ? "剪辑清单.json" : delivery.request().format().equals("MASTER") ? "母版.mp4" : "审阅版.mp4";
@@ -113,7 +119,7 @@ public class DeliveryRenderer {
             active.run();
             intake.result(output, name, edl ? "application/json" : "video/mp4", job.getId(), s.project(),
                     ResourceCommandContext.user(s.actor(), null),
-                    register -> queue.publish(job, register, edl ? "TEXT" : "VIDEO", file -> file));
+                    ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, register -> queue.publish(job, register, edl ? "TEXT" : "VIDEO", file -> file));
         } finally {
             try (var files = Files.list(work)) {
                 for (var path : files.toList()) {
@@ -131,6 +137,7 @@ public class DeliveryRenderer {
             var path = paths.get(source);
             if (path == null) {
                 path = work.resolve("input-" + paths.size());
+                provenance.requireFinal(source.mediaId());
                 reader.copy(source.mediaId(), s.actor(), path, 512L * 1024 * 1024, active);
                 bytes += Files.size(path);
                 if (bytes > MediaIntakeService.MAX_RESULT_BYTES || !MediaIndex.hash(path).equals(source.sha256())) {
@@ -225,7 +232,7 @@ public class DeliveryRenderer {
         var name = (combined ? "混音" : "原声") + "-v" + delivery.request().timeline().version() + ".wav";
         active.run();
         intake.result(file, name, "audio/wav", job.getId(), s.project(), ResourceCommandContext.user(s.actor(), null),
-                register -> queue.publish(job, register, "AUDIO", output -> output));
+                    ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, register -> queue.publish(job, register, "AUDIO", output -> output));
     }
 
     private void filters(List<String> command, Delivery delivery, Path work) throws IOException {

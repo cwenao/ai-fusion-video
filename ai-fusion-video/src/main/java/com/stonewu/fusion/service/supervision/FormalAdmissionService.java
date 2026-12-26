@@ -62,9 +62,9 @@ public class FormalAdmissionService {
         return new Readiness(Long.toString(id), shot.getVersion(), missing.isEmpty(), missing);
     }
 
-    private StoryboardItem owned(long project, long id) {
+    public StoryboardItem owned(long project, long id) {
         var shot = ownership.findOwnedShot(project, id);
-        if (shot == null) {
+        if (shot == null || shot.getVersion() == null) {
             throw SupervisionException.notFound("目标镜头不存在");
         }
         return shot;
@@ -85,15 +85,23 @@ public class FormalAdmissionService {
     }
 
     public StoryboardEpisode episode(long project, StoryboardItem shot) {
+        if (shot == null || shot.getVersion() == null || shot.getStoryboardId() == null) {
+            throw SupervisionException.notFound("镜头或修订不存在");
+        }
         Long id = shot.getStoryboardEpisodeId();
-        if (id == null && shot.getStoryboardSceneId() != null) {
-            id = scenes.selectById(shot.getStoryboardSceneId()).getEpisodeId();
+        if (shot.getStoryboardSceneId() != null) {
+            var scene = scenes.selectById(shot.getStoryboardSceneId());
+            if (scene == null || !shot.getStoryboardId().equals(scene.getStoryboardId())
+                    || id != null && !id.equals(scene.getEpisodeId())) {
+                throw SupervisionException.notFound("镜头所属场次不存在或已变化");
+            }
+            id = scene.getEpisodeId();
         }
         if (id == null) {
             throw new SupervisionException(409, "TARGET_CONFIRMATION_REQUIRED", "请先指定镜头所属分集", Map.of());
         }
         var episode = ownership.findOwnedStoryboardEpisode(project, id);
-        if (episode == null || !episode.getStoryboardId().equals(shot.getStoryboardId())) {
+        if (episode == null || episode.getEpisodeNumber() == null || !episode.getStoryboardId().equals(shot.getStoryboardId())) {
             throw SupervisionException.notFound("镜头所属分集不存在");
         }
         return episode;
@@ -151,6 +159,9 @@ public class FormalAdmissionService {
                     || !"READY".equals(preview.getState()) || !"VIDEO".equals(preview.getMediaKind())) {
                 continue;
             }
+            if (row.getVideoClipsJson() == null) {
+                continue;
+            }
             for (var clip : json.read(row.getVideoClipsJson(), JsonNode.class)) {
                 if (shot.getId().equals(clip.path("shotId").asLong())
                         && decisions.approvedAnimatic(project, row.getAnimaticDecisionId(), row.getId(),
@@ -184,6 +195,9 @@ public class FormalAdmissionService {
     }
 
     public boolean complete(long project, StoryboardItem shot) {
+        if (shot == null || shot.getVersion() == null || shot.getStoryboardId() == null) {
+            return false;
+        }
         var row = specs.selectOne(Wrappers.<PromptShotSpecEntity>lambdaQuery()
                 .eq(PromptShotSpecEntity::getProjectId, project).eq(PromptShotSpecEntity::getShotId, shot.getId()));
         return row != null && shot.getVersion().equals(row.getTargetVersion())
@@ -195,7 +209,7 @@ public class FormalAdmissionService {
     public boolean references(long project, long shot) {
         var row = packs.selectOne(Wrappers.<ShotReferencePackEntity>lambdaQuery()
                 .eq(ShotReferencePackEntity::getProjectId, project).eq(ShotReferencePackEntity::getShotId, shot));
-        if (row == null || !Integer.valueOf(1).equals(row.getReadinessPassed())) {
+        if (row == null || row.getSelectedSlotBindingsJson() == null || !Integer.valueOf(1).equals(row.getReadinessPassed())) {
             return false;
         }
         var slots = json.read(row.getSelectedSlotBindingsJson(), JsonNode.class);

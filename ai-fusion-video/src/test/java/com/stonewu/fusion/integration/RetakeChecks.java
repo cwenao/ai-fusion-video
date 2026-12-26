@@ -1,5 +1,9 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.entity.media.MediaResourceEntity;
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.mapper.media.MediaResourceMapper;
+import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.media.MediaJobEntity;
 import com.stonewu.fusion.mapper.media.MediaJobMapper;
@@ -37,7 +41,7 @@ final class RetakeChecks {
         context.register(CanvasMcpSchemas.class);
         for (Class<?> type : List.of(AiModelService.class, GenerationModelCapabilityService.class,
                 StoryboardVideoReferences.class, GenerationJobCommands.class, GenerationModelSnapshot.class,
-                GenerationSubmissionService.class)) {
+                GenerationSubmissionService.class, PaidDispatchService.class)) {
             context.getBeanFactory().registerSingleton(type.getSimpleName(), mock(type));
         }
         context.scan("com.stonewu.fusion.service.storyboard.retake");
@@ -102,6 +106,22 @@ final class RetakeChecks {
                 .put("draftId", draft.get("draftId").asText()).put("previewId", pending.path("previewId").asText());
         assertThatThrownBy(() -> service.execute(APPLY, apply.deepCopy()
                 .put("previewId", expired.path("previewId").asText()), OWNER)).hasMessageContaining("试剪已过期");
+        var master = ready.at("/preview/results/master/mediaId").asText();
+        var media = context.getBean(MediaResourceMapper.class);
+        assertThat(media.selectById(master).getPurpose()).isEqualTo("FORMAL_PRINCIPAL_SHOOT");
+        // 母版核验后才发现候选是前置素材时，应用必须回滚，保留草稿和原分镜。
+        var originalPurpose = media.selectById(source.id()).getPurpose();
+        media.update(null, Wrappers.<MediaResourceEntity>lambdaUpdate().eq(MediaResourceEntity::getId, source.id())
+                .set(MediaResourceEntity::getPurpose, "PRE_PRODUCTION_GUIDE"));
+        try {
+            assertThatThrownBy(() -> service.execute(APPLY, apply, OWNER)).isInstanceOfSatisfying(
+                    SupervisionException.class, failure ->
+                            assertThat(failure.getErrorCode()).isEqualTo("ARTIFACT_PURPOSE_MISMATCH"));
+            assertThat(resources.get(CanvasValueType.SHOT, shot, OWNER).header().version()).isEqualTo(1);
+        } finally {
+            media.update(null, Wrappers.<MediaResourceEntity>lambdaUpdate().eq(MediaResourceEntity::getId, source.id())
+                    .set(MediaResourceEntity::getPurpose, originalPurpose));
+        }
         var adopted = service.execute(APPLY, apply, OWNER);
         assertThat(service.execute(APPLY, apply, OWNER).path("expectedVersion").intValue()).isEqualTo(2);
         var after = resources.get(CanvasValueType.SHOT, shot, OWNER).data();

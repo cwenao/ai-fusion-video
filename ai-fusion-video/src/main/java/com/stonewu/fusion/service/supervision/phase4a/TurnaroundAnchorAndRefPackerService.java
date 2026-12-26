@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -518,9 +520,10 @@ public class TurnaroundAnchorAndRefPackerService {
             Path outPng = Files.createTempFile("afv-p4a-lineup-", ".png");
             tempFiles.add(outPng);
             compositor.renderScaleLineupBoardPng(renderSpecs, title, outPng);
-            MediaResource ingested = mediaHelper.ingestArtifact(
+            MediaResource ingested = mediaHelper.ingestGuide(
                     projectId, outPng, "scale-lineup-" + boardCode + ".png", "image/png",
-                    "p4a-lineup", actor);
+                    "p4a-lineup", actor,
+                    ArtifactPurpose.ANIMATIC_GUIDE_FRAME, MediaKind.IMAGE);
             renderedMediaId = ingested.id();
         } catch (IOException ex) {
             throw SupervisionException.invalid("身高比例尺合成板渲染失败: " + ex.getMessage());
@@ -755,12 +758,14 @@ public class TurnaroundAnchorAndRefPackerService {
                             propImg, propPlateSource == null ? null : propPlateSource.label()),
                     tailPng);
 
-            headPlateId = mediaHelper.ingestArtifact(
+            headPlateId = mediaHelper.ingestGuide(
                     projectId, headPng, "shot-" + req.shotId() + "-head-plate.png", "image/png",
-                    "p4a-head-plate", actor).id();
-            tailPlateId = mediaHelper.ingestArtifact(
+                    "p4a-head-plate", actor,
+                    ArtifactPurpose.ANIMATIC_GUIDE_FRAME, MediaKind.IMAGE).id();
+            tailPlateId = mediaHelper.ingestGuide(
                     projectId, tailPng, "shot-" + req.shotId() + "-tail-plate.png", "image/png",
-                    "p4a-tail-plate", actor).id();
+                    "p4a-tail-plate", actor,
+                    ArtifactPurpose.ANIMATIC_GUIDE_FRAME, MediaKind.IMAGE).id();
         } catch (IOException ex) {
             throw SupervisionException.invalid("实拍级锚定板渲染失败: " + ex.getMessage());
         } finally {

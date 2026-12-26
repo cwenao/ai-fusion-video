@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.media.job;
 
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import cn.hutool.json.JSONUtil;
@@ -23,6 +24,9 @@ import java.util.List;
 @Component
 @RequiredArgsConstructor
 public class ComposeBgmProcessor {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     @Autowired
     private DispatchGuard dispatchGuard;
 
@@ -63,6 +67,7 @@ public class ComposeBgmProcessor {
         if (settings.sfx() && !mixer.sfxAllowed(duration)) {
             throw MediaException.invalid("本集时长超过音效上限 3 分钟，无配乐成片已保留");
         }
+        provenance.requireFinal(base.id());
         Path video = work.resolve("music-source.mp4");
         content.copy(base.id(), job.context().actor(), video, MediaIntakeService.MAX_RESULT_BYTES);
         if (!track(claim, settings, config, "music", video, work)) {
@@ -78,11 +83,13 @@ public class ComposeBgmProcessor {
             checkpoint.put("video", existing.get());
         } else {
             Path music = work.resolve("music.audio");
+            provenance.requireFinal(checkpoint.path("music").asText());
             content.copy(MediaReference.id(checkpoint.path("music").asText()), job.context().actor(), music,
                     MediaIntakeService.MAX_RESULT_BYTES);
             Path sfx = null;
             if (settings.sfx()) {
                 sfx = work.resolve("sfx.audio");
+                provenance.requireFinal(checkpoint.path("sfx").asText());
                 content.copy(MediaReference.id(checkpoint.path("sfx").asText()), job.context().actor(), sfx,
                         MediaIntakeService.MAX_RESULT_BYTES);
             }

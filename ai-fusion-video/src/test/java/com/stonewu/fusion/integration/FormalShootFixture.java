@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.mapper.supervision.phase4b.WorldStateSnapshotMapper;
 import com.stonewu.fusion.entity.supervision.phase4b.WorldStateSnapshotEntity;
 import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticService;
@@ -35,7 +37,6 @@ import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.mapper.asset.AssetMapper;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
-import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.stonewu.fusion.mapper.ai.AiModelMapper;
 import com.stonewu.fusion.entity.ai.AiModel;
@@ -69,7 +70,7 @@ final class FormalShootFixture {
                 .compiledPrompt(shot.getVideoPrompt()).gatePassed(1).completenessScore(100).build());
     }
 
-    String prepare(long project, long episode, long owner, long videoModel, List<Long> ids, String draft)
+    String prepare(long project, long episode, long owner, Long videoModel, List<Long> ids, String draft)
             throws Exception {
         var helper = context.getBean(Phase2aManagedMediaHelper.class);
         var actor = new CanvasActor(owner, null);
@@ -80,16 +81,16 @@ final class FormalShootFixture {
             var guide = temp.resolve("guide.png");
             helper.runFfmpeg(List.of("-f", "lavfi", "-i", "color=c=blue:s=320x180:d=1",
                     "-frames:v", "1", "-threads", "1", guide.toString()), 30);
-            image = helper.ingestArtifact(project, guide, "guide.png", "image/png", "guide", actor).id();
-            context.getBean(ArtifactProvenance.class).mark(image, ArtifactPurpose.ANIMATIC_GUIDE_FRAME);
+            image = helper.ingestGuide(project, guide, "guide.png", "image/png", "guide", actor,
+                    ArtifactPurpose.ANIMATIC_GUIDE_FRAME, MediaKind.IMAGE).id();
             var audio = temp.resolve("sample.wav");
             helper.runFfmpeg(List.of("-f", "lavfi", "-i", "sine=frequency=440:duration=2", audio.toString()), 30);
             String sample = helper.ingestArtifact(project, audio, "sample.wav", "audio/wav", "sample", actor).id();
             var video = temp.resolve("preview.mp4");
             helper.runFfmpeg(List.of("-loop", "1", "-i", guide.toString(), "-i", audio.toString(),
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-t", "2", video.toString()), 30);
-            preview = helper.ingestArtifact(project, video, "preview.mp4", "video/mp4", "preview", actor).id();
-            context.getBean(ArtifactProvenance.class).mark(preview, ArtifactPurpose.PRE_PRODUCTION_GUIDE);
+            preview = helper.ingestGuide(project, video, "preview.mp4", "video/mp4", "preview", actor,
+                    ArtifactPurpose.PRE_PRODUCTION_GUIDE, MediaKind.VIDEO).id();
             var hero = Asset.builder().projectId(project).userId(owner).ownerId(owner).ownerType(1)
                     .name("听审角色").type("character").version(0).build();
             context.getBean(AssetMapper.class).insert(hero);
@@ -119,17 +120,28 @@ final class FormalShootFixture {
         context.getBean(WorldStateSnapshotMapper.class).insert(WorldStateSnapshotEntity.builder().projectId(project)
                 .episodeNo(1).boundaryType("ENTRY").entityKey("storyboardEpisode:" + episode)
                 .locationSceneCode("S1").stateHash(json.hash(List.of(episode, "S1"))).build());
-        var model = context.getBean(AiModelMapper.class).selectById(videoModel);
-        permit(project, model);
-        profile(project, model.getCode(), null);
+        var model = videoModel == null ? null : context.getBean(AiModelMapper.class).selectById(videoModel);
+        if (model != null) {
+            permit(project, model);
+            profile(project, model.getCode(), null);
+        }
         context.getBean(VisualAnchorMatrixMapper.class).insert(VisualAnchorMatrixEntity.builder().projectId(project)
                 .targetKind("PROP").targetId(episode).propDetailMediaId(image).gatePassed(1).completenessScore(100).build());
         for (long id : ids) {
             var shot = context.getBean(StoryboardItemMapper.class).selectById(id);
-            prompt(project, shot);
+            var specs = context.getBean(PromptShotSpecMapper.class);
+            if (!specs.exists(Wrappers.<PromptShotSpecEntity>lambdaQuery().eq(PromptShotSpecEntity::getShotId, id))) {
+                prompt(project, shot);
+            } else {
+                specs.update(null, Wrappers.<PromptShotSpecEntity>lambdaUpdate().eq(PromptShotSpecEntity::getShotId, id)
+                        .set(PromptShotSpecEntity::getTargetVersion, shot.getVersion()));
+            }
             context.getBean(ShotReferencePackMapper.class).insert(ShotReferencePackEntity.builder()
                     .projectId(project).shotId(id).readinessPassed(1).selectedSlotBindingsJson(json.write(List.of(
                             Map.of("targetKind", "PROP", "targetId", episode, "mediaId", image)))).build());
+            if (model == null) {
+                continue;
+            }
             var plan = ShotTierRoutingPlanEntity.builder().projectId(project).episodeId(episode).shotId(id)
                     .selectedModelCode(model.getCode()).selectedGenerationMode("MULTI_SUBJECT_R2V")
                     .shotArchetype("OPENING_HOOK").shotTier("A_CORE").dialectFamily("INDEXED_SUBJECT_R2V")

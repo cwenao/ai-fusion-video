@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.repository.media.MediaResourceRepository;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
@@ -28,6 +30,9 @@ import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
 @Component
 @RequiredArgsConstructor
 class StudioMediaCopies {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final Phase2aManagedMediaHelper media;
     private final MediaResourceRepository resources;
     private final CanvasJson json;
@@ -81,8 +86,8 @@ class StudioMediaCopies {
                 Path file = null;
                 try {
                     file = media.copyManagedMediaToTemp(source, key, actor, "studio-", ".bin");
-                    return media.ingestArtifact(target, file, resource.name(), resource.content().mimeType(),
-                            "studio", actor).id();
+                    return media.ingestGuide(target, file, resource.name(), resource.content().mimeType(),
+                            "studio", actor, provenance.sourcePurpose(key), resource.content().kind()).id();
                 } catch (IOException ex) {
                     throw failure(ex);
                 } finally {

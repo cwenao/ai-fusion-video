@@ -862,6 +862,7 @@ public class AnimaticAndTimelineService {
         }
         requireShotWriteAuthorized(projectId, shotId, humanAction);
         String verifiedMediaId = mediaHelper.normalizeAndVerifyProjectMedia(projectId, newMediaId);
+        provenance.requireFinal(verifiedMediaId);
 
         List<TimelineManifestEntity> candidates = manifestMapper.selectList(
                 Wrappers.<TimelineManifestEntity>lambdaQuery()
@@ -1217,10 +1218,11 @@ public class AnimaticAndTimelineService {
             Phase2aManagedMediaHelper.ProbeSummary finalProbe = mediaHelper.probeFile(finalMp4);
             double measuredTotal = finalProbe.durationSec() > 0 ? finalProbe.durationSec() : totalDur;
 
-            MediaResource rcMedia = mediaHelper.ingestArtifact(
+            MediaResource rcMedia = mediaHelper.ingestGuide(
                     projectId, finalMp4,
                     "rough-cut-manifest-" + manifest.id() + ".mp4",
-                    "video/mp4", "p2a-roughcut", actor);
+                    "video/mp4", "p2a-roughcut", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO);
 
             return recordRoughCutRenderTx(projectId, manifest.id(), rcMedia.id(),
                     measuredTotal, manifest.videoClips().size(), timecodeMap, actor.userId());

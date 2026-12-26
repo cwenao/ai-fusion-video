@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.script.ScriptEpisode;
@@ -41,6 +42,9 @@ import java.util.Objects;
  */
 @Component
 public class Phase4aOwnershipHelper {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final Phase2bOwnershipValidator ownershipValidator;
     private final Phase2aManagedMediaHelper mediaHelper;
     private final AssetMapper assetMapper;
@@ -234,6 +238,12 @@ public class Phase4aOwnershipHelper {
         String trimmed = rawMediaRef.trim();
         ownershipValidator.rejectUnsafeHostPath(trimmed);
         return mediaHelper.normalizeAndVerifyProjectMedia(projectId, trimmed);
+    }
+
+    public String requireFinalMedia(Long projectId, String rawMediaRef, String label) {
+        String id = verifyRequiredManagedMedia(projectId, rawMediaRef, label);
+        provenance.requireFinal(id);
+        return id;
     }
 
     public String verifyRequiredManagedMedia(Long projectId, String rawMediaRef, String label) {

@@ -56,7 +56,7 @@
 |fusion_asset_image_generate、fusion_asset_image_batch_generate|McpProjectGeneration 先查主体账本，再核对资产、租约、覆写和解析后的图像模型。前置图像不要求预演或听审|首次封存各子资产版本和模型，子任务按根运行摘要复验。根运行已扣预算时 J 不再扣|
 |fusion_storyboard_video_generate、fusion_storyboard_video_batch_generate|同一受理器在扣费前逐镜核对场次、租约、六项和各镜计划。无有效授权候补时停止|principalKey、projectId、action 和原 requestId 唯一定位首次运行。各镜版本、计划版本、摘要和模型保存在首次绑定中。后台子任务不得改拍新修订|
 |AgentScopePipelineRunService、GenerateImageToolExecutor、GenerateVideoToolExecutor|根流水线先检查暂停状态。视频按目标计划选择能力并准备引用，图像按用途解析。全部进入 J|Agent 原运行和 toolCallId 固定受理身份，ProjectMediaCompletion 核实权限和修订后回填。仅同一父运行中成功的正式系统回填可还原前一版两个输出字段和配套父级空修订，其他变化实时进入审批摘要|
-|CanvasGenerationExecutor、CanvasBatchReviewService|imageFrozen / videoFrozen → J，校验节点模型、工作流和 API 指纹，项目视频同样需要镜头定位|节点键与审批上下文保持不变，禁止按默认模型重发|
+|CanvasGenerationExecutor、CanvasBatchReviewService|imageFrozen / videoFrozen → J，校验节点模型、工作流和 API 指纹，项目正式视频同样需要镜头定位。单独绑定一个子资产且没有镜头或视频、音频引用的画布动效预览，以已授权的子资产和修订为目标，按前置用途登记，禁止回填成片|节点键与审批上下文保持不变，禁止按默认模型重发|
 |StoryboardRetakeController、fusion_storyboard_retake_generate|先读补拍原回执。预检确认绑定路由摘要、片段及参考顺序，生成前查正式路由。RetakeGeneration → videoFrozen → J|补拍请求与选区起点区分子任务。使用已确认的局部时长和动作，禁止用整镜覆盖片段。预览、应用、还原不派发|
 |EditorController.submit、fusion_production_execute|ProductionPlans.consume 验证操作者、委托或授权、整场逐镜版本及签署路由、审核和工作流。videoFrozen → J|EditorCommands 与 MCP 账本保留原回执，按 production 加计划编号受理。beforeSend 复验委托、镜头和工作流。fusion_production_take 为已有 Take 详情查询，没有付费副作用|
 |retrySegment、recoverTake、retryAnalysis、GenerationJobCommands.review / recoverVideo|新片段仍需预检并确认，原单补查和重做分析沿用原记录|原作业状态查询、取消、接收及保存继续开放。未知接单只查原供应商请求|
@@ -71,6 +71,8 @@
 - `WorkbenchEvidence` 使用服务端阶段清单。SCRIPT 查合同、节拍及泄露，ASSET_ANCHOR 查参考矩阵和场景，SHOT_PLAN 查节奏、轴线和连续性，VIDEO_PROMPT 查八槽及检出时的避坑记录，VIDEO_SUBMIT 查六项及同源预检和视觉报告，SURGICAL_REPAIR 查已应用处方，MASTER_RELEASE 查漂移、安全区与合规清单。无法定位证据时拒交。中止仍核验身份和租约。三个自报门禁字段均不参与放行或幂等指纹。
 - 模型按项目许可校验模型和 API 渠道。职责、项目、用户、系统配置依次解析，职责使用服务端工序用途。正式计划复用 shotTier、dialectFamily、fallbackChainJson，新增 planVersion、purpose、targetVersion、frozenQuoteJson、routingDigest。候补指针只前进，耗尽返回 EXHAUSTED_ESCALATED。路由报价参与预算依据，不进入听审摘要。
 - 前置资产图、引导帧、样声及预演视频在媒体登记时标明用途，复制和绑定保留标记。StoryboardMutationGateway、MediaBindingObserver、选片、导入、粗剪、分集合成及母带验证正式用途，拒绝 ARTIFACT_PURPOSE_MISMATCH。前置件只能用于引导或审阅，正式镜头须另行通过准入生成。
+- R1 将用途复验延伸至手术底片、桥接和锚点、漫剧搭配片、打击停顿每镜、时间线热换、对白和声景 BGM/SFX、补拍从绑定到实际采用、Studio 金库晋升与分叉。新登记原件为 ORIGINAL_SOURCE。正式合片、交付与试剪母版以正式用途入库，样声单句和整集听审保留样声用途。仅复制时沿用原用途，不能借复制升格。项目画布的 VIDEO_COMPOSE 展开分集冻结的每条片段，AUDIO_MIX 检查视频和所有输入音轨，生成及登记时复核。个人画布加工产物保持 STANDALONE。
+- B 级 2.5D 在正式写镜模式下，于渲染前、文件登记前及最终写回事务中复验准入，经统一网关推进修订。预演模式保持前置用途，不能改写成片位。项目管理员通过 GET / PUT model-policies 维护分模态许可及四层默认，规则见切流手册。
 - 保闸、旧行处置与切流步骤见 [切流手册](cutover-and-rollback-runbook.md)。
 
 赛马选优、RepairPrescription、AUTHORIZE_PAID_L15 和 DirectorDirective 只生成决策、计划或配置。B 级 2.5D、漫画特效、试剪、画框、离线音轨、分集混音及 TakeRepairs 使用本地处理。它们不直接调用外部计费生成模型，随后提交生成仍从上表相应入口进入。

@@ -670,10 +670,11 @@ public class VocalProsodyAndAcousticService {
                 Phase2aManagedMediaHelper.ProbeSummary clipProbe = mediaHelper.probeFile(procWav);
                 long clipDurMs = Math.max(100L, Math.round(clipProbe.durationSec() * 1000.0));
 
-                String procId = mediaHelper.ingestArtifact(
+                String procId = mediaHelper.ingestGuide(
                         projectId, procWav,
                         "vocal-shot" + score.getShotId() + "-l" + score.getLineIndex() + ".wav",
-                        "audio/wav", "p4a-vocal", actor).id();
+                        "audio/wav", "p4a-vocal", actor,
+                        ArtifactPurpose.TABLE_READ_VOICE_SAMPLE, MediaKind.AUDIO).id();
                 processedMediaIds.put(score.getId(), procId);
 
                 String mode = score.getTurnTakingMode() == null ? "SEQUENTIAL" : score.getTurnTakingMode();

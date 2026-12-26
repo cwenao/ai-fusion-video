@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase5a;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.*;
@@ -46,6 +48,9 @@ import static com.stonewu.fusion.service.supervision.phase5a.Phase5aOwnershipHel
 @Service
 @RequiredArgsConstructor
 public class KinematicActionAndHitStopService {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private static final List<String> PHASES = List.of("WIND_UP", "DASH", "CLASH", "RECOIL", "POSE");
     private static final Set<String> BRIDGES = Set.of("IMPACT_CLASH_REVERSAL", "WHIP_PAN_BRIDGE");
     private final Phase5aOwnershipHelper guard;
@@ -296,6 +301,7 @@ public class KinematicActionAndHitStopService {
         for (int i = 0; i < shots.size(); i++) {
             var shot = shots.get(i);
             String id = media.normalizeAndVerifyProjectMedia(project, Phase2aManagedMediaHelper.shotVideoReference(shot));
+            provenance.requireFinal(id);
             var fx = effects.selectOne(Wrappers.<MangaFxLayerSpecEntity>lambdaQuery()
                     .eq(MangaFxLayerSpecEntity::getProjectId, project).eq(MangaFxLayerSpecEntity::getShotId, shot.getId()));
             clips.add(new Clip(id, motions.get(i).phase(), fx));

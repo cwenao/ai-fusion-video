@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
+import org.springframework.test.util.ReflectionTestUtils;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.script.Script;
@@ -178,6 +180,7 @@ class Phase3aSupervisionServicesTests {
                 dialogueMapper, cueMapper, mixPlanMapper, masterJobMapper,
                 providerOf(promptSpecMapper), providerOf(timelineManifestMapper),
                 ownership, mediaHelper, signalHelper, txManager, json);
+        ReflectionTestUtils.setField(soundscapeService, "provenance", mock(ArtifactProvenance.class));
     }
 
     @Test

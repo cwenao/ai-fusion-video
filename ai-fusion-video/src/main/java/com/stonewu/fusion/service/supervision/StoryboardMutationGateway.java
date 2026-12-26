@@ -98,8 +98,11 @@ public class StoryboardMutationGateway {
         if (type == SHOT && ("APPROVED".equals(values.get("video_review_status"))
                 || Boolean.TRUE.equals(values.get("video_locked")))) {
             var current = shots.selectById(id);
-            provenance.requireFinal(current.getVideoUrl());
-            provenance.requireFinal(current.getGeneratedVideoUrl());
+            if (current == null) {
+                throw SupervisionException.notFound("镜头已删除");
+            }
+            provenance.verifyReference(current.getVideoUrl());
+            provenance.verifyReference(current.getGeneratedVideoUrl());
         }
         boolean board = isBoard(type);
         if (board) {

@@ -10,6 +10,21 @@
 4. 新实例以 `AFV_GENERATION_DISPATCH_GUARD=true` 启动。管理员通过 `GET /api/system/config/generation_dispatch_guard` 核对已有系统值，再用 `PUT /api/system/config` 写入 `{"generation_dispatch_guard":"true"}`。系统行优先于启动参数，缺行时读取 `afv.generation.dispatch-guard`，默认关闭。若存在旧的 false 行，先隔离新实例入口和消费者，再写 true，逐实例探测 503 / DISPATCH_GUARD_ACTIVE。只读探针无配置修改权限。
 5. 在新实例验证已有 `enc:v1:` 凭据可读、受控轮换后仍为密文、密钥不可用时明确报错。日志和交接单仅记录密钥标识与验证结果。旧端不能读密文时必须先退出，再允许密文写入。
 
+### 模型许可启用与核对
+
+项目管理员使用登录身份访问 `/api/supervision/projects/{projectId}/model-policies`。GET 仅返回该项目的层级、作用键、模态、模型和通道编号。PUT 按层级、作用键及模态写入一条策略。普通成员、其他项目管理员及普通 MCP 写凭证不能替项目管理者授权。
+
+|字段|填写规则|
+|---|---|
+|layer|PERMIT 登记项目许可，ROLE、PROJECT、USER、SYSTEM 依次从高到低解析默认值|
+|subject|PERMIT 使用模型十进制编号，USER 使用用户十进制编号，PROJECT 和 SYSTEM 使用星号，ROLE 使用工序用途，例如 FORMAL_PRINCIPAL_SHOOT|
+|modality|IMAGE 或 VIDEO，白名单按模态独立生效|
+|modelId|当前启用的模型编号，通道必须可用。许可同时绑定通道，换通道后须重新确认|
+
+1. 先 GET 留存现有策略。没有对应模态的 PERMIT 行时，既有项目沿用启用模型及有效通道，可直接配置四层默认值。模型编码在多个通道间有歧义时必须明确许可，不能猜测。没有模型配置时可保留能力画像用于规划，空报价或未绑定可用模型的计划不能派发。
+2. 首条 PERMIT 写入后，该项目该模态立即只允许清单内的模型和绑定渠道。应在暂停派发窗口内一次登记全部需要的主选和候补，再检查每层默认值并重编路由。示例请求体为 `{"layer":"PERMIT","subject":"42","modality":"VIDEO","modelId":42}`。随后用 `{"layer":"PROJECT","subject":"*","modality":"VIDEO","modelId":42}` 设为项目默认。示例编号须替换为目标环境真实编号。
+3. 分别验证管理员、普通成员、外项目用户读写结果。显式选择的合规生图模型优先，禁止用默认值替换。已签工作流、片段和正式镜头计划仍须精确匹配。检验不在清单、停用及换通道均拒绝后才能恢复流量。
+
 ## 2. 双写与补账
 
 新版本在同一受理事务写旧任务、提交、远端子单和新用途、计划快照。媒体在暂存登记时写用途，业务绑定复制用途。MCP 首次绑定在预算之前独立落库，回执在根运行受理后封账。禁止旧、新实例各向供应商发送一遍来比较结果。
@@ -46,7 +61,7 @@ SELECT b.resource_type, b.resource_id, b.field_name, b.media_id, b.purpose, m.pu
 FROM afv_media_binding b JOIN afv_media_resource m ON m.id = b.media_id
 WHERE m.project_id = @project AND (NOT (b.purpose <=> m.purpose)
  OR (b.field_name IN ('videoUrl','generatedVideoUrl','composedVideoUrl','bgmAudioUrl','bgmSfxAudioUrl')
-     AND m.purpose <> 'FORMAL_PRINCIPAL_SHOOT'));
+     AND (m.purpose IS NULL OR m.purpose NOT IN ('ORIGINAL_SOURCE','FORMAL_PRINCIPAL_SHOOT'))));
 ```
 
 - 仅在不可变原请求、主体、项目、作业、目标版本、价格和回执都可唯一对应时补账。历史主体为 legacy 的记录不可转给当前凭证。已接单但账本未完成时按原 runId、远端任务号及供应商流水对账，核对额度仅记一次。不可确认是否接单时继续保闸并转人工核查，禁止重发。
@@ -79,6 +94,8 @@ SELECT shot_id FROM afv_shot_tier_routing_plan WHERE project_id = @project
  AND (purpose IS NULL OR target_version IS NULL OR plan_version IS NULL
       OR frozen_quote_json IS NULL OR routing_digest IS NULL);
 ```
+
+新导入原件在暂存登记时标为 ORIGINAL_SOURCE，正式加工输出为 FORMAL_PRINCIPAL_SHOOT。二者允许用于正式加工。预演、样声、引导帧、独立视频与未知用途不得直接晋级。旧库用途为空时仅允许核对来源和读取，缺少可靠证据的文件须隔离并重新取得原件或重新制作。禁止将空用途整批改为原件。跨项目复制保留用途，复制后仍须按原用途验收。检查旧补拍候选、已完成试剪的母版、存量音效和配乐、金库快照与合成队列，逐笔确认后才可应用。
 
 上述查询只找明显缺失。所有候选都要用服务端当前依赖复验，记录缺失门禁。原片、参考矩阵、角色声线或脚本依赖不可证明时隔离旧媒体，重建参考包与八槽规范，重新渲染预演和听审，由有权人员在决策台确认，再编制路由。旧状态位、MCP 写权限、自报 gateCodes 均不能作为补签依据。仅价格变化时复查预算和路由，保留未漂移的听审。混版旧提交快照为空且尚未发送时不得补猜并启动。
 

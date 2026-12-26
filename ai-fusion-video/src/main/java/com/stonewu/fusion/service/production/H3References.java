@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -232,7 +233,7 @@ public class H3References {
             queue.admitOffline(job, slice.source(), "VIDEO");
             intake.result(clip, "动作参考-" + slice.start() + "-" + slice.end() + ".mp4", "video/mp4",
                     job.getId(), s.project(), ResourceCommandContext.user(s.actor(), null),
-                    register -> queue.publish(job, register, "VIDEO", output -> {
+                    ArtifactPurpose.PRE_PRODUCTION_GUIDE, register -> queue.publish(job, register, "VIDEO", output -> {
                         if (!frozen.equals(freeze(s, slice))) {
                             throw conflict("工作流或参考素材已变化，请重新截取");
                         }

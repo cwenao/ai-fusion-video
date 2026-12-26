@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import org.springframework.context.ApplicationContext;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -83,6 +84,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionPhase3bCapabilitiesIT {
+    @Autowired
+    ApplicationContext approvalContext;
+
     @Autowired
     private ApprovalDependencyDigestService dependencies;
 
@@ -278,6 +282,7 @@ class SupervisionPhase3bCapabilitiesIT {
                         .last("LIMIT 1"));
         assertThat(untouchedGlobal.getAttemptCount()).isZero();
 
+        new FormalShootFixture(approvalContext).prepare(projectA.getId(), ep1.getId(), user.getId(), null, List.of(shotB.getId()), null);
         JsonNode render25d = callMcp(mcpToken, "fusion_shot_b_tier_25d_render", Map.of(
                 "projectId", String.valueOf(projectA.getId()),
                 "requestId", "r-25d-1",
@@ -365,7 +370,11 @@ class SupervisionPhase3bCapabilitiesIT {
                         + ",\"startSec\":3.5,\"endSec\":6.0,\"durationSec\":2.5,\"transitionMode\":\"SCENE_HARD_CUT\"}]")
                 .totalDurationSec(BigDecimal.valueOf(6.0))
                 .build();
-        manifestMapper.insert(manifest);
+        var approvedManifest = manifestMapper.selectOne(Wrappers.<TimelineManifestEntity>lambdaQuery()
+                .eq(TimelineManifestEntity::getProjectId, projectA.getId())
+                .eq(TimelineManifestEntity::getScopeKey, manifest.getScopeKey()));
+        manifest.setId(approvedManifest.getId());
+        manifestMapper.updateById(manifest);
 
         HttpResponse<String> screenActionResp = postJson(baseA + "/screening/actions", jwt, Map.of(
                 "episodeId", ep1.getId(),

@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.production;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.production.ProductionEntry;
 import com.stonewu.fusion.service.editor.EditorProtocol.Scope;
@@ -32,6 +34,9 @@ import static com.stonewu.fusion.service.production.ProductionStore.receipt;
 @Component
 @RequiredArgsConstructor
 public class OfflineJobs {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     static final String KIND = "LOCAL_MODEL";
     static final String INPAINT = "ART_MODEL";
     static final Set<String> KINDS = Set.of(KIND, INPAINT, RegionTracking.KIND, H3References.KIND);
@@ -189,6 +194,7 @@ public class OfflineJobs {
             boolean audio = input.tool() == Tool.STEM;
             intake.result(output, name, audio ? "audio/wav" : "image/png",
                     row.getId(), s.project(), ResourceCommandContext.user(s.actor(), null),
+                    provenance.sourcePurpose(input.source().mediaId()),
                     register -> queue.publish(row, register, audio ? "AUDIO" : "IMAGE", file -> file));
         } finally {
             FileSystemUtils.deleteRecursively(work);

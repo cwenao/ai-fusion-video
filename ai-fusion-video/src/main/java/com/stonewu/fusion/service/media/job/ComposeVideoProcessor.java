@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.media.job;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.media.MediaContentReader;
@@ -28,6 +30,9 @@ import java.util.List;
 @Component
 @RequiredArgsConstructor
 public class ComposeVideoProcessor {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final CanvasJson json;
     private final MediaJobRepository jobs;
     private final MediaJobOutputs outputs;
@@ -74,6 +79,7 @@ public class ComposeVideoProcessor {
         List<ComposeClipNormalizer.Clip> normalized = new ArrayList<>();
         for (int index = 0; index < ids.size(); index++) {
             var media = resources.get(ids.get(index).asText(), job.context().actor());
+            provenance.requireFinal(media.id());
             Path source = work.resolve("input-" + index + ".media");
             content.copy(media.id(), job.context().actor(), source, MediaIntakeService.MAX_RESULT_BYTES);
             Path target = work.resolve("clip-" + index + ".mp4");

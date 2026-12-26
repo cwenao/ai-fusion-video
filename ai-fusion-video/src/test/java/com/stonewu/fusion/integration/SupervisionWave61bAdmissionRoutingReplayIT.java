@@ -1,5 +1,31 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.canvas.run.CanvasRunData;
+import com.stonewu.fusion.service.canvas.model.CanvasNodeKind;
+import com.stonewu.fusion.service.canvas.run.media.CanvasMediaInput;
+import com.stonewu.fusion.mapper.project.ProjectMemberMapper;
+import com.stonewu.fusion.entity.project.ProjectMember;
+import com.stonewu.fusion.entity.supervision.phase3a.SoundscapeCueAssetEntity;
+import com.stonewu.fusion.mapper.supervision.phase3a.SoundscapeCueAssetMapper;
+import com.stonewu.fusion.entity.supervision.phase4a.MangaFxLayerSpecEntity;
+import com.stonewu.fusion.dto.supervision.phase5b.Phase5b;
+import com.stonewu.fusion.service.supervision.WorkbenchEvidence;
+import com.stonewu.fusion.entity.supervision.phase4a.VocalActingScoreEntity;
+import com.stonewu.fusion.service.supervision.phase4a.SubShotSurgeryAndMangaFxService;
+import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
+import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
+import com.stonewu.fusion.service.storyboard.retake.RetakeOperation;
+import com.stonewu.fusion.service.supervision.phase4a.Phase4aMediaCompositorHelper;
+import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMasteringService;
+import com.stonewu.fusion.entity.media.MediaResourceEntity;
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.phase5a.KinematicActionAndHitStopService;
+import com.stonewu.fusion.service.supervision.CanonicalTargetKey;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
+import com.stonewu.fusion.entity.supervision.phase4b.AgentWorkbenchSessionEntity;
+import com.stonewu.fusion.service.supervision.phase5b.StudioCopyFixture;
+import java.awt.Color;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.TestMethodOrder;
@@ -98,7 +124,7 @@ import org.springframework.context.ApplicationContext;
 
 /** 保护先查原回执、再准入、按单发单和前置产物隔离。所有依赖使用实际 Spring Bean 和容器。 */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-@TestPropertySource(properties = "app.editor.pilot-projects=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16")
+@TestPropertySource(properties = "app.editor.pilot-projects=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32")
 class SupervisionWave61bAdmissionRoutingReplayIT extends SupervisionPhase5IntegrationSupport {
     @Autowired
     ApplicationContext context;
@@ -505,5 +531,230 @@ class SupervisionWave61bAdmissionRoutingReplayIT extends SupervisionPhase5Integr
         var missing = video();
         missing.setShotId(null);
         blocked(() -> submit(missing, "ambiguous"), "TARGET_CONFIRMATION_REQUIRED");
+    }
+
+    private String footage(ArtifactPurpose purpose) throws Exception {
+        var path = tempDir.resolve(UUID.randomUUID() + ".mp4");
+        mediaHelper.runFfmpeg(List.of("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", path.toString()), 30);
+        return mediaHelper.ingestGuide(project.project(), path, "clip.mp4", "video/mp4", "clip", actor,
+                purpose, MediaKind.VIDEO).id();
+    }
+
+    @Test
+    void spliceMangaHitStopAndHotSwapRejectPreviewBeforeRendering() throws Exception {
+        long id = project.project();
+        var preview = footage(ArtifactPurpose.PRE_PRODUCTION_GUIDE);
+        var source = footage(ArtifactPurpose.ORIGINAL_SOURCE);
+        var provenance = context.getBean(ArtifactProvenance.class);
+        var json = context.getBean(CanvasJson.class);
+        var video = new CanvasRunData.Value("clip", CanvasValueType.VIDEO, null, preview, 0,
+                null, null, null);
+        var ports = new CanvasRunData.Ports(Map.of("videos", List.of(video)));
+        var input = new CanvasMediaInput(1, "compose", CanvasNodeKind.VIDEO_COMPOSE,
+                mapper.createObjectNode(), ports, mapper.createObjectNode());
+        blocked(() -> provenance.canvasOutput(id, input, json), "ARTIFACT_PURPOSE_MISMATCH");
+        assertThat(provenance.canvasOutput(null, input, json)).isEqualTo(ArtifactPurpose.STANDALONE);
+        var fx = context.getBean(SubShotSurgeryAndMangaFxService.class);
+        var keep = List.of(new Phase4aMediaCompositorHelper.TimeRangeMs(0, 1500));
+        blocked(() -> fx.createSurgeryPlan(id, new SubShotSurgeryAndMangaFxService.SurgeryPlanCreateRequest(
+                shot.getId(), preview, keep, List.of(), "SPEED_RAMP_TRIM", null, null, null), actor, true),
+                "ARTIFACT_PURPOSE_MISMATCH");
+        var plan = fx.createSurgeryPlan(id, new SubShotSurgeryAndMangaFxService.SurgeryPlanCreateRequest(
+                shot.getId(), source, keep, List.of(), "SPEED_RAMP_TRIM", null, null, null), actor, true);
+        blocked(() -> fx.executeSurgerySplice(id, plan.id(), new SubShotSurgeryAndMangaFxService.SurgerySpliceRequest(
+                preview, 1.0, true, null, null), actor, true), "ARTIFACT_PURPOSE_MISMATCH");
+        fx.upsertMangaFxSpec(id, new SubShotSurgeryAndMangaFxService.MangaFxSpecUpsertRequest(
+                shot.getId(), "FULL", "NONE", List.of(), List.of(), List.of(), "NONE", List.of(), null, null),
+                owner.getId(), true);
+        blocked(() -> fx.renderMangaFx(id, new SubShotSurgeryAndMangaFxService.MangaFxRenderRequest(
+                shot.getId(), preview, 320, 180, 24, true, null, null), actor, true), "ARTIFACT_PURPOSE_MISMATCH");
+        var rendered = fx.renderMangaFx(id, new SubShotSurgeryAndMangaFxService.MangaFxRenderRequest(
+                shot.getId(), source, 320, 180, 24, false, null, null), actor, true);
+        assertThat(media.selectById(rendered.renderedFxMediaId()).getPurpose()).isEqualTo("FORMAL_PRINCIPAL_SHOOT");
+        blocked(() -> context.getBean(AnimaticAndTimelineService.class).refreshShotMediaOnTimeline(
+                id, project.episode(), shot.getId(), preview, null, owner.getId(), true), "ARTIFACT_PURPOSE_MISMATCH");
+
+        var action = context.getBean(KinematicActionAndHitStopService.class);
+        var spec = new Phase5aContracts.TimeRemap(.5, 2.0, "TWOS", 120);
+        var motions = List.of(motion(shot(project, 1, source), "WIND_UP"), motion(shot(project, 2, preview), "DASH"),
+                motion(shot(project, 3, source), "CLASH"));
+        action.upsertAndGate(id, new Phase5aContracts.Sequence(project.episode(), "fight", "交锋", motions, spec), true);
+        blocked(() -> action.renderActionHitStop(id, new Phase5aContracts.Render("fight", spec), actor, true),
+                "ARTIFACT_PURPOSE_MISMATCH");
+    }
+
+    private Phase5aContracts.Motion motion(StoryboardItem item, String phase) {
+        return new Phase5aContracts.Motion(item.getId(), phase, 10.0, 15.0, 5.0, "NONE", "剑势向右");
+    }
+
+    @Test
+    void retakeCannotBindGuideOrAdoptAnOldCutWhoseSourceBecameRestricted() throws Exception {
+        var service = context.getBean(StoryboardRetakes.class);
+        String base = footage(ArtifactPurpose.ORIGINAL_SOURCE);
+        String preview = footage(ArtifactPurpose.PRE_PRODUCTION_GUIDE);
+        String candidate = footage(ArtifactPurpose.ORIGINAL_SOURCE);
+        shot.setVideoUrl(MediaReference.of(base));
+        storyboardItemMapper.updateById(shot);
+        var scope = mapper.createObjectNode().put("projectId", Long.toString(project.project()))
+                .put("sceneId", Long.toString(project.scene())).put("shotId", shot.getId().toString());
+        var open = scope.deepCopy().put("baseId", base).put("baseVersion", media.selectById(base).getVersion())
+                .put("expectedVersion", 7).put("requestId", "open");
+        open.putObject("work").put("start", 0).put("end", 12);
+        open.putArray("cuts");
+        var draft = service.execute(RetakeOperation.OPEN, open, actor);
+        var bind = scope.deepCopy().put("draftId", draft.path("draftId").asText()).put("draftVersion", 1)
+                .put("mediaId", preview).put("mediaVersion", media.selectById(preview).getVersion())
+                .put("inFrame", 1).put("requestId", "bad-bind");
+        bind.putObject("target").put("start", 1).put("end", 10);
+        blocked(() -> service.execute(RetakeOperation.BIND, bind, actor), "ARTIFACT_PURPOSE_MISMATCH");
+        var valid = bind.deepCopy().put("mediaId", candidate).put("requestId", "accepted");
+        var bound = service.execute(RetakeOperation.BIND, valid, actor);
+        var cut = scope.deepCopy().put("draftId", draft.path("draftId").asText()).put("draftVersion", 2)
+                .put("requestId", "cut");
+        cut.putArray("edits").addObject().put("candidateId", bound.at("/candidates/0/id").asText())
+                .put("inFrame", 1).set("target", bind.path("target"));
+        // 模拟混版补账发现候选实际为前置件。旧草稿不得沿用原索引绕过复验。
+        media.update(null, Wrappers.<MediaResourceEntity>lambdaUpdate().eq(MediaResourceEntity::getId, candidate)
+                .set(MediaResourceEntity::getPurpose, "PRE_PRODUCTION_GUIDE"));
+        blocked(() -> service.execute(RetakeOperation.PREVIEW, cut, actor), "ARTIFACT_PURPOSE_MISMATCH");
+        assertThat(storyboardItemMapper.selectById(shot.getId()).getGeneratedVideoUrl()).isNull();
+    }
+
+    @Test
+    void voiceLinesCannotEnterCuesAndCopiesRetainPurpose() throws Exception {
+        var preview = approve();
+        long id = project.project();
+        var line = scores.selectOne(Wrappers.<VocalActingScoreEntity>lambdaQuery()
+                .eq(VocalActingScoreEntity::getShotId, shot.getId()));
+        var sample = line.getProcessedAudioMediaId();
+        assertThat(media.selectById(sample).getPurpose()).isEqualTo("TABLE_READ_VOICE_SAMPLE");
+        var sound = context.getBean(PerformanceSoundscapeMasteringService.class);
+        for (var category : List.of("BGM", "SFX_IMPACT")) {
+            blocked(() -> sound.registerSoundscapeCue(id,
+                    new PerformanceSoundscapeMasteringService.SoundscapeCueRegisterRequest(category, category,
+                            "未授权音轨", List.of(), null, null, sample, null, null, null), actor),
+                    "ARTIFACT_PURPOSE_MISMATCH");
+        }
+        // 旧版已写入的合法 cue 在补账后变为样声，母带端也必须重新核查。
+        var cues = context.getBean(SoundscapeCueAssetMapper.class);
+        for (boolean bgm : List.of(true, false)) {
+            var cue = SoundscapeCueAssetEntity.builder().projectId(id).audioMediaId(line.getSourceAudioMediaId())
+                    .cueCode(bgm ? "music" : "impact").category(bgm ? "BGM" : "SFX_IMPACT")
+                    .title("分轨音频").durationMs(1000).version(0).build();
+            cues.insert(cue);
+            var plan = sound.upsertEpisodeMixPlan(id, new PerformanceSoundscapeMasteringService.MixPlanUpsertRequest(
+                    project.episode(), null, bgm ? List.of(new PerformanceSoundscapeMasteringService.BgmSegment(
+                    cue.getId(), 0, 1000, 0, 0, 0)) : List.of(), bgm ? List.of() : List.of(
+                    new PerformanceSoundscapeMasteringService.SfxEvent(cue.getId(), shot.getId(), 0, 0)),
+                    true, null, null, null, null), owner.getId());
+            cues.update(null, Wrappers.<SoundscapeCueAssetEntity>lambdaUpdate()
+                    .eq(SoundscapeCueAssetEntity::getId, cue.getId()).set(SoundscapeCueAssetEntity::getAudioMediaId, sample));
+            blocked(() -> sound.renderMasteredEpisode(id, new PerformanceSoundscapeMasteringService.MasterRenderRequest(
+                    project.episode(), plan.id(), 320, 180, 24, false, null, null), actor, true),
+                    "ARTIFACT_PURPOSE_MISMATCH");
+        }
+        var layer = MangaFxLayerSpecEntity.builder().projectId(id).shotId(shot.getId()).panelLayout("FULL")
+                .speedlineStyle("NONE").partnerMediaIdsJson(mapper.writeValueAsString(List.of(preview))).build();
+        mangaFxMapper.insert(layer);
+        lock(project, TargetKinds.SHOT, shot.getId(), owner);
+        blocked(() -> studio.promote(id, new Phase5b.Promote(Phase5b.Category.ACTION_MANGA_PRESET,
+                layer.getId(), "preview", "预演", List.of()), actor), "ARTIFACT_PURPOSE_MISMATCH");
+        var other = fixture(owner, 1);
+        for (var source : List.of(sample, preview)) {
+            var copy = StudioCopyFixture.copy(context, id, other.project(), actor, source);
+            assertThat(media.selectById(copy).getPurpose()).isEqualTo(media.selectById(source).getPurpose());
+            blocked(() -> context.getBean(ArtifactProvenance.class).requireFinal(copy), "ARTIFACT_PURPOSE_MISMATCH");
+        }
+    }
+
+    @Test
+    void projectManagersControlPermitsAndExplicitImageWinsOverDefault() throws Exception {
+        var first = model("FIRST", 2);
+        var second = model("SECOND", 2);
+        var third = model("THIRD", 2);
+        long id = project.project();
+        String path = "/api/supervision/projects/" + id + "/model-policies";
+        var policy = Map.of("layer", "PROJECT", "subject", "*", "modality", "IMAGE", "modelId", first.getId());
+        var editor = user();
+        context.getBean(ProjectMemberMapper.class).insert(ProjectMember.builder().projectId(id)
+                .userId(editor.getId()).role(3).build());
+        var outsider = jwt(user());
+        for (var method : List.of("GET", "PUT")) {
+            assertThat(rawRequest(jwt(editor), method, path, method.equals("PUT") ? policy : null).statusCode())
+                    .isEqualTo(403);
+            var denied = rawRequest(outsider, method, path, method.equals("PUT") ? policy : null);
+            assertThat(denied.statusCode()).isIn(403, 404);
+        }
+        var saved = rawRequest(jwt(owner), "PUT", path, policy);
+        assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+        assertThat(paid.imageModel(id, owner.getId(), ArtifactPurpose.PRE_PRODUCTION_GUIDE, null)).isEqualTo(first.getId());
+        assertThat(paid.imageModel(id, owner.getId(), ArtifactPurpose.PRE_PRODUCTION_GUIDE, third.getId()))
+                .isEqualTo(third.getId());
+        for (var item : List.of(first, second)) {
+            var grant = rawRequest(jwt(owner), "PUT", path, Map.of("layer", "PERMIT", "subject",
+                    item.getId().toString(), "modality", "IMAGE", "modelId", item.getId()));
+            assertThat(grant.statusCode()).as(grant.body()).isEqualTo(200);
+        }
+        var listed = rawRequest(jwt(owner), "GET", path, null);
+        assertThat(mapper.readTree(listed.body()).path("data")).hasSize(3);
+        blocked(() -> paid.imageModel(id, owner.getId(), ArtifactPurpose.PRE_PRODUCTION_GUIDE, third.getId()),
+                "MODEL_NOT_PERMITTED");
+        var accepted = submissions.image(ImageTask.builder().projectId(id).modelId(second.getId()).count(1)
+                .prompt("明确选择第二模型").build(), "explicit", ResourceCommandContext.user(actor, null), null);
+        assertThat(accepted.model().getId()).isEqualTo(second.getId());
+        setup.prepare(id, project.episode(), owner.getId(), null, List.of(shot.getId()), null);
+        setup.profile(id, primary.getCode(), null);
+        defaults.put(id, Layer.PROJECT, "*", GenerationKind.VIDEO, primary.getId());
+        router.classifyAndRouteShot(id, new ModelTierCapabilityRouterService.ClassifyAndRouteRequest(
+                project.episode(), shot.getId(), "A_CORE", "DIALOGUE_ACTING", 4, 20, false, 2,
+                null, null, List.of(), null, 4.0, false, null));
+        assertThat(paid.route(id, shot.getId()).model().getId()).isEqualTo(primary.getId());
+    }
+
+    @Test
+    void parallaxNeedsSixApprovalsOnlyWhenWritingBack() throws Exception {
+        long id = project.project();
+        var frame = tempDir.resolve("frame-" + id + ".png");
+        writePng(frame, 320, 180, Color.BLUE);
+        String guide = mediaHelper.ingestGuide(id, frame, "guide.png", "image/png", "guide", actor,
+                ArtifactPurpose.ANIMATIC_GUIDE_FRAME, MediaKind.IMAGE).id();
+        var formal = new ModelTierCapabilityRouterService.Render25dRequest(shot.getId(), guide,
+                "SLOW_PUSH_IN", 1.0, 320, 180, 12, true);
+        blocked(() -> router.renderBTier25dMotion(id, formal, actor, true), "FORMAL_ADMISSION_DENIED");
+        var preview = router.renderBTier25dMotion(id, new ModelTierCapabilityRouterService.Render25dRequest(
+                shot.getId(), guide, "SLOW_PUSH_IN", 1.0, 320, 180, 12, false), actor, true);
+        assertThat(media.selectById(preview.renderedMediaId()).getPurpose()).isEqualTo("PRE_PRODUCTION_GUIDE");
+        var before = storyboardItemMapper.selectById(shot.getId());
+        assertThat(before.getGeneratedVideoUrl()).isNull();
+        setup.prepare(id, project.episode(), owner.getId(), null, List.of(shot.getId()), null);
+        var output = router.renderBTier25dMotion(id, formal, actor, true);
+        assertThat(media.selectById(output.renderedMediaId()).getPurpose()).isEqualTo("FORMAL_PRINCIPAL_SHOOT");
+        var updated = storyboardItemMapper.selectById(shot.getId());
+        assertThat(updated.getVersion()).isEqualTo(before.getVersion() + 1);
+        assertThat(updated.getGeneratedVideoUrl()).isEqualTo(MediaReference.of(output.renderedMediaId()));
+    }
+
+    @Test
+    void deletedTargetsAndUnprovenLegacyRowsFailClosed() throws Exception {
+        long projectId = project.project();
+        var original = footage(ArtifactPurpose.ORIGINAL_SOURCE);
+        media.update(null, Wrappers.<MediaResourceEntity>lambdaUpdate().eq(MediaResourceEntity::getId, original)
+                .set(MediaResourceEntity::getPurpose, null));
+        var provenance = context.getBean(ArtifactProvenance.class);
+        blocked(() -> provenance.requireFinal(original), "ARTIFACT_PURPOSE_UNKNOWN");
+        blocked(() -> provenance.requireFinal(UUID.randomUUID().toString()), "RESOURCE_NOT_FOUND");
+        approve();
+        plans.update(null, Wrappers.<ShotTierRoutingPlanEntity>lambdaUpdate()
+                .eq(ShotTierRoutingPlanEntity::getShotId, shot.getId()).set(ShotTierRoutingPlanEntity::getFrozenQuoteJson, null));
+        blocked(() -> router.reportRouteOutcomeAndFallback(projectId,
+                new ModelTierCapabilityRouterService.ReportOutcomeRequest(shot.getId(), "TIMEOUT", null, null),
+                owner.getId()), "ROUTING_PLAN_STALE");
+        storyboardItemMapper.deleteById(shot.getId());
+        blocked(() -> admission.check(projectId, shot.getId()), "RESOURCE_NOT_FOUND");
+        blocked(() -> context.getBean(WorkbenchEvidence.class).verify(AgentWorkbenchSessionEntity.builder()
+                        .projectId(projectId).stageCode("VIDEO_PROMPT").build(),
+                new CanonicalTargetKey.DirtyTargetRef("shot", shot.getId()), List.of("PROMPT_8DIM_COMPLETE")),
+                "RESOURCE_NOT_FOUND");
     }
 }

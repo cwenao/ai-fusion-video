@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.entity.production.ProductionEntry;
 import com.stonewu.fusion.service.editor.ArtifactStore;
 import com.stonewu.fusion.service.editor.EditorDocuments;
@@ -102,7 +103,7 @@ public class PrevisMaterials {
             String label = name + "-镜" + request.shotId() + "-修订" + frozen.link().revisionId() + ext;
             intake.result(path, label, motion ? "video/mp4" : "image/png", job.getId(),
                     s.project(), ResourceCommandContext.user(s.actor(), null),
-                    register -> queue.publish(job, register, motion ? "VIDEO" : "IMAGE", output -> {
+                    ArtifactPurpose.PRE_PRODUCTION_GUIDE, register -> queue.publish(job, register, motion ? "VIDEO" : "IMAGE", output -> {
                         // 转存期间可能已有新修订。持有项目锁后只核对已冻结的业务记录，不再读取文件。
                         if (!request.sha256().equals(output.sha256())) {
                             throw conflict("入库内容与批准版本不一致");

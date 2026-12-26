@@ -59,3 +59,41 @@
 |ResourceCommandIT、GovernanceDeletionIT、StoryboardSceneBindingIT|72、20、5|
 |GenerationExecutionWiringIT、GenerationJobPersistenceIT、CanvasProjectForkIT|31、12、16|
 |ConfigSecurityIT、ConfigRollingIT、StorageEventSecurityIT、StorageEventRollingIT、OpsObservabilityIT|1、1、1、1、3|
+
+## PR-6.1b 盲审 R1 修复
+
+从 `ed53fc002af0f6528bb52164d5220f82f7499032` 追加修复，保留 6.1a 和初版 6.1b 提交边界。沿用 .20 的用途列，未增加迁移。
+
+|盲审项|修复与回归范围|
+|---|---|
+|P0-1 二次加工|微创计划、拼接、补桥、动效主片及搭配片、打击停顿、三色评审衍生、分集和画布合片、整场修订与交付在正式加工前检查输入。正式输出在登记时写入用途。动效真实合成与前置件拒绝分别验证。|
+|P0-2 补拍回写|源片与候选在绑定、试剪、任务执行、核验和应用时复验。试剪母版须有正式标记。覆盖混版补账发现候选受限后的试剪拒绝及采用回滚。补拍生成继续比对签署的路由摘要和正式准入。|
+|P1-1 许可和模型|项目管理员通过 GET、PUT 维护分模态许可与默认值，普通编辑和外项目账号均拒绝。无专属许可时允许已启用模型与有效渠道，配置后按许可模型和渠道匹配。显式合规生图模型优先，未指定时按四层解析。|
+|P1-2 听审音频|逐句处理音轨、听审混音和视频带前置用途。对白、配乐、音效在绑定、混音计划和母带渲染阶段复核，覆盖历史音轨被重新分类。|
+|P1-3 时间线和 Studio|热换、刷新拒绝前置件，Studio 跨项目复制继承原用途，金库晋升及旧快照分叉复核媒体引用。离线分轨继承输入用途，预演与参考衍生保持前置。|
+|P2-1 切片装配|补拍切片显式装配付费服务依赖，保留生产必填依赖和既有批次回滚测试。另验媒体业务绑定、源导入、预览、生成素材及画布持久化。|
+|P2-2 2.5D|写镜前核验全部六项，外部渲染后及入库写回事务复验。前置模式保留成片位，正式模式经统一网关递增修订。原有缓存与并发用例使用真实预演和听审批准。|
+|P2-3 历史边界|已删除分镜、场次或分集明确阻断。无证据的用途、工作台上下文、路由版本、报价及摘要不得用于正式提交。历史记录不通过新请求自动补签。|
+
+### R1 验证范围
+
+- 在隔离 MySQL 8.4.6、Redis 7.4.5、MinIO 实例及本地 FFmpeg 环境复核。保留既有切片的模型边界替身，新增前置用途、准入、模型策略及越权拒绝用例使用真实 Spring 服务和持久化媒体。未向商业渠道提交任务。
+- 首次补测发现手工装配的声景和发行单测缺少用途检查组件，已补齐。隔离运行时显式启用无界面 Java2D，避免测试进程尝试连接主机显示器。2.5D 已批准用例复用预演清单，不重复插入同一分集。额外画布回归发现单资产直创无法定位镜头，改为绑定实际资产和修订，验证前置身份及禁止晋级。
+- 默认单测 1,731 项，开启 FFmpeg 媒体回归和八项真实补拍合成测试。Flyway 命名 3 项，校验 61 份迁移。所有历史 SQL、公共安全代码及前端均未变更。
+
+|容器覆盖|用例数|
+|---|---:|
+|SupervisionFiveCapabilitiesIT、SupervisionScopeMigrationIT|8、1|
+|SupervisionPhase2a、2b、2Unified|1、2、2|
+|SupervisionPhase3a、3b、3Unified|1、1、2|
+|SupervisionPhase4a、4b、4Unified|1、1、2|
+|SupervisionPhase5a、5b、5Unified|6、7、8|
+|SupervisionWave2Pr2bConcurrencyLocksIT、SupervisionWave61aKernelIntegrityIT、SupervisionWave61bAdmissionRoutingReplayIT|20、19、19|
+|GovernanceDeletionIT、ResourceCommandIT、StoryboardSceneBindingIT|20、72、5|
+|MediaJobIT、GenerationExecutionWiringIT、GenerationJobPersistenceIT|25、31、12|
+|ConfigSecurityIT、StorageEventSecurityIT、OpsObservabilityIT|1、1、3|
+|ConfigRollingIT、StorageEventRollingIT、CanvasProjectForkIT|1、1、16|
+|增补 GenerationMediaIT、MediaPreviewIT、CanvasPersistenceIT、MediaResourceIT、MediaBusinessBindingIT、MediaSourceImportIT|9、11、22、13、6、10|
+|增补 CanvasRunWiringIT，含单资产有首帧和无首帧两种预览|55|
+
+按套件最后结果去重，任务覆盖及滚动升级回归 29 套 289 项，增补媒体、画布 7 套 126 项，合计 36 套真实容器 415 项。后端默认 1,731 项与容器合计 2,146 项，失败、错误、跳过均为 0。收尾重跑的 102 项包含命名 3、6.1b 19、媒体作业 25 和画布执行 55，未重复计数。本轮未发布、推送、部署或访问生产环境。

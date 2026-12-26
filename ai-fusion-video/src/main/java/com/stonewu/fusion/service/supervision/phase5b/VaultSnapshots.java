@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.Motion;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.Sequence;
@@ -34,6 +36,9 @@ import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
 @Component
 @RequiredArgsConstructor
 class VaultSnapshots {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final BibleCharacterVariantMapper variants;
     private final VisualAnchorMatrixMapper anchors;
     private final VoiceCastBindingMapper casts;
@@ -58,6 +63,45 @@ class VaultSnapshots {
     }
 
     Snapshot capture(long project, Category category, long assetId) {
+        var snapshot = captureSource(project, category, assetId);
+        verifySources(category, snapshot);
+        return snapshot;
+    }
+
+    // 旧金库快照也须复核。仅检查快照内的媒体引用，不把任意字符串当作媒体编号。
+    private void verifySources(Category category, Snapshot snapshot) {
+        if (category == Category.CHARACTER_ANCHOR_MATRIX) {
+            var look = json.read(snapshot.data(), CharacterLook.class);
+            var matrix = look.matrix();
+            provenance.requireFinal(matrix.getFrontMediaId());
+            provenance.requireFinal(matrix.getSide3qMediaId());
+            provenance.requireFinal(matrix.getBackMediaId());
+            provenance.requireFinal(matrix.getExpressionGridMediaId());
+            provenance.requireFinal(matrix.getPropDetailMediaId());
+            verifyList(look.variant().getReferenceMediaIdsJson());
+            if (look.cast() != null) {
+                provenance.requireFinal(look.cast().getSampleMediaId());
+            }
+            for (var score : look.performance()) {
+                provenance.requireFinal(score.getSourceAudioMediaId());
+                provenance.requireFinal(score.getProcessedAudioMediaId());
+            }
+        } else if (category == Category.ACTION_MANGA_PRESET) {
+            var layer = json.read(snapshot.data(), ActionLook.class).layer();
+            verifyList(layer.getPartnerMediaIdsJson());
+            provenance.requireFinal(layer.getRenderedFxMediaId());
+        }
+    }
+
+    private void verifyList(String ids) {
+        if (ids != null) {
+            for (String id : json.read(ids, String[].class)) {
+                provenance.requireFinal(id);
+            }
+        }
+    }
+
+    private Snapshot captureSource(long project, Category category, long assetId) {
         return switch (category) {
             case CHARACTER_ANCHOR_MATRIX -> {
                 var matrix = anchors.selectById(assetId);
@@ -170,6 +214,7 @@ class VaultSnapshots {
 
     Prepared prepare(Category category, Snapshot snapshot, Key target, Fork fork, List<Key> keys,
                      StudioMediaCopies.Batch copies, CanvasActor actor) {
+        verifySources(category, snapshot);
         if (category != Category.ACTION_MANGA_PRESET && fork.targetShotIds() != null) {
             throw bad("只有动作预设需要连续镜头");
         }

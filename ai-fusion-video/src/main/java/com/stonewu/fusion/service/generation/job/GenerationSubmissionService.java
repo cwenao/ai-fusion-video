@@ -313,7 +313,8 @@ public class GenerationSubmissionService {
         if (task.getShotId() != null) {
             task.setDependencyDigest(boundDigest(context, task.getShotId(), task.getDependencyDigest()));
         }
-        var binding = dispatch.video(task, frozen, context.agentRunId());
+        var binding = task.getGuideAssetItemId() == null ? dispatch.video(task, frozen, context.agentRunId())
+                : dispatch.assetPreview(task, frozen, context, nodeRunId);
         editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.VIDEO);
         chargeBudgetIfNeeded(task.getProjectId(), "STORYBOARD_VIDEO", task.getCount() == null ? 1 : task.getCount(),
                 requestId, context);

@@ -74,7 +74,11 @@ public class PaidDispatchService {
         var plan = routes.selectOne(Wrappers.<ShotTierRoutingPlanEntity>lambdaQuery()
                 .eq(ShotTierRoutingPlanEntity::getProjectId, project)
                 .eq(ShotTierRoutingPlanEntity::getShotId, shot));
-        if (plan == null || plan.getPlanVersion() == null || !current.getVersion().equals(plan.getTargetVersion())
+        if (plan == null || plan.getPlanVersion() == null || plan.getFrozenQuoteJson() == null
+                || plan.getRoutingDigest() == null || plan.getSelectedModelCode() == null || plan.getStatus() == null
+                || plan.getAttemptIndex() == null || plan.getFallbackChainJson() == null
+                || plan.getReferenceBindingsJson() == null || plan.getShotTier() == null
+                || !current.getVersion().equals(plan.getTargetVersion())
                 || !ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name().equals(plan.getPurpose())) {
             throw stale();
         }
@@ -130,20 +134,11 @@ public class PaidDispatchService {
 
     public long imageModel(long project, long actor, ArtifactPurpose purpose, Long requested) {
         guard.requireOpen();
-        if (policy.restricted(project, GenerationKind.IMAGE)) {
-            var selected = policy.resolve(project, purpose.name(), actor, GenerationKind.IMAGE);
-            if (selected.isPresent()) {
-                return selected.get().getId();
-            }
-            if (requested == null) {
-                throw SupervisionException.invalid("请指定已授权的图像模型");
-            }
+        if (requested != null) {
             return policy.require(project, requested, GenerationKind.IMAGE).getId();
         }
-        if (requested == null) {
-            throw SupervisionException.invalid("请选择图像模型");
-        }
-        return requested;
+        return policy.resolve(project, purpose.name(), actor, GenerationKind.IMAGE)
+                .orElseThrow(() -> SupervisionException.invalid("请选择图像模型")).getId();
     }
 
     public Binding image(ImageTask task, ResourceCommandContext context, AiModel frozen) {
@@ -182,6 +177,32 @@ public class PaidDispatchService {
         snapshot.put("purpose", purpose.name()).put("planVersion", 1).put("tier", "B_TRANSITION");
         snapshot.putArray("orderedFallbackChain").add(task.getModelId());
         return new Binding(purpose, snapshot);
+    }
+
+    /** 画布资产动效只供前置预览。目标来自节点已冻结的单一子资产，不从提示词猜测镜头。 */
+    public Binding assetPreview(VideoTask task, AiModel frozen, ResourceCommandContext context, String nodeRunId) {
+        guard.requireOpen();
+        if (task.getProjectId() == null || task.getTargetVersion() == null || task.getShotId() != null
+                || task.getProductionShots() != null || task.getRetakeConfirmation() != null
+                || frozen == null || context.canvasId() == null || nodeRunId == null) {
+            throw ambiguous();
+        }
+        verifyAssetPreview(task.getProjectId(), task.getGuideAssetItemId(), task.getTargetVersion(), frozen);
+        var snapshot = json.object(task);
+        snapshot.put("purpose", ArtifactPurpose.PRE_PRODUCTION_GUIDE.name()).put("planVersion", 1)
+                .put("modelCode", frozen.getCode()).put("dialect", frozen.getModelProtocol());
+        snapshot.putArray("orderedFallbackChain").add(frozen.getId());
+        return new Binding(ArtifactPurpose.PRE_PRODUCTION_GUIDE, snapshot);
+    }
+
+    private void verifyAssetPreview(long project, long asset, int version, AiModel frozen) {
+        var header = resources.require(CanvasValueType.ASSET_ITEM, asset, false);
+        var permitted = policy.require(project, frozen.getId(), GenerationKind.VIDEO);
+        if (!Objects.equals(header.projectId(), project) || header.version() != version
+                || !permitted.getApiConfigId().equals(frozen.getApiConfigId())
+                || !permitted.getCode().equals(frozen.getCode())) {
+            throw stale();
+        }
     }
 
     public Binding video(VideoTask task, AiModel frozen, String run) {
@@ -300,6 +321,14 @@ public class PaidDispatchService {
             }
         }
         if (submission.kind() == GenerationKind.VIDEO && row.getProjectId() != null) {
+            if (ArtifactPurpose.PRE_PRODUCTION_GUIDE.name().equals(row.getPurpose())
+                    && row.getCanvasNodeRunId() != null && submission.context().canvasId() != null
+                    && binding.hasNonNull("guideAssetItemId") && !binding.hasNonNull("shotId")
+                    && !binding.hasNonNull("productionShots")) {
+                verifyAssetPreview(row.getProjectId(), binding.path("guideAssetItemId").asLong(),
+                        binding.path("targetVersion").asInt(-1), submission.model());
+                return;
+            }
             if (!binding.path("plans").isArray() || binding.path("plans").isEmpty()) {
                 throw stale();
             }

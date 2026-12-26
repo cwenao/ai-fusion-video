@@ -196,6 +196,11 @@ class Phase3bSupervisionServicesTests {
                 .fallbackChainJson(json.write(List.of("H3_FLAGSHIP", "H3_STANDARD")))
                 .referenceBindingsJson(json.write(refs))
                 .attemptIndex(0).status("ROUTED").build();
+        plan.setPurpose("FORMAL_PRINCIPAL_SHOOT");
+        plan.setTargetVersion(7);
+        plan.setPlanVersion(1L);
+        plan.setFrozenQuoteJson(json.write(Map.of("duration", 4)));
+        plan.setRoutingDigest(ApprovalDependencyDigestService.routingDigest(json, plan));
         when(planMapper.selectByProjectAndShotForUpdate(10L, 55L)).thenReturn(plan);
 
         var step1 = router.reportRouteOutcomeAndFallback(
@@ -224,7 +229,6 @@ class Phase3bSupervisionServicesTests {
                 .satisfies(ex -> assertThat(((SupervisionException) ex).getCode()).isEqualTo(400));
 
         // targetDurationSec 拒绝 NaN / Infinity / 非正数
-        when(ownershipHelper.findOwnedShot(10L, 55L)).thenReturn(null);
         assertThatThrownBy(() -> router.classifyAndRouteShot(
                 10L,
                 new ModelTierCapabilityRouterService.ClassifyAndRouteRequest(

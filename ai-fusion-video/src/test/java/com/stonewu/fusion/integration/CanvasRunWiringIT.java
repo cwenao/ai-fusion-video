@@ -1,5 +1,8 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.mapper.media.MediaResourceMapper;
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.entity.storage.StorageConfig;
 import com.stonewu.fusion.mapper.storage.StorageConfigMapper;
 import com.stonewu.fusion.service.storage.ObjectStorageConfigResolver;
@@ -131,6 +134,8 @@ class CanvasRunWiringIT {
     @Autowired CacheManager caches;
     @Autowired MediaJobRepository mediaJobs;
     @Autowired GenerationAttemptRepository generationAttempts;
+    @Autowired MediaResourceMapper mediaRecords;
+    @Autowired ArtifactProvenance provenance;
     @AfterAll static void closeProvider() { PROVIDER.stop(0); }
 
     @Test void nodeActivitiesKeepIndependentLatestResultsAndRejectOtherWorkspaces() {
@@ -862,7 +867,11 @@ class CanvasRunWiringIT {
             assertThat(jdbc.queryForObject("SELECT deadline_at FROM afv_canvas_run WHERE id=?", LocalDateTime.class, run))
                     .isEqualTo(LocalDateTime.ofInstant(AgentExecutionLimits.UNLIMITED_DEADLINE, ZoneOffset.UTC));
             var done = awaitState(f, run, "SUCCEEDED");
-            assertThat(nodeResult(done, generate).at("/outputs/values/videos/0/mediaId").asText()).isNotBlank();
+            String previewId = nodeResult(done, generate).at("/outputs/values/videos/0/mediaId").asText();
+            assertThat(previewId).isNotBlank();
+            assertThat(mediaRecords.selectById(previewId).getPurpose()).isEqualTo("PRE_PRODUCTION_GUIDE");
+            assertThatThrownBy(() -> provenance.requireFinal(previewId)).isInstanceOfSatisfying(
+                    SupervisionException.class, ex -> assertThat(ex.getErrorCode()).isEqualTo("ARTIFACT_PURPOSE_MISMATCH"));
             String body = new String(sent.get(), StandardCharsets.UTF_8);
             assertThat(body).contains("阿青", "穿蓝色雨衣", "让角色抬头看向灯塔").doesNotContain("media://");
             if (withFrame) assertThat(body).contains("input_reference");

@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.mapper.storyboard.StoryboardSceneMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.ReleasePackageBundleMapper;
 import com.stonewu.fusion.entity.supervision.phase4b.ReleasePackageBundleEntity;
 import com.stonewu.fusion.mapper.supervision.phase4b.GoldenDriftAuditMapper;
@@ -34,6 +36,9 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class WorkbenchEvidence {
+    @Autowired
+    private StoryboardSceneMapper scenes;
+
     private final FormalAdmissionService admission;
     private final Phase3bOwnershipHelper ownership;
     private final StoryboardItemMapper shots;
@@ -51,8 +56,18 @@ public class WorkbenchEvidence {
     public void verify(AgentWorkbenchSessionEntity session, CanonicalTargetKey.DirtyTargetRef ref,
                        List<String> checklist) {
         long project = session.getProjectId();
+        if (checklist == null || checklist.isEmpty() || session.getStageCode() == null) {
+            throw SupervisionException.invalid("工作台缺少有效的阶段清单");
+        }
+        if (TargetKinds.STORYBOARD_EPISODE.equals(ref.targetKind())
+                && ownership.findOwnedStoryboardEpisode(project, ref.targetId()) == null) {
+            throw SupervisionException.notFound("分集已删除");
+        }
+        if (TargetKinds.STORYBOARD_SCENE.equals(ref.targetKind()) && scenes.selectById(ref.targetId()) == null) {
+            throw SupervisionException.notFound("场次已删除");
+        }
         var items = switch (ref.targetKind()) {
-            case TargetKinds.SHOT -> List.of(ownership.findOwnedShot(project, ref.targetId()));
+            case TargetKinds.SHOT -> List.of(admission.owned(project, ref.targetId()));
             case TargetKinds.STORYBOARD_EPISODE -> shots.episodeShots(ref.targetId());
             case TargetKinds.STORYBOARD_SCENE -> shots.selectList(Wrappers.<StoryboardItem>lambdaQuery()
                     .eq(StoryboardItem::getStoryboardSceneId, ref.targetId()));
@@ -86,6 +101,10 @@ public class WorkbenchEvidence {
                 case "VIDEO_PROMPT" -> {
                     if (!admission.complete(project, shot)) {
                         missing.add("PROMPT_8DIM_COMPLETE");
+                    }
+                    if (session.getCompressedContextJson() == null) {
+                        missing.add("DEAD_END_CHECKED");
+                        continue;
                     }
                     var reviewed = json.read(session.getCompressedContextJson(), JsonNode.class).path("deadEndAvoidances");
                     var active = memories.selectList(Wrappers.<DeadEndMemoryEntity>lambdaQuery()
@@ -142,7 +161,7 @@ public class WorkbenchEvidence {
                             || !Integer.valueOf(1).equals(bundle.getAspectRatioMatched())) {
                         missing.add("SAFE_ZONE_PRECHECK_PASS");
                     }
-                    if (bundle == null || !"PACKAGED".equals(bundle.getBundleStatus())
+                    if (bundle == null || bundle.getComplianceManifestJson() == null || !"PACKAGED".equals(bundle.getBundleStatus())
                             || !json.read(bundle.getComplianceManifestJson(), JsonNode.class).path("complianceClean").asBoolean()) {
                         missing.add("COMPLIANCE_CLEAN");
                     }

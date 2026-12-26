@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.canvas.run.media;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
 import com.stonewu.fusion.service.editor.EditorEditPolicy;
 import com.stonewu.fusion.service.storyboard.VideoEditGuard;
@@ -43,6 +45,9 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class CanvasMediaJobs {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final CanvasMediaJobMapper canvasJobs;
     private final MediaJobMapper mediaJobs;
     private final ExecutionCoordinationMapper coordination;
@@ -63,6 +68,7 @@ public class CanvasMediaJobs {
             return;
         }
         editors.requireActive(project);
+        provenance.canvasOutput(project, input, json);
         switch (input.operation()) {
             case VIDEO_COMPOSE -> guard.requireEditableMedia(project,
                     input.clips(json).stream().map(clip -> clip.mediaId()).distinct().toList());
