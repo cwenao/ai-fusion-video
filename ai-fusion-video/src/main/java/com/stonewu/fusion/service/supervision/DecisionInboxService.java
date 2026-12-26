@@ -28,6 +28,9 @@ import java.util.Set;
  */
 @Service
 public class DecisionInboxService {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
     public static final Set<String> DECISION_TYPES = Set.of("MILESTONE_LOCK", "EXCEPTION_ESCALATION");
     public static final Set<String> CATEGORIES = Set.of(
             "SYNOPSIS", "EPISODE_SCRIPT", "ASSET_LOOKDEV", "EPISODE_CUT",
@@ -187,8 +190,24 @@ public class DecisionInboxService {
                 .createTime(now)
                 .updateTime(now)
                 .build();
+        dependencies.bind(entity, collectTargetIds(entity));
         decisionMapper.insert(entity);
         return toView(entity);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public boolean approvedAnimatic(Long projectId, Long decisionId, Long manifestId, String mediaId) {
+        var entity = requireEntity(projectId, decisionId);
+        if (!"APPROVED_LOCKED".equals(entity.getStatus()) || !"ANIMATIC_PRE_VIZ".equals(entity.getCategory())) {
+            return false;
+        }
+        var proof = json.read(entity.getEvidenceJson(), MAP_TYPE);
+        if (!String.valueOf(manifestId).equals(String.valueOf(proof.get("manifestId")))
+                || mediaId == null || !mediaId.equals(proof.get("animaticMediaId"))) {
+            return false;
+        }
+        dependencies.verify(entity, collectTargetIds(entity));
+        return true;
     }
 
     public List<DecisionView> list(Long projectId, String status, String decisionType) {
@@ -225,11 +244,14 @@ public class DecisionInboxService {
         }
 
         List<Long> affectedIds = collectTargetIds(entity);
-        if (entity.getTargetKind() != null
-                && ("APPROVE_AND_LOCK".equals(action) || "REJECT_WITH_INSTRUCTIONS".equals(action))) {
-            governanceService.lockTargetsForUpdate(projectId, affectedIds.stream()
-                    .map(id -> new TargetKey(entity.getTargetKind(), id)).toList());
+        if ("APPROVE_BUDGET_TOPUP".equals(action) != "BUDGET_EXCEEDED".equals(entity.getCategory())
+                && !"REJECT_WITH_INSTRUCTIONS".equals(action)) {
+            throw ApprovalDependencyDigestService.stale();
         }
+        if (affectedIds.isEmpty() && "APPROVE_AND_LOCK".equals(action)) {
+            throw ApprovalDependencyDigestService.stale();
+        }
+        dependencies.verify(entity, affectedIds);
         String nextStatus;
         String overrideToken = null;
         String note = req.note() == null ? "" : req.note().trim();
@@ -241,7 +263,8 @@ public class DecisionInboxService {
                     for (Long targetId : affectedIds) {
                         governanceService.transition(
                                 projectId, entity.getTargetKind(), targetId,
-                                null, TargetGovernanceState.LOCKED, actorId,
+                                governanceService.getSnapshot(projectId, entity.getTargetKind(), targetId).version(),
+                                TargetGovernanceState.LOCKED, actorId,
                                 note.isBlank() ? "决策台批准并锁稿：" + entity.getTitle() : note,
                                 null, true);
                         aestheticMemoryService.recordExemplar(
@@ -396,7 +419,10 @@ public class DecisionInboxService {
         if (entity.getTargetIdsJson() != null && !entity.getTargetIdsJson().isBlank()) {
             List<Long> parsed = json.read(entity.getTargetIdsJson(), LONG_LIST);
             if (parsed != null && !parsed.isEmpty()) {
-                return parsed;
+                if (entity.getTargetId() != null && !parsed.contains(entity.getTargetId())) {
+                    throw SupervisionException.invalid("目标清单缺少主目标");
+                }
+                return parsed.stream().distinct().sorted().toList();
             }
         }
         if (entity.getTargetId() != null) {
@@ -410,6 +436,10 @@ public class DecisionInboxService {
         Map<String, Object> evidence = (entity.getEvidenceJson() == null || entity.getEvidenceJson().isBlank())
                 ? Map.of()
                 : json.read(entity.getEvidenceJson(), MAP_TYPE);
+        evidence = new LinkedHashMap<>(evidence);
+        evidence.put("targetVersion", entity.getTargetVersion());
+        evidence.put("approvalScope", entity.getApprovalScope());
+        evidence.put("dependencyDigest", entity.getDependencyDigest());
         Map<String, String> overrideTokensByTarget = new LinkedHashMap<>();
         if (entity.getOverrideToken() != null && !entity.getOverrideToken().isBlank()) {
             for (Long tid : targetIds) {

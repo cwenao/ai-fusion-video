@@ -31,7 +31,8 @@ class SupervisionScopeMigrationIT {
                 """);
         var current = flyway().load();
         var result = current.migrate();
-        assertThat(result.migrationsExecuted).isEqualTo(1);
+        assertThat(result.migrations).extracting(migration -> migration.version)
+                .containsExactly("1.1.4.4.18", "1.1.4.4.19");
         assertThat(result.warnings).isEmpty();
         current.validate();
         assertThat(sql("""

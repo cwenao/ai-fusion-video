@@ -1,0 +1,338 @@
+package com.stonewu.fusion.service.supervision;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.stonewu.fusion.mapper.asset.AssetItemMapper;
+import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.stonewu.fusion.entity.storyboard.StoryboardItem;
+import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
+import com.stonewu.fusion.entity.supervision.MediaPrecheckEntity;
+import com.stonewu.fusion.entity.supervision.phase2a.VlmCriticReportEntity;
+import com.stonewu.fusion.entity.supervision.phase4a.TableReadSessionEntity;
+import com.stonewu.fusion.mapper.media.MediaResourceMapper;
+import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
+import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
+import com.stonewu.fusion.mapper.supervision.MediaPrecheckMapper;
+import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.BibleSceneRigMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.PromptShotSpecMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.VlmCriticReportMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.VoiceCastBindingMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.VoiceDialogueAudioMapper;
+import com.stonewu.fusion.mapper.supervision.phase2b.BudgetPoolAllocationMapper;
+import com.stonewu.fusion.mapper.supervision.phase3a.PerformanceDialogueTrackMapper;
+import com.stonewu.fusion.mapper.supervision.phase3b.AutonomyGovernancePolicyMapper;
+import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
+import com.stonewu.fusion.mapper.supervision.phase4a.SceneAcousticRigMapper;
+import com.stonewu.fusion.mapper.supervision.phase4a.ShotReferencePackMapper;
+import com.stonewu.fusion.mapper.supervision.phase4a.VisualAnchorMatrixMapper;
+import com.stonewu.fusion.mapper.supervision.phase4a.VocalActingScoreMapper;
+import com.stonewu.fusion.mapper.supervision.phase4b.WorldStateSnapshotMapper;
+import com.stonewu.fusion.mapper.supervision.phase5a.EpisodeScriptIrMapper;
+import com.stonewu.fusion.repository.resource.ResourceReadRepository;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.canvas.model.CanvasValueType;
+import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.util.*;
+
+import static com.stonewu.fusion.service.supervision.ApprovalScope.*;
+
+/** 按审批对象投影依赖。顺序固定，托管媒体只查库内内容摘要，不做远程 I/O。 */
+@Service
+@RequiredArgsConstructor
+public class ApprovalDependencyDigestService {
+    private final CanvasJson json;
+    private final TargetGovernanceService governance;
+    private final ResourceReadRepository resources;
+    private final StoryboardItemMapper shots;
+    private final StoryboardMapper boards;
+    private final AssetItemMapper assets;
+    private final StoryboardEpisodeMapper episodes;
+    private final MediaResourceMapper media;
+    private final WorldStateSnapshotMapper world;
+    private final ShotReferencePackMapper packs;
+    private final VisualAnchorMatrixMapper anchors;
+    private final BibleCharacterVariantMapper variants;
+    private final BibleSceneRigMapper rigs;
+    private final EpisodeScriptIrMapper scripts;
+    private final PromptShotSpecMapper prompts;
+    private final VlmCriticReportMapper critics;
+    private final MediaPrecheckMapper checks;
+    private final VocalActingScoreMapper scores;
+    private final SceneAcousticRigMapper acoustics;
+    private final VoiceDialogueAudioMapper dialogue;
+    private final PerformanceDialogueTrackMapper performance;
+    private final VoiceCastBindingMapper voices;
+    private final ProjectBudgetMapper budgets;
+    private final BudgetPoolAllocationMapper pools;
+    private final ShotTierRoutingPlanMapper routes;
+    private final AutonomyGovernancePolicyMapper policies;
+
+    public record Evidence(ApprovalScope scope, int targetVersion, String dependencyDigest, String snapshot) {
+        public boolean matches(Integer version, String digest) {
+            return Objects.equals(targetVersion, version) && dependencyDigest.equals(digest);
+        }
+
+        public void require(Integer version, String digest) {
+            if (!matches(version, digest)) {
+                throw stale();
+            }
+        }
+    }
+
+    public static SupervisionException stale() {
+        return new SupervisionException(409, "APPROVAL_EVIDENCE_STALE", "审批依据已变化或缺失，请重新审阅", Map.of());
+    }
+
+    private Evidence evidence(ApprovalScope scope, long project, int version, Object dependencies) {
+        var data = Map.of("scope", scope, "project", project, "targetVersion", version,
+                "dependencies", dependencies, "rules", "6.1a.1");
+        String snapshot = json.write(data);
+        return new Evidence(scope, version, json.hash(json.read(snapshot, JsonNode.class)), snapshot);
+    }
+
+    private <T> QueryWrapper<T> ordered(long project) {
+        return new QueryWrapper<T>().eq("project_id", project).orderByAsc("id");
+    }
+
+    private <T> List<T> project(BaseMapper<T> mapper, long project) {
+        return mapper.selectList(ordered(project));
+    }
+
+    private <T> List<T> related(BaseMapper<T> mapper, long project, String field, long id) {
+        return mapper.selectList(this.<T>ordered(project).eq(field, id));
+    }
+
+    public record Source(String address, String content) {
+    }
+
+    public Source fingerprint(long project, String raw) {
+        String address = raw == null ? "" : raw.strip();
+        if (address.isEmpty()) {
+            return new Source(json.hash("ABSENT"), null);
+        }
+        boolean managed = MediaReference.managed(address);
+        String id = managed ? MediaReference.id(address) : address;
+        var row = media.selectById(id);
+        if (row == null) {
+            return new Source(json.hash(address), null);
+        }
+        if (!Objects.equals(project, row.getProjectId()) || row.getContentHash() == null) {
+            return new Source(json.hash(address), null);
+        }
+        return new Source(json.hash(address), json.hash(Arrays.asList(id, row.getContentHash(), row.getState(), row.getVersion())));
+    }
+
+    public boolean hasVerifiedSources(long project, long id) {
+        var shot = shots.selectById(id);
+        boolean present = false;
+        for (String address : Arrays.asList(shot.getVideoUrl(), shot.getGeneratedVideoUrl())) {
+            if (address == null || address.isBlank()) {
+                continue;
+            }
+            present = true;
+            String ref = address.strip();
+            var row = media.selectById(MediaReference.managed(ref) ? MediaReference.id(ref) : ref);
+            if (row == null || !Objects.equals(row.getProjectId(), project)
+                    || row.getContentHash() == null || !"READY".equals(row.getState())) {
+                return false;
+            }
+        }
+        return present;
+    }
+
+    public Evidence visual(long project, StoryboardItem shot, ApprovalScope scope) {
+        long id = shot.getId();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("id", id);
+        data.put("videoUrl", fingerprint(project, shot.getVideoUrl()));
+        data.put("generatedVideoUrl", fingerprint(project, shot.getGeneratedVideoUrl()));
+        data.put("frame", Arrays.asList(shot.getFirstFrameImageUrl(), shot.getLastFrameImageUrl(),
+                shot.getVideoPrompt(), shot.getDialogue(), shot.getCharacterIds(), shot.getSceneAssetItemId()));
+        var references = related(packs, project, "shot_id", id);
+        data.put("pack", references);
+        var anchorKeys = new HashSet<String>();
+        var variantIds = new HashSet<Long>();
+        for (var pack : references) {
+            if (pack.getSelectedSlotBindingsJson() != null) {
+                for (var slot : json.read(pack.getSelectedSlotBindingsJson(), JsonNode.class)) {
+                    String kind = slot.path("targetKind").asText();
+                    long target = slot.path("targetId").asLong();
+                    anchorKeys.add(kind + ":" + target);
+                    if ("CHARACTER_VARIANT".equals(kind)) {
+                        variantIds.add(target);
+                    }
+                }
+            }
+        }
+        var board = boards.selectById(shot.getStoryboardId());
+        if (board.getScriptId() != null) {
+            data.put("script", resources.require(CanvasValueType.SCRIPT, board.getScriptId(), false));
+        }
+        data.put("prompt", related(prompts, project, "shot_id", id));
+        var characterAssets = new HashSet<Long>();
+        if (shot.getCharacterIds() != null && !shot.getCharacterIds().isBlank()) {
+            for (var item : json.read(shot.getCharacterIds(), JsonNode.class)) {
+                var character = assets.selectById(item.asLong());
+                if (character != null) {
+                    characterAssets.add(character.getAssetId());
+                }
+            }
+        }
+        if (shot.getStoryboardSceneId() != null) {
+            var scene = related(rigs, project, "scene_id", shot.getStoryboardSceneId());
+            data.put("scene", scene);
+            for (var rig : scene) {
+                if (rig.getCharacterVariantMapJson() != null) {
+                    json.read(rig.getCharacterVariantMapJson(), JsonNode.class).fieldNames()
+                            .forEachRemaining(key -> characterAssets.add(Long.parseLong(key)));
+                }
+            }
+        }
+        if (shot.getStoryboardEpisodeId() != null) {
+            var ep = episodes.selectById(shot.getStoryboardEpisodeId());
+            var boundaries = related(world, project, "episode_no", ep.getEpisodeNumber());
+            data.put("world", boundaries);
+            boundaries.forEach(state -> variantIds.add(state.getActiveVariantId()));
+            data.put("scriptIr", related(scripts, project, "episode_id", ep.getId()));
+            if (ep.getScriptEpisodeId() != null) {
+                data.put("scriptEpisode", resources.require(CanvasValueType.SCRIPT_EPISODE, ep.getScriptEpisodeId(), false));
+            }
+        }
+        var cast = project(variants, project).stream().filter(v -> characterAssets.contains(v.getCharacterAssetId())
+                || variantIds.contains(v.getId())).toList();
+        data.put("variants", cast);
+        cast.forEach(v -> anchorKeys.add("CHARACTER_VARIANT:" + v.getId()));
+        data.put("anchors", project(anchors, project).stream().filter(a ->
+                anchorKeys.contains(a.getTargetKind() + ":" + a.getTargetId())).toList());
+        data.put("precheck", checks.selectList(Wrappers.query(new MediaPrecheckEntity()).eq("project_id", project)
+                .eq("target_kind", TargetKinds.SHOT).eq("target_id", id).orderByDesc("id").last("LIMIT 1")));
+        data.put("critic", critics.selectList(Wrappers.<VlmCriticReportEntity>lambdaQuery()
+                .select(VlmCriticReportEntity.class, field -> !Set.of("decisionId", "summary", "signalMetricsJson")
+                        .contains(field.getProperty()))
+                .eq(VlmCriticReportEntity::getProjectId, project).eq(VlmCriticReportEntity::getTargetKind, TargetKinds.SHOT)
+                .eq(VlmCriticReportEntity::getTargetId, id).orderByDesc(VlmCriticReportEntity::getId).last("LIMIT 1")));
+        data.put("policy", project(policies, project));
+        data.put("sound", sound(project, List.of(shot)));
+        return evidence(scope, project, shot.getVersion(), data);
+    }
+
+    private Map<String, Object> sound(long project, List<StoryboardItem> items) {
+        Map<String, Object> data = new TreeMap<>();
+        Set<Long> speakers = new HashSet<>();
+        for (var item : items) {
+            long id = item.getId();
+            var lines = related(scores, project, "shot_id", id);
+            var audio = related(dialogue, project, "shot_id", id);
+            var acting = related(performance, project, "shot_id", id);
+            lines.forEach(line -> speakers.add(line.getSpeakerCharacterId()));
+            audio.forEach(line -> speakers.add(line.getCharacterAssetId()));
+            acting.forEach(line -> speakers.add(line.getCharacterAssetId()));
+            data.put(String.valueOf(id), Arrays.asList(item.getDialogue(), lines, audio,
+                    acting.stream().map(track -> Arrays.asList(track.getCharacterAssetId(), track.getDialogueText(),
+                            track.getDeliveryMode(), track.getEmotionStyle(), track.getProsodyMarkersJson(),
+                            track.getSpeechStartMs(), track.getSpeechEndMs(), track.getDialogueAudioMediaId())).toList(),
+                    item.getStoryboardSceneId() == null ? null : related(acoustics, project, "scene_id", item.getStoryboardSceneId())));
+        }
+        data.put("voices", project(voices, project).stream().filter(v -> speakers.contains(v.getCharacterAssetId())).toList());
+        return data;
+    }
+
+    public Evidence audio(long project, long episode, String mix, int version) {
+        var items = shots.selectList(Wrappers.<StoryboardItem>lambdaQuery()
+                .eq(StoryboardItem::getStoryboardEpisodeId, episode).orderByAsc(StoryboardItem::getId));
+        var dependencies = Arrays.asList(episode, fingerprint(project, mix), sound(project, items));
+        return evidence(AUDIO_TABLE_READ, project, version, dependencies);
+    }
+
+    public boolean approved(TableReadSessionEntity row) {
+        return Integer.valueOf(1).equals(row.getHumanApproved()) && AUDIO_TABLE_READ.name().equals(row.getApprovalScope())
+                && row.getTargetVersion() != null && row.getEvidenceSnapshotJson() != null
+                && audio(row.getProjectId(), row.getEpisodeId(), row.getRenderedAudioMediaId(), row.getTargetVersion())
+                .matches(row.getTargetVersion(), row.getDependencyDigest());
+    }
+
+    public Evidence target(long project, String kind, long id) {
+        var scope = ApprovalScope.of(kind);
+        var type = CanvasValueType.fromCode(kind);
+        var header = resources.require(type, id, false);
+        if (!Objects.equals(header.projectId(), project)) {
+            throw stale();
+        }
+        if (scope == SHOT_SIGNOFF) {
+            return visual(project, shots.selectById(id), scope);
+        }
+        var state = new LinkedHashMap<String, Object>();
+        state.put("target", header);
+        if (scope == LOOKDEV) {
+            state.put("anchors", related(anchors, project, "target_id", id));
+            state.put("variants", related(variants, project, "character_asset_id", id));
+        } else if (scope == NARRATIVE) {
+            state.put("scripts", project(scripts, project));
+        } else {
+            String column = switch (kind) {
+                case TargetKinds.STORYBOARD -> "storyboard_id";
+                case TargetKinds.STORYBOARD_EPISODE -> "storyboard_episode_id";
+                default -> "storyboard_scene_id";
+            };
+            state.put("shots", shots.selectList(new QueryWrapper<StoryboardItem>().eq(column, id).orderByAsc("id"))
+                    .stream().map(shot -> visual(project, shot, SHOT_SIGNOFF).dependencyDigest()).toList());
+        }
+        return evidence(scope, project, header.version(), state);
+    }
+
+    private Evidence decision(DecisionInboxEntity row, List<Long> ids) {
+        long project = row.getProjectId();
+        String kind = row.getTargetKind();
+        if ("BUDGET_EXCEEDED".equals(row.getCategory())) {
+            var budget = project(budgets, project);
+            return evidence(BUDGET_QUOTA, project, budget.isEmpty() ? 0 : budget.getFirst().getVersion(),
+                    Arrays.asList(budget, project(pools, project), project(routes, project), row.getRequestedBudgetUnits()));
+        }
+        if (kind == null && ids.isEmpty() && "REWORK_LIMIT".equals(row.getCategory())) {
+            var header = resources.require(CanvasValueType.PROJECT, project, false);
+            return evidence(NARRATIVE, project, header.version(), Arrays.asList(header, json.read(row.getEvidenceJson(), JsonNode.class)));
+        }
+        if (kind == null || ids.isEmpty()) {
+            throw stale();
+        }
+        governance.lockTargetsForUpdate(project, ids.stream().map(id -> new TargetKey(kind, id)).toList());
+        var targets = ids.stream().distinct().sorted().map(id -> target(project, kind, id)).toList();
+        return evidence(ApprovalScope.of(kind), project, targets.getFirst().targetVersion(),
+                targets.size() == 1
+                        ? json.read(targets.getFirst().snapshot(), JsonNode.class)
+                        : targets.stream().map(value -> json.read(value.snapshot(), JsonNode.class)).toList());
+    }
+
+    public boolean current(DecisionInboxEntity row, List<Long> ids) {
+        var live = decision(row, ids);
+        return live.scope().name().equals(row.getApprovalScope()) && row.getEvidenceSnapshotJson() != null
+                && live.matches(row.getTargetVersion(), row.getDependencyDigest())
+                && json.hash(json.read(row.getEvidenceSnapshotJson(), JsonNode.class)).equals(row.getDependencyDigest());
+    }
+
+    public void bind(DecisionInboxEntity row, List<Long> ids) {
+        Evidence value = decision(row, ids);
+        row.setTargetVersion(value.targetVersion());
+        row.setApprovalScope(value.scope().name());
+        row.setDependencyDigest(value.dependencyDigest());
+        row.setEvidenceSnapshotJson(value.snapshot());
+    }
+
+    public void verify(DecisionInboxEntity row, List<Long> ids) {
+        if (BUDGET_QUOTA.name().equals(row.getApprovalScope())) {
+            budgets.selectByProjectIdForUpdate(row.getProjectId());
+            pools.selectByProjectIdForUpdate(row.getProjectId());
+        }
+        if (!current(row, ids)) {
+            throw stale();
+        }
+    }
+}

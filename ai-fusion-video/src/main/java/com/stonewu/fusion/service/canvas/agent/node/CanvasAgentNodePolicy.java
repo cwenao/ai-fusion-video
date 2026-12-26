@@ -56,7 +56,7 @@ public class CanvasAgentNodePolicy implements ResourceMutationObserver {
     }
 
     @Override
-    public void before(ResourceCommand command, ResourceCommandContext context) {
+    public void before(ResourceCommand command, ResourceCommandContext context, Long projectId) {
         var job = job(context, true);
         if (job == null) {
             return;

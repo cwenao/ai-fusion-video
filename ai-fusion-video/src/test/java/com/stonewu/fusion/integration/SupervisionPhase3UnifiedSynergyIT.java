@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -98,6 +99,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionPhase3UnifiedSynergyIT {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
 
     @Container
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.6")
@@ -420,10 +424,11 @@ class SupervisionPhase3UnifiedSynergyIT {
         assertThat(countEvents(projectId, Phase2bEventTypes.AUTONOMY_AUTO_APPROVED)).isEqualTo(0L);
 
         // 正向校准 + 自动放行：B_TRANSITION 镜头通过策略评估自动签收并发布 1 条 AUTONOMY_AUTO_APPROVED
+        var reviewed = dependencies.target(projectId, TargetKinds.SHOT, shot1.getId());
         var posDecision = autonomyService.evaluateAutonomyGate(projectId,
                 new AutonomyPolicyAndScreeningService.EvaluateAutonomyRequest(
                         sbEp.getId(), TargetKinds.SHOT, shot1.getId(), null, "B_TRANSITION",
-                        88, true, 0, 0, List.of(), "B级过审测试"), user.getId());
+                        88, true, 0, 0, List.of(), "B级过审测试", reviewed.targetVersion(), reviewed.dependencyDigest()), user.getId());
         assertThat(posDecision.autoApproved()).isTrue();
         assertThat(countEvents(projectId, Phase2bEventTypes.AUTONOMY_AUTO_APPROVED)).isEqualTo(1L);
 

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.repository.resource;
 
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
@@ -14,7 +15,6 @@ import com.stonewu.fusion.service.resource.model.ResourceMutation;
 import lombok.RequiredArgsConstructor;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.stonewu.fusion.mapper.resource.ResourceMutationMapper;
 import com.stonewu.fusion.mapper.resource.ResourceMutationMapper.NewResource;
 import com.stonewu.fusion.mapper.resource.ResourceReadMapper;
 import com.stonewu.fusion.mapper.project.ProjectMemberMapper;
@@ -33,7 +33,7 @@ public class ProjectWorkspaceRepository {
             CanvasValueType.SCRIPT, CanvasValueType.SCRIPT_EPISODE, CanvasValueType.SCRIPT_SCENE,
             CanvasValueType.STORYBOARD,
             CanvasValueType.STORYBOARD_EPISODE, CanvasValueType.STORYBOARD_SCENE, CanvasValueType.SHOT);
-    private final ResourceMutationMapper mutations;
+    private final StoryboardMutationGateway gateway;
     private final ResourceReadMapper records;
     private final ProjectMemberMapper members;
     private final ScriptMapper scripts;
@@ -54,7 +54,7 @@ public class ProjectWorkspaceRepository {
         columns.put("scope", 2);
         columns.put("version", 0);
         var row = new NewResource(CanvasValueType.PROJECT, columns);
-        mutations.insertCopy(row);
+        gateway.create(row, true);
         long id = row.getId();
         members.createOwner(id, actor.userId());
         ResourceHeader header = resources.require(CanvasValueType.PROJECT, id, true);
@@ -87,7 +87,7 @@ public class ProjectWorkspaceRepository {
         if (!changes.isEmpty() && updateProjectVersion) {
             ResourceMutations.requireVersion(project, project.version());
             requireUpdated(
-                    mutations.patch(CanvasValueType.PROJECT, project.resourceId(), project.version(), Map.of(), false));
+                    gateway.patch(CanvasValueType.PROJECT, project.resourceId(), project.version(), Map.of(), false));
             changes.add(ResourceMutations.change(CanvasValueType.PROJECT, project.resourceId(), project.resourceId(),
                     project.version() + 1, false, List.of("workspace")));
         }
@@ -106,7 +106,7 @@ public class ProjectWorkspaceRepository {
             columns.put("script_id", scriptId);
         }
         var row = new NewResource(type, columns);
-        mutations.insertCopy(row);
+        gateway.create(row, true);
         return row.getId();
     }
 
@@ -155,7 +155,7 @@ public class ProjectWorkspaceRepository {
         }
         List<ResourceChange> changes = new ArrayList<>();
         for (ResourceHeader header : affected) {
-            requireUpdated(mutations.patch(header.resourceType(), header.resourceId(), header.version(),
+            requireUpdated(gateway.patch(header.resourceType(), header.resourceId(), header.version(),
                     Map.of("deleted", true), false));
             changes.add(ResourceMutations.change(header.resourceType(), header.resourceId(), project.resourceId(),
                     header.version() + 1, true, List.of("deleted")));

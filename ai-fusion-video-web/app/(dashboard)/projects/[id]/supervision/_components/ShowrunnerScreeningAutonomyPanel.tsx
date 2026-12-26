@@ -166,6 +166,14 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
       toast.error("请填写总导演审片批注");
       return;
     }
+    const timecode = Math.max(0, Number(selectedTimecodeMs) || 0);
+    const reviewed = workspace?.timelineShots.find(
+      (shot) => shot.startTimeMs <= timecode && timecode < shot.endTimeMs,
+    );
+    if (actionType === "BATCH_SIGN_OFF_RANGE" && (!reviewed?.dependencyDigest || reviewed.targetVersion == null)) {
+      toast.error("请在时间线上选择要签收的镜头");
+      return;
+    }
     const parsedFallback = fallbackShotId.trim() ? Number(fallbackShotId) : undefined;
     const shouldIncludeTaste =
       actionType === "CALIBRATE_TASTE" || (actionType === "ROUTE_REPAIR" && alsoCalibrateTaste);
@@ -180,7 +188,11 @@ export function ShowrunnerScreeningAutonomyPanel({ projectId }: Props) {
           workspace?.roughCutMediaId ??
           workspace?.animaticMediaId ??
           undefined,
-        episodeTimecodeMs: Math.max(0, Number(selectedTimecodeMs) || 0),
+        episodeTimecodeMs: timecode,
+        ...(actionType === "BATCH_SIGN_OFF_RANGE" && {
+          targetVersion: reviewed?.targetVersion ?? undefined,
+          dependencyDigest: reviewed?.dependencyDigest ?? undefined,
+        }),
         fallbackShotId: parsedFallback,
         actionType,
         directorComment: directorComment.trim(),

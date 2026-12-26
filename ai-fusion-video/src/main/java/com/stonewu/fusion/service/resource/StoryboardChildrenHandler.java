@@ -36,11 +36,6 @@ public class StoryboardChildrenHandler implements ResourceCommandHandler {
     }
 
     @Override
-    public void evict() {
-        support.evict();
-    }
-
-    @Override
     public Long authorize(ResourceCommand input, ResourceCommandContext context, ResourceCommandReceipt previous) {
         var command = (StoryboardChildrenCommand) input;
         return support.authorize(command.resourceType(), command.resourceId(), context, false);

@@ -51,7 +51,7 @@ export function SignOffLineagePanel({
   manifest,
   onRefresh,
 }: Props) {
-  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [selected, setSelected] = useState<Record<string, TargetDiffView>>({});
   const [rejectTags, setRejectTags] = useState<string[]>([]);
   const [rejectTimecode, setRejectTimecode] = useState("");
   const [rejectNote, setRejectNote] = useState("");
@@ -62,13 +62,26 @@ export function SignOffLineagePanel({
 
   const keyOf = (item: GovernanceSnapshot) => `${item.targetKind}:${item.targetId}`;
 
-  const toggleSelect = (key: string) => {
-    setSelectedKeys((prev) => {
-      if (prev.includes(key)) {
-        return prev.filter((item) => item !== key);
+  const toggleSelect = async (item: GovernanceSnapshot) => {
+    const key = keyOf(item);
+    if (selected[key]) {
+      setSelected((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      return;
+    }
+    try {
+      const review = await supervisionApi.getTargetDiff(projectId, item.targetKind, item.targetId);
+      if (review.governance.version !== item.version) {
+        toast.error("审片状态已变化，请刷新后重新选择");
+        return;
       }
-      return [...prev, key];
-    });
+      setSelected((prev) => ({ ...prev, [key]: review }));
+    } catch (error) {
+      toastApiError(error, "获取审片依据失败");
+    }
   };
 
   const toggleTag = (code: string) => {
@@ -80,7 +93,7 @@ export function SignOffLineagePanel({
     });
   };
 
-  const selectedItems = targets.filter((item) => selectedKeys.includes(keyOf(item)));
+  const selectedItems = targets.map((item) => selected[keyOf(item)]).filter(Boolean);
 
   const handleBatchApprove = async () => {
     if (selectedItems.length === 0) {
@@ -94,7 +107,7 @@ export function SignOffLineagePanel({
         buildBatchApprovePayload(selectedItems),
       );
       toast.success(`已批量放行并锁稿 ${selectedItems.length} 项`);
-      setSelectedKeys([]);
+      setSelected({});
       await onRefresh();
     } catch (error) {
       toastApiError(error, "批量放行失败");
@@ -119,7 +132,7 @@ export function SignOffLineagePanel({
         buildBatchRejectPayload(selectedItems, rejectTags, rejectTimecode, rejectNote),
       );
       toast.success(`已打回 ${selectedItems.length} 项并回流缺陷约束至项目记忆库`);
-      setSelectedKeys([]);
+      setSelected({});
       setRejectTags([]);
       setRejectTimecode("");
       setRejectNote("");
@@ -250,7 +263,7 @@ export function SignOffLineagePanel({
           <div className="space-y-2">
             {targets.map((item) => {
               const itemKey = keyOf(item);
-              const checked = selectedKeys.includes(itemKey);
+              const checked = Boolean(selected[itemKey]);
               return (
                 <div
                   key={itemKey}
@@ -259,7 +272,7 @@ export function SignOffLineagePanel({
                   <div className="flex items-start gap-3 min-w-0">
                     <Checkbox
                       checked={checked}
-                      onCheckedChange={() => toggleSelect(itemKey)}
+                      onCheckedChange={() => toggleSelect(item)}
                       aria-label={`选择 ${formatTargetLabel(item.targetKind, item.targetId)}`}
                     />
                     <div className="space-y-1 min-w-0">

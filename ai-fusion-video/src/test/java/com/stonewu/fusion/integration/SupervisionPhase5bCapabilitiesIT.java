@@ -238,6 +238,9 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
         body.put("projectId", String.valueOf(f.project())).put("episodeId", String.valueOf(f.episode()))
                 .put("previewId", String.valueOf(preview)).put("requestId", "single-use-redline");
         var call = Map.<String, Object>of("name", "fusion_canvas_redline_to_prescription", "arguments", body);
+        // 锁稿本身产生业务修订，旧审片必须作废。重新生成后仍验证一次性授权只能用一次。
+        var refreshed = restPost(jwt(owner), f.url("attention-triage/build"), Map.of("episodeId", f.episode())).path("data");
+        body.put("previewId", refreshed.at("/previews/0/id").asText());
         var approval = governanceService.issueOverrideAuthorization(f.project(), null, TargetKinds.SHOT, red.getId(),
                 "SINGLE_USE", owner.getId(), "本次画框", 10);
         body.put("overrideToken", approval.getAuthToken());
@@ -252,7 +255,14 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
         var plan = surgeryPlanMapper.selectById(repaired.path("compiledL15PlanId").asLong());
         assertThat(mapper.readTree(plan.getKeepRangesJson()).at("/0/endMs").asLong()).isEqualTo(2500);
         assertThat(mapper.readTree(plan.getDefectRangesJson()).at("/0/startMs").asLong()).isEqualTo(2500);
-        restPost(jwt(owner), f.url("attention-triage/decide"), Map.of("episodeId", f.episode(), "previewId", preview,
+        assertThat(rawPost(jwt(owner), f.url("attention-triage/decide"), Map.of("episodeId", f.episode(),
+                "previewId", refreshed.at("/previews/0/id").asLong(), "revision", refreshed.path("revision").asText(),
+                "decision", "AUTHORIZE_PAID_L15", "humanAction", true)).statusCode()).isEqualTo(409);
+        result = restPost(jwt(owner), f.url("attention-triage/build"), Map.of("episodeId", f.episode())).path("data");
+        long updatedPreview = result.at("/previews/0/id").asLong();
+        restPost(jwt(owner), redline, Map.of("episodeId", f.episode(), "previewId", updatedPreview,
+                "frameTimeMs", 2500, "defect", "IDENTITY_BLEED", "box", List.of(.1, .2, .3, .4)));
+        restPost(jwt(owner), f.url("attention-triage/decide"), Map.of("episodeId", f.episode(), "previewId", updatedPreview,
                 "revision", result.path("revision").asText(), "decision", "AUTHORIZE_PAID_L15", "humanAction", true));
         long second = result.at("/previews/1/id").asLong();
         var fx = restPost(jwt(owner), redline, Map.of("episodeId", f.episode(), "previewId", second,
@@ -443,7 +453,7 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
         String key = "ASSET:" + character.getId();
         workbenchService.applyWorldStateDelta(a.project(), new AgentWorkbenchAndWorldContinuityService.WorldStateDeltaRequest(
                 12, key, "RIDGE", variant.getId(), "HEALTHY", List.of("钥匙"), "雨夜",
-                variant.getId(), "INJURED", List.of("剑"), List.of(), "CAVE", Map.of("宿敌", 3), "黎明", true), owner.getId(), true);
+                variant.getId(), "INJURED", List.of("剑"), List.of(), "CAVE", Map.of(key, 3), "黎明", true), owner.getId(), true);
         memories.insert(DeadEndMemoryEntity.builder().projectId(a.project()).scopeTargetKey(key).stageCode("VIDEO_PROMPT")
                 .signatureHash("wrong-shirt").failedMutationSummary("服色错误").rejectionCode("COLOR")
                 .avoidanceDirective("保持青衣").build());
@@ -483,7 +493,7 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
         assertThat(variantMapper.selectById(entry.getActiveVariantId()).getAppearanceTraits()).isEqualTo("左臂绷带");
         assertThat(entry.getInjuryStateTag()).isEqualTo("INJURED");
         assertThat(entry.getPropInventoryJson()).contains("剑", "钥匙");
-        assertThat(entry.getRelationshipTensionJson()).contains("宿敌", "3");
+        assertThat(entry.getRelationshipTensionJson()).contains(entry.getEntityKey(), "3").doesNotContain("\"" + key + "\"");
         assertThat(entry.getLocationSceneCode()).isEqualTo("CAVE");
         assertThat(entry.getLocked()).isEqualTo(1);
         var baseline = mapper.readTree(golden.selectOne(Wrappers.<GoldenDriftAuditEntity>lambdaQuery()

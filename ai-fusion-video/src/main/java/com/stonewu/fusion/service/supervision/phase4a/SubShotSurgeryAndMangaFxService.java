@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -48,6 +49,9 @@ import java.util.Set;
  */
 @Service
 public class SubShotSurgeryAndMangaFxService {
+    @Autowired
+    private StoryboardMutationGateway gateway;
+
     private static final Set<String> VALID_STRATEGIES = Set.of(
             "TAIL_BRIDGE_GEN", "MID_IMPACT_MASK_BRIDGE", "SPEED_RAMP_TRIM");
     private static final Set<String> VALID_PANEL_LAYOUTS = Set.of(
@@ -139,6 +143,7 @@ public class SubShotSurgeryAndMangaFxService {
 
     private StoryboardItem lockRenderTarget(Long projectId, ShotSnapshot original, RenderLock initialLock,
                                              String holder, String token, boolean humanAction) {
+        gateway.lockContent(projectId, original.id());
         StoryboardItem current = ownership.lockForRender(projectId, original.id(), initialLock, holder, token, humanAction);
         if (!original.equals(ShotSnapshot.of(current))) {
             throw new SupervisionException(409, "SHOT_SOURCE_CHANGED", "镜头已更新，请重新渲染",
@@ -147,15 +152,11 @@ public class SubShotSurgeryAndMangaFxService {
         return current;
     }
 
-    private void replaceVideo(StoryboardItem current, String mediaId) {
+    private void replaceVideo(Long projectId, CanvasActor actor, StoryboardItem current, String mediaId) {
         String ref = MediaReference.of(mediaId);
-        storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
-                .eq(StoryboardItem::getId, current.getId())
-                .set(StoryboardItem::getVideoUrl, ref)
-                .set(StoryboardItem::getGeneratedVideoUrl, ref)
-                .set(StoryboardItem::getVideoReviewStatus, ShotVideoState.PENDING)
-                .set(StoryboardItem::getVideoLocked, false)
-                .set(StoryboardItem::getVersion, current.getVersion() + 1));
+        gateway.revise(projectId, current.getId(), current.getVersion(), Map.of(
+                "video_url", ref, "generated_video_url", ref,
+                "video_review_status", ShotVideoState.PENDING, "video_locked", false), actor.userId());
     }
 
     private AnimaticAndTimelineService.HotSwapResult refreshTimeline(
@@ -442,7 +443,7 @@ public class SubShotSurgeryAndMangaFxService {
             locked.setUpdatedAt(LocalDateTime.now());
             surgeryMapper.updateById(locked);
             if (applyToShot) {
-                replaceVideo(current, splicedMediaId);
+                replaceVideo(projectId, actor, current, splicedMediaId);
             }
             Long timelineManifestId = null;
             Integer timelineVersion = null;
@@ -640,7 +641,7 @@ public class SubShotSurgeryAndMangaFxService {
             Long timelineManifestId = null;
             Integer timelineVersion = null;
             if (apply) {
-                replaceVideo(current, renderedMediaId);
+                replaceVideo(projectId, actor, current, renderedMediaId);
                 if (animaticAndTimelineService != null
                         && containsShotOnTimeline(projectId, current.getStoryboardEpisodeId(), locked.getShotId())) {
                     var swapped = refreshTimeline(projectId, current, renderedMediaId, actor, humanAction);

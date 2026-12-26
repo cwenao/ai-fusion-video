@@ -32,11 +32,11 @@ class Phase5bSupervisionServicesTests {
 
     @Test
     void preservesFullHeroEvenWhenItFollowsTooManyCuts() {
-        var regular = new Shot(1, "video", 0, 3200, "AMBER", List.of(), false, "a");
-        var hero = new Shot(2, "video", 0, 89000, "AMBER", List.of(), true, "b");
+        var regular = new Shot(1, "video", 0, 3200, "AMBER", List.of(), false, "a", "source", "generated", "dependencies");
+        var hero = new Shot(2, "video", 0, 89000, "AMBER", List.of(), true, "b", "source", "generated", "dependencies");
         var plan = TriageMedia.reelPlan(List.of(regular, regular, hero));
         assertThat(plan).containsExactly(new TriageMedia.Clip(0, 0, 1000), new TriageMedia.Clip(2, 0, 89000));
-        var extra = new Shot(3, "video", 0, 1001, "AMBER", List.of(), true, "c");
+        var extra = new Shot(3, "video", 0, 1001, "AMBER", List.of(), true, "c", "source", "generated", "dependencies");
         assertThatThrownBy(() -> TriageMedia.reelPlan(List.of(hero, extra)))
                 .isInstanceOfSatisfying(SupervisionException.class, failure -> {
                     assertThat(failure.getCode()).isEqualTo(409);
@@ -46,8 +46,8 @@ class Phase5bSupervisionServicesTests {
 
     @Test
     void takesActualPreviousTailAndShortIncomingShot() {
-        var a = new Shot(4, "a", 1, 3667, "GREEN", List.of(), false, "a");
-        var b = new Shot(5, "b", 1, 700, "AMBER", List.of(), false, "b");
+        var a = new Shot(4, "a", 1, 3667, "GREEN", List.of(), false, "a", "source", "generated", "dependencies");
+        var b = new Shot(5, "b", 1, 700, "AMBER", List.of(), false, "b", "source", "generated", "dependencies");
         assertThat(TriageMedia.reelPlan(List.of(a, b))).containsExactly(
                 new TriageMedia.Clip(0, 2667, 1000), new TriageMedia.Clip(1, 0, 700));
     }

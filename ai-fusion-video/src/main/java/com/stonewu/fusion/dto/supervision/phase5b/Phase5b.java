@@ -45,7 +45,8 @@ public final class Phase5b {
     }
 
     public record Shot(long shotId, String mediaId, int version, long durationMs, String color,
-                       List<String> reasons, boolean hero, String evidence) {
+                       List<String> reasons, boolean hero, String evidence,
+                       String videoUrlDigest, String generatedVideoUrlDigest, String dependencyDigest) {
     }
 
     public record Triage(long episodeId, String revision, List<Shot> shots, String greenContactStripMediaId,

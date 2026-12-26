@@ -620,8 +620,10 @@ class SupervisionPhase2UnifiedSynergyIT {
             assertThat(resolvedT.path("ok").asBoolean()).isTrue();
 
             // D2. 签收锁稿 shot1（已编译 Phase 2A PromptShotSpec）-> 自动蒸馏 shot1 的 8 维配方
+            var approval = signOffService.getTargetDiff(projectId, "shot", shot1.getId());
             signOffService.batchSignOff(projectId, new PartialSignOffService.BatchSignOffRequest(
-                    List.of(new PartialSignOffService.TargetItemRef("shot", shot1.getId(), "首镜表现极佳，锁稿作为标杆")),
+                    List.of(new PartialSignOffService.TargetItemRef("shot", shot1.getId(), "首镜表现极佳，锁稿作为标杆",
+                            approval.targetVersion(), approval.dependencyDigest())),
                     List.of(),
                     true), user.getId());
 

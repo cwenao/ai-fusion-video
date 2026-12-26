@@ -494,13 +494,16 @@ class Phase4bSupervisionServicesTests {
                 decisionService, govService, null, mock(BudgetObservabilityService.class),
                 mock(ImpactLineageService.class), mock(ReactiveEventOutboxService.class),
                 null, null, ownership, null, json);
-        execService.chooseExecutiveBriefOption(1L, 50L,
+        // 读取简报后另一端已经裁决，禁止再次采纳旧方案或签发新授权。
+        assertThatThrownBy(() -> execService.chooseExecutiveBriefOption(1L, 50L,
                 new ExecutiveBriefAndDirectiveService.ChooseOptionRequest("OPTION_C_WAIVER", "ok", 30),
-                1L, true);
+                1L, true)).isInstanceOfSatisfying(SupervisionException.class,
+                conflict -> assertThat(conflict.getErrorCode()).isEqualTo("BRIEF_ALREADY_RESOLVED"));
         verify(govMapper).insertIgnoreIfAbsent(1L, TargetKinds.SHOT, 201L);
         verify(govMapper).insertIgnoreIfAbsent(1L, TargetKinds.SHOT, 202L);
-        verify(govService).lockRowForUpdate(1L, TargetKinds.SHOT, 201L);
-        verify(govService).lockRowForUpdate(1L, TargetKinds.SHOT, 202L);
+        verify(govService).lockTargetsForUpdate(1L, List.of(
+                new TargetGovernanceService.TargetKey(TargetKinds.SHOT, 201L),
+                new TargetGovernanceService.TargetKey(TargetKinds.SHOT, 202L)));
 
         // [P3-8 residual] precheckReleaseSafeZone 在锁定分集且未授权时抛 409 LOCKED_OVERWRITE_FORBIDDEN
         var relValidator = mock(Phase2bOwnershipValidator.class);

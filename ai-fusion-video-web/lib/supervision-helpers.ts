@@ -9,6 +9,8 @@ export interface DecisionFilterItem {
 }
 
 export interface BatchSignOffSelection {
+  targetVersion: number;
+  dependencyDigest: string;
   targetKind: string;
   targetId: number;
 }
@@ -34,6 +36,8 @@ export function buildBatchApprovePayload(selected: BatchSignOffSelection[], note
     approvals: selected.map((item) => ({
       targetKind: item.targetKind,
       targetId: item.targetId,
+      targetVersion: item.targetVersion,
+      dependencyDigest: item.dependencyDigest,
       note: safeNote,
     })),
     rejections: [],
@@ -55,6 +59,8 @@ export function buildBatchRejectPayload(
     rejections: selected.map((item) => ({
       targetKind: item.targetKind,
       targetId: item.targetId,
+      targetVersion: item.targetVersion,
+      dependencyDigest: item.dependencyDigest,
       defectTags: normalizedTags,
       timecode: cleanTimecode,
       note: cleanNote,

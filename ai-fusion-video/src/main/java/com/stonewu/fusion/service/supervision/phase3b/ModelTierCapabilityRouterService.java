@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -64,6 +65,9 @@ import java.util.function.Supplier;
  */
 @Service
 public class ModelTierCapabilityRouterService {
+    @Autowired
+    private StoryboardMutationGateway gateway;
+
     public static final String TIER_S = "S_HERO";
     public static final String TIER_A = "A_CORE";
     public static final String TIER_B = "B_TRANSITION";
@@ -812,15 +816,11 @@ public class ModelTierCapabilityRouterService {
         boolean writeBack = Boolean.TRUE.equals(req.writeBackToShot());
 
         SupervisionRequestContext.Scope ctx = SupervisionRequestContext.current();
-        if (writeBack && !ctx.trustedSystemWriteback()) {
-            if (leaseService != null) {
-                leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(), ctx.holderId());
-            }
-            if (governanceService != null) {
-                governanceService.verifyWritableWithoutConsume(
-                        projectId, TargetKinds.SHOT, req.shotId(), false, false,
-                        ctx.overrideToken(), humanAction || ctx.humanOverride());
-            }
+        var original = !ctx.trustedSystemWriteback()
+                ? governanceService.verifyRender(projectId, shot, ctx.overrideToken(), humanAction || ctx.humanOverride())
+                : null;
+        if (!ctx.trustedSystemWriteback()) {
+            leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(), ctx.holderId());
         }
 
         List<Path> cleanup = new ArrayList<>();
@@ -868,21 +868,16 @@ public class ModelTierCapabilityRouterService {
             final int finalHeight = height;
             final double finalDur = probe.durationSec();
             RoutingPlanView savedPlan = runInTransaction(() -> {
-                if (writeBack && !ctx.trustedSystemWriteback()) {
-                    if (leaseService != null) {
-                        leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(), ctx.holderId());
-                    }
-                    if (governanceService != null) {
-                        governanceService.requireWritable(
-                                projectId, TargetKinds.SHOT, req.shotId(), false, false,
-                                ctx.overrideToken(), humanAction || ctx.humanOverride());
-                    }
+                gateway.lockContent(projectId, req.shotId());
+                if (!ctx.trustedSystemWriteback()) {
+                    leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(), ctx.holderId());
+                    governanceService.lockForRender(projectId, req.shotId(), original,
+                            ctx.overrideToken(), humanAction || ctx.humanOverride());
                 }
-                if (writeBack && storyboardItemMapper != null && shot != null) {
-                    storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
-                            .eq(StoryboardItem::getId, req.shotId())
-                            .set(StoryboardItem::getGeneratedVideoUrl, mediaRef));
-                }
+                // 仅保存 B 级渲染计划也要推进业务修订，保留两份原片和审片字段。
+                gateway.revise(projectId, req.shotId(), shot.getVersion(), writeBack
+                        ? Map.of("generated_video_url", mediaRef, "video_review_status", "PENDING", "video_locked", false)
+                        : Map.of(), actor.userId());
                 String compiledSpec = compileModelDialect(
                         "KEN_BURNS_25D_SPEC",
                         findPromptShotSpec(projectId, req.shotId()),

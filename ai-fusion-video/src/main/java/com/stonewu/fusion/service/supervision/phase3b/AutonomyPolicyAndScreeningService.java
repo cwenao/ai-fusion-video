@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -59,6 +61,9 @@ import java.util.Set;
  */
 @Service
 public class AutonomyPolicyAndScreeningService {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
     public static final List<String> DEFAULT_MANDATORY_GATES = List.of(
             "BIBLE_LOCK", "ANIMATIC_PRE_VIZ", "EPISODE_FINAL_CUT");
     public static final Set<String> VALID_PROFILE_MODES = Set.of(
@@ -265,11 +270,13 @@ public class AutonomyPolicyAndScreeningService {
             String milestoneCategory,
             String shotTier,
             Integer rawVlmScore,
-            Boolean deterministicGatePassed,
+            @JsonAlias("rulesPassed") Boolean deterministicGatePassed,
             Integer continuityWarningsCount,
             Integer budgetOverrunPct,
             List<String> matchedTasteTags,
-            String note) {
+            String note,
+            Integer targetVersion,
+            String dependencyDigest) {
     }
 
     public record AutonomyDecisionView(
@@ -310,7 +317,9 @@ public class AutonomyPolicyAndScreeningService {
             int noteCount,
             List<String> narrativeBeatTypes,
             String dialogueDeliveryMode,
-            Integer lipsyncAlignmentScore) {
+            Integer lipsyncAlignmentScore,
+            Integer targetVersion,
+            String dependencyDigest) {
     }
 
     public record ScreeningNoteView(
@@ -370,7 +379,9 @@ public class AutonomyPolicyAndScreeningService {
             String tasteTag,
             Integer tasteScoreDelta,
             Long tournamentSessionId,
-            Long winnerCandidateId) {
+            Long winnerCandidateId,
+            Integer targetVersion,
+            String dependencyDigest) {
     }
 
     public record ScreeningActionResult(
@@ -689,6 +700,12 @@ public class AutonomyPolicyAndScreeningService {
         if (req.episodeId() != null) {
             ownershipHelper.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
         }
+        governanceService.lockTargetsForUpdate(projectId, List.of(
+                new TargetGovernanceService.TargetKey(targetKind, req.targetId())));
+        var live = dependencies.target(projectId, targetKind, req.targetId());
+        boolean current = TargetKinds.SHOT.equals(targetKind)
+                && live.matches(req.targetVersion(), req.dependencyDigest())
+                && dependencies.hasVerifiedSources(projectId, req.targetId());
         PolicyView policy = getPolicy(projectId);
         ShotTierRoutingPlanEntity routePlan = TargetKinds.SHOT.equals(targetKind)
                 ? routingPlanMapper.selectOne(Wrappers.<ShotTierRoutingPlanEntity>lambdaQuery()
@@ -701,13 +718,15 @@ public class AutonomyPolicyAndScreeningService {
                 ? req.episodeId()
                 : (routePlan == null ? null : routePlan.getEpisodeId());
 
-        int rawScore = resolveRawVlmScore(projectId, targetKind, req.targetId(), req.rawVlmScore());
-        boolean gatePassed = req.deterministicGatePassed() == null || req.deterministicGatePassed();
+        Integer rawScore = resolveRawVlmScore(projectId, targetKind, req.targetId(), req.rawVlmScore());
+        boolean gatePassed = Boolean.TRUE.equals(req.deterministicGatePassed()) && current;
         int warnings = req.continuityWarningsCount() == null ? 0 : Math.max(0, req.continuityWarningsCount());
         int overrunPct = req.budgetOverrunPct() == null ? 0 : Math.max(0, req.budgetOverrunPct());
 
-        CalibrationEvaluation calibration = applyTasteCalibration(
+        CalibrationEvaluation calibration = rawScore == null ? null : applyTasteCalibration(
                 projectId, rawScore, targetKind, req.targetId(), req.matchedTasteTags(), req.note());
+        Integer calibrated = calibration == null ? null : calibration.calibratedScore();
+        List<String> matched = calibration == null ? List.of() : calibration.matchedTags();
 
         String verdict;
         String reason;
@@ -727,6 +746,10 @@ public class AutonomyPolicyAndScreeningService {
             verdict = VERDICT_ESCALATED_SCORE;
             reason = "当前项目已关闭分级自动驾驶，转为人工审批";
             inboxCategory = "EPISODE_CUT";
+        } else if (calibration == null) {
+            verdict = VERDICT_ESCALATED_SCORE;
+            reason = "缺少视觉预审评分，请人工审阅";
+            inboxCategory = "REWORK_LIMIT";
         } else if (calibration.redCardTriggered()) {
             verdict = VERDICT_ESCALATED_TASTE;
             reason = "命中总导演负面审美校准红牌标签 " + calibration.matchedTags()
@@ -734,7 +757,7 @@ public class AutonomyPolicyAndScreeningService {
             inboxCategory = "REWORK_LIMIT";
         } else if (!gatePassed) {
             verdict = VERDICT_ESCALATED_SCORE;
-            reason = "确定性结构门禁未通过，禁止自动放行";
+            reason = current ? "确定性结构门禁未通过，禁止自动放行" : "审批依据缺失或已变化，请重新审阅";
             inboxCategory = "REWORK_LIMIT";
         } else if (overrunPct > policy.maxBudgetOverrunPct()) {
             verdict = VERDICT_ESCALATED_SCORE;
@@ -777,7 +800,8 @@ public class AutonomyPolicyAndScreeningService {
                         projectId,
                         new PartialSignOffService.BatchSignOffRequest(
                                 List.of(new PartialSignOffService.TargetItemRef(
-                                        targetKind, req.targetId(), "分级自动驾驶放行：" + reason)),
+                                        targetKind, req.targetId(), "分级自动驾驶放行：" + reason,
+                                        live.targetVersion(), live.dependencyDigest())),
                                 List.of(),
                                 false),
                         actorId);
@@ -788,7 +812,7 @@ public class AutonomyPolicyAndScreeningService {
             payload.put("episodeId", episodeId);
             payload.put("shotTier", shotTier);
             payload.put("rawVlmScore", rawScore);
-            payload.put("calibratedVlmScore", calibration.calibratedScore());
+            payload.put("calibratedVlmScore", calibrated);
             payload.put("policyVersion", policy.policyVersion());
             payload.put("reason", reason);
             eventOutboxService.publishEvent(
@@ -801,23 +825,24 @@ public class AutonomyPolicyAndScreeningService {
                     inboxCategory == null ? "EPISODE_CUT" : inboxCategory,
                     "自动驾驶挂起：" + targetKind + " #" + req.targetId(),
                     reason,
-                    Map.of(
-                            "verdict", verdict,
-                            "shotTier", shotTier,
-                            "rawVlmScore", rawScore,
-                            "calibratedVlmScore", calibration.calibratedScore(),
-                            "matchedTasteTags", calibration.matchedTags()),
+                    rawScore == null ? Map.of("verdict", verdict, "shotTier", shotTier)
+                            : Map.of("verdict", verdict, "shotTier", shotTier, "rawVlmScore", rawScore,
+                            "calibratedVlmScore", calibrated, "matchedTasteTags", matched),
                     actorId);
         }
 
         AutonomyDecisionAuditEntity audit = AutonomyDecisionAuditEntity.builder()
+                .approvalScope(live.scope().name())
+                .targetVersion(req.targetVersion())
+                .dependencyDigest(current ? live.dependencyDigest() : null)
+                .evidenceSnapshotJson(live.snapshot())
                 .projectId(projectId)
                 .episodeId(episodeId)
                 .targetKind(targetKind)
                 .targetId(req.targetId())
                 .shotTier(shotTier)
                 .rawVlmScore(rawScore)
-                .calibratedVlmScore(calibration.calibratedScore())
+                .calibratedVlmScore(calibrated)
                 .deterministicGatePassed(gatePassed ? 1 : 0)
                 .continuityWarningsCount(warnings)
                 .policyVersion(policy.policyVersion())
@@ -836,7 +861,7 @@ public class AutonomyPolicyAndScreeningService {
                 req.targetId(),
                 shotTier,
                 rawScore,
-                calibration.calibratedScore(),
+                calibrated,
                 gatePassed,
                 warnings,
                 policy.policyVersion(),
@@ -844,7 +869,7 @@ public class AutonomyPolicyAndScreeningService {
                 VERDICT_AUTO_APPROVED.equals(verdict),
                 reason,
                 decisionId,
-                calibration.matchedTags(),
+                matched,
                 audit.getCreatedAt());
     }
 
@@ -932,6 +957,7 @@ public class AutonomyPolicyAndScreeningService {
             List<String> beatTypes = entry.shotId() == null
                     ? List.of() : beatTypesByShot.getOrDefault(entry.shotId(), List.of());
             var dlgTrack = entry.shotId() == null ? null : dialogueByShot.get(entry.shotId());
+            var evidence = entry.shotId() == null ? null : dependencies.target(projectId, TargetKinds.SHOT, entry.shotId());
             timelineShots.add(new ScreeningTimelineShotView(
                     entry.clipIndex(),
                     entry.shotId(),
@@ -950,7 +976,9 @@ public class AutonomyPolicyAndScreeningService {
                     entry.shotId() == null ? 0 : noteCountByShot.getOrDefault(entry.shotId(), 0),
                     beatTypes,
                     dlgTrack == null ? null : dlgTrack.deliveryMode(),
-                    dlgTrack == null ? null : dlgTrack.lipsyncAlignmentScore()));
+                    dlgTrack == null ? null : dlgTrack.lipsyncAlignmentScore(),
+                    evidence == null ? null : evidence.targetVersion(),
+                    evidence == null ? null : evidence.dependencyDigest()));
         }
 
         List<VariantTournamentService.TournamentSessionView> comparisons = tournamentService == null
@@ -1099,7 +1127,8 @@ public class AutonomyPolicyAndScreeningService {
                     projectId,
                     new PartialSignOffService.BatchSignOffRequest(
                             List.of(new PartialSignOffService.TargetItemRef(
-                                    TargetKinds.SHOT, resolvedShotId, req.directorComment())),
+                                    TargetKinds.SHOT, resolvedShotId, req.directorComment(),
+                                    req.targetVersion(), req.dependencyDigest())),
                             List.of(),
                             humanAction),
                     actorId);
@@ -1194,16 +1223,12 @@ public class AutonomyPolicyAndScreeningService {
                 .last("LIMIT 1"));
     }
 
-    private int resolveRawVlmScore(Long projectId, String targetKind, Long targetId, Integer explicit) {
+    private Integer resolveRawVlmScore(Long projectId, String targetKind, Long targetId, Integer explicit) {
         if (explicit != null) {
             return Math.min(100, Math.max(0, explicit));
         }
         VlmCriticReportEntity report = findLatestVlmReport(projectId, targetKind, targetId);
-        Integer raw = extractRawScoreFromReport(report);
-        if (raw != null) {
-            return raw;
-        }
-        throw SupervisionException.invalid("请提供 rawVlmScore 或先对该目标运行 VLM 视觉连续性预审");
+        return extractRawScoreFromReport(report);
     }
 
     private Integer extractRawScoreFromReport(VlmCriticReportEntity report) {
@@ -1253,7 +1278,7 @@ public class AutonomyPolicyAndScreeningService {
                             .eq(DecisionInboxEntity::getCategory, category)
                             .eq(DecisionInboxEntity::getStatus, "PENDING")
                             .last("LIMIT 1"));
-            if (existing != null) {
+            if (existing != null && dependencies.current(existing, List.of(targetId))) {
                 return existing.getId();
             }
         }

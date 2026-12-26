@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
+import com.stonewu.fusion.service.supervision.ApprovalScope;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.storyboard.Storyboard;
@@ -278,21 +281,26 @@ class Phase3bSupervisionServicesTests {
                 new TargetGovernanceService.GovernanceSnapshot(
                         1L, 1L, "shot", 11L, "IN_REVIEW", 1, null, null, null, null, null, null, 1, 0, List.of(), null, null, null));
 
+        var dependencies = mock(ApprovalDependencyDigestService.class);
+        ReflectionTestUtils.setField(service, "dependencies", dependencies);
+        when(dependencies.hasVerifiedSources(1L, 11L)).thenReturn(true);
+        when(dependencies.target(1L, "shot", 11L)).thenReturn(
+                new ApprovalDependencyDigestService.Evidence(ApprovalScope.SHOT_SIGNOFF, 2, "digest", "{}"));
         // 1) 必审里程碑挂起
         when(tasteMapper.selectList(any())).thenReturn(List.of());
         var milestone = service.evaluateAutonomyGate(1L, new AutonomyPolicyAndScreeningService.EvaluateAutonomyRequest(
-                null, "shot", 11L, "ANIMATIC_PRE_VIZ", "B_TRANSITION", 96, true, 0, 0, List.of(), null), 7L);
+                null, "shot", 11L, "ANIMATIC_PRE_VIZ", "B_TRANSITION", 96, true, 0, 0, List.of(), null, 2, "digest"), 7L);
         assertThat(milestone.verdict()).isEqualTo(AutonomyPolicyAndScreeningService.VERDICT_HELD_MANDATORY);
         assertThat(milestone.autoApproved()).isFalse();
 
         // 2) S_HERO 强人工把关
         var sHeld = service.evaluateAutonomyGate(1L, new AutonomyPolicyAndScreeningService.EvaluateAutonomyRequest(
-                null, "shot", 11L, null, "S_HERO", 96, true, 0, 0, List.of(), null), 7L);
+                null, "shot", 11L, null, "S_HERO", 96, true, 0, 0, List.of(), null, 2, "digest"), 7L);
         assertThat(sHeld.verdict()).isEqualTo(AutonomyPolicyAndScreeningService.VERDICT_HELD_S_TIER);
 
         // 3) 干净 B 级镜头自动放行 -> 联动 PartialSignOffService + EventOutbox
         var bAuto = service.evaluateAutonomyGate(1L, new AutonomyPolicyAndScreeningService.EvaluateAutonomyRequest(
-                null, "shot", 11L, null, "B_TRANSITION", 86, true, 0, 0, List.of(), null), 7L);
+                null, "shot", 11L, null, "B_TRANSITION", 86, true, 0, 0, List.of(), null, 2, "digest"), 7L);
         assertThat(bAuto.autoApproved()).isTrue();
         assertThat(bAuto.verdict()).isEqualTo(AutonomyPolicyAndScreeningService.VERDICT_AUTO_APPROVED);
         verify(signOffService).batchSignOff(eq(1L), any(), eq(7L));
@@ -313,7 +321,7 @@ class Phase3bSupervisionServicesTests {
                 .humanOverrideType("REJECT_FALSE_PASS").tasteDimension("CHARACTER_FACE_TEXTURE")
                 .tasteTag("PLASTIC_OVER_SMOOTH_FACE").scorePenaltyOrBoost(-16).active(1).build()));
         var tasteBlocked = service.evaluateAutonomyGate(1L, new AutonomyPolicyAndScreeningService.EvaluateAutonomyRequest(
-                null, "shot", 11L, null, "B_TRANSITION", 92, true, 0, 0, List.of("PLASTIC_OVER_SMOOTH_FACE"), null), 7L);
+                null, "shot", 11L, null, "B_TRANSITION", 92, true, 0, 0, List.of("PLASTIC_OVER_SMOOTH_FACE"), null, 2, "digest"), 7L);
         assertThat(tasteBlocked.verdict()).isEqualTo(AutonomyPolicyAndScreeningService.VERDICT_ESCALATED_TASTE);
         assertThat(tasteBlocked.calibratedVlmScore()).isEqualTo(76);
 
@@ -331,7 +339,7 @@ class Phase3bSupervisionServicesTests {
         var action = service.submitScreeningAction(1L,
                 new AutonomyPolicyAndScreeningService.SubmitScreeningActionRequest(
                         5L, 12L, null, 4500L, null, null, "ROUTE_REPAIR",
-                        "修手部穿帮", List.of(), null, false, null, null, null, null, null, null),
+                        "修手部穿帮", List.of(), null, false, null, null, null, null, null, null, null, null),
                 7L, true);
         assertThat(action.resolvedShotId()).isEqualTo(11L);
         assertThat(action.shotRelativeMs()).isEqualTo(1200L);
@@ -342,7 +350,7 @@ class Phase3bSupervisionServicesTests {
         assertThatThrownBy(() -> service.submitScreeningAction(1L,
                 new AutonomyPolicyAndScreeningService.SubmitScreeningActionRequest(
                         5L, 12L, null, 4500L, null, null, "SWAP_TOURNAMENT_WINNER",
-                        "切换赛马胜者", List.of(), null, false, null, null, null, null, null, null),
+                        "切换赛马胜者", List.of(), null, false, null, null, null, null, null, null, null, null),
                 7L, true))
                 .isInstanceOf(SupervisionException.class)
                 .satisfies(ex -> assertThat(((SupervisionException) ex).getCode()).isEqualTo(400));

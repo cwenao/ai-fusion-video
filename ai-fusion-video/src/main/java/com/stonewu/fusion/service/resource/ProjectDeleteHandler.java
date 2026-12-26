@@ -47,8 +47,7 @@ public class ProjectDeleteHandler implements ResourceCommandHandler {
     }
 
     @Override
-    @CacheEvict(value = {"project", "projectMember", "asset", "assetItem", "script", "episode", "scene", "storyboard",
-            "storyboardEpisode", "storyboardScene", "storyboardItem", "storyboardStatistics", "resourceDocument"}, allEntries = true)
+    @CacheEvict(value = {"project", "projectMember", "asset", "assetItem", "script", "episode", "scene", "resourceDocument"}, allEntries = true)
     public void evict() {
     }
 }

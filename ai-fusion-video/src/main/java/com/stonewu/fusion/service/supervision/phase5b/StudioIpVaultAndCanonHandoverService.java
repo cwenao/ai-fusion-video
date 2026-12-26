@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.AssetDeclaration;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
@@ -33,6 +35,9 @@ import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
 @Service
 @RequiredArgsConstructor
 public class StudioIpVaultAndCanonHandoverService {
+    @Autowired
+    private StoryboardMutationGateway gateway;
+
     private final Phase5bOwnershipHelper ownership;
     private final CanvasAccessPolicy access;
     private final TargetGovernanceService governance;
@@ -271,6 +276,7 @@ public class StudioIpVaultAndCanonHandoverService {
                         .targetEntryEpisodeId(entry.getId()).inheritedManifestJson(json.write(manifest))
                         .executedBy(actor.userId()).build();
                 lineage.insert(audit);
+                gateway.scenes(entry.getStoryboardId(), entry.getId());
                 outbox.publishEvent(target, null, Phase2bEventTypes.SEASON_CANON_HANDOVER_COMPLETED,
                         TargetKinds.STORYBOARD_EPISODE, entry.getId(), Map.of("lineageId", audit.getId(),
                                 "sourceProjectId", source, "sourceFinalEpisodeId", last.getId(), "targetEntryEpisodeId", entry.getId()));

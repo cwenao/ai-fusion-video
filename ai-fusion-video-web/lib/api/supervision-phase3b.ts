@@ -186,6 +186,8 @@ export interface AutonomyDecisionView {
 }
 
 export interface ScreeningTimelineShotView {
+  targetVersion: number | null;
+  dependencyDigest: string | null;
   clipIndex: number;
   shotId: number | null;
   shotNumber: string | null;
@@ -459,6 +461,8 @@ export const supervisionPhase3bApi = {
       shotTier?: ShotTier;
       rawVlmScore?: number;
       deterministicGatePassed?: boolean;
+      targetVersion?: number;
+      dependencyDigest?: string;
       continuityWarningsCount?: number;
       budgetOverrunPct?: number;
       matchedTasteTags?: string[];
@@ -524,6 +528,8 @@ export const supervisionPhase3bApi = {
       tasteScoreDelta?: number;
       tournamentSessionId?: number;
       winnerCandidateId?: number;
+      targetVersion?: number;
+      dependencyDigest?: string;
     },
   ) {
     return http.post<never, ScreeningActionResult>(`${base(projectId)}/screening/actions`, body);

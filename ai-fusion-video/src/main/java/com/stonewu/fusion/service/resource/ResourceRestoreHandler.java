@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.resource;
 
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.repository.resource.ResourceTables;
@@ -23,6 +24,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ResourceRestoreHandler implements ResourceCommandHandler {
     private final ResourceRestorePlanner planner;
+    private final StoryboardMutationGateway gateway;
     private final ResourceMutationMapper mutations;
     private final CanvasJson json;
 
@@ -100,7 +102,7 @@ public class ResourceRestoreHandler implements ResourceCommandHandler {
             values.put(column, value(change.proposed().get(field)));
         }
         try {
-            if (mutations.patch(change.resourceType(), change.resourceId(), change.currentVersion(), values,
+            if (gateway.patch(change.resourceType(), change.resourceId(), change.currentVersion(), values,
                     true) != 1) {
                 throw conflict("业务内容在恢复时已变化");
             }
@@ -140,7 +142,7 @@ public class ResourceRestoreHandler implements ResourceCommandHandler {
     }
 
     @Override
-    @CacheEvict(value = {"project", "projectMember", "asset", "assetItem", "script", "episode", "scene", "storyboard", "storyboardEpisode", "storyboardScene", "storyboardItem", "storyboardStatistics", "resourceDocument"}, allEntries = true)
+    @CacheEvict(value = {"project", "projectMember", "asset", "assetItem", "script", "episode", "scene", "resourceDocument"}, allEntries = true)
     public void evict() {
     }
 

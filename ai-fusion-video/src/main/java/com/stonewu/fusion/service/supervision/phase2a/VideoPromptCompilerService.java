@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -25,6 +26,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -47,6 +49,9 @@ import java.util.regex.Pattern;
  */
 @Service
 public class VideoPromptCompilerService {
+    @Autowired
+    private StoryboardMutationGateway gateway;
+
     public static final int DEFAULT_PASS_THRESHOLD = 85;
     private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
     };
@@ -259,7 +264,7 @@ public class VideoPromptCompilerService {
     /**
      * 将 8 维槽位 + 剧集圣经变体 + 场次 SceneRig + 上镜尾帧接力链 + 审美记忆禁忌确定性编译为 H3 视频提示词。
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public PromptShotSpecView compilePrompt(Long projectId, VideoPromptCompileRequest req,
                                             Long actorId, boolean humanAction) {
         if (req == null || req.shotId() == null || req.shotId() <= 0) {
@@ -275,6 +280,9 @@ public class VideoPromptCompilerService {
         String effectiveOverride = req.overrideToken() != null
                 ? req.overrideToken() : SupervisionRequestContext.current().overrideToken();
 
+        if (Boolean.TRUE.equals(req.syncToStoryboard())) {
+            gateway.lockContent(projectId, req.shotId());
+        }
         leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(), effectiveHolder);
         governanceService.requireWritable(
                 projectId, TargetKinds.SHOT, req.shotId(), true, true, effectiveOverride, humanAction);
@@ -628,10 +636,11 @@ public class VideoPromptCompilerService {
         }
 
         if (Boolean.TRUE.equals(req.syncToStoryboard()) && gateReport.passed() && shot != null && storyboardItemMapper != null) {
-            shot.setVideoPrompt(compiledPrompt);
-            shot.setDuration(BigDecimal.valueOf(durationSec).setScale(2, RoundingMode.HALF_UP));
-            shot.setCameraMovement(s4Camera);
-            storyboardItemMapper.updateById(shot);
+            Map<String, Object> patch = new LinkedHashMap<>();
+            patch.put("video_prompt", compiledPrompt);
+            patch.put("duration", BigDecimal.valueOf(durationSec).setScale(2, RoundingMode.HALF_UP));
+            patch.put("camera_movement", s4Camera);
+            gateway.revise(projectId, shot.getId(), shot.getVersion(), patch, actorId);
         }
 
         return toView(saved, recipeGuidance);

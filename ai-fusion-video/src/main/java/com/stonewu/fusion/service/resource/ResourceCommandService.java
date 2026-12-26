@@ -16,6 +16,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.*;
 
@@ -111,7 +113,7 @@ public class ResourceCommandService {
             if (!admission.id().equals(commandId)) {
                 throw new IllegalStateException("业务命令存在未提交的持久化记录");
             }
-            observers.forEach(observer -> observer.before(command, context));
+            observers.forEach(observer -> observer.before(command, context, projectId));
             ResourceMutation mutation = handler.apply(command, context);
             editorPolicy.check(command, context, mutation);
             observers.forEach(observer -> observer.validateAndApply(mutation, context));
@@ -121,10 +123,14 @@ public class ResourceCommandService {
             ResourceCommandReceipt receipt = new ResourceCommandReceipt(commandId, command.requestId(), response,
                     mutation.changes());
             commands.commit(receipt, mutation);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    handler.evict(command);
+                }
+            });
             return receipt;
         }));
-        // 事务提交后清理对应业务缓存；处理器的 evict 由 Spring Cache 代理执行。
-        handler.evict(command);
         return result;
     }
 

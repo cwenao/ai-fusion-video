@@ -18,6 +18,10 @@ import java.time.LocalDateTime;
 public class TargetReviewEventEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Integer targetVersion;
+    private String approvalScope;
+    private String dependencyDigest;
+    private String evidenceSnapshotJson;
     private Long projectId;
     private String targetKind;
     private Long targetId;

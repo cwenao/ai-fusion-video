@@ -1,5 +1,6 @@
 package com.stonewu.fusion.repository.resource;
 
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.common.BusinessException;
@@ -23,6 +24,7 @@ public class ProjectForkRepository {
             CanvasValueType.SCRIPT, CanvasValueType.SCRIPT_EPISODE, CanvasValueType.SCRIPT_SCENE,
             CanvasValueType.STORYBOARD,
             CanvasValueType.STORYBOARD_EPISODE, CanvasValueType.STORYBOARD_SCENE, CanvasValueType.SHOT);
+    private final StoryboardMutationGateway gateway;
     private final ResourceMutationMapper mutations;
     private final CanvasJson json;
 
@@ -36,13 +38,13 @@ public class ProjectForkRepository {
         values.put("version", data.path("version").intValue());
         values.put("deleted", data.path("deleted").asBoolean(false));
         if (target != null) {
-            if (mutations.replaceCopy(type, target, values) != 1) {
+            if (gateway.rebindCopy(type, target, values) != 1) {
                 throw new BusinessException(409, "新建副本对象已发生变化");
             }
             return target;
         }
         var row = new NewResource(type, values);
-        mutations.insertCopy(row);
+        gateway.create(row, true);
         long id = row.getId();
         if (type == CanvasValueType.STORYBOARD_EPISODE && data.path("deleted").asBoolean(false)) {
             mutations.markDeletedEpisodeCopy(id);

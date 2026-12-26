@@ -90,11 +90,11 @@ class GovernanceDeletionIT extends SupervisionPhase5IntegrationSupport {
         }
     }
 
-    private void assertIntact() {
+    private void assertIntact(int shotVersion) {
         for (var type : List.of(PROJECT, STORYBOARD, STORYBOARD_EPISODE, STORYBOARD_SCENE, SHOT)) {
             var row = records.historical(type, id(type));
             assertThat(row.deleted()).isFalse();
-            assertThat(row.version()).isZero();
+            assertThat(row.version()).isEqualTo(type == SHOT ? shotVersion : 0);
         }
     }
 
@@ -125,7 +125,7 @@ class GovernanceDeletionIT extends SupervisionPhase5IntegrationSupport {
         governanceService.transition(f.project(), target.code(), id(target), null, state, owner.getId(), "审片", null, true);
         for (var type : List.of(target, STORYBOARD, PROJECT)) {
             assertConflict(() -> delete(type), "LOCKED_OVERWRITE_FORBIDDEN");
-            assertIntact();
+            assertIntact(target == SHOT && state == TargetGovernanceState.LOCKED ? 1 : 0);
         }
     }
 
@@ -138,7 +138,7 @@ class GovernanceDeletionIT extends SupervisionPhase5IntegrationSupport {
             assertConflict(() -> SupervisionRequestContext.runWith(
                     new SupervisionRequestContext.Scope("manager", null, null, true), () -> delete(type)),
                     "LEASE_CONFLICT");
-            assertIntact();
+            assertIntact(0);
         }
     }
 
@@ -148,7 +148,7 @@ class GovernanceDeletionIT extends SupervisionPhase5IntegrationSupport {
                 List.of(new TargetLeaseService.LeaseTarget("shot", shot)), "owner", null, 60, "剪辑")).getFirst();
         var noToken = new SupervisionRequestContext.Scope("owner", null, null, false);
         assertConflict(() -> SupervisionRequestContext.runWith(noToken, () -> delete(SHOT)), "LEASE_CONFLICT");
-        assertIntact();
+        assertIntact(0);
         var holder = new SupervisionRequestContext.Scope("owner", null, null, false, List.of(lease.leaseToken()), false);
         SupervisionRequestContext.runWith(holder, () -> delete(SHOT));
         assertThat(records.historical(SHOT, shot).deleted()).isTrue();
@@ -162,7 +162,7 @@ class GovernanceDeletionIT extends SupervisionPhase5IntegrationSupport {
                 "SINGLE_USE", owner.getId(), "批准删除", 10);
         var scope = new SupervisionRequestContext.Scope(null, null, grant.getAuthToken(), false);
         assertConflict(() -> SupervisionRequestContext.runWith(scope, () -> delete(STORYBOARD)), "LOCKED_OVERWRITE_FORBIDDEN");
-        assertIntact();
+        assertIntact(1);
         assertThat(grants.selectById(grant.getId()).getRemainingUses()).isOne();
         governanceService.transition(f.project(), "storyboardScene", f.scene(), null,
                 TargetGovernanceState.DRAFT, owner.getId(), "解除场次锁定", null, true);
@@ -178,7 +178,7 @@ class GovernanceDeletionIT extends SupervisionPhase5IntegrationSupport {
         assertConflict(() -> SupervisionRequestContext.runWith(
                 new SupervisionRequestContext.Scope(null, null, "invalid", false), () -> delete(PROJECT)),
                 "LOCKED_OVERWRITE_FORBIDDEN");
-        assertIntact();
+        assertIntact(0);
         lock(f, "shot", shot, owner);
         SupervisionRequestContext.runWith(new SupervisionRequestContext.Scope(null, null, null, true),
                 () -> delete(STORYBOARD));

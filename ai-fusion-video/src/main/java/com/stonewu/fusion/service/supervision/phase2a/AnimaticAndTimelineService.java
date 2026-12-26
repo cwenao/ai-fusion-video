@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.asset.Asset;
@@ -34,6 +35,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.imageio.ImageIO;
@@ -62,6 +64,9 @@ import java.util.Objects;
  */
 @Service
 public class AnimaticAndTimelineService {
+    @Autowired
+    private StoryboardMutationGateway gateway;
+
     private static final TypeReference<List<VideoClip>> VIDEO_CLIP_LIST = new TypeReference<>() {
     };
     private static final TypeReference<List<DialogueClip>> DIALOGUE_CLIP_LIST = new TypeReference<>() {
@@ -531,7 +536,11 @@ public class AnimaticAndTimelineService {
                                                      Phase2aManagedMediaHelper.ProbeSummary probe,
                                                      Long actorId, boolean humanAction) {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return tx.execute(status -> {
+            if (Boolean.TRUE.equals(req.syncShotDuration())) {
+                gateway.lockContent(projectId, req.shotId());
+            }
             requireShotWriteAuthorized(projectId, req.shotId(), humanAction);
             StoryboardItem shot = ownershipValidator != null
                     ? ownershipValidator.findOwnedShot(projectId, req.shotId())
@@ -603,11 +612,12 @@ public class AnimaticAndTimelineService {
             }
 
             if (Boolean.TRUE.equals(req.syncShotDuration()) && shot != null && storyboardItemMapper != null) {
-                shot.setDuration(BigDecimal.valueOf(probe.durationSec()).setScale(2, RoundingMode.HALF_UP));
+                Map<String, Object> patch = new LinkedHashMap<>();
+                patch.put("duration", BigDecimal.valueOf(probe.durationSec()).setScale(2, RoundingMode.HALF_UP));
                 if (req.dialogueText() != null && !req.dialogueText().isBlank()) {
-                    shot.setDialogue(req.dialogueText().trim());
+                    patch.put("dialogue", req.dialogueText().trim());
                 }
-                storyboardItemMapper.updateById(shot);
+                gateway.revise(projectId, shot.getId(), shot.getVersion(), patch, actorId);
             }
             return toDialogueAudioView(saved);
         });
@@ -803,16 +813,12 @@ public class AnimaticAndTimelineService {
             return new PreVideoReadinessView(projectId, null, episodeId, sceneId, false, null, null, null, false);
         }
         String decisionStatus = null;
-        boolean approved = manifest.getAnimaticApproved() != null && manifest.getAnimaticApproved() == 1;
+        boolean approved = false;
         if (manifest.getAnimaticDecisionId() != null) {
             var decision = decisionInboxService.get(projectId, manifest.getAnimaticDecisionId());
             decisionStatus = decision.status();
-            if ("APPROVED_LOCKED".equals(decision.status()) && !approved) {
-                approved = true;
-                manifest.setAnimaticApproved(1);
-                manifest.setUpdateTime(LocalDateTime.now());
-                manifestMapper.updateById(manifest);
-            }
+            approved = decisionInboxService.approvedAnimatic(projectId, decision.id(),
+                    manifest.getId(), manifest.getAnimaticMediaId());
         }
         return new PreVideoReadinessView(
                 projectId,
@@ -1295,6 +1301,7 @@ public class AnimaticAndTimelineService {
                 decisionId = decision.id();
             }
 
+            manifest.setAnimaticApproved(0);
             manifest.setAnimaticMediaId(animaticMediaId);
             manifest.setAnimaticDecisionId(decisionId);
             manifest.setTotalDurationSec(BigDecimal.valueOf(totalDurationSec).setScale(3, RoundingMode.HALF_UP));

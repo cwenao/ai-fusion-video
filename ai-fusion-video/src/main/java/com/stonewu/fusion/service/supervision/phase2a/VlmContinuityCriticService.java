@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.supervision.phase2a.VlmCriticReportEntity;
@@ -47,6 +48,9 @@ import java.util.Map;
  */
 @Service
 public class VlmContinuityCriticService {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
     public static final String VERDICT_PASS = "PASS";
     public static final String VERDICT_SELF_HEAL = "SELF_HEAL_REQUIRED";
     public static final String VERDICT_ESCALATED = "ESCALATED_TO_HUMAN";
@@ -211,6 +215,7 @@ public class VlmContinuityCriticService {
         String normalizedKind = ownershipValidator != null
                 ? ownershipValidator.validateTargetOwnership(projectId, req.targetKind(), req.targetId())
                 : TargetKinds.normalize(req.targetKind());
+        var reviewed = dependencies.target(projectId, normalizedKind, req.targetId());
         String verifiedMediaId = mediaHelper.normalizeAndVerifyProjectMedia(projectId, req.mediaResourceId());
         List<String> verifiedRefIds = mediaHelper.verifyProjectMediaList(projectId, req.referenceMediaIds());
 
@@ -317,7 +322,7 @@ public class VlmContinuityCriticService {
                     projectId, normalizedKind, req.targetId(), verifiedMediaId,
                     contactSheetMediaId, finalTailMediaId, maxSelfHeal, minOverall, minDim,
                     evaluation, actor.userId(),
-                    req.autoEvaluateAutonomy(), req.tasteTags(), req.shotTier(), req.milestoneCategory());
+                    req.autoEvaluateAutonomy(), req.tasteTags(), req.shotTier(), req.milestoneCategory(), reviewed);
         } catch (IOException ioError) {
             throw SupervisionException.invalid("视觉连续性预审媒体处理失败: " + ioError.getMessage());
         } finally {
@@ -378,17 +383,17 @@ public class VlmContinuityCriticService {
             Boolean autoEvaluateAutonomy,
             List<String> requestTasteTags,
             String shotTier,
-            String milestoneCategory) {
+            String milestoneCategory, ApprovalDependencyDigestService.Evidence reviewed) {
         if (transactionManager == null) {
             return saveInCurrentTx(projectId, targetKind, targetId, mediaResourceId,
                     contactSheetMediaId, tailFrameMediaId, maxSelfHeal, minOverall, minDim, eval, actorId,
-                    autoEvaluateAutonomy, requestTasteTags, shotTier, milestoneCategory);
+                    autoEvaluateAutonomy, requestTasteTags, shotTier, milestoneCategory, reviewed);
         }
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return tx.execute(status -> saveInCurrentTx(projectId, targetKind, targetId, mediaResourceId,
                 contactSheetMediaId, tailFrameMediaId, maxSelfHeal, minOverall, minDim, eval, actorId,
-                autoEvaluateAutonomy, requestTasteTags, shotTier, milestoneCategory));
+                autoEvaluateAutonomy, requestTasteTags, shotTier, milestoneCategory, reviewed));
     }
 
     private CriticReportView saveInCurrentTx(
@@ -406,9 +411,10 @@ public class VlmContinuityCriticService {
             Boolean autoEvaluateAutonomy,
             List<String> requestTasteTags,
             String shotTier,
-            String milestoneCategory) {
+            String milestoneCategory, ApprovalDependencyDigestService.Evidence reviewed) {
         // 先锁定治理行保证同一目标并发预审严格串行，再读取最新报告序号
-        governanceService.lockRowForUpdate(projectId, targetKind, targetId);
+        governanceService.lockTargetsForUpdate(projectId, List.of(
+                new TargetGovernanceService.TargetKey(targetKind, targetId)));
         VlmCriticReportEntity previous = reportMapper.selectLatestForUpdate(projectId, targetKind, targetId);
         int nextAttempt = previous == null || previous.getAttemptNo() == null ? 1 : previous.getAttemptNo() + 1;
         int prevConsecutiveFail = previous == null || previous.getConsecutiveFailures() == null
@@ -535,6 +541,42 @@ public class VlmContinuityCriticService {
             verdict = VERDICT_SELF_HEAL;
         } else {
             verdict = VERDICT_ESCALATED;
+        }
+        // 在绑定审批依据前先保存本次视觉评分，回填决策编号和审计摘要不改变视觉依据。
+        var beforeReport = dependencies.target(projectId, targetKind, targetId);
+        boolean unchanged = reviewed.matches(beforeReport.targetVersion(), beforeReport.dependencyDigest());
+        if (!unchanged && !runAutonomy) {
+            throw ApprovalDependencyDigestService.stale();
+        }
+        VlmCriticReportEntity entity = VlmCriticReportEntity.builder()
+                .projectId(projectId)
+                .targetKind(targetKind)
+                .targetId(targetId)
+                .mediaResourceId(mediaResourceId)
+                .contactSheetMediaId(contactSheetMediaId)
+                .tailFrameMediaId(tailFrameMediaId)
+                .providerMode(eval.providerMode())
+                .attemptNo(nextAttempt)
+                .consecutiveFailures(consecutiveFailures)
+                .maxSelfHealAttempts(maxSelfHeal)
+                .overallScore(effectiveOverallScore)
+                .characterConsistencyScore(charScore)
+                .sceneLightingScore(lightScore)
+                .framingCameraScore(framingScore)
+                .actionCompletionScore(actionScore)
+                .motionAnatomyScore(motionScore)
+                .verdict(verdict)
+                .defectFramesJson(json.write(eval.defectFrames()))
+                .violatedDimensionsJson(json.write(violated))
+                .slotRepairSuggestionsJson(json.write(eval.slotRepairSuggestions()))
+                .signalMetricsJson(json.write(mergedMetrics))
+                .decisionId(decisionId)
+                .summary(summaryText)
+                .actorId(actorId)
+                .createTime(LocalDateTime.now())
+                .build();
+        reportMapper.insert(entity);
+        if (VERDICT_ESCALATED.equals(verdict)) {
             if (!runAutonomy) {
                 Map<String, Object> evidence = new LinkedHashMap<>();
                 evidence.put("mediaResourceId", mediaResourceId);
@@ -571,6 +613,7 @@ public class VlmContinuityCriticService {
 
         // 跨阶段闭环 F：若项目配置了生效的自动驾驶策略，无缝衔接评估并自动签收达标 A/B 镜头
         if (runAutonomy) {
+            var assessed = dependencies.target(projectId, targetKind, targetId);
             AutonomyPolicyAndScreeningService.AutonomyDecisionView autonomyDecision =
                     autonomyService.evaluateAutonomyGate(
                             projectId,
@@ -585,7 +628,7 @@ public class VlmContinuityCriticService {
                                     violated.size(),
                                     0,
                                     matchedTasteTags,
-                                    summaryText),
+                                    summaryText, reviewed.targetVersion(), unchanged ? assessed.dependencyDigest() : null),
                             actorId);
             mergedMetrics.put("autonomyAuditId", autonomyDecision.auditId());
             mergedMetrics.put("autonomyVerdict", autonomyDecision.verdict());
@@ -597,34 +640,12 @@ public class VlmContinuityCriticService {
             summaryText = summaryText.isBlank() ? autonomyNote : summaryText + " | " + autonomyNote;
         }
 
-        VlmCriticReportEntity entity = VlmCriticReportEntity.builder()
-                .projectId(projectId)
-                .targetKind(targetKind)
-                .targetId(targetId)
-                .mediaResourceId(mediaResourceId)
-                .contactSheetMediaId(contactSheetMediaId)
-                .tailFrameMediaId(tailFrameMediaId)
-                .providerMode(eval.providerMode())
-                .attemptNo(nextAttempt)
-                .consecutiveFailures(consecutiveFailures)
-                .maxSelfHealAttempts(maxSelfHeal)
-                .overallScore(effectiveOverallScore)
-                .characterConsistencyScore(charScore)
-                .sceneLightingScore(lightScore)
-                .framingCameraScore(framingScore)
-                .actionCompletionScore(actionScore)
-                .motionAnatomyScore(motionScore)
-                .verdict(verdict)
-                .defectFramesJson(json.write(eval.defectFrames()))
-                .violatedDimensionsJson(json.write(violated))
-                .slotRepairSuggestionsJson(json.write(eval.slotRepairSuggestions()))
-                .signalMetricsJson(json.write(mergedMetrics))
-                .decisionId(decisionId)
-                .summary(summaryText)
-                .actorId(actorId)
-                .createTime(LocalDateTime.now())
-                .build();
-        reportMapper.insert(entity);
+        if (decisionId != null || runAutonomy) {
+            entity.setDecisionId(decisionId);
+            entity.setSummary(summaryText);
+            entity.setSignalMetricsJson(json.write(mergedMetrics));
+            reportMapper.updateById(entity);
+        }
 
         // 跨阶段闭环 B：在同一数据库事务内向 Event Outbox 发布视觉预审就绪或自愈事件
         if (eventOutboxService != null) {

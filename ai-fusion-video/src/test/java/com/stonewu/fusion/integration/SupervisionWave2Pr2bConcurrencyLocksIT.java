@@ -91,7 +91,8 @@ class SupervisionWave2Pr2bConcurrencyLocksIT extends SupervisionPhase5Integratio
                 var tx = ((Executor) invocation.getTarget()).getTransaction();
                 ISOLATIONS.add(tx.getConnection().getTransactionIsolation());
             }
-            if (statement.endsWith("StoryboardItemMapper.update")) {
+            if (statement.endsWith("ResourceMutationMapper.patch")
+                    && invocation.getArgs()[1] instanceof Map<?, ?> params && "SHOT".equals(String.valueOf(params.get("type")))) {
                 SHOT_UPDATES.incrementAndGet();
             }
             return invocation.proceed();
@@ -165,9 +166,25 @@ class SupervisionWave2Pr2bConcurrencyLocksIT extends SupervisionPhase5Integratio
     }
 
     private void approve(List<Long> ids) {
-        var items = ids.stream().map(id -> new PartialSignOffService.TargetItemRef("shot", id, null)).toList();
+        var items = ids.stream().map(id -> {
+            var diff = signOff.getTargetDiff(f.project(), "shot", id);
+            return new PartialSignOffService.TargetItemRef("shot", id, null, diff.targetVersion(), diff.dependencyDigest());
+        }).toList();
         signOff.batchSignOff(f.project(), new PartialSignOffService.BatchSignOffRequest(items, List.of(), true),
                 owner.getId());
+    }
+
+    // 竞争者可能先换版。只允许明确的旧证据冲突，重新读取后仍须完成全部原定签收。
+    private void reviewAfterConcurrentChange(List<Long> ids) {
+        for (int attempt = 0; attempt < 5; attempt++) {
+            try {
+                approve(ids);
+                return;
+            } catch (SupervisionException conflict) {
+                assertThat(conflict.getErrorCode()).isEqualTo("APPROVAL_EVIDENCE_STALE");
+            }
+        }
+        throw new AssertionError("无法稳定获取审片证据");
     }
 
     private void race(Runnable... tasks) throws Exception {
@@ -217,7 +234,7 @@ class SupervisionWave2Pr2bConcurrencyLocksIT extends SupervisionPhase5Integratio
                 for (var grant : grants) {
                     leases.release(f.project(), grant.leaseToken(), "director");
                 }
-            }, () -> approve(pair), () -> governanceService.issueOverrideAuthorizations(
+            }, () -> reviewAfterConcurrentChange(pair), () -> governanceService.issueOverrideAuthorizations(
                     f.project(), null, "shot", pair, "UNLOCK", owner.getId(), "重新审片", 10), () -> {
                 try {
                     execute(preview.directiveCode());
@@ -239,7 +256,7 @@ class SupervisionWave2Pr2bConcurrencyLocksIT extends SupervisionPhase5Integratio
             race(() -> lock(f, "shot", id, owner),
                     () -> governanceService.markDirty(f.project(), "shot", id, "storyboardScene", f.scene(), "变更", true),
                     () -> governanceService.requireWritable(f.project(), "shot", id, false, false, null, true),
-                    () -> approve(List.of(id)));
+                    () -> reviewAfterConcurrentChange(List.of(id)));
             var rows = governance.selectList(Wrappers.<TargetGovernanceEntity>lambdaQuery()
                     .eq(TargetGovernanceEntity::getProjectId, f.project())
                     .eq(TargetGovernanceEntity::getTargetKind, "shot").eq(TargetGovernanceEntity::getTargetId, id));
@@ -279,8 +296,10 @@ class SupervisionWave2Pr2bConcurrencyLocksIT extends SupervisionPhase5Integratio
         assertThat(storyboardItemMapper.selectById(id).getVideoReviewStatus()).isEqualTo("APPROVED");
         assertThat(rawRequest(auth, "GET", path + id, null).statusCode()).isEqualTo(200);
         SHOT_UPDATES.set(0);
+        var diff = signOff.getTargetDiff(f.project(), "shot", id);
         signOff.batchSignOff(f.project(), new PartialSignOffService.BatchSignOffRequest(List.of(), List.of(
-                new PartialSignOffService.RejectionItem("shot", id, List.of(), null, "重剪")), false), owner.getId());
+                new PartialSignOffService.RejectionItem("shot", id, List.of(), null, "重剪",
+                        diff.targetVersion(), diff.dependencyDigest())), false), owner.getId());
         assertThat(SHOT_UPDATES.get()).isOne();
         var result = storyboardItemMapper.selectById(id);
         assertThat(result.getVideoReviewStatus()).isEqualTo("PENDING");
@@ -328,15 +347,15 @@ class SupervisionWave2Pr2bConcurrencyLocksIT extends SupervisionPhase5Integratio
             assertThat(fx.getMangaFxSpec(f.project(), shotId).renderedFxMediaId()).isNotBlank();
             assertThat(mediaCount()).isEqualTo(before + 1);
         }
-        assertReplacement();
+        assertReplacement(2);
     }
 
-    private void assertReplacement() {
+    private void assertReplacement(int expectedVersion) {
         var current = storyboardItemMapper.selectById(shotId);
         assertThat(current.getVideoLocked()).isFalse();
         assertThat(current.getVideoReviewStatus()).isEqualTo("PENDING");
         assertThat(current.getVideoUrl()).isEqualTo(current.getGeneratedVideoUrl()).isNotEqualTo(MediaReference.of(source));
-        assertThat(current.getVersion()).isOne();
+        assertThat(current.getVersion()).isEqualTo(expectedVersion);
     }
 
     @ParameterizedTest
@@ -365,7 +384,7 @@ class SupervisionWave2Pr2bConcurrencyLocksIT extends SupervisionPhase5Integratio
                 "overrideToken", grant.getAuthToken())).statusCode()).isEqualTo(200);
         assertThat(MEDIA_CALLS.get()).isPositive();
         assertThat(overrides.selectById(grant.getId()).getRemainingUses()).isZero();
-        assertReplacement();
+        assertReplacement(governed ? 2 : 1);
     }
 
     @Test
