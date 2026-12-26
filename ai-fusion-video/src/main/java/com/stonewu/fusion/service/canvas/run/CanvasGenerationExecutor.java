@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.canvas.run;
 
+import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -106,7 +107,7 @@ public class CanvasGenerationExecutor implements Executor {
                 node.plan().videoSeconds() / config.path("count").asInt(1));
         int duration = config.path("duration").asInt(defaultDuration);
         String firstFrame = mediaOne(node.inputs(), "firstFrame");
-        var task = VideoTask.builder().projectId(run.plan().graph().projectId()).modelId(frozen.getId())
+        var task = VideoTask.builder().shotId(number(config, "shotId")).projectId(run.plan().graph().projectId()).modelId(frozen.getId())
                 .workflowVersionId(number(config, "workflowVersionId")).prompt(prompt)
                 .count(config.path("count").asInt(1))
                 .firstFrameImageUrl(firstFrame).lastFrameImageUrl(mediaOne(node.inputs(), "lastFrame"))
@@ -119,6 +120,16 @@ public class CanvasGenerationExecutor implements Executor {
                 .watermark(flag(config, "watermark")).generateAudio(flag(config, "generateAudio"))
                 .cameraFixed(flag(config, "cameraFixed"))
                 .category("canvas").build();
+        var assets = node.inputs().at("context");
+        if (task.getShotId() == null && node.plan().node().kind() == CanvasNodeKind.VIDEO_GENERATION
+                && assets.size() == 1 && assets.getFirst().type() == CanvasValueType.ASSET_ITEM
+                && node.inputs().at("referenceVideos").isEmpty() && node.inputs().at("referenceAudios").isEmpty()) {
+            var source = assets.getFirst().resource();
+            if (source != null && source.version() != null) {
+                task.setGuideAssetItemId(source.id());
+                task.setTargetVersion(Math.toIntExact(source.version()));
+            }
+        }
         task.setWorkflowInputs(workflow(node));
         task.setInputMediaVersions(inputVersions);
         return submissions.videoFrozen(task, key, context, node.id(), frozen, apiHash);

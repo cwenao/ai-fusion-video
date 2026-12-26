@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.mapper.resource.ResourceMutationMapper;
@@ -26,6 +27,9 @@ import static com.stonewu.fusion.service.canvas.model.CanvasValueType.*;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class StoryboardMutationGateway {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final ResourceMutationMapper mutations;
     private final ResourceReadRepository resources;
     private final StoryboardItemMapper shots;
@@ -90,6 +94,16 @@ public class StoryboardMutationGateway {
     }
 
     public int patch(CanvasValueType type, long id, int version, Map<String, Object> values, boolean deleted) {
+        provenance.verifyColumns(values);
+        if (type == SHOT && ("APPROVED".equals(values.get("video_review_status"))
+                || Boolean.TRUE.equals(values.get("video_locked")))) {
+            var current = shots.selectById(id);
+            if (current == null) {
+                throw SupervisionException.notFound("镜头已删除");
+            }
+            provenance.verifyReference(current.getVideoUrl());
+            provenance.verifyReference(current.getGeneratedVideoUrl());
+        }
         boolean board = isBoard(type);
         if (board) {
             invalidate(type, id);
@@ -103,6 +117,7 @@ public class StoryboardMutationGateway {
 
     /** 仅用于同事务刚插入的项目副本重绑引用，保留源版本。 */
     public int rebindCopy(CanvasValueType type, long id, Map<String, Object> columns) {
+        provenance.verifyColumns(columns);
         int count = mutations.replaceCopy(type, id, columns);
         if (count == 1 && isBoard(type)) {
             invalidate(type, id);
@@ -111,6 +126,7 @@ public class StoryboardMutationGateway {
     }
 
     public void create(NewResource row, boolean copy) {
+        provenance.verifyColumns(row.getColumns());
         if (copy) {
             mutations.insertCopy(row);
         } else {

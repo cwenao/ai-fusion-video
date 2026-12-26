@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.ai.agentscope;
 
+import com.stonewu.fusion.service.generation.job.PaidDispatchService;
+import com.stonewu.fusion.service.generation.ProjectMediaPipeline;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
 import cn.hutool.core.util.IdUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -57,6 +60,12 @@ import java.util.Objects;
  */
 @Service
 public final class AgentScopePipelineRunService {
+    @Autowired
+    private PaidDispatchService dispatch;
+
+    @Autowired
+    private DispatchGuard dispatchGuard;
+
 
 
     private static final String DEFAULT_SYSTEM_PROMPT = """
@@ -246,6 +255,17 @@ public final class AgentScopePipelineRunService {
         CanvasActor actor = new CanvasActor(userId, actorTeamId);
         if (request.getProjectId() != null && request.getCanvasContext() == null) {
             ProjectMediaOptions.validateRequest(modelService, request.getAgentType(), request.getContext());
+            var input = objectMapper.valueToTree(request.getContext());
+            boolean video = ProjectMediaPipeline.VIDEO.root().equals(request.getAgentType());
+            if ((video || ProjectMediaPipeline.FRAME.root().equals(request.getAgentType())
+                    || ProjectMediaPipeline.ASSET.root().equals(request.getAgentType())) && !input.path("promptOnly").asBoolean()) {
+                dispatchGuard.requireOpen();
+                if (video && generationScope == null) {
+                    for (var id : input.path("selectedStoryboardItemIds")) {
+                        dispatch.route(request.getProjectId(), id.asLong());
+                    }
+                }
+            }
         }
         String reviewPlan = reviews.pipeline(request, actor);
         var canvasScope = canvasScopes.capture(request.getCanvasContext(), request.getProjectId(), actor);

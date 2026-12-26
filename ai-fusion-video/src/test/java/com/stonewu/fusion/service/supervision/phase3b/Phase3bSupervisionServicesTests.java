@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.LayeredModelDefaultPolicyService;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.stonewu.fusion.service.supervision.ApprovalScope;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -9,11 +10,9 @@ import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.phase2a.PromptShotSpecEntity;
 import com.stonewu.fusion.entity.supervision.phase2a.TimelineManifestEntity;
-import com.stonewu.fusion.entity.supervision.phase3b.AutonomyDecisionAuditEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.AutonomyGovernancePolicyEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.CrossEpisodeCircuitEventEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.ModelCapabilityProfileEntity;
-import com.stonewu.fusion.entity.supervision.phase3b.ScreeningRoomNoteEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.SeasonBatchRunEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.SeasonDryRunReportEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.SeasonEpisodeDagNodeEntity;
@@ -70,7 +69,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -141,6 +139,8 @@ class Phase3bSupervisionServicesTests {
                 profileMapper, planMapper, providerOf(specMapper), providerOf(null), providerOf(null),
                 inboxService, providerOf(null), providerOf(null), mediaHelper, ownershipHelper, null, json);
 
+        ReflectionTestUtils.setField(router, "policy", mock(LayeredModelDefaultPolicyService.class));
+        when(ownershipHelper.findOwnedShot(10L, 55L)).thenReturn(StoryboardItem.builder().id(55L).version(7).duration(BigDecimal.valueOf(4)).build());
         PromptShotSpecEntity spec = PromptShotSpecEntity.builder()
                 .subjectVariantAnchors("林墨穿黑色风衣")
                 .sceneLightingAnchor("雨夜霓虹冷光")
@@ -196,6 +196,11 @@ class Phase3bSupervisionServicesTests {
                 .fallbackChainJson(json.write(List.of("H3_FLAGSHIP", "H3_STANDARD")))
                 .referenceBindingsJson(json.write(refs))
                 .attemptIndex(0).status("ROUTED").build();
+        plan.setPurpose("FORMAL_PRINCIPAL_SHOOT");
+        plan.setTargetVersion(7);
+        plan.setPlanVersion(1L);
+        plan.setFrozenQuoteJson(json.write(Map.of("duration", 4)));
+        plan.setRoutingDigest(ApprovalDependencyDigestService.routingDigest(json, plan));
         when(planMapper.selectByProjectAndShotForUpdate(10L, 55L)).thenReturn(plan);
 
         var step1 = router.reportRouteOutcomeAndFallback(
@@ -224,7 +229,6 @@ class Phase3bSupervisionServicesTests {
                 .satisfies(ex -> assertThat(((SupervisionException) ex).getCode()).isEqualTo(400));
 
         // targetDurationSec 拒绝 NaN / Infinity / 非正数
-        when(ownershipHelper.findOwnedShot(10L, 55L)).thenReturn(null);
         assertThatThrownBy(() -> router.classifyAndRouteShot(
                 10L,
                 new ModelTierCapabilityRouterService.ClassifyAndRouteRequest(

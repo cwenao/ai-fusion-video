@@ -28,15 +28,22 @@ public class GenerationRequestCommands {
         }
         var context = ResourceCommandContext.user(actor, null);
         requests.lock(requestId, context);
-        var row = submissions.selectOne(new LambdaQueryWrapper<GenerationSubmissionEntity>()
-                .select(GenerationSubmissionEntity::getId)
-                .eq(GenerationSubmissionEntity::getScopeKey, requests.scope(context))
-                .eq(GenerationSubmissionEntity::getRequestId, requestId));
-        if (row == null) {
+        var matches = submissions.selectList(new LambdaQueryWrapper<GenerationSubmissionEntity>()
+                .select(GenerationSubmissionEntity::getId, GenerationSubmissionEntity::getScopeKey,
+                        GenerationSubmissionEntity::getKind, GenerationSubmissionEntity::getProjectId)
+                .eq(GenerationSubmissionEntity::getActorUserId, actor.userId())
+                .eq(GenerationSubmissionEntity::getRequestId, requestId)).stream()
+                .filter(row -> row.getScopeKey().equals(requests.scope(context))
+                        || row.getScopeKey().equals(requests.bindingScope(context, row.getProjectId(), kind)))
+                .toList();
+        if (matches.size() > 1) {
+            throw new GenerationJobException(409, "TARGET_CONFIRMATION_REQUIRED", "多个项目使用此编号，请按具体任务取消");
+        }
+        if (matches.isEmpty()) {
             requests.withdraw(requestId, kind, context);
             return new Withdrawal(null, null, "CANCELLED_BEFORE_ACCEPTANCE");
         }
-        var submission = jobs.submission(row.getId());
+        var submission = jobs.submission(matches.getFirst().getId());
         if (submission.kind() != kind) {
             throw GenerationJobException.invalid("请求标识属于其他生成类别");
         }

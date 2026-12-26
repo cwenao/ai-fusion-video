@@ -12,6 +12,10 @@ import java.util.List;
 
 @Mapper
 public interface ResourceRevisionMapper extends BaseMapper<ResourceRevisionEntity> {
+    ResourceRevisionEntity batchVideoWriteback(@Param("project") long project, @Param("shot") long shot,
+                                               @Param("version") int version, @Param("run") String run,
+                                               @Param("parentKind") String parentKind, @Param("parentId") long parentId);
+
     int capture(@Param("row") ResourceRevisionEntity row);
 
     record GenerationChange(String agentType, String parentRunId, Long userId, Long teamId, String frameType) {

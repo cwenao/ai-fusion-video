@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -277,18 +279,20 @@ public class VlmContinuityCriticService {
             tempContactSheet = Files.createTempFile("afv-vlm-sheet-", ".png");
             renderTimestampedContactSheet(sampledFrames, cols, rows, tempContactSheet);
 
-            MediaResource sheetResource = mediaHelper.ingestArtifact(
+            MediaResource sheetResource = mediaHelper.ingestGuide(
                     projectId, tempContactSheet,
                     "contact-sheet-" + normalizedKind + "-" + req.targetId() + ".png",
-                    "image/png", "vlm-sheet", actor);
+                    "image/png", "vlm-sheet", actor,
+                    ArtifactPurpose.ANIMATIC_GUIDE_FRAME, MediaKind.IMAGE);
             String contactSheetMediaId = sheetResource.id();
 
             String tailFrameMediaId = null;
             if (tempTailFrame != null && Files.isRegularFile(tempTailFrame) && Files.size(tempTailFrame) > 0) {
-                MediaResource tailResource = mediaHelper.ingestArtifact(
+                MediaResource tailResource = mediaHelper.ingestGuide(
                         projectId, tempTailFrame,
                         "tail-frame-" + normalizedKind + "-" + req.targetId() + ".png",
-                        "image/png", "vlm-tail", actor);
+                        "image/png", "vlm-tail", actor,
+                    ArtifactPurpose.ANIMATIC_GUIDE_FRAME, MediaKind.IMAGE);
                 tailFrameMediaId = tailResource.id();
             }
 

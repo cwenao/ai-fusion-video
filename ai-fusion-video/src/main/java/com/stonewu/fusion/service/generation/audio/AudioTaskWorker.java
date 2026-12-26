@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.service.ai.google.GoogleRequestUncertainException;
 import com.stonewu.fusion.service.ai.google.GoogleAudioProtocol;
@@ -23,6 +25,9 @@ import java.util.concurrent.Semaphore;
 @RequiredArgsConstructor
 @Slf4j
 public class AudioTaskWorker {
+    @Autowired
+    private DispatchGuard dispatchGuard;
+
     private final AudioTaskRepository tasks;
     private final AudioTaskRunner runner;
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
@@ -61,6 +66,7 @@ public class AudioTaskWorker {
             if (task.getOutputJson() != null) {
                 tasks.finish(task, "COMPLETED", runner.save(task), null);
             } else {
+                dispatchGuard.requireOpen();
                 tasks.received(task, runner.submit(task));
             }
         } catch (GoogleAudioProtocol.InvalidOutput failure) {

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.service.production.ProductionProtocol.Crop;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -407,13 +408,13 @@ public class Artwork {
                 queue.admitOffline(job, original(snapshot), "IMAGE");
                 rawCandidate = Source.from(intake.result(work.resolve("output.png"), "修补候选.png", "image/png",
                         "inpaint-" + job.getId(), s.project(), ResourceCommandContext.user(s.actor(), null),
-                        register -> queue.retainCandidate(job, register)));
+                    ArtifactPurpose.PRE_PRODUCTION_GUIDE, register -> queue.retainCandidate(job, register)));
             }
             var reviewed = difference;
             var candidate = rawCandidate;
             intake.result(result, "美术衍生图.png", "image/png", job.getId(), s.project(),
                     ResourceCommandContext.user(s.actor(), null),
-                    register -> queue.publish(job, register, "IMAGE",
+                    ArtifactPurpose.PRE_PRODUCTION_GUIDE, register -> queue.publish(job, register, "IMAGE",
                             output -> reviewed == null ? output : new Result(output, reviewed, candidate)));
         } finally {
             FileSystemUtils.deleteRecursively(work);

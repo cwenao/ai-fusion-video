@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -594,9 +596,10 @@ public class SpatialStageBlockingService {
             Path guidePng = Files.createTempFile("afv-p3a-stage-guide-", ".png");
             temps.add(guidePng);
             signalHelper.renderStageGuideDualPng(guideSpec, guidePng);
-            MediaResource ingested = mediaHelper.ingestArtifact(
+            MediaResource ingested = mediaHelper.ingestGuide(
                     projectId, guidePng, "stage-guide-shot-" + req.shotId() + ".png", "image/png",
-                    "p3a-stage-guide", actor);
+                    "p3a-stage-guide", actor,
+                    ArtifactPurpose.ANIMATIC_GUIDE_FRAME, MediaKind.IMAGE);
             stageGuideMediaId = ingested.id();
         } catch (IOException ioEx) {
             throw new SupervisionException(500, "STAGE_GUIDE_RENDER_FAILED",

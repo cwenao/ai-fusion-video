@@ -13,7 +13,7 @@ import java.util.List;
 
 public record CanvasMediaInput(int schemaVersion, String nodeRunId, CanvasNodeKind operation,
                                ObjectNode config, Ports inputs, ObjectNode environment) {
-    List<Value> clips(CanvasJson json) {
+    public List<Value> clips(CanvasJson json) {
         List<Value> clips = inputs.at("videos");
         if (!inputs.at("episode").isEmpty()) {
             var frozen = inputs.at("episode").getFirst().data().path("_canvasVideos");

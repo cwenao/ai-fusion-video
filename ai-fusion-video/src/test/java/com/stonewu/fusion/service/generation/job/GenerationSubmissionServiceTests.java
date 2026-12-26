@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.stonewu.fusion.service.editor.EditorEditPolicy;
 
 import cn.hutool.json.JSONObject;
@@ -46,14 +48,11 @@ import org.junit.jupiter.api.Test;
 import com.stonewu.fusion.mapper.generation.GenerationSubmissionMapper;
 import com.stonewu.fusion.mapper.generation.RemoteGenerationJobMapper;
 
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -86,6 +85,13 @@ class GenerationSubmissionServiceTests {
 
     @BeforeEach
     void configure() {
+        var dispatch = mock(PaidDispatchService.class);
+        var snapshot = new ObjectMapper().createObjectNode();
+        when(dispatch.image(any(), any(), any())).thenReturn(
+                new PaidDispatchService.Binding(ArtifactPurpose.PRE_PRODUCTION_GUIDE, snapshot));
+        when(dispatch.video(any(), any(), any())).thenReturn(
+                new PaidDispatchService.Binding(ArtifactPurpose.STANDALONE, snapshot));
+        ReflectionTestUtils.setField(service, "dispatch", dispatch);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 GenerationSubmissionEntity.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), AgentRun.class);

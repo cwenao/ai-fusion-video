@@ -1,5 +1,11 @@
 package com.stonewu.fusion.service.media;
 
+import com.stonewu.fusion.service.canvas.run.media.CanvasMediaInput;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
+import com.stonewu.fusion.entity.generation.GenerationSubmissionEntity;
+import com.stonewu.fusion.mapper.generation.GenerationSubmissionMapper;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.media.MediaBlobEntity;
 import com.stonewu.fusion.entity.media.MediaResourceEntity;
@@ -44,6 +50,13 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class MediaRegistryTransactions {
+    @Autowired
+    private ArtifactProvenance provenance;
+
+    @Autowired
+    private GenerationSubmissionMapper generationSubmissions;
+
+
     private final MediaResourceMapper media;
     private final AssetMediaMapper assetMedia;
     private final MediaBlobMapper blobs;
@@ -128,18 +141,25 @@ public class MediaRegistryTransactions {
     @CacheEvict(value = "mediaResource", allEntries = true)
     public MediaIngestClaim admit(String requestId, Long projectId, String name, MediaFacts facts,
                                   ResourceCommandContext context) {
-        return admitUpload(requestId, projectId, name, facts, context, false);
+        return admitUpload(requestId, projectId, name, facts, context, false, ArtifactPurpose.ORIGINAL_SOURCE);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @CacheEvict(value = "mediaResource", allEntries = true)
+    public MediaIngestClaim admitArtifact(String requestId, Long projectId, String name, MediaFacts facts,
+                                          ResourceCommandContext context, ArtifactPurpose purpose) {
+        return admitUpload(requestId, projectId, name, facts, context, false, purpose);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @CacheEvict(value = "mediaResource", allEntries = true)
     public MediaIngestClaim admitAssetImage(String requestId, Long projectId, String name, MediaFacts facts,
                                             ResourceCommandContext context) {
-        return admitUpload(requestId, projectId, name, facts, context, true);
+        return admitUpload(requestId, projectId, name, facts, context, true, ArtifactPurpose.ORIGINAL_SOURCE);
     }
 
     private MediaIngestClaim admitUpload(String requestId, Long projectId, String name, MediaFacts facts,
-                                         ResourceCommandContext context, boolean assetUpload) {
+                                         ResourceCommandContext context, boolean assetUpload, ArtifactPurpose purpose) {
         validateRequest(requestId);
         if (requestId.startsWith("source:") || requestId.startsWith("generation:") || requestId.startsWith("job:")) {
             throw MediaException.invalid("此幂等键前缀由媒体来源登记保留");
@@ -150,7 +170,7 @@ public class MediaRegistryTransactions {
         var identity = new IntakeIdentity(name, facts, projectId, context);
         String digest = assetUpload ? json.hash(Map.of("assetImage", identity)) : json.hash(identity);
         return receive(requestId, projectId, owner, name, facts, digest,
-                resources.request(context.actor().userId(), requestId), context, null, null, assetUpload);
+                resources.request(context.actor().userId(), requestId), context, null, null, assetUpload, purpose.name());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -166,9 +186,13 @@ public class MediaRegistryTransactions {
         String requestId = "generation:" + origin.kind().name().toLowerCase() + ":" + origin.taskId() + ":" + slot;
         validateRequest(requestId);
         String digest = json.hash(new IntakeIdentity(name, facts, current.projectId(), context));
+        var submission = generationSubmissions.selectOne(Wrappers.<GenerationSubmissionEntity>lambdaQuery()
+                .eq(GenerationSubmissionEntity::getKind, origin.kind().name())
+                .eq(GenerationSubmissionEntity::getTaskId, origin.taskId()));
+        String purpose = submission == null ? null : submission.getPurpose();
         var claim = receive(requestId, current.projectId(), owner, name, facts, digest,
                 resources.request(context.actor().userId(), requestId), context, null, null,
-                generationStorage.isAssetImage(current.kind(), current.context()));
+                generationStorage.isAssetImage(current.kind(), current.context()), purpose);
         return new MediaIngestClaim(claim.resource(), claim.blobId(), claim.epoch(), claim.replay(),
                 claim.actorUserId(), null, origin);
     }
@@ -178,7 +202,15 @@ public class MediaRegistryTransactions {
     public MediaIngestClaim admitJob(MediaJobOrigin origin, String slot, Long projectId, String name, MediaFacts facts,
                                      ResourceCommandContext context) {
         jobs.require(origin.claim(), context, false);
-        Long actualProject = mediaJobs.selectById(origin.claim().id()).getProjectId();
+        var job = mediaJobs.selectById(origin.claim().id());
+        Long actualProject = job.getProjectId();
+        var purpose = switch (job.getKind()) {
+            case "SHOT_RETAKE", "EPISODE_COMPOSE" -> ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT;
+            case "CANVAS_MEDIA" -> provenance.canvasOutput(projectId,
+                    json.read(job.getInputJson(), CanvasMediaInput.class), json);
+            case "COMFY_WORKFLOW_TEST" -> ArtifactPurpose.PRE_PRODUCTION_GUIDE;
+            default -> throw MediaException.invalid("未登记的媒体任务用途");
+        };
         if (!Objects.equals(projectId, actualProject)) {
             throw MediaException.invalid("任务产物的项目归属不符");
         }
@@ -187,7 +219,7 @@ public class MediaRegistryTransactions {
         var owner = access.creation(projectId, context);
         String digest = json.hash(new IntakeIdentity(name, facts, projectId, context));
         var claim = receive(requestId, projectId, owner, name, facts, digest,
-                resources.request(context.actor().userId(), requestId), context, null, null, false);
+                resources.request(context.actor().userId(), requestId), context, null, null, false, purpose.name());
         return new MediaIngestClaim(claim.resource(), claim.blobId(), claim.epoch(), claim.replay(),
                 claim.actorUserId(), null, null, origin);
     }
@@ -209,7 +241,7 @@ public class MediaRegistryTransactions {
         String digest = sourceHash(source, facts);
         return receive(requestId, source.projectId(), new MediaAccessPolicy.Owner(source.ownerType(), source.ownerId()),
                 source.name() + extension(facts.mimeType()), facts, digest, resources.source(source.reference(), true),
-                context, source, null, source.reference().type().asset());
+                context, source, null, source.reference().type().asset(), ArtifactPurpose.ORIGINAL_SOURCE.name());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -254,7 +286,7 @@ public class MediaRegistryTransactions {
             }
         }
         var claim = receive(requestId, source.projectId(), owner, "预览.png", facts, hash,
-                existing, context, null, source, assetMedia.belongsToAsset(source.id()));
+                existing, context, null, source, assetMedia.belongsToAsset(source.id()), ArtifactPurpose.PRE_PRODUCTION_GUIDE.name());
         int changed = previewJobs.update(Wrappers.<MediaPreviewJobEntity>lambdaUpdate()
                 .eq(MediaPreviewJobEntity::getJobId, origin.claim().id())
                 .and(condition -> condition.isNull(MediaPreviewJobEntity::getOutputResourceId)
@@ -272,7 +304,7 @@ public class MediaRegistryTransactions {
                                      MediaFacts facts,
                                      String digest, Optional<MediaResourceRepository.Row> existing,
                                      ResourceCommandContext context, MediaSourceSnapshot source,
-                                     MediaResource previewSource, boolean assetStorage) {
+                                     MediaResource previewSource, boolean assetStorage, String purpose) {
         MediaResource resource;
         String blobId = UUID.randomUUID().toString();
         long epoch = 1;
@@ -285,6 +317,14 @@ public class MediaRegistryTransactions {
             } else if (!Objects.equals(resource.projectId(),
                     projectId) || resource.ownerType() != owner.type() || resource.ownerId() != owner.id()) {
                 throw new MediaException(409, "MEDIA_SOURCE_CHANGED", "来源归属与已登记媒体不一致");
+            }
+            // 接管未完成的登记也不能把同一请求更换用途。旧行保持未知，不用新请求补签。
+            var stored = media.selectById(resource.id());
+            if (stored == null) {
+                throw new MediaException(404, "MEDIA_NOT_FOUND", "原媒体已删除，请重新登记");
+            }
+            if (stored.getPurpose() != null && !stored.getPurpose().equals(purpose)) {
+                throw new MediaException(409, "MEDIA_REQUEST_CONFLICT", "该请求已登记其他素材用途");
             }
             if (!previous.requestHash().equals(digest)) {
                 throw new MediaException(409, "MEDIA_REQUEST_CONFLICT", "幂等键已用于不同的媒体内容或作用域");
@@ -322,6 +362,7 @@ public class MediaRegistryTransactions {
                     .durationMs(facts.durationMs())
                     .hasAudio(facts.hasAudio())
                     .blobId(blobId)
+                    .purpose(purpose)
                     .origin(context.origin())
                     .agentRunId(context.agentRunId())
                     .toolCallId(context.toolCallId())

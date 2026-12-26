@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -65,6 +68,9 @@ import java.util.Objects;
  */
 @Service
 public class AnimaticAndTimelineService {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     @Autowired
     private StoryboardMutationGateway gateway;
 
@@ -495,10 +501,11 @@ public class AnimaticAndTimelineService {
                         "-ac", "1",
                         "-ar", "44100",
                         tempAudio.toAbsolutePath().toString()), 30);
-                MediaResource guideRes = mediaHelper.ingestArtifact(
+                MediaResource guideRes = mediaHelper.ingestGuide(
                         projectId, tempAudio,
                         "dialogue-guide-shot-" + req.shotId() + ".wav",
-                        "audio/wav", "p2a-vo-guide", actor);
+                        "audio/wav", "p2a-vo-guide", actor, ArtifactPurpose.TABLE_READ_VOICE_SAMPLE,
+                        MediaKind.AUDIO);
                 resolvedMediaId = guideRes.id();
             } else {
                 resolvedMediaId = mediaHelper.normalizeAndVerifyProjectMedia(projectId, req.audioMediaId());
@@ -782,10 +789,10 @@ public class AnimaticAndTimelineService {
             Phase2aManagedMediaHelper.ProbeSummary outProbe = mediaHelper.probeFile(finalMp4);
             double measuredTotal = outProbe.durationSec() > 0 ? outProbe.durationSec() : totalDur;
 
-            MediaResource animaticMedia = mediaHelper.ingestArtifact(
+            MediaResource animaticMedia = mediaHelper.ingestGuide(
                     projectId, finalMp4,
                     "animatic-manifest-" + manifest.id() + ".mp4",
-                    "video/mp4", "p2a-animatic", actor);
+                    "video/mp4", "p2a-animatic", actor, ArtifactPurpose.PRE_PRODUCTION_GUIDE, MediaKind.VIDEO);
 
             return recordAnimaticRenderTx(projectId, manifest.id(), animaticMedia.id(),
                     measuredTotal, manifest.videoClips().size(), timecodeMap,
@@ -855,6 +862,7 @@ public class AnimaticAndTimelineService {
         }
         requireShotWriteAuthorized(projectId, shotId, humanAction);
         String verifiedMediaId = mediaHelper.normalizeAndVerifyProjectMedia(projectId, newMediaId);
+        provenance.requireFinal(verifiedMediaId);
 
         List<TimelineManifestEntity> candidates = manifestMapper.selectList(
                 Wrappers.<TimelineManifestEntity>lambdaQuery()
@@ -1141,6 +1149,9 @@ public class AnimaticAndTimelineService {
             throw SupervisionException.invalid("时间线视频轨为空，无法渲染粗剪");
         }
 
+        manifest.videoClips().forEach(clip -> provenance.requireFinal(clip.mediaResourceId()));
+        manifest.dialogueClips().forEach(clip -> provenance.requireFinal(clip.mediaResourceId()));
+        manifest.bgmSfxClips().forEach(clip -> provenance.requireFinal(clip.mediaResourceId()));
         int width = manifest.width();
         int height = manifest.height();
         int fps = manifest.fps();
@@ -1207,10 +1218,11 @@ public class AnimaticAndTimelineService {
             Phase2aManagedMediaHelper.ProbeSummary finalProbe = mediaHelper.probeFile(finalMp4);
             double measuredTotal = finalProbe.durationSec() > 0 ? finalProbe.durationSec() : totalDur;
 
-            MediaResource rcMedia = mediaHelper.ingestArtifact(
+            MediaResource rcMedia = mediaHelper.ingestGuide(
                     projectId, finalMp4,
                     "rough-cut-manifest-" + manifest.id() + ".mp4",
-                    "video/mp4", "p2a-roughcut", actor);
+                    "video/mp4", "p2a-roughcut", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO);
 
             return recordRoughCutRenderTx(projectId, manifest.id(), rcMedia.id(),
                     measuredTotal, manifest.videoClips().size(), timecodeMap, actor.userId());

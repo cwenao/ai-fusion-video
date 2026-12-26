@@ -1,5 +1,11 @@
 package com.stonewu.fusion.service.supervision;
 
+import java.util.ArrayList;
+import com.stonewu.fusion.service.resource.model.ResourceHeader;
+import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.mapper.resource.ResourceRevisionMapper;
+import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -54,6 +60,9 @@ import static com.stonewu.fusion.service.supervision.ApprovalScope.*;
 @Service
 @RequiredArgsConstructor
 public class ApprovalDependencyDigestService {
+    @Autowired
+    private ResourceRevisionMapper revisions;
+
     private final CanvasJson json;
     private final TargetGovernanceService governance;
     private final ResourceReadRepository resources;
@@ -303,6 +312,34 @@ public class ApprovalDependencyDigestService {
     }
 
     public Evidence target(long project, String kind, long id) {
+        return target(project, kind, id, null);
+    }
+
+    // 同批次的另一镜已经写回。只还原写回产生的两个输出字段和修订号，其余依赖全部取当前值。
+    private StoryboardItem batchInput(long project, StoryboardItem shot, String run, ResourceHeader parent) {
+        if (run == null || shot.getGeneratedVideoUrl() == null) {
+            return shot;
+        }
+        var revision = revisions.batchVideoWriteback(project, shot.getId(), shot.getVersion(), run,
+                parent.resourceType().code(), parent.resourceId());
+        if (revision == null) {
+            return shot;
+        }
+        var after = json.read(revision.getAfterJson(), JsonNode.class);
+        if (!shot.getGeneratedVideoUrl().equals(after.path("generatedVideoUrl").textValue())
+                || !Objects.equals(shot.getVideoPrompt(), after.path("videoPrompt").textValue())) {
+            return shot;
+        }
+        var before = json.read(revision.getBeforeJson(), JsonNode.class);
+        var original = new StoryboardItem();
+        BeanUtils.copyProperties(shot, original);
+        original.setVersion(shot.getVersion() - 1);
+        original.setGeneratedVideoUrl(before.path("generatedVideoUrl").textValue());
+        original.setVideoPrompt(before.path("videoPrompt").textValue());
+        return original;
+    }
+
+    private Evidence target(long project, String kind, long id, String run) {
         var scope = ApprovalScope.of(kind);
         if (scope == SHOT_SIGNOFF) {
             return visual(project, ownedShot(project, id), scope);
@@ -342,12 +379,37 @@ public class ApprovalDependencyDigestService {
                         .eq(StoryboardItem::getStoryboardSceneId, id).orderByAsc(StoryboardItem::getId));
                 default -> throw stale();
             };
-            state.put("shots", items.stream().map(shot -> visual(project, shot, SHOT_SIGNOFF).dependencyDigest()).toList());
+            var digests = new ArrayList<String>();
+            int revision = header.version();
+            for (var shot : items) {
+                var input = batchInput(project, shot, run, header);
+                // 每笔同批回填同时推进一次父资源空修订。其余修订仍须使原审批失效。
+                revision -= shot.getVersion() - input.getVersion();
+                digests.add(visual(project, input, SHOT_SIGNOFF).dependencyDigest());
+            }
+            state.put("shots", digests);
+            if (revision != header.version()) {
+                state.put("target", new ResourceHeader(type, id, project, revision, header.deleted()));
+                return evidence(scope, project, revision, state);
+            }
         }
         return evidence(scope, project, header.version(), state);
     }
 
+    public static String routingDigest(CanvasJson json, ShotTierRoutingPlanEntity plan) {
+        return json.hash(Arrays.asList(ApprovalScope.ROUTING_PLAN, plan.getProjectId(), plan.getShotId(),
+                plan.getTargetVersion(), plan.getPlanVersion(), plan.getPurpose(), plan.getShotTier(),
+                plan.getSelectedModelCode(), plan.getSelectedGenerationMode(), plan.getDialectFamily(),
+                plan.getCompiledDialectPrompt(), json.read(plan.getReferenceBindingsJson(), JsonNode.class),
+                json.read(plan.getFallbackChainJson(), JsonNode.class), plan.getAttemptIndex(),
+                json.read(plan.getFrozenQuoteJson(), JsonNode.class)));
+    }
+
     private Evidence decision(DecisionInboxEntity row, List<Long> ids) {
+        return decision(row, ids, null);
+    }
+
+    private Evidence decision(DecisionInboxEntity row, List<Long> ids, String run) {
         long project = row.getProjectId();
         String kind = row.getTargetKind();
         if ("BUDGET_EXCEEDED".equals(row.getCategory())) {
@@ -362,7 +424,7 @@ public class ApprovalDependencyDigestService {
         if (kind == null || ids.isEmpty()) {
             throw stale();
         }
-        var targets = ids.stream().distinct().sorted().map(id -> target(project, kind, id)).toList();
+        var targets = ids.stream().distinct().sorted().map(id -> target(project, kind, id, run)).toList();
         return evidence(ApprovalScope.of(kind), project, targets.getFirst().targetVersion(),
                 targets.size() == 1
                         ? json.read(targets.getFirst().snapshot(), JsonNode.class)
@@ -370,7 +432,11 @@ public class ApprovalDependencyDigestService {
     }
 
     public boolean current(DecisionInboxEntity row, List<Long> ids) {
-        var live = decision(row, ids);
+        return current(row, ids, null);
+    }
+
+    public boolean current(DecisionInboxEntity row, List<Long> ids, String run) {
+        var live = decision(row, ids, run);
         return live.scope().name().equals(row.getApprovalScope()) && row.getEvidenceSnapshotJson() != null
                 && live.matches(row.getTargetVersion(), row.getDependencyDigest())
                 && json.hash(json.read(row.getEvidenceSnapshotJson(), JsonNode.class)).equals(row.getDependencyDigest());

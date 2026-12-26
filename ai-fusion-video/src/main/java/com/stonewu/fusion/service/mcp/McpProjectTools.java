@@ -290,7 +290,7 @@ class McpProjectTools {
         String kind = args.path("kind").asText();
         return switch (tool) {
             case PRODUCTION_SCENE, PRODUCTION_CAPABILITIES, PRODUCTION_PLAN, PRODUCTION_TAKE,
-                 PRODUCTION_PROPOSE, PRODUCTION_EXECUTE, EDITOR_CAMERA_LIST, EDITOR_CAMERA_SUGGEST,
+                 PRODUCTION_PROPOSE, EDITOR_CAMERA_LIST, EDITOR_CAMERA_SUGGEST,
                  EDITOR_DOCUMENT_LIST, EDITOR_DOCUMENT_GET,
                  EDITOR_PROPOSAL_GET -> Outcome.read(production.execute(tool, grant, args, key));
             case WORKSPACE_GET -> Outcome.read(resources.workspace(grant, credentials.canWrite(grant)));
@@ -328,9 +328,13 @@ class McpProjectTools {
             }
             case ASSET_IMAGE_GENERATE, ASSET_IMAGE_BATCH_GENERATE, STORYBOARD_VIDEO_GENERATE,
                  STORYBOARD_VIDEO_BATCH_GENERATE -> new Outcome(generation.start(grant, tool, args, key), null);
+            case PRODUCTION_EXECUTE -> Outcome.read(generation.confirmed(grant, tool, args,
+                    () -> production.execute(tool, grant, args, key)));
+            case STORYBOARD_RETAKE_GENERATE -> Outcome.read(generation.confirmed(grant, tool, args,
+                    () -> retakes.execute(tool.retake, args, grant.actor())));
             case STORYBOARD_RETAKE_INSPECT, STORYBOARD_RETAKE_OPEN, STORYBOARD_RETAKE_STATUS,
                  STORYBOARD_RETAKE_MARK, STORYBOARD_RETAKE_BIND, STORYBOARD_RETAKE_OPTIONS,
-                 STORYBOARD_RETAKE_PLAN, STORYBOARD_RETAKE_GENERATE, STORYBOARD_RETAKE_PREVIEW,
+                 STORYBOARD_RETAKE_PLAN, STORYBOARD_RETAKE_PREVIEW,
                  STORYBOARD_RETAKE_UNDO, STORYBOARD_RETAKE_CANCEL, STORYBOARD_RETAKE_APPLY,
                  STORYBOARD_RETAKE_MEASURE, STORYBOARD_RETAKE_RESTORE ->
                     Outcome.read(retakes.execute(tool.retake, args, grant.actor()));

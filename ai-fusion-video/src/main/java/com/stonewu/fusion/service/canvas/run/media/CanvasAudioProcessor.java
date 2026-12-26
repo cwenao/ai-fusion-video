@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.canvas.run.media;
 
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
 import cn.hutool.json.JSONUtil;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.ai.sonilo.SoniloAudioClient;
@@ -25,6 +27,7 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class CanvasAudioProcessor {
+    private final DispatchGuard dispatchGuard;
     private final CanvasMediaJobs tasks;
     private final MediaJobRepository jobs;
     private final MediaResourceQueries media;
@@ -51,6 +54,7 @@ public class CanvasAudioProcessor {
         if (original.isEmpty()) {
             var value = input.inputs().at("video").getFirst();
             sources.authorize(value, job.context().actor(), true);
+            tasks.requireLocalEdit(job.projectId(), input);
             var resource = media.get(value.mediaId(), job.context().actor());
             long maximum = input.operation() == CanvasNodeKind.MUSIC_GENERATION ? 360000 : 180000;
             if (resource.content().durationMs() == null || resource.content().durationMs() < 3000 || resource.content()
@@ -62,6 +66,13 @@ public class CanvasAudioProcessor {
             sources.authorize(value, job.context().actor(), true);
             var intent = tasks.beginAudio(job.claim());
             if (!intent.created()) {
+                return;
+            }
+            // 意图提交与外部调用之间也可能停发。此时可确定尚未发送，直接结束并释放许可。
+            try {
+                dispatchGuard.requireOpen();
+            } catch (SupervisionException paused) {
+                tasks.finish(job.claim(), "FAILED", paused.getMessage(), null, false);
                 return;
             }
             String prompt = input.config().path("prompt").asText("");

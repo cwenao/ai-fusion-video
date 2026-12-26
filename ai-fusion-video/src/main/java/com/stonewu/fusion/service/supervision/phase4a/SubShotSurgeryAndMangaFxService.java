@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -276,7 +278,7 @@ public class SubShotSurgeryAndMangaFxService {
         }
         StoryboardItem shot = ownership.requireOwnedShot(projectId, req.shotId());
         ShotSnapshot original = ShotSnapshot.of(shot);
-        String sourceMediaId = ownership.verifyRequiredManagedMedia(projectId, req.sourceVideoMediaId(), "sourceVideoMediaId");
+        String sourceMediaId = ownership.requireFinalMedia(projectId, req.sourceVideoMediaId(), "sourceVideoMediaId");
         String strategy = normalizeEnum(req.surgeryStrategy(), VALID_STRATEGIES, "TAIL_BRIDGE_GEN", "surgeryStrategy");
         RenderLock initialLock = ownership.verifyRender(projectId, shot, req.holderId(), req.overrideToken(), humanAction);
 
@@ -309,9 +311,10 @@ public class SubShotSurgeryAndMangaFxService {
             long anchorMs = Math.max(anchorRange.startMs(), anchorRange.endMs() - 80L);
             anchorPng = Files.createTempFile("afv-p4a-anchor-", ".png");
             compositor.extractFrameAtMsPng(tempVideo, anchorMs, anchorPng);
-            anchorMediaId = mediaHelper.ingestArtifact(
+            anchorMediaId = mediaHelper.ingestGuide(
                     projectId, anchorPng, "shot-" + req.shotId() + "-bridge-anchor.png", "image/png",
-                    "p4a-anchor", actor).id();
+                    "p4a-anchor", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.IMAGE).id();
         } catch (IOException ex) {
             throw SupervisionException.invalid("亚镜头探测或锚点帧提取失败: " + ex.getMessage());
         } finally {
@@ -362,9 +365,15 @@ public class SubShotSurgeryAndMangaFxService {
         StoryboardItem shot = ownership.requireOwnedShot(projectId, plan.getShotId());
         ShotSnapshot original = ShotSnapshot.of(shot);
 
-        String bridgeMediaId = (req != null && hasText(req.bridgeClipMediaId()))
-                ? ownership.verifyRequiredManagedMedia(projectId, req.bridgeClipMediaId(), "bridgeClipMediaId")
+        String rawBridge = (req != null && hasText(req.bridgeClipMediaId()))
+                ? req.bridgeClipMediaId()
                 : plan.getBridgeClipMediaId();
+        ownership.requireFinalMedia(projectId, plan.getSourceVideoMediaId(), "sourceVideoMediaId");
+        String bridgeMediaId = hasText(rawBridge)
+                ? ownership.requireFinalMedia(projectId, rawBridge, "bridgeClipMediaId") : null;
+        if (hasText(plan.getExtractedBridgeAnchorMediaId())) {
+            ownership.requireFinalMedia(projectId, plan.getExtractedBridgeAnchorMediaId(), "bridgeAnchor");
+        }
         double speedFactor = (req == null || req.speedFactor() == null) ? 1.0 : req.speedFactor();
         if (!Double.isFinite(speedFactor) || speedFactor < 0.5 || speedFactor > 2.0) {
             throw SupervisionException.invalid("speedFactor 必须在 [0.5, 2.0] 范围内");
@@ -409,9 +418,10 @@ public class SubShotSurgeryAndMangaFxService {
             if (!outProbe.hasVideo() || outProbe.durationSec() <= 0.0) {
                 throw SupervisionException.invalid("缝合输出成片无效");
             }
-            splicedMediaId = mediaHelper.ingestArtifact(
+            splicedMediaId = mediaHelper.ingestGuide(
                     projectId, outMp4, "shot-" + plan.getShotId() + "-spliced.mp4", "video/mp4",
-                    "p4a-splice", actor).id();
+                    "p4a-splice", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO).id();
             probeNote = String.format(Locale.ROOT, "已完成 %s 缝合，成片时长 %.2fs (%dx%d)",
                     plan.getSurgeryStrategy(), outProbe.durationSec(),
                     outProbe.width() == null ? w : outProbe.width(),
@@ -497,7 +507,7 @@ public class SubShotSurgeryAndMangaFxService {
         if (req.partnerMediaIds() != null) {
             for (String p : req.partnerMediaIds()) {
                 if (hasText(p)) {
-                    verifiedPartners.add(ownership.verifyRequiredManagedMedia(projectId, p, "partnerMediaId"));
+                    verifiedPartners.add(ownership.requireFinalMedia(projectId, p, "partnerMediaId"));
                 }
             }
         }
@@ -556,7 +566,7 @@ public class SubShotSurgeryAndMangaFxService {
         String rawSrc = hasText(req.sourceVideoMediaId())
                 ? req.sourceVideoMediaId()
                 : Phase2aManagedMediaHelper.shotVideoReference(shot);
-        String sourceMediaId = ownership.verifyRequiredManagedMedia(projectId, rawSrc, "sourceVideoMediaId");
+        String sourceMediaId = ownership.requireFinalMedia(projectId, rawSrc, "sourceVideoMediaId");
 
         boolean apply = Boolean.TRUE.equals(req.applyToTimeline());
         RenderLock initialLock = ownership.verifyRender(projectId, shot, req.holderId(), req.overrideToken(), humanAction);
@@ -582,7 +592,7 @@ public class SubShotSurgeryAndMangaFxService {
             List<Path> partnerFiles = new ArrayList<>();
             List<Boolean> partnerIsVideo = new ArrayList<>();
             for (String pid : partnerIds) {
-                String verified = ownership.verifyRequiredManagedMedia(projectId, pid, "partnerMediaId");
+                String verified = ownership.requireFinalMedia(projectId, pid, "partnerMediaId");
                 Path pf = mediaHelper.copyManagedMediaToTemp(projectId, verified, actor, "afv-p4a-fx-p-", ".bin");
                 tempFiles.add(pf);
                 boolean isVid = false;
@@ -615,9 +625,10 @@ public class SubShotSurgeryAndMangaFxService {
             if (!outProbe.hasVideo() || outProbe.durationSec() <= 0.0) {
                 throw SupervisionException.invalid("动效合成输出视频无效");
             }
-            renderedMediaId = mediaHelper.ingestArtifact(
+            renderedMediaId = mediaHelper.ingestGuide(
                     projectId, outMp4, "shot-" + req.shotId() + "-mangafx.mp4", "video/mp4",
-                    "p4a-mangafx", actor).id();
+                    "p4a-mangafx", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO).id();
         } catch (IOException ex) {
             throw SupervisionException.invalid("漫剧原生动效渲染失败: " + ex.getMessage());
         } finally {
@@ -678,7 +689,7 @@ public class SubShotSurgeryAndMangaFxService {
                                                    long estimatedDurationMs, String diagnosisNote) {
         ownership.requireProjectId(projectId);
         ownership.requireOwnedShot(projectId, shotId);
-        String verifiedMedia = ownership.verifyRequiredManagedMedia(projectId, sourceVideoMediaId, "sourceVideoMediaId");
+        String verifiedMedia = ownership.requireFinalMedia(projectId, sourceVideoMediaId, "sourceVideoMediaId");
         SubShotSurgeryPlanEntity existing = surgeryMapper.selectOne(Wrappers.<SubShotSurgeryPlanEntity>lambdaQuery()
                 .eq(SubShotSurgeryPlanEntity::getProjectId, projectId)
                 .eq(SubShotSurgeryPlanEntity::getShotId, shotId)

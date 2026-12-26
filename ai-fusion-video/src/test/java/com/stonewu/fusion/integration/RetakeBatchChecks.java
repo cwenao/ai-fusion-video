@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.ai.AiModel;
@@ -73,6 +74,8 @@ final class RetakeBatchChecks {
         when(capabilities.resolveVideoCapability(model)).thenReturn(capability);
         var images = context.getBean(StoryboardVideoReferences.class);
         when(images.draft(any(), eq(OWNER))).thenReturn(new StoryboardVideoReferences.Draft(shot.data(), List.of(), List.of()));
+        var dispatch = context.getBean(PaidDispatchService.class);
+        when(dispatch.route(71L, shotId)).thenReturn(new PaidDispatchService.Route(null, model));
         var submissions = context.getBean(GenerationSubmissionService.class);
         try {
             var quote = service.execute(PLAN, args, OWNER);

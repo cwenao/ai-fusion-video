@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.ai.comfyui.test;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.entity.ai.ComfyUiTestWithdrawalEntity;
 
 import com.stonewu.fusion.mapper.media.MediaJobMapper;
@@ -35,6 +37,9 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class ComfyUiTestService {
+    @Autowired
+    private DispatchGuard dispatchGuard;
+
     private final MediaJobMapper mediaJobs;
     private final ComfyUiTestRunMapper testRuns;
     private final ComfyUiTestWithdrawalMapper withdrawals;
@@ -67,6 +72,7 @@ public class ComfyUiTestService {
             }
             return view(runs.get(existing.getId()));
         }
+        dispatchGuard.requireOpen();
         if (withdrawals.exists(Wrappers.<ComfyUiTestWithdrawalEntity>lambdaQuery()
                 .eq(ComfyUiTestWithdrawalEntity::getActorUserId, actor.userId())
                 .eq(ComfyUiTestWithdrawalEntity::getRequestKey, requestKey))) {

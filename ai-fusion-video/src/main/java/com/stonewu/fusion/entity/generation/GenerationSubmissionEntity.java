@@ -133,4 +133,6 @@ public class GenerationSubmissionEntity {
      */
     @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private String canvasInvocationKey;
+    private String purpose;
+    private String routingSnapshotJson;
 }

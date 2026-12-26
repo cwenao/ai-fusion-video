@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.system;
 
+import com.stonewu.fusion.service.supervision.DispatchGuard;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.stonewu.fusion.common.BusinessException;
@@ -179,6 +180,9 @@ public class SystemConfigService {
     }
 
     private void prepare(Map<String, String> prepared, String key, String value) {
+        if (DispatchGuard.KEY.equalsIgnoreCase(key) && !"true".equals(value) && !"false".equals(value)) {
+            throw new BusinessException(400, "请选择开启或关闭生成暂停开关");
+        }
         if (PromptTemplateService.ownsKey(key)) {
             throw new BusinessException(400, "请在提示词模板管理中保存模板");
         }

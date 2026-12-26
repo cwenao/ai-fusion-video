@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.production;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.entity.production.ProductionEntry;
 import com.stonewu.fusion.service.editor.EditorProtocol.Scope;
 import com.stonewu.fusion.service.storyboard.ShotVideoState;
@@ -16,6 +18,9 @@ import static com.stonewu.fusion.service.production.ProductionStore.*;
 @Component
 @RequiredArgsConstructor
 public class ShotSelections {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final ProductionStore db;
     private final SelectionStages stages;
     private final ProductionStages workflow;
@@ -89,6 +94,7 @@ public class ShotSelections {
         }
         var facts = inbox.measured(take);
         db.verify(s, facts.source(), "VIDEO");
+        provenance.requireFinal(facts.source().mediaId());
         return new Resolved(data.cuts().regions().get(index), facts, scene.episode());
     }
 
@@ -105,6 +111,7 @@ public class ShotSelections {
                 : List.of(still.background(), still.overlay());
         for (var source : sources) {
             var image = db.verify(s, source, "IMAGE").content();
+            provenance.requireFinal(source.mediaId());
             if (!Set.of("image/png", "image/jpeg").contains(image.mimeType())
                     || image.width() > 4096 || image.height() > 4096) {
                 throw invalid("静帧需使用长宽不超过 4096 像素的 PNG 或 JPEG 图片");

@@ -54,6 +54,8 @@ final class McpProjectPhase4bSchemas {
                 required(params, required, "sessionId", ID);
                 required(params, required, "holderId", SHORT_TOKEN);
                 params.put("completedGateCodes", array(SHORT_TOKEN, 0, 16));
+                params.put("gateCodes", array(SHORT_TOKEN, 0, 16));
+                params.put("passedGateCodes", array(SHORT_TOKEN, 0, 16));
                 params.put("abort", BOOLEAN);
                 params.put("commitNote", Map.of("type", "string", "maxLength", 1000));
             }

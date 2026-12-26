@@ -134,6 +134,7 @@ class RetakeTasks {
             if (state.source == null) {
                 throw new BusinessException("候选尚未就绪或已不可用，请重新选择");
             }
+            media.check(scope, state.source(), MediaKind.VIDEO, false);
             if (item.index() == null) {
                 var index = media.inspect(scope, state.source);
                 draft.index.compatible(index);

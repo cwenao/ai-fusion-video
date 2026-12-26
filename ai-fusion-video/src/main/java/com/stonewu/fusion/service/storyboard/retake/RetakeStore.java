@@ -125,6 +125,7 @@ class RetakeStore {
     }
 
     RetakeDraft replay(Request request) {
+        access.requireProjectEditor(request.scope.projectId(), request.scope.actor());
         var row = rows.selectOne(Wrappers.<StoryboardRetake>lambdaQuery()
                 .eq(StoryboardRetake::getActorUserId, request.scope.actor().userId())
                 .eq(StoryboardRetake::getRequestId, request.requestId));
@@ -163,6 +164,7 @@ class RetakeStore {
     }
 
     void apply(Request request, RetakeDraft draft, Verified result) {
+        media.requireMaster(result.master());
         draft.adoptedFrames = draft.edits.stream().mapToInt(edit -> edit.target().length()).sum();
         draft.appliedId = draft.previewId;
         patch(request, draft, result.master(), result.poster().url(), true);

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.mapper.generation.GenerationWithdrawalMapper;
 import com.stonewu.fusion.mapper.system.UserMapper;
@@ -23,6 +24,16 @@ public class GenerationRequestRepository {
         return json.hash(List.of(context.actor().userId(),
                 context.actor().teamId() == null ? "personal" : context.actor().teamId(),
                 context.origin(), context.canvasId() == null ? "generation" : context.canvasId()));
+    }
+
+    public String bindingScope(ResourceCommandContext context, Long project, GenerationKind kind) {
+        String base = scope(context);
+        if (project == null || !"user".equals(context.origin())) {
+            return base;
+        }
+        var credential = PrincipalScope.current();
+        String principal = credential == null ? base : credential.principal().key();
+        return json.hash(List.of(base, principal, project, kind.name()));
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

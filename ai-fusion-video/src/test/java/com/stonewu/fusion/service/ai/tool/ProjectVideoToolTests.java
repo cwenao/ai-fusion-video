@@ -91,6 +91,7 @@ class ProjectVideoToolTests {
             assertThat(JSONUtil.parseObj(query.execute("{\"modelId\":99}", context)).getStr("status"))
                     .isEqualTo("error");
 
+            when(submissions.routedModel(5L, shot, "shot-" + shot)).thenReturn(chosen);
             var task = submit(shot, context);
             assertThat(task.getModelId()).isEqualTo(42L);
             assertThat(task.getFirstFrameImageUrl()).isEqualTo("media://frame-" + shot);
@@ -115,10 +116,11 @@ class ProjectVideoToolTests {
     }
 
     @Test
-    void projectRequestWithoutAnExplicitVideoModelUsesTheConfiguredDefault() {
+    void projectRequestWithoutExplicitModelUsesTheShotRoute() {
         when(models.getDefaultByType(3)).thenReturn(AiModel.builder().id(99L).modelType(3).status(1).build());
         start(Map.of("selectedStoryboardItemIds", List.of(75)));
-        assertThat(submit(75L, child(75L)).getModelId()).isEqualTo(99L);
+        when(submissions.routedModel(5L, 75L, "shot-75")).thenReturn(AiModel.builder().id(42L).modelType(3).status(1).build());
+        assertThat(submit(75L, child(75L)).getModelId()).isEqualTo(42L);
     }
 
     private void start(Map<String, Object> parameters) {

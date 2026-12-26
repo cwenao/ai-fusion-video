@@ -199,6 +199,11 @@ public class DecisionInboxService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public boolean approvedAnimatic(Long projectId, Long decisionId, Long manifestId, String mediaId) {
+        return approvedAnimatic(projectId, decisionId, manifestId, mediaId, null);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public boolean approvedAnimatic(Long projectId, Long decisionId, Long manifestId, String mediaId, String run) {
         var entity = requireEntity(projectId, decisionId);
         if (!"APPROVED_LOCKED".equals(entity.getStatus()) || !"ANIMATIC_PRE_VIZ".equals(entity.getCategory())
                 || !ApprovalScope.EPISODE_CUT.name().equals(entity.getApprovalScope())
@@ -212,7 +217,7 @@ public class DecisionInboxService {
             return false;
         }
         try {
-            return dependencies.current(entity, collectTargetIds(entity));
+            return dependencies.current(entity, collectTargetIds(entity), run);
         } catch (CanvasException missing) {
             if (missing.getErrorCode() == CanvasErrorCode.RESOURCE_DELETED) {
                 return false;

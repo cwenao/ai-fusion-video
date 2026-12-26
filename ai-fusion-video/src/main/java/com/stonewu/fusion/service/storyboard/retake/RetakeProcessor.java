@@ -72,6 +72,7 @@ public class RetakeProcessor {
                     store(scope, claim, "preview", result.preview(), MediaKind.VIDEO),
                     store(scope, claim, "poster", result.poster(), MediaKind.IMAGE),
                     result.verifiedFrames(), result.audioPackets(), elapsed(job, start));
+            media.requireMaster(verified.master());
             new TransactionTemplate(transactions).executeWithoutResult(status -> {
                 store.requirePreviewTarget(scope, true);
                 media.requireEditableCandidates(scope, unique.keySet());

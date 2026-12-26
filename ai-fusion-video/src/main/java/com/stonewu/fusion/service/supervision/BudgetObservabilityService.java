@@ -50,6 +50,7 @@ import java.util.function.Supplier;
 @Service
 @RequiredArgsConstructor
 public class BudgetObservabilityService {
+    public static final int DEFAULT_IMAGE_COST = 10;
     @Autowired
     private ApprovalDependencyDigestService dependencies;
 
@@ -116,7 +117,7 @@ public class BudgetObservabilityService {
                 .maxComputeUnits(1000)
                 .warningThresholdPct(80)
                 .consumedUnits(0)
-                .imageUnitCost(10)
+                .imageUnitCost(DEFAULT_IMAGE_COST)
                 .videoUnitCost(50)
                 .imageRuns(0)
                 .videoRuns(0)
@@ -250,7 +251,7 @@ public class BudgetObservabilityService {
         }
         int unitCost = "STORYBOARD_VIDEO".equalsIgnoreCase(operationType)
                 ? (budget.getVideoUnitCost() == null ? 50 : budget.getVideoUnitCost())
-                : (budget.getImageUnitCost() == null ? 10 : budget.getImageUnitCost());
+                : (budget.getImageUnitCost() == null ? DEFAULT_IMAGE_COST : budget.getImageUnitCost());
         int required = safeCount * unitCost;
         int consumed = budget.getConsumedUnits() == null ? 0 : budget.getConsumedUnits();
         int maxUnits = budget.getMaxComputeUnits() == null ? 1000 : budget.getMaxComputeUnits();
@@ -486,7 +487,7 @@ public class BudgetObservabilityService {
                 consumed,
                 remaining,
                 pct,
-                budget.getImageUnitCost() == null ? 10 : budget.getImageUnitCost(),
+                budget.getImageUnitCost() == null ? DEFAULT_IMAGE_COST : budget.getImageUnitCost(),
                 budget.getVideoUnitCost() == null ? 50 : budget.getVideoUnitCost(),
                 budget.getImageRuns() == null ? 0 : budget.getImageRuns(),
                 budget.getVideoRuns() == null ? 0 : budget.getVideoRuns(),

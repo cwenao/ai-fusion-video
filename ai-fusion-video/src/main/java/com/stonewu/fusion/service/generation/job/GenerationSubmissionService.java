@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.generation.ProjectGenerationScope;
 import com.stonewu.fusion.service.editor.EditorEditPolicy;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -54,6 +56,9 @@ import java.util.stream.Stream;
 @Service
 @Slf4j
 public class GenerationSubmissionService {
+    @Autowired
+    private PaidDispatchService dispatch;
+
     private final GenerationSubmissionMapper submissions;
     private final RemoteGenerationJobMapper remoteJobs;
     private final CanvasJson json;
@@ -199,13 +204,38 @@ public class GenerationSubmissionService {
         return submitImage(task, requestId, context, nodeRunId, model, apiHash, null);
     }
 
+    public void requireProductionRoutes(long project, List<Long> ids, Map<Long, String> signed) {
+        for (long id : ids) {
+            var plan = dispatch.route(project, id).plan();
+            if (signed == null || !plan.getRoutingDigest().equals(signed.get(id))) {
+                throw new SupervisionException(409, "ROUTING_PLAN_STALE", "请重新预检并授权整场计划", Map.of());
+            }
+        }
+    }
+
+    public Map<Long, String> routeDigests(long project, List<Long> ids) {
+        return dispatch.routeDigests(project, ids);
+    }
+
+    public AiModel routedModel(long project, long shot, String run) {
+        return dispatch.route(project, shot, run).model();
+    }
+
     private GenerationSubmission submitImage(ImageTask task, String requestId, ResourceCommandContext context,
                                              String nodeRunId, AiModel frozen, String apiHash, Selection review) {
         String hash = requestHash(task, nodeRunId, review);
-        contexts.prepare(task, context);
-        var existing = existing(requestId, hash, GenerationKind.IMAGE, context);
+        var existing = existing(requestId, hash, GenerationKind.IMAGE, context, task.getProjectId());
         if (existing != null) {
             return existing;
+        }
+        contexts.prepare(task, context);
+        var binding = dispatch.image(task, context, frozen);
+        if (task.getAssetItemId() != null) {
+            String current = json.hash(Map.of("version", task.getTargetVersion(), "modelId", task.getModelId(),
+                    "purpose", binding.purpose().name()));
+            if (!current.equals(boundDigest(context, task.getAssetItemId(), current))) {
+                throw new GenerationJobException(409, "ROUTING_PLAN_STALE", "资产或路由已变化，请重新确认");
+            }
         }
         editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.IMAGE);
         chargeBudgetIfNeeded(task.getProjectId(), "ASSET_IMAGE", task.getCount() == null ? 1 : task.getCount(),
@@ -231,7 +261,7 @@ public class GenerationSubmissionService {
         task.setId(null);
         images.create(task);
         String submissionId = insert(GenerationKind.IMAGE, task.getId(), task.getTaskId(), task.getProjectId(),
-                requestId, hash, context, nodeRunId, model, criteria);
+                requestId, hash, context, nodeRunId, model, criteria, binding, json.object(task));
         var itemIds = new ArrayList<Long>();
         for (int index = 0; index < task.getCount(); index++) {
             var item = images.createItem(ImageItem.builder().taskId(task.getId()).status(0).build());
@@ -275,11 +305,16 @@ public class GenerationSubmissionService {
     private GenerationSubmission submitVideo(VideoTask task, String requestId, ResourceCommandContext context,
                                              String nodeRunId, AiModel frozen, String apiHash, Selection review) {
         String hash = requestHash(task, nodeRunId, review);
-        contexts.prepare(task, context);
-        var existing = existing(requestId, hash, GenerationKind.VIDEO, context);
+        var existing = existing(requestId, hash, GenerationKind.VIDEO, context, task.getProjectId());
         if (existing != null) {
             return existing;
         }
+        contexts.prepare(task, context);
+        if (task.getShotId() != null) {
+            task.setDependencyDigest(boundDigest(context, task.getShotId(), task.getDependencyDigest()));
+        }
+        var binding = task.getGuideAssetItemId() == null ? dispatch.video(task, frozen, context.agentRunId())
+                : dispatch.assetPreview(task, frozen, context, nodeRunId);
         editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.VIDEO);
         chargeBudgetIfNeeded(task.getProjectId(), "STORYBOARD_VIDEO", task.getCount() == null ? 1 : task.getCount(),
                 requestId, context);
@@ -318,7 +353,7 @@ public class GenerationSubmissionService {
         task.setId(null);
         videos.create(task);
         String submissionId = insert(GenerationKind.VIDEO, task.getId(), task.getTaskId(), task.getProjectId(),
-                requestId, hash, context, nodeRunId, model, criteria);
+                requestId, hash, context, nodeRunId, model, criteria, binding, json.object(task));
         var itemIds = new ArrayList<Long>();
         for (int index = 0; index < task.getCount(); index++) {
             var item = videos.createItem(VideoItem.builder().taskId(task.getId()).status(0).build());
@@ -330,8 +365,23 @@ public class GenerationSubmissionService {
         return jobs.submission(submissionId);
     }
 
+    private String boundDigest(ResourceCommandContext context, long targetId, String supplied) {
+        if (context.agentRunId() == null) {
+            return supplied;
+        }
+        String root = resolveRootRunId(context.agentRunId());
+        if (!root.startsWith(ProjectGenerationScope.RUN_ID_PREFIX)) {
+            return supplied;
+        }
+        var scope = ProjectGenerationScope.fromRun(agentRunMapper.selectByRunId(root), json);
+        if (scope == null || scope.routeDigests() == null || !scope.routeDigests().containsKey(targetId)) {
+            throw GenerationJobException.invalid("请重新确认生成目标与路由计划");
+        }
+        return scope.routeDigests().get(targetId);
+    }
+
     private GenerationSubmission existing(String requestId, String hash, GenerationKind kind,
-                                          ResourceCommandContext context) {
+                                          ResourceCommandContext context, Long project) {
         requests.lock(requestId, context);
         // Agent 按原工具调用身份复用结果，不能通过改写请求编码重复发起付费生成。
         var row = "agent".equals(context.origin())
@@ -339,14 +389,23 @@ public class GenerationSubmissionService {
                 : submissions.selectOne(new LambdaQueryWrapper<GenerationSubmissionEntity>()
                 .select(GenerationSubmissionEntity::getId, GenerationSubmissionEntity::getRequestHash,
                         GenerationSubmissionEntity::getKind)
-                .eq(GenerationSubmissionEntity::getScopeKey, requests.scope(context))
-                .eq(GenerationSubmissionEntity::getRequestId, requestId));
+                .eq(GenerationSubmissionEntity::getRequestId, requestId)
+                .and(scope -> {
+                    scope.eq(GenerationSubmissionEntity::getScopeKey, requests.bindingScope(context, project, kind));
+                    if (project != null && "user".equals(context.origin())) {
+                        // .20 之前的提交没有用途列，按原入口作用域、项目和动作精确双读。
+                        scope.or(old -> old.eq(GenerationSubmissionEntity::getScopeKey, requests.scope(context))
+                                .eq(GenerationSubmissionEntity::getProjectId, project)
+                                .eq(GenerationSubmissionEntity::getKind, kind.name())
+                                .isNull(GenerationSubmissionEntity::getPurpose));
+                    }
+                }));
         if (row == null) {
             requests.requireNotWithdrawn(requestId, context);
             return null;
         }
         if (!row.getRequestHash().equals(hash) || !row.getKind().equals(kind.name())) {
-            throw new GenerationJobException(409, "GENERATION_IDEMPOTENCY_CONFLICT", "此请求标识已用于不同的生成内容");
+            throw new GenerationJobException(409, "IDEMPOTENCY_PARAM_DRIFT", "此请求标识已用于不同的生成内容");
         }
         var previous = jobs.submission(row.getId());
         contexts.requireRead(previous.kind(), previous.taskId(), context.actor());
@@ -379,11 +438,19 @@ public class GenerationSubmissionService {
 
     private String insert(GenerationKind kind, long taskId, String publicId, Long projectId, String requestId,
                           String hash, ResourceCommandContext context, String nodeRunId, AiModel model,
-                          Criteria review) {
+                          Criteria review, PaidDispatchService.Binding binding, ObjectNode parameters) {
         String id = UUID.randomUUID().toString();
         String apiHash = models.fingerprint(models.requireApi(model.getApiConfigId()));
+        if (kind == GenerationKind.IMAGE) {
+            binding.snapshot().put("dialect", model.getModelProtocol()).put("modelCode", model.getCode());
+        }
+        binding.snapshot().put("apiConfigId", model.getApiConfigId());
+        // 原始输入含业务请求数量，分批后只允许 count 和本批输出编号不同。
+        parameters.remove("count");
+        binding.snapshot().put("parameterDigest", json.hash(parameters));
         submissions.insertQueued(GenerationSubmissionEntity.builder().id(id).requestId(requestId)
-                .scopeKey(requests.scope(context)).requestHash(hash).kind(kind.name()).taskId(taskId)
+                .purpose(binding.purpose().name()).routingSnapshotJson(json.write(binding.snapshot()))
+                .scopeKey(requests.bindingScope(context, projectId, kind)).requestHash(hash).kind(kind.name()).taskId(taskId)
                 .publicTaskId(publicId)
                 .actorUserId(context.actor().userId()).actorTeamId(context.actor().teamId()).projectId(projectId)
                 .canvasNodeRunId(nodeRunId).contextJson(json.write(context)).modelSnapshotJson(json.write(model))

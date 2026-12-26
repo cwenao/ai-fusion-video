@@ -135,6 +135,8 @@ fusion:
 
 # 见 .env.example 的两阶段滚动升级步骤，主密钥由 openssl rand -base64 32 生成。
 afv:
+  generation:
+    dispatch-guard: ${AFV_GENERATION_DISPATCH_GUARD:false}
   ops:
     readonly-token: ${AFV_OPS_READONLY_TOKEN:}
     allowed-cidrs: ${AFV_OPS_ALLOWED_CIDRS:127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10}

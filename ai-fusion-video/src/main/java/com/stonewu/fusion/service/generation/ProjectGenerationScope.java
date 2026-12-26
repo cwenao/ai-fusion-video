@@ -10,7 +10,13 @@ import java.util.Map;
 
 /** 服务端固定的项目生成范围，随内核快照持久化并传给子任务。 */
 public record ProjectGenerationScope(long projectId, ProjectMediaPipeline pipeline, Long sceneId,
-                                     List<Long> targetIds, boolean regenerate, String requestHash, String principalKey) {
+                                     List<Long> targetIds, boolean regenerate, String requestHash, String principalKey,
+                                     Map<Long, String> routeDigests) {
+    public ProjectGenerationScope(long projectId, ProjectMediaPipeline pipeline, Long sceneId,
+                                  List<Long> targetIds, boolean regenerate, String requestHash, String principalKey) {
+        this(projectId, pipeline, sceneId, targetIds, regenerate, requestHash, principalKey, Map.of());
+    }
+
     public static final String VARIABLE = "projectGenerationScope";
     public static final String RUN_ID_PREFIX = "mcp-";
     public static final String RUN_ID_PATTERN = "^" + RUN_ID_PREFIX + "[0-9a-f]{60}$";

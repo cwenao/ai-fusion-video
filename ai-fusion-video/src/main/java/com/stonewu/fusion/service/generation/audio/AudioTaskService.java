@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import cn.hutool.core.bean.BeanUtil;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.service.ai.google.GoogleModelFamily;
@@ -31,6 +34,9 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.NEVER)
 public class AudioTaskService {
+    @Autowired
+    private DispatchGuard dispatchGuard;
+
     private final AudioTaskRepository tasks;
     private final AiModelService models;
     private final ApiConfigService configs;
@@ -45,6 +51,7 @@ public class AudioTaskService {
         if (existing != null) {
             return repeated(existing, hash, actor);
         }
+        dispatchGuard.requireOpen();
         var channel = requireChannel(request.modelId());
         var model = channel.model();
         var api = channel.api();
@@ -72,6 +79,7 @@ public class AudioTaskService {
         task.setApiRouteJson(json.write(new AudioTaskData.Route(api.getPlatform(), api.getApiUrl(), api.getAppId())));
         task.setInputJson(json.write(request.input()));
         task.setInputHash(hash);
+        task.setPurpose(ArtifactPurpose.TABLE_READ_VOICE_SAMPLE.name());
         task.setState("QUEUED");
         try {
             tasks.insert(task);

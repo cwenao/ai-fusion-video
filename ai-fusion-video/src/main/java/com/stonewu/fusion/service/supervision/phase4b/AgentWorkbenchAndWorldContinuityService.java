@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase4b;
 
+import com.stonewu.fusion.service.supervision.WorkbenchEvidence;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
@@ -61,12 +62,10 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Supplier;
@@ -79,6 +78,9 @@ import javax.imageio.ImageIO;
  */
 @Service
 public class AgentWorkbenchAndWorldContinuityService {
+    @Autowired
+    private WorkbenchEvidence stageEvidence;
+
     @Autowired
     private ApprovalDependencyDigestService dependencies;
 
@@ -514,26 +516,8 @@ public class AgentWorkbenchAndWorldContinuityService {
         }
 
         boolean abort = Boolean.TRUE.equals(req.abort());
-        List<String> requiredGates = readStringList(entity.getGateChecklistJson());
-        List<String> completedGates = req.completedGateCodes() == null ? List.of() : req.completedGateCodes();
         if (!abort) {
-            Set<String> done = new LinkedHashSet<>();
-            for (String code : completedGates) {
-                if (code != null && !code.isBlank()) {
-                    done.add(code.trim().toUpperCase(Locale.ROOT));
-                }
-            }
-            List<String> missing = new ArrayList<>();
-            for (String required : requiredGates) {
-                if (!done.contains(required)) {
-                    missing.add(required);
-                }
-            }
-            if (!missing.isEmpty()) {
-                throw new SupervisionException(409, "GATE_CHECKLIST_INCOMPLETE",
-                        "工序核对单尚未全部通过，无法提交: " + String.join(", ", missing),
-                        Map.of("missingGates", missing));
-            }
+            stageEvidence.verify(entity, ref, STAGE_GATES.get(entity.getStageCode()));
         }
 
         List<String> tokens = readStringList(entity.getLeaseTokensJson());

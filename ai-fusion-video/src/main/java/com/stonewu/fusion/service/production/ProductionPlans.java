@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.production;
 
+import java.util.LinkedHashMap;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.entity.production.ProductionEntry;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -29,6 +32,9 @@ import static com.stonewu.fusion.service.production.ProductionStore.*;
 @Component
 @RequiredArgsConstructor
 public class ProductionPlans {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final ProductionStore db;
     private final ProductionScenes scenes;
     private final ProductionInbox inbox;
@@ -46,7 +52,8 @@ public class ProductionPlans {
     record Frozen(ProductionScenes.Scene scene, PlanRequest request, List<ObjectNode> ports,
                   String reviewDigest, List<String> warnings, Map<String, String> releases,
                   @JsonInclude(JsonInclude.Include.NON_NULL) String boardApproval,
-                  @JsonInclude(JsonInclude.Include.NON_NULL) PrevisReferences.Link previs) {
+                  @JsonInclude(JsonInclude.Include.NON_NULL) PrevisReferences.Link previs,
+                  Map<Long, String> signedRoutes) {
     }
 
     record Take(Version plan, ProductionScenes.Scene scene, Source original, String publicTaskId,
@@ -168,7 +175,9 @@ public class ProductionPlans {
         if (ports.stream().anyMatch(p -> p.has("effectiveFrames"))) {
             warnings.add("视频参考从第 0 帧开始取用，请核对各槽位的有效范围和关键动作");
         }
-        return new Frozen(scene, request, ports, db.json.hash(review), warnings, releases, stages.board(s), previs);
+        return new Frozen(scene, request, ports, db.json.hash(review), warnings, releases, stages.board(s), previs,
+                submissions.routeDigests(s.project(), request.shots().stream()
+                        .map(shot -> positiveId(shot.shot().id())).toList()));
     }
 
     public Object plan(Scope s, PlanRequest input) {
@@ -360,10 +369,19 @@ public class ProductionPlans {
                 throw denied();
             }
             var frozen = db.read(row, Frozen.class);
+            // 确认真实委托身份后，先复核整场。任何一镜不满足开拍要求都不能消费整场授权。
+            submissions.requireProductionRoutes(s.project(), frozen.request().shots().stream()
+                    .map(shot -> positiveId(shot.shot().id())).toList(), frozen.signedRoutes());
             var active = recheck(s, row, frozen);
             verifyApproval(s, row, frozen);
             db.move(row, "CONSUMED");
             var task = workflows.task(s.project(), active, frozen.request());
+            var versions = new LinkedHashMap<Long, Integer>();
+            for (var shot : frozen.request().shots()) {
+                versions.put(positiveId(shot.shot().id()), shot.shot().version());
+            }
+            task.setProductionShots(versions);
+            task.setSignedRoutes(frozen.signedRoutes());
             var result = submissions.videoFrozen(task, "production:" + row.getId(),
                     ResourceCommandContext.user(s.actor(), null), null, active.model(), active.apiHash(),
                     review(s, frozen.request()));
@@ -430,6 +448,7 @@ public class ProductionPlans {
             var scene = scenes.snapshot(s, input.scene());
             var previs = db.previs.freeze(s, scene, input.previsRevisionId());
             db.verify(s, input.source(), "VIDEO");
+            provenance.requireFinal(input.source().mediaId());
             var origin = db.insert(db.draft(s, "IMPORT", input.scene().id(), "REGISTERED", input));
             var take = db.draft(s, "TAKE", input.scene().id(), "INGESTING",
                     new Take(ref(origin), scene, input.source(), null, null, null, previs));

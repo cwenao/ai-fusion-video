@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation;
 
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.ai.AgentRun;
@@ -18,7 +19,7 @@ import java.util.Objects;
 
 @Component
 @RequiredArgsConstructor
-class ProjectMediaVersions {
+public class ProjectMediaVersions {
     private final ResourceRevisionMapper revisions;
 
     void check(AgentRun run, Binding binding, ResourceSnapshot resource) {
@@ -49,20 +50,29 @@ class ProjectMediaVersions {
     }
 
     private boolean compatibleFrames(AgentRun run, Binding binding, int current) {
-        if (current != (long) binding.version() + 1) {
-            return false;
-        }
-        String opposite = switch (binding.target()) {
-            case SHOT_FIRST_FRAME -> "last";
-            case SHOT_LAST_FRAME -> "first";
+        String frame = switch (binding.target()) {
+            case SHOT_FIRST_FRAME -> "first";
+            case SHOT_LAST_FRAME -> "last";
             default -> null;
         };
-        if (opposite == null) {
+        return compatibleFrame(new CanvasActor(run.getUserId(), run.getActorTeamId()), binding.id(),
+                binding.version(), current, frame);
+    }
+
+    /** 发送与回填共用同一条并发规则，只容许同一身份的对侧帧完成一次系统写回。 */
+    public boolean compatibleFrame(CanvasActor actor, long shot, int expected, int current, String frame) {
+        if (current != (long) expected + 1 || frame == null) {
             return false;
         }
-        var history = revisions.generationChanges(CanvasValueType.SHOT.code(), binding.id(), binding.version(), current);
-        return history.size() == 1 && sameActor(run, history.getFirst()) && "storyboard_frame_executor"
-                .equals(history.getFirst().agentType()) && opposite.equals(history.getFirst().frameType());
+        var history = revisions.generationChanges(CanvasValueType.SHOT.code(), shot, expected, current);
+        if (history.size() != 1) {
+            return false;
+        }
+        var change = history.getFirst();
+        return Objects.equals(actor.userId(), change.userId()) && Objects.equals(actor.teamId(), change.teamId())
+                && "storyboard_frame_executor".equals(change.agentType())
+                && ("first".equals(frame) && "last".equals(change.frameType())
+                || "last".equals(frame) && "first".equals(change.frameType()));
     }
 
     private boolean compatibleAsset(AgentRun run, Binding binding, int current) {

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.job;
 
+import org.springframework.test.util.ReflectionTestUtils;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.generation.VideoTask;
@@ -45,6 +46,7 @@ class RemoteGenerationWorkerTests {
 
     @BeforeEach
     void prepare() {
+        ReflectionTestUtils.setField(worker, "paidDispatch", mock(PaidDispatchService.class));
         when(jobs.claim(anyString())).thenReturn(Optional.of(job));
         when(job.id()).thenReturn("job");
         when(job.claim()).thenReturn(claim);

@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.media;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.media.MediaBindingEntity;
 
@@ -28,6 +30,9 @@ import java.util.*;
 @Component
 @RequiredArgsConstructor
 public class MediaBindingObserver implements ResourceMutationObserver {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private static final Set<CanvasValueType> TYPES = Set.of(CanvasValueType.PROJECT, CanvasValueType.ASSET,
             CanvasValueType.ASSET_ITEM, CanvasValueType.SHOT, CanvasValueType.STORYBOARD_EPISODE);
     private final MediaBindingMapper bindings;
@@ -68,6 +73,10 @@ public class MediaBindingObserver implements ResourceMutationObserver {
             locked.put(id, resource);
         }
         for (Binding binding : pending) {
+            if (Set.of("videoUrl", "generatedVideoUrl", "composedVideoUrl", "bgmAudioUrl", "bgmSfxAudioUrl")
+                    .contains(binding.field())) {
+                provenance.requireFinal(binding.mediaId());
+            }
             if (locked.get(binding.mediaId()).content().kind() != binding.source().kind()) {
                 throw MediaException.invalid("媒体类型与业务字段不一致：" + binding.field());
             }
@@ -80,6 +89,7 @@ public class MediaBindingObserver implements ResourceMutationObserver {
         for (Binding binding : pending) {
             bindings.insert(MediaBindingEntity.builder().resourceType(binding.change().resourceType().code())
                     .resourceId(binding.change().resourceId()).fieldName(binding.field()).mediaId(binding.mediaId())
+                    .purpose(provenance.recordedPurpose(binding.mediaId()))
                     .resourceVersion(binding.change().version()).boundBy(context.actor().userId()).build());
         }
     }

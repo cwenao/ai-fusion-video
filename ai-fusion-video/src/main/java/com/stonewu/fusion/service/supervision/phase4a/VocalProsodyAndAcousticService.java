@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -51,6 +53,7 @@ import java.util.TreeSet;
 @Slf4j
 @Service
 public class VocalProsodyAndAcousticService {
+
     @Autowired
     private ApprovalDependencyDigestService dependencies;
 
@@ -667,10 +670,11 @@ public class VocalProsodyAndAcousticService {
                 Phase2aManagedMediaHelper.ProbeSummary clipProbe = mediaHelper.probeFile(procWav);
                 long clipDurMs = Math.max(100L, Math.round(clipProbe.durationSec() * 1000.0));
 
-                String procId = mediaHelper.ingestArtifact(
+                String procId = mediaHelper.ingestGuide(
                         projectId, procWav,
                         "vocal-shot" + score.getShotId() + "-l" + score.getLineIndex() + ".wav",
-                        "audio/wav", "p4a-vocal", actor).id();
+                        "audio/wav", "p4a-vocal", actor,
+                        ArtifactPurpose.TABLE_READ_VOICE_SAMPLE, MediaKind.AUDIO).id();
                 processedMediaIds.put(score.getId(), procId);
 
                 String mode = score.getTurnTakingMode() == null ? "SEQUENTIAL" : score.getTurnTakingMode();
@@ -715,13 +719,13 @@ public class VocalProsodyAndAcousticService {
 
             Phase2aManagedMediaHelper.ProbeSummary mixProbe = mediaHelper.probeFile(outAudio);
             totalDurationMs = Math.max((int) cursorMs, (int) Math.round(mixProbe.durationSec() * 1000.0));
-            renderedAudioId = mediaHelper.ingestArtifact(
+            renderedAudioId = mediaHelper.ingestGuide(
                     projectId, outAudio, "table-read-ep-" + req.episodeId() + ".m4a", "audio/mp4",
-                    "p4a-tableread-aud", actor).id();
+                    "p4a-tableread-aud", actor, ArtifactPurpose.TABLE_READ_VOICE_SAMPLE, MediaKind.AUDIO).id();
             if (outVideo != null && Files.exists(outVideo) && Files.size(outVideo) > 0L) {
-                renderedVideoId = mediaHelper.ingestArtifact(
+                renderedVideoId = mediaHelper.ingestGuide(
                         projectId, outVideo, "table-read-ep-" + req.episodeId() + ".mp4", "video/mp4",
-                        "p4a-tableread-vid", actor).id();
+                        "p4a-tableread-vid", actor, ArtifactPurpose.TABLE_READ_VOICE_SAMPLE, MediaKind.VIDEO).id();
             }
         } catch (IOException ex) {
             throw SupervisionException.invalid("Table Read 渲染失败: " + ex.getMessage());

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import org.springframework.context.ApplicationContext;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.asset.AssetItem;
@@ -64,6 +65,9 @@ import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
 import static org.assertj.core.api.Assertions.*;
 
 class SupervisionWave61aKernelIntegrityIT extends SupervisionPhase5IntegrationSupport {
+    @Autowired
+    ApplicationContext approvalContext;
+
     @Autowired
     private ApprovalDependencyDigestService dependencies;
     @Autowired
@@ -595,6 +599,7 @@ class SupervisionWave61aKernelIntegrityIT extends SupervisionPhase5IntegrationSu
         var path = tempDir.resolve("frame.png");
         writePng(path, 320, 200, Color.GREEN);
         var image = intake(path, "frame.png", "image/png", "frame", f.project(), actor);
+        new FormalShootFixture(approvalContext).prepare(f.project(), f.episode(), owner.getId(), null, List.of(id), null);
         router.renderBTier25dMotion(f.project(), new ModelTierCapabilityRouterService.Render25dRequest(
                 id, image, "SLOW_PUSH_IN", 2.0, 320, 180, 24, true), actor, true);
         checkCaches(id, 4);

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.stonewu.fusion.mapper.canvas.CanvasNodeMapper;
 import com.stonewu.fusion.mapper.canvas.CanvasEdgeMapper;
@@ -175,7 +176,7 @@ class CanvasPersistenceIT {
                 ResourceReadRepository.class, ResourceAccessPolicy.class,
                 Transactions.class, CanvasUndoEngine.class, CanvasUndoService.class, CanvasWorkspaceService.class,
                 CanvasWorkspaceRepository.class,
-                ResourceQueryService.class, ResourceSnapshotCache.class, StoryboardMutationGateway.class, ProjectWorkspaceRepository.class,
+                ResourceQueryService.class, ResourceSnapshotCache.class, ArtifactProvenance.class, StoryboardMutationGateway.class, ProjectWorkspaceRepository.class,
                 StoryboardVersionView.class, ProjectFields.class);
         context.refresh();
         commands = context.getBean(CanvasCommandService.class);

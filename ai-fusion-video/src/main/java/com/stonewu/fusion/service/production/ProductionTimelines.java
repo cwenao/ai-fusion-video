@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.production;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.service.media.MediaIntakeService;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -22,6 +24,9 @@ import static com.stonewu.fusion.service.production.ProductionStore.*;
 @Component
 @RequiredArgsConstructor
 public class ProductionTimelines {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final ProductionStore db;
     private final ProductionScenes scenes;
     private final ShotSelections selections;
@@ -177,6 +182,7 @@ public class ProductionTimelines {
         for (var audio : input.audioTracks()) {
             // 源出点已按该版本文件的实际采样校验。签署和交付时核对冻结的输入、媒体版本及内容摘要。
             db.verify(s, audio.media(), "AUDIO");
+            provenance.requireFinal(audio.media().mediaId());
             if (audio.rate() != 48000 || audio.srcInSample() >= audio.srcOutSample()
                     || audio.timelineStartSample() > length - (audio.srcOutSample() - audio.srcInSample())) {
                 throw invalid("请核对 48 kHz 音轨的取样和放置范围");

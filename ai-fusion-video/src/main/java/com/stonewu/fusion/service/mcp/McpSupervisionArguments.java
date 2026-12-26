@@ -48,6 +48,9 @@ final class McpSupervisionArguments {
     static ObjectNode write(IdempotencyLedgerService ledger, ProjectGrant grant, McpProjectTool tool,
                             ObjectNode args, Supplier<ObjectNode> action) {
         var fingerprint = payload(args);
+        if (tool == McpProjectTool.WORKBENCH_COMMIT_STAGE) {
+            fingerprint.remove(List.of("completedGateCodes", "passedGateCodes", "gateCodes"));
+        }
         // 续期和自释没有目标编号，必须区分不同令牌对应的目标。
         if (tool == McpProjectTool.GOVERNANCE_LEASE_RENEW || tool == McpProjectTool.GOVERNANCE_LEASE_RELEASE) {
             fingerprint.set("leaseToken", args.get("leaseToken"));

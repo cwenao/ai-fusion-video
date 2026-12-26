@@ -1,4 +1,4 @@
-# Wave 6.1a 入口与事务契约
+# Wave 6.1 入口与事务契约
 
 基线为 `db7035d082dbb349fddf2dccad45c22ce7134b2c`。路径从 `ai-fusion-video/src/main/java/com/stonewu/fusion/` 起算，省略 Java 文件扩展名。第一张表中 S 指 `service/supervision/`，R 指 `service/resource/`，其余未注明根目录的服务位于 `service/`。同一行合并共用相同下游方法、权限和锁序的入口。
 
@@ -48,24 +48,33 @@
 
 ## 二、付费及重试
 
-下表中 J 为 `generation/job/GenerationSubmissionService.submitImage、submitVideo`。当前按请求、主体、类型、输入摘要查已有提交，校验生成开关、项目预算、冻结模型与工作流、能力、存储、输入版本，建任务、子项和生成队列。已有根运行扣费时按根运行去重。J 的投递队列与监督事件表相互独立。
+6.1b 从 `97615b9467b60a15638fd071d721000fddde250f` 叠加。下表的 J 表示 `GenerationSubmissionService` 的受理事务及其调用的 `PaidDispatchService`。首次绑定之前只使用原始请求、登录身份和访问范围。已有回执在检查新派发开关之前返回。新请求在门禁、计划和模型校验通过后才能交给生成队列，事务内的失败会回滚任务、子项和预算写入。
 
-|入口与实际调用|准入和选型|幂等与 6.1b 落点|
+|入口|实际受理、用途和准入|绑定、发送与保闸|
 |---|---|---|
-|controller/generation/ImageGenerationController.submit、VideoGenerationController.submit → J|REST 指定模型及工作流，J 冻结|用户 requestId，J 补分层门禁和计划逐笔一致性|
-|ai/agentscope/AgentScopePipelineRunService.stream、start、startProjectGeneration、startContinuation → ai/run/AgentRunCoordinator|项目、分镜首尾帧、资产、视频流水线。generation/ProjectMediaOptions.validateRequest、selected 从根运行快照选择模型和画幅，子运行核对父子项目|运行、会话、子工具调用与执行请求各有标识，6.1b 应在根任务准入时绑定并由子任务继承|
-|ai/tool/generation/GenerateImageToolExecutor、GenerateVideoToolExecutor → J|项目智能体、画布智能体、工具执行上下文，模型来自工具和项目配置|ResourceToolRequests.requestId，J 绑定主体、模型及计划|
-|mcp/McpProjectGeneration.start、submit → startProjectGeneration → 上述执行器|asset_image_generate、asset_image_batch_generate、storyboard_video_generate、storyboard_video_batch_generate，校验租约、授权，按运行扣预算|MCP 账本和 runId，超时重试在首次绑定处查旧决定，再拆单验证|
-|canvas/run/CanvasGenerationExecutor.submit → imageFrozen / videoFrozen|节点模型和 API 摘要冻结，节点准入|节点运行键，CanvasBatchReviewService 失败重跑同样经 J|
-|controller/generation/AudioGenerationController.create → generation/audio/AudioTaskService.create → AudioTaskWorker.execute → AudioTaskRunner.submit|显式音频模型、通道与输入媒体检查，独立语音队列|主体和 requestId 比对请求哈希，音频入口补层级门禁，retrySave 只重试保存|
-|controller/storyboard/StoryboardRetakeController.execute、MCP storyboard_retake_generate → storyboard/retake/RetakeGeneration.plan、submit → videoFrozen|方案确认摘要、模型、工作流、区间和参考片冻结|retake 键和片段起点，按区间核对报价与实发，preview / apply / restore 不生成|
-|controller/editor/EditorController.plan、submit → production/ProductionPlans.plan、confirm、submit、execute → videoFrozen|Studio 整场 H3，H3Workflows 的活动模型与槽位，方案版本、确认和摘要|production 加计划主键，J 和 beforeSend 复核逐笔路由|
-|mcp/McpProjectProduction.execute 的 production_execute → ProductionPlans.execute|以委托凭据、planId、planVersion、snapshotDigest 核对已确认计划|与手动提交共享计划键，保留委托撤销校验，禁止把 MCP 写权限当作确认|
-|EditorController.retrySegment、recoverTake、retryAnalysis → ProductionPlans 同名业务方法 retrySegment、recover、retryAnalysis|失败片段另建方案，原任务核查或重做分析不自动视为新生成|新方案提交进入 execute，旧任务回查保持首次身份与绑定|
-|supervision/phase5a/DeltaReviewAndProviderGatewayService.executeOrRecord → ProviderHealthWindow.record、approveRetry → ProviderRetryDispatcher.dispatch|MCP provider_gateway_execute_or_record / REST，校验失败窗口、有效模型和通道，退避后复验|phase5a-retry 加审计主键，图视频进 J，语音进 AudioTaskService，均须复核计划|
-|generation/job/RemoteGenerationWorker.dispatch、runOne、execute、submit、verifyBeforeSubmission|调度取租约，冻结输入和 API，发送前生产计划复核，策略 prepare 后实发|子任务及供应商任务号，未知接单状态走查询，6.1b 在发送边界比对并保闸|
-|controller/generation/GenerationExecutionController.review → generation/job/GenerationJobCommands.review、recoverVideo|核对原作业版本、权限及远端结果，重试接收时复用已有任务|旧作业号及 expectedRevision，补拉和接收不得重复扣费或另发生成|
-|controller/ai/ComfyUiWorkflowController → ai/comfyui/test/ComfyUiTestService.submit、ComfyUiTestWorker → ComfyUiGenerationExecutor|管理员工作流试跑，校验版本、工作流和 API 摘要|独立测试 requestId、执行状态与人工复核，6.1b 明确与项目预算隔离|
+|REST ImageGenerationController、VideoGenerationController|J。图像按资产或引导镜头归属校验。项目视频须给出 shotId，复核六项和正式路由。无项目的独立视频标为 STANDALONE，禁止转为正式片源|原请求摘要命中后查旧作业并验读权。输入变化报 IDEMPOTENCY_PARAM_DRIFT。首次缺定位报 TARGET_CONFIRMATION_REQUIRED|
+|fusion_asset_image_generate、fusion_asset_image_batch_generate|McpProjectGeneration 先查主体账本，再核对资产、租约、覆写和解析后的图像模型。前置图像不要求预演或听审|首次封存各子资产版本和模型，子任务按根运行摘要复验。根运行已扣预算时 J 不再扣|
+|fusion_storyboard_video_generate、fusion_storyboard_video_batch_generate|同一受理器在扣费前逐镜核对场次、租约、六项和各镜计划。无有效授权候补时停止|principalKey、projectId、action 和原 requestId 唯一定位首次运行。各镜版本、计划版本、摘要和模型保存在首次绑定中。后台子任务不得改拍新修订|
+|AgentScopePipelineRunService、GenerateImageToolExecutor、GenerateVideoToolExecutor|根流水线先检查暂停状态。视频按目标计划选择能力并准备引用，图像按用途解析。全部进入 J|Agent 原运行和 toolCallId 固定受理身份，ProjectMediaCompletion 核实权限和修订后回填。仅同一父运行中成功的正式系统回填可还原前一版两个输出字段和配套父级空修订，其他变化实时进入审批摘要|
+|CanvasGenerationExecutor、CanvasBatchReviewService|imageFrozen / videoFrozen → J，校验节点模型、工作流和 API 指纹，项目正式视频同样需要镜头定位。单独绑定一个子资产且没有镜头或视频、音频引用的画布动效预览，以已授权的子资产和修订为目标，按前置用途登记，禁止回填成片|节点键与审批上下文保持不变，禁止按默认模型重发|
+|StoryboardRetakeController、fusion_storyboard_retake_generate|先读补拍原回执。预检确认绑定路由摘要、片段及参考顺序，生成前查正式路由。RetakeGeneration → videoFrozen → J|补拍请求与选区起点区分子任务。使用已确认的局部时长和动作，禁止用整镜覆盖片段。预览、应用、还原不派发|
+|EditorController.submit、fusion_production_execute|ProductionPlans.consume 验证操作者、委托或授权、整场逐镜版本及签署路由、审核和工作流。videoFrozen → J|EditorCommands 与 MCP 账本保留原回执，按 production 加计划编号受理。beforeSend 复验委托、镜头和工作流。fusion_production_take 为已有 Take 详情查询，没有付费副作用|
+|retrySegment、recoverTake、retryAnalysis、GenerationJobCommands.review / recoverVideo|新片段仍需预检并确认，原单补查和重做分析沿用原记录|原作业状态查询、取消、接收及保存继续开放。未知接单只查原供应商请求|
+|provider_gateway_execute_or_record、DeltaReviewAndProviderGatewayService|ProviderHealthWindow 短事务记账，ProviderRetryDispatcher 在事务外等待。复核原稿、租约、授权和模型，图视频经 J，TTS 经音频服务|phase5a-retry 加审计行号。视频任务绑定镜头修订，外部重试不得重新选择系统默认|
+|AudioGenerationController → AudioTaskService → AudioTaskWorker|原音频请求命中先重放，样声标记 TABLE_READ_VOICE_SAMPLE。听审与预演的本地生成不依赖正式批准|受理和新发送均查保闸，已有响应的 retrySave 仅重做保存|
+|画布配乐及音效 CanvasMediaJobs → CanvasAudioProcessor → SoniloAudioClient|只对 MUSIC_GENERATION、SFX_GENERATION 检查保闸。受理、创建付费意图及实际发送前均复验|已有供应商任务号的轮询、接收、回写和许可释放不受影响。AUDIO_MIX 是本地混音|
+|分集合成 VideoComposeService、ComposeBgmProcessor，管理员 ComfyUiTestService、ComfyUiTestWorker|外部配乐、音效和工作流试跑在创建及发送前查保闸。试跑核对管理员、工作流版本和输入，不占项目拍摄预算|试跑先查原 requestId，已有 providerId 继续轮询。配乐按作业和音轨识别原提交|
+|RemoteGenerationWorker.submit|准备协议请求后、创建新供应商意图前复验保闸、原参数摘要、模型、渠道及正式路由。网络请求与保存均在事务外|每个远端任务的模型及参数须与受理快照一致。保闸报 DISPATCH_GUARD_ACTIVE，已在途的轮询、回执和文件登记继续执行|
+
+### 服务端复验与晋级
+
+- `FormalAdmissionService` 通过 `GET /api/supervision/projects/{projectId}/gates/shots/{shotId}/admission` 提供只读复验。逐项核对镜头所在预演清单、决策台批准及依赖、听审音频摘要、参考包所指矩阵及媒体、角色知情权、世界状态和当前修订八槽规范。第一集必须有入场快照，后续分集比对上一集退场和本集入场。失败返回 `FORMAL_ADMISSION_DENIED` 和 `missingGates`。
+- `WorkbenchEvidence` 使用服务端阶段清单。SCRIPT 查合同、节拍及泄露，ASSET_ANCHOR 查参考矩阵和场景，SHOT_PLAN 查节奏、轴线和连续性，VIDEO_PROMPT 查八槽及检出时的避坑记录，VIDEO_SUBMIT 查六项及同源预检和视觉报告，SURGICAL_REPAIR 查已应用处方，MASTER_RELEASE 查漂移、安全区与合规清单。无法定位证据时拒交。中止仍核验身份和租约。三个自报门禁字段均不参与放行或幂等指纹。
+- 模型按项目许可校验模型和 API 渠道。职责、项目、用户、系统配置依次解析，职责使用服务端工序用途。正式计划复用 shotTier、dialectFamily、fallbackChainJson，新增 planVersion、purpose、targetVersion、frozenQuoteJson、routingDigest。候补指针只前进，耗尽返回 EXHAUSTED_ESCALATED。路由报价参与预算依据，不进入听审摘要。
+- 前置资产图、引导帧、样声及预演视频在媒体登记时标明用途，复制和绑定保留标记。StoryboardMutationGateway、MediaBindingObserver、选片、导入、粗剪、分集合成及母带验证正式用途，拒绝 ARTIFACT_PURPOSE_MISMATCH。前置件只能用于引导或审阅，正式镜头须另行通过准入生成。
+- R1 将用途复验延伸至手术底片、桥接和锚点、漫剧搭配片、打击停顿每镜、时间线热换、对白和声景 BGM/SFX、补拍从绑定到实际采用、Studio 金库晋升与分叉。新登记原件为 ORIGINAL_SOURCE。正式合片、交付与试剪母版以正式用途入库，样声单句和整集听审保留样声用途。仅复制时沿用原用途，不能借复制升格。项目画布的 VIDEO_COMPOSE 展开分集冻结的每条片段，AUDIO_MIX 检查视频和所有输入音轨，生成及登记时复核。个人画布加工产物保持 STANDALONE。
+- B 级 2.5D 在正式写镜模式下，于渲染前、文件登记前及最终写回事务中复验准入，经统一网关推进修订。预演模式保持前置用途，不能改写成片位。项目管理员通过 GET / PUT model-policies 维护分模态许可及四层默认，规则见切流手册。
+- 保闸、旧行处置与切流步骤见 [切流手册](cutover-and-rollback-runbook.md)。
 
 赛马选优、RepairPrescription、AUTHORIZE_PAID_L15 和 DirectorDirective 只生成决策、计划或配置。B 级 2.5D、漫画特效、试剪、画框、离线音轨、分集混音及 TakeRepairs 使用本地处理。它们不直接调用外部计费生成模型，随后提交生成仍从上表相应入口进入。
 

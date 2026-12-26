@@ -1,5 +1,10 @@
 package com.stonewu.fusion.service.storyboard.retake;
 
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import java.util.function.Supplier;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaAccessPolicy;
@@ -34,6 +39,9 @@ import static com.stonewu.fusion.service.storyboard.retake.RetakeTimeline.Index;
 @RequiredArgsConstructor
 @Slf4j
 class RetakeMedia {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private final MediaResourceQueries media;
     private final MediaAccessPolicy access;
     private final MediaContentReader reader;
@@ -41,8 +49,15 @@ class RetakeMedia {
     private final RetakeFrames frames;
     private final VideoEditGuard guard;
 
+    void requireMaster(Source source) {
+        if (provenance.sourcePurpose(source.mediaId()) != ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT) {
+            throw SupervisionException.invalid("试剪母版缺少正式成片凭据，请重新试剪");
+        }
+    }
+
     void requireEditableCandidates(Scope scope, Collection<Source> sources) {
         if (!sources.isEmpty()) {
+            sources.forEach(source -> provenance.requireFinal(source.mediaId()));
             guard.requireEditableMedia(scope.projectId(), sources.stream().map(Source::mediaId).distinct().toList());
         }
     }
@@ -58,6 +73,9 @@ class RetakeMedia {
             throw new BusinessException(403, "请选择本项目中类型匹配的原件");
         }
         access.ready(resource, scope.actor());
+        if (kind == MediaKind.VIDEO) {
+            provenance.requireFinal(resource.id());
+        }
         return Source.of(resource);
     }
 
@@ -89,7 +107,8 @@ class RetakeMedia {
             for (var entry : selected.entrySet()) {
                 int index = entry.getKey();
                 var image = intake.result(entry.getValue(), "衔接画面-" + index + ".png", "image/png",
-                        "retake:" + key + ":" + index, scope.projectId(), scope.context());
+                        "retake:" + key + ":" + index, scope.projectId(), scope.context(),
+                        ArtifactPurpose.ANIMATIC_GUIDE_FRAME, Supplier::get);
                 result.put(index, MediaReference.of(image.id()));
             }
             return result;

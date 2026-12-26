@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.service.generation.transport.GenerationProviderFailure;
 
 import cn.hutool.json.JSONUtil;
@@ -19,8 +20,6 @@ import com.stonewu.fusion.service.ai.sonilo.SoniloAudioTrack;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
-import com.stonewu.fusion.service.generation.job.GenerationClientScope;
-import com.stonewu.fusion.service.generation.job.GenerationOutbox;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.media.MediaContentReader;
 import com.stonewu.fusion.service.media.MediaFileTestSupport;
@@ -28,7 +27,6 @@ import com.stonewu.fusion.service.media.MediaIntakeService;
 import com.stonewu.fusion.service.media.ProviderMediaFetcher;
 import com.stonewu.fusion.service.media.job.*;
 import com.stonewu.fusion.service.media.model.MediaException;
-import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
@@ -41,8 +39,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.cache.CacheManager;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -84,7 +80,7 @@ class MediaJobIT extends MediaResourceTestContext {
         context.getBeanFactory().registerSingleton("providerMediaFetcher", fetcher);
         RetakeChecks.register(context);
         context.register(StoryboardReadRepository.class, ResourceHistoryCache.class, StoryboardResourceQueryService.class,
-                EpisodeBgmProperties.class, EpisodeBgmService.class, VideoComposeService.class,
+                DispatchGuard.class, EpisodeBgmProperties.class, EpisodeBgmService.class, VideoComposeService.class,
                 MediaJobOutputs.class, MediaJobQueries.class, MediaJobCompletion.class,
                 ComposeClipNormalizer.class, ComposeVideoProcessor.class, ComposeBgmProcessor.class,
                 EpisodeAudioJobs.class, MediaJobWorker.class,

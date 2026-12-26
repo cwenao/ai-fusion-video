@@ -1,5 +1,12 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.FormalAdmissionService;
+import com.stonewu.fusion.service.supervision.SupervisionPrincipalResolver;
+import com.stonewu.fusion.service.generation.GenerationKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
+import com.stonewu.fusion.service.supervision.LayeredModelDefaultPolicyService;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -65,6 +72,15 @@ import java.util.function.Supplier;
  */
 @Service
 public class ModelTierCapabilityRouterService {
+    @Autowired
+    private FormalAdmissionService admission;
+
+    @Autowired
+    private SupervisionPrincipalResolver principals;
+
+    @Autowired
+    private LayeredModelDefaultPolicyService policy;
+
     @Autowired
     private StoryboardMutationGateway gateway;
 
@@ -235,6 +251,9 @@ public class ModelTierCapabilityRouterService {
             String renderedMediaId,
             String status,
             double recipeBonusApplied,
+            Long planVersion,
+            String purpose,
+            Map<String, Object> frozenQuote,
             LocalDateTime updateTime) {
     }
 
@@ -388,7 +407,7 @@ public class ModelTierCapabilityRouterService {
         if (req == null || req.shotId() == null || req.shotId() <= 0) {
             throw SupervisionException.invalid("shotId 必须为正整数");
         }
-        StoryboardItem shot = ownershipHelper.findOwnedShot(projectId, req.shotId());
+        StoryboardItem shot = requireShot(projectId, req.shotId());
         if (req.episodeId() != null) {
             ownershipHelper.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
             if (shot != null && shot.getStoryboardEpisodeId() != null
@@ -479,7 +498,10 @@ public class ModelTierCapabilityRouterService {
         }
         double recipeBonus = lookupRecipeWinRateBonus(projectId, archetype, durationSec);
 
+        boolean restricted = policy.hasVideoCatalog(projectId);
         List<ModelCapabilityProfileEntity> activeProfiles = resolveEffectiveProfiles(projectId).stream()
+                .filter(p -> !restricted || "STATIC_25D_MOTION".equals(p.getGenerationMode())
+                        || policy.video(projectId, p.getModelCode()).isPresent())
                 .filter(p -> p.getEnabled() != null && p.getEnabled() == 1)
                 .toList();
         if (activeProfiles.isEmpty()) {
@@ -489,7 +511,16 @@ public class ModelTierCapabilityRouterService {
         ModelCapabilityProfileEntity chosen = selectOptimalProfile(
                 activeProfiles, tier, hasDualAnchors, subjectCount,
                 Boolean.TRUE.equals(req.preferZeroGpu25d()), recipeBonus);
-        List<String> fallbackChain = buildFallbackChain(chosen, activeProfiles);
+        if (restricted) {
+            var preferred = policy.resolve(projectId, ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name(),
+                    principals.require(projectId, true).userId(), GenerationKind.VIDEO);
+            if (preferred.isPresent()) {
+                chosen = activeProfiles.stream()
+                        .filter(p -> preferred.get().getCode().equalsIgnoreCase(p.getModelCode()))
+                        .findFirst().orElseThrow(() -> SupervisionException.invalid("默认模型缺少可用的生成画像"));
+            }
+        }
+        List<String> fallbackChain = buildFallbackChain(chosen, resolveEffectiveProfiles(projectId));
 
         PromptShotSpecEntity spec = findPromptShotSpec(projectId, req.shotId());
         Map<String, Object> refBindings = buildReferenceBindings(
@@ -533,6 +564,7 @@ public class ModelTierCapabilityRouterService {
                     .createTime(now)
                     .updateTime(now)
                     .build();
+            seal(created, shot, chosen, durationSec);
             if (transactionManager != null) {
                 Integer inserted = executeInNewTransaction(() -> planMapper.insertIgnoreIfAbsent(created));
                 existing = planMapper.selectByProjectAndShotForUpdate(projectId, req.shotId());
@@ -566,6 +598,7 @@ public class ModelTierCapabilityRouterService {
         existing.setAttemptIndex(0);
         existing.setLastFailureCode(null);
         existing.setStatus("ROUTED");
+        seal(existing, shot, chosen, durationSec);
         existing.setUpdateTime(now);
         planMapper.updateById(existing);
         return toPlanView(existing, recipeBonus);
@@ -693,6 +726,10 @@ public class ModelTierCapabilityRouterService {
         if (plan == null) {
             throw SupervisionException.notFound("镜头 #" + req.shotId() + " 尚未生成分级路由计划");
         }
+        if ("EXHAUSTED_ESCALATED".equals(plan.getStatus())) {
+            throw new SupervisionException(409, "EXHAUSTED_ESCALATED", "请先重新编制镜头路由", Map.of());
+        }
+        requireCurrentPlan(plan);
         ModelCapabilityProfileEntity updatedProfile = recordProfileOutcomeForProject(
                 projectId, plan.getSelectedModelCode(), plan.getSelectedGenerationMode(),
                 "FIRST_PASS_APPROVED".equals(outcome));
@@ -707,59 +744,11 @@ public class ModelTierCapabilityRouterService {
         }
 
         List<String> chain = parseStringList(plan.getFallbackChainJson());
-        int nextIndex = safeInt(plan.getAttemptIndex()) + 1;
-        plan.setLastFailureCode(outcome);
-        plan.setAttemptIndex(nextIndex);
-
-        if (nextIndex < chain.size()) {
-            String nextModelCode = chain.get(nextIndex);
-            ModelCapabilityProfileEntity fallbackProfile = findBestProfileByCode(projectId, nextModelCode);
-            if (fallbackProfile != null) {
-                StoryboardItem shot = ownershipHelper.findOwnedShot(projectId, req.shotId());
-                PromptShotSpecEntity spec = findPromptShotSpec(projectId, req.shotId());
-                Map<String, Object> refBindings = parseMap(plan.getReferenceBindingsJson());
-                double dur = shot != null && shot.getDuration() != null && shot.getDuration().doubleValue() > 0
-                        ? shot.getDuration().doubleValue() : 3.5;
-                String recompiled = compileModelDialect(
-                        fallbackProfile.getDialectFamily(), spec, shot, req.slotOverrides(), refBindings, dur, null);
-
-                String previousModelCode = plan.getSelectedModelCode();
-                plan.setSelectedModelCode(fallbackProfile.getModelCode());
-                plan.setSelectedGenerationMode(fallbackProfile.getGenerationMode());
-                plan.setDialectFamily(fallbackProfile.getDialectFamily());
-                plan.setEstimatedComputeUnits(calculateEstimatedUnits(
-                        fallbackProfile, dur, Math.max(1, safeInt(plan.getTournamentBranchCount()))));
-                plan.setCompiledDialectPrompt(recompiled);
-                plan.setStatus("ROUTED_FALLBACK");
-                plan.setUpdateTime(now);
-                planMapper.updateById(plan);
-                ReactiveEventOutboxService eventOutbox = eventOutboxProvider == null
-                        ? null : eventOutboxProvider.getIfAvailable();
-                if (eventOutbox != null) {
-                    Map<String, Object> payload = new LinkedHashMap<>();
-                    payload.put("shotId", req.shotId());
-                    payload.put("fromModelCode", previousModelCode);
-                    payload.put("toModelCode", fallbackProfile.getModelCode());
-                    payload.put("toGenerationMode", fallbackProfile.getGenerationMode());
-                    payload.put("failureCode", outcome);
-                    payload.put("attemptIndex", nextIndex);
-                    eventOutbox.publishEvent(
-                            projectId,
-                            null,
-                            Phase2bEventTypes.MODEL_ROUTE_DEGRADED,
-                            TargetKinds.SHOT,
-                            req.shotId(),
-                            payload);
-                }
-                return new OutcomeReportResult(
-                        toPlanView(plan, 0.0), toProfileView(updatedProfile), true, false, null);
-            }
+        boolean paid = policy.hasVideoCatalog(projectId);
+        if (advance(plan, chain, outcome, req.slotOverrides(), paid)) {
+            return new OutcomeReportResult(toPlanView(plan, 0.0), toProfileView(updatedProfile), true, false, null);
         }
-
-        // 整条降级链耗尽 -> 升级至第一轮 DecisionInboxService
-        plan.setStatus("EXHAUSTED_ESCALATED");
-        plan.setUpdateTime(now);
-        planMapper.updateById(plan);
+        int nextIndex = plan.getAttemptIndex();
         String summary = "镜头 #" + req.shotId() + " 在模型降级链 " + chain
                 + " 全部失败（末次错误：" + outcome
                 + (req.failureDetail() == null || req.failureDetail().isBlank() ? "" : " - " + req.failureDetail())
@@ -783,6 +772,120 @@ public class ModelTierCapabilityRouterService {
                 toPlanView(plan, 0.0), toProfileView(updatedProfile), false, true, decision.id());
     }
 
+    /** 实发前遇到停用通道也使用同一条链。并发重新规划时拒绝跨版本移动游标。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ShotTierRoutingPlanEntity advanceUnavailable(ShotTierRoutingPlanEntity expected) {
+        if (expected == null || expected.getPlanVersion() == null || expected.getRoutingDigest() == null) {
+            throw new SupervisionException(409, "ROUTING_PLAN_STALE", "请重新确认路由计划", Map.of());
+        }
+        var plan = planMapper.selectByProjectAndShotForUpdate(expected.getProjectId(), expected.getShotId());
+        if (plan == null || !expected.getPlanVersion().equals(plan.getPlanVersion())
+                || !expected.getRoutingDigest().equals(plan.getRoutingDigest())) {
+            throw new SupervisionException(409, "ROUTING_PLAN_STALE", "镜头路由已变化，请重新确认", Map.of());
+        }
+        requireCurrentPlan(plan);
+        advance(plan, parseStringList(plan.getFallbackChainJson()), "MODEL_UNAVAILABLE", Map.of(), true);
+        return plan;
+    }
+
+    private StoryboardItem requireShot(Long project, Long id) {
+        var shot = ownershipHelper.findOwnedShot(project, id);
+        if (shot == null || shot.getVersion() == null) {
+            throw SupervisionException.notFound("目标镜头不存在或已删除");
+        }
+        return shot;
+    }
+
+    private void requireCurrentPlan(ShotTierRoutingPlanEntity plan) {
+        var shot = requireShot(plan.getProjectId(), plan.getShotId());
+        if (plan.getPlanVersion() == null || plan.getRoutingDigest() == null
+                || !ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name().equals(plan.getPurpose())
+                || !shot.getVersion().equals(plan.getTargetVersion()) || plan.getFrozenQuoteJson() == null
+                || plan.getFallbackChainJson() == null || plan.getReferenceBindingsJson() == null
+                || !ApprovalDependencyDigestService.routingDigest(json, plan).equals(plan.getRoutingDigest())) {
+            throw new SupervisionException(409, "ROUTING_PLAN_STALE", "请重新编制镜头路由", Map.of());
+        }
+        duration(plan);
+    }
+
+    private double duration(ShotTierRoutingPlanEntity plan) {
+        if (!(parseMap(plan.getFrozenQuoteJson()).get("duration") instanceof Number seconds)
+                || !Double.isFinite(seconds.doubleValue()) || seconds.doubleValue() <= 0) {
+            throw new SupervisionException(409, "ROUTING_PLAN_STALE", "请重新确认镜头时长", Map.of());
+        }
+        return seconds.doubleValue();
+    }
+
+    private boolean advance(ShotTierRoutingPlanEntity plan, List<String> chain, String outcome,
+                            Map<String, String> overrides, boolean paid) {
+        Long projectId = plan.getProjectId();
+        var now = LocalDateTime.now();
+        int nextIndex = safeInt(plan.getAttemptIndex()) + 1;
+        plan.setLastFailureCode(outcome);
+        plan.setAttemptIndex(nextIndex);
+
+        while (nextIndex < chain.size()) {
+            plan.setAttemptIndex(nextIndex);
+            String nextModelCode = chain.get(nextIndex);
+            ModelCapabilityProfileEntity fallbackProfile = findBestProfileByCode(projectId, nextModelCode);
+            if (fallbackProfile != null && (!paid || !"STATIC_25D_MOTION".equals(fallbackProfile.getGenerationMode())
+                    && policy.video(projectId, nextModelCode).isPresent())) {
+                StoryboardItem shot = requireShot(projectId, plan.getShotId());
+                PromptShotSpecEntity spec = findPromptShotSpec(projectId, plan.getShotId());
+                Map<String, Object> refBindings = parseMap(plan.getReferenceBindingsJson());
+                double dur = duration(plan);
+                if (paid && (fallbackProfile.getMinDurationSec() == null || fallbackProfile.getMaxDurationSec() == null
+                        || fallbackProfile.getMinDurationSec().doubleValue() > dur
+                        || fallbackProfile.getMaxDurationSec().doubleValue() < dur)) {
+                    nextIndex++;
+                    continue;
+                }
+                String recompiled = compileModelDialect(
+                        fallbackProfile.getDialectFamily(), spec, shot, overrides, refBindings, dur, null);
+
+                String previousModelCode = plan.getSelectedModelCode();
+                plan.setSelectedModelCode(fallbackProfile.getModelCode());
+                plan.setSelectedGenerationMode(fallbackProfile.getGenerationMode());
+                plan.setDialectFamily(fallbackProfile.getDialectFamily());
+                plan.setEstimatedComputeUnits(calculateEstimatedUnits(
+                        fallbackProfile, dur, Math.max(1, safeInt(plan.getTournamentBranchCount()))));
+                plan.setCompiledDialectPrompt(recompiled);
+                plan.setStatus("ROUTED_FALLBACK");
+                seal(plan, shot, fallbackProfile, dur);
+                plan.setUpdateTime(now);
+                planMapper.updateById(plan);
+                ReactiveEventOutboxService eventOutbox = eventOutboxProvider == null
+                        ? null : eventOutboxProvider.getIfAvailable();
+                if (eventOutbox != null) {
+                    Map<String, Object> payload = new LinkedHashMap<>();
+                    payload.put("shotId", plan.getShotId());
+                    payload.put("fromModelCode", previousModelCode);
+                    payload.put("toModelCode", fallbackProfile.getModelCode());
+                    payload.put("toGenerationMode", fallbackProfile.getGenerationMode());
+                    payload.put("failureCode", outcome);
+                    payload.put("attemptIndex", nextIndex);
+                    eventOutbox.publishEvent(
+                            projectId,
+                            null,
+                            Phase2bEventTypes.MODEL_ROUTE_DEGRADED,
+                            TargetKinds.SHOT,
+                            plan.getShotId(),
+                            payload);
+                }
+                return true;
+            }
+            nextIndex++;
+        }
+
+        plan.setAttemptIndex(nextIndex);
+        plan.setPlanVersion(plan.getPlanVersion() == null ? 1L : plan.getPlanVersion() + 1);
+        // 整条降级链耗尽 -> 升级至第一轮 DecisionInboxService
+        plan.setStatus("EXHAUSTED_ESCALATED");
+        plan.setUpdateTime(now);
+        planMapper.updateById(plan);
+        return false;
+    }
+
     /**
      * B 级镜头真实 FFmpeg 2.5D 静帧微动渲染（严格置于数据库事务外，禁止任何宿主机路径输入）。
      */
@@ -793,7 +896,7 @@ public class ModelTierCapabilityRouterService {
             throw SupervisionException.invalid("shotId 不能为空");
         }
         String preset = normalizeMotionPresetStrict(req.motionPreset());
-        StoryboardItem shot = ownershipHelper.findOwnedShot(projectId, req.shotId());
+        StoryboardItem shot = requireShot(projectId, req.shotId());
         String rawMediaId = (req.stillImageMediaId() != null && !req.stillImageMediaId().isBlank())
                 ? req.stillImageMediaId()
                 : (shot == null ? null : extractManagedId(
@@ -814,6 +917,10 @@ public class ModelTierCapabilityRouterService {
         int fps = req.fps() == null ? 24 : Math.min(Math.max(req.fps(), 12), 60);
         double durationSec = req.durationSec() == null ? 3.0 : Math.min(Math.max(req.durationSec(), 1.0), 8.0);
         boolean writeBack = Boolean.TRUE.equals(req.writeBackToShot());
+        var purpose = writeBack ? ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT : ArtifactPurpose.PRE_PRODUCTION_GUIDE;
+        if (writeBack) {
+            admission.require(projectId, req.shotId());
+        }
 
         SupervisionRequestContext.Scope ctx = SupervisionRequestContext.current();
         var original = !ctx.trustedSystemWriteback()
@@ -856,12 +963,19 @@ public class ModelTierCapabilityRouterService {
                 throw SupervisionException.invalid("2.5D 微动视频合成校验失败，未检出有效视频轨");
             }
 
-            MediaResource ingested = mediaHelper.ingestArtifact(
+            if (writeBack) {
+                var current = admission.require(projectId, req.shotId());
+                if (!shot.getVersion().equals(current.getVersion())) {
+                    throw SupervisionException.versionConflict(TargetKinds.SHOT, shot.getId(),
+                            shot.getVersion(), current.getVersion());
+                }
+            }
+            MediaResource ingested = mediaHelper.ingestGuide(
                     projectId, outMp4,
                     "shot-" + req.shotId() + "-25d-" + preset.toLowerCase(Locale.ROOT) + ".mp4",
                     "video/mp4",
                     "p3b-25d-" + req.shotId(),
-                    actor);
+                    actor, purpose, MediaKind.VIDEO);
             String mediaRef = MediaReference.of(ingested.id());
 
             final int finalWidth = width;
@@ -873,6 +987,9 @@ public class ModelTierCapabilityRouterService {
                     leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(), ctx.holderId());
                     governanceService.lockForRender(projectId, req.shotId(), original,
                             ctx.overrideToken(), humanAction || ctx.humanOverride());
+                }
+                if (writeBack) {
+                    admission.require(projectId, req.shotId());
                 }
                 // 仅保存 B 级渲染计划也要推进业务修订，保留两份原片和审片字段。
                 gateway.revise(projectId, req.shotId(), shot.getVersion(), writeBack
@@ -889,36 +1006,33 @@ public class ModelTierCapabilityRouterService {
                 LocalDateTime now = LocalDateTime.now();
                 ShotTierRoutingPlanEntity plan = planMapper.selectByProjectAndShotForUpdate(projectId, req.shotId());
                 if (plan == null) {
-                    plan = ShotTierRoutingPlanEntity.builder()
-                            .projectId(projectId)
-                            .episodeId(shot == null ? null : shot.getStoryboardEpisodeId())
-                            .shotId(req.shotId())
-                            .shotTier(TIER_B)
-                            .shotArchetype("AMBIENT_ESTABLISHING")
-                            .selectedModelCode("PARALLAX_25D_FFMPEG")
-                            .selectedGenerationMode("STATIC_25D_MOTION")
-                            .dialectFamily("KEN_BURNS_25D_SPEC")
-                            .tournamentBranchCount(1)
-                            .budgetPoolTarget("PRODUCTION_POOL")
-                            .estimatedComputeUnits(BigDecimal.valueOf(Math.max(1.0, round2(finalDur * 0.4))))
-                            .compiledDialectPrompt(compiledSpec)
-                            .referenceBindingsJson(json.write(Map.of("stillImageMediaId", verifiedMediaId)))
-                            .fallbackChainJson(json.write(List.of("PARALLAX_25D_FFMPEG")))
-                            .attemptIndex(0)
-                            .renderedMediaId(ingested.id())
-                            .status("RENDERED_25D")
-                            .createTime(now)
-                            .updateTime(now)
-                            .build();
+                    plan = ShotTierRoutingPlanEntity.builder().projectId(projectId).shotId(req.shotId())
+                            .createTime(now).build();
+                }
+                plan.setEpisodeId(shot.getStoryboardEpisodeId());
+                plan.setShotArchetype("AMBIENT_ESTABLISHING");
+                plan.setBudgetPoolTarget("PRODUCTION_POOL");
+                plan.setSelectedModelCode("PARALLAX_25D_FFMPEG");
+                plan.setSelectedGenerationMode("STATIC_25D_MOTION");
+                plan.setDialectFamily("KEN_BURNS_25D_SPEC");
+                plan.setCompiledDialectPrompt(compiledSpec);
+                plan.setRenderedMediaId(ingested.id());
+                plan.setStatus("RENDERED_25D");
+                plan.setUpdateTime(now);
+                plan.setPlanVersion(plan.getPlanVersion() == null ? 1L : plan.getPlanVersion() + 1);
+                plan.setPurpose(purpose.name());
+                plan.setTargetVersion(shot.getVersion());
+                plan.setShotTier(TIER_B);
+                plan.setFallbackChainJson(json.write(List.of("PARALLAX_25D_FFMPEG")));
+                plan.setReferenceBindingsJson(json.write(Map.of("stillImageMediaId", verifiedMediaId)));
+                plan.setAttemptIndex(0);
+                plan.setTournamentBranchCount(1);
+                plan.setEstimatedComputeUnits(BigDecimal.valueOf(Math.max(1.0, round2(finalDur * 0.4))));
+                plan.setFrozenQuoteJson(json.write(Map.of("duration", finalDur, "estimatedUnits", plan.getEstimatedComputeUnits())));
+                plan.setRoutingDigest(ApprovalDependencyDigestService.routingDigest(json, plan));
+                if (plan.getId() == null) {
                     planMapper.insert(plan);
                 } else {
-                    plan.setSelectedModelCode("PARALLAX_25D_FFMPEG");
-                    plan.setSelectedGenerationMode("STATIC_25D_MOTION");
-                    plan.setDialectFamily("KEN_BURNS_25D_SPEC");
-                    plan.setCompiledDialectPrompt(compiledSpec);
-                    plan.setRenderedMediaId(ingested.id());
-                    plan.setStatus("RENDERED_25D");
-                    plan.setUpdateTime(now);
                     planMapper.updateById(plan);
                 }
                 return toPlanView(plan, 0.0);
@@ -1168,6 +1282,34 @@ public class ModelTierCapabilityRouterService {
         return winRate * 0.45 + bonus - (cost * 0.01) + recipeBonus * 0.10;
     }
 
+    private void seal(ShotTierRoutingPlanEntity plan, StoryboardItem shot,
+                      ModelCapabilityProfileEntity model, double seconds) {
+        plan.setPlanVersion(plan.getPlanVersion() == null ? 1L : plan.getPlanVersion() + 1);
+        plan.setPurpose(ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name());
+        plan.setTargetVersion(shot.getVersion());
+        var quote = new LinkedHashMap<String, Object>();
+        quote.put("duration", seconds);
+        quote.put("unitPrice", model.getCostUnitsPerSec());
+        quote.put("estimatedUnits", plan.getEstimatedComputeUnits());
+        quote.put("branches", plan.getTournamentBranchCount());
+        if (policy.hasVideoCatalog(plan.getProjectId())
+                && !"STATIC_25D_MOTION".equals(model.getGenerationMode())) {
+            var selected = policy.video(plan.getProjectId(), plan.getSelectedModelCode())
+                    .orElseThrow(() -> SupervisionException.invalid("请重新核对路由授权"));
+            quote.put("modelId", selected.getId());
+            quote.put("apiConfigId", selected.getApiConfigId());
+        }
+        plan.setFrozenQuoteJson(json.write(quote));
+        plan.setRoutingDigest(ApprovalDependencyDigestService.routingDigest(json, plan));
+    }
+
+    public boolean enabled(ShotTierRoutingPlanEntity plan) {
+        return resolveEffectiveProfiles(plan.getProjectId()).stream().anyMatch(p ->
+                Integer.valueOf(1).equals(p.getEnabled()) && plan.getSelectedModelCode().equals(p.getModelCode())
+                && plan.getSelectedGenerationMode().equals(p.getGenerationMode())
+                && plan.getDialectFamily().equals(p.getDialectFamily()));
+    }
+
     private List<String> buildFallbackChain(ModelCapabilityProfileEntity chosen,
                                             List<ModelCapabilityProfileEntity> active) {
         Map<String, ModelCapabilityProfileEntity> byCode = new LinkedHashMap<>();
@@ -1177,15 +1319,13 @@ public class ModelTierCapabilityRouterService {
         Set<String> chain = new LinkedHashSet<>();
         chain.add(chosen.getModelCode());
         String next = chosen.getFallbackModelCode();
-        int guard = 0;
-        while (next != null && !next.isBlank() && guard < 8) {
+        while (next != null && !next.isBlank()) {
             String upper = next.trim().toUpperCase(Locale.ROOT);
             if (!chain.add(upper)) {
                 break;
             }
             ModelCapabilityProfileEntity nextProfile = byCode.get(upper);
             next = nextProfile == null ? null : nextProfile.getFallbackModelCode();
-            guard++;
         }
         return new ArrayList<>(chain);
     }
@@ -1530,6 +1670,7 @@ public class ModelTierCapabilityRouterService {
                 e.getRenderedMediaId(),
                 e.getStatus(),
                 round2(recipeBonus),
+                e.getPlanVersion(), e.getPurpose(), parseMap(e.getFrozenQuoteJson()),
                 e.getUpdateTime());
     }
 

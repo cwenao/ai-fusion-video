@@ -1,5 +1,10 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
+import com.stonewu.fusion.entity.ai.AiModel;
+import com.stonewu.fusion.service.generation.job.PaidDispatchService;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.mapper.project.McpProjectCredentialMapper;
@@ -96,6 +101,13 @@ class McpProjectSupervisionTests {
                 mock(StoryboardResourceQueryService.class), json, mock(VideoEditGuard.class));
         var generation = new McpProjectGeneration(pipelines, runs, resources, videos, json,
                 governanceService, leaseService, idempotencyLedger, budgetService);
+        ReflectionTestUtils.setField(generation, "dispatchGuard", mock(DispatchGuard.class));
+        var paid = mock(PaidDispatchService.class);
+        when(paid.assetModel(PROJECT, actor.userId(), 6L)).thenReturn(6L);
+        var plan = ShotTierRoutingPlanEntity.builder().planVersion(1L).targetVersion(6)
+                .purpose("FORMAL_PRINCIPAL_SHOOT").routingDigest("bound").build();
+        when(paid.route(PROJECT, 31L)).thenReturn(new PaidDispatchService.Route(plan, AiModel.builder().id(42L).build()));
+        ReflectionTestUtils.setField(generation, "paid", paid);
         var projects = new McpProjectResources(mock(ResourceReadRepository.class), mock(StoryboardReadRepository.class),
                 mock(AssetReadRepository.class), resources, schemas, media, json);
         var supervision = new McpProjectSupervision(

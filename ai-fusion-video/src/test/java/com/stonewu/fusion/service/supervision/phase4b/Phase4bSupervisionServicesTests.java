@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase4b;
 
+import org.springframework.test.util.ReflectionTestUtils;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.storyboard.Storyboard;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
@@ -325,6 +327,7 @@ class Phase4bSupervisionServicesTests {
                 null, null, null, null,
                 mock(ReactiveEventOutboxService.class),
                 relOwnership, mediaHelper, helper, null, json);
+        ReflectionTestUtils.setField(relService, "provenance", mock(ArtifactProvenance.class));
         assertThatThrownBy(() -> relService.packageReleaseBundle(1L,
                 new ReleasePackagerAndRetentionFlywheelService.BundlePackageRequest(
                         100L, "DOUYIN_9X16", "vid-1", "标题", "EP1", 25.0, null),
@@ -529,6 +532,7 @@ class Phase4bSupervisionServicesTests {
                 providerOf(relGovService),
                 providerOf(mock(TargetGovernanceMapper.class)),
                 relOwnership, mediaHelper, helper, null, json);
+        ReflectionTestUtils.setField(relService, "provenance", mock(ArtifactProvenance.class));
         assertThatThrownBy(() -> relService.precheckReleaseSafeZone(1L,
                 new ReleasePackagerAndRetentionFlywheelService.SafeZonePrecheckRequest(
                         100L, "DOUYIN_9X16", "vid-1"),

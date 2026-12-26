@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase4b;
 
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
@@ -63,6 +66,9 @@ import java.util.stream.Stream;
  */
 @Service
 public class ReleasePackagerAndRetentionFlywheelService {
+    @Autowired
+    private ArtifactProvenance provenance;
+
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
     private static final TypeReference<List<Map<String, Object>>> MAP_LIST = new TypeReference<>() {
@@ -318,6 +324,7 @@ public class ReleasePackagerAndRetentionFlywheelService {
                 safeZoneHelper.requirePlatformZone(req.platformProfile());
         String masterMediaId = ownershipHelper.validateRequiredMedia(
                 projectId, req.masterVideoMediaId(), "masterVideoMediaId");
+        provenance.requireFinal(masterMediaId);
 
         String effHolderId = resolveHolderId(req.holderId());
         String effOverrideToken = resolveOverrideToken(req.overrideToken());
@@ -349,9 +356,10 @@ public class ReleasePackagerAndRetentionFlywheelService {
 
             Path previewPng = workDir.resolve("safe-zone-preview.png");
             safeZoneHelper.renderSafeZonePreviewPng(midFrame.image(), zone, metrics, aspectMatched, previewPng);
-            MediaResource previewRes = mediaHelper.ingestArtifact(
+            MediaResource previewRes = mediaHelper.ingestGuide(
                     projectId, previewPng, "safe-zone-" + zone.profileCode().toLowerCase() + ".png",
-                    "image/png", "p4b-sz", actor);
+                    "image/png", "p4b-sz", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.IMAGE);
             previewMediaId = previewRes.id();
         } catch (IOException ex) {
             throw new SupervisionException(422, "SAFE_ZONE_MEDIA_ERROR",
@@ -424,6 +432,7 @@ public class ReleasePackagerAndRetentionFlywheelService {
                 safeZoneHelper.requirePlatformZone(req.platformProfile());
         String masterMediaId = ownershipHelper.validateRequiredMedia(
                 projectId, req.masterVideoMediaId(), "masterVideoMediaId");
+        provenance.requireFinal(masterMediaId);
         double hookSec = 3.0;
         if (req.hookDurationSec() != null) {
             hookSec = Phase4bSafeZoneAndRetentionHelper.requireFinite(req.hookDurationSec(), "hookDurationSec");
@@ -499,17 +508,19 @@ public class ReleasePackagerAndRetentionFlywheelService {
 
             Path previewPng = workDir.resolve("safe-zone-preview.png");
             safeZoneHelper.renderSafeZonePreviewPng(bestFrame.image(), zone, metrics, aspectMatched, previewPng);
-            previewMediaId = mediaHelper.ingestArtifact(
+            previewMediaId = mediaHelper.ingestGuide(
                     projectId, previewPng, "safe-zone-" + zone.profileCode().toLowerCase() + ".png",
-                    "image/png", "p4b-sz", actor).id();
+                    "image/png", "p4b-sz", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.IMAGE).id();
 
             for (int i = 0; i < frames.size(); i++) {
                 var frame = frames.get(i);
                 Path coverPng = workDir.resolve("cover-" + (i + 1) + ".png");
                 safeZoneHelper.renderCoverCandidatePng(frame.image(), title, badge, i, coverPng);
-                String coverMediaId = mediaHelper.ingestArtifact(
+                String coverMediaId = mediaHelper.ingestGuide(
                         projectId, coverPng, "cover-" + (i + 1) + ".png",
-                        "image/png", "p4b-cov", actor).id();
+                        "image/png", "p4b-cov", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.IMAGE).id();
                 covers.add(new CoverCandidateView(
                         i + 1, coverMediaId, frame.timestampSec(), frame.contrastScore(),
                         "封面候选 #" + (i + 1) + "（对比度 " + frame.contrastScore() + "）"));
@@ -518,9 +529,10 @@ public class ReleasePackagerAndRetentionFlywheelService {
             Path hookMp4 = workDir.resolve("hook-teaser.mp4");
             actualHookSec = safeZoneHelper.trimHookTeaserMp4(
                     videoTemp, duration, hookSec, probe.hasAudio(), hookMp4);
-            hookTeaserMediaId = mediaHelper.ingestArtifact(
+            hookTeaserMediaId = mediaHelper.ingestGuide(
                     projectId, hookMp4, "hook-teaser-" + req.episodeId() + ".mp4",
-                    "video/mp4", "p4b-hook", actor).id();
+                    "video/mp4", "p4b-hook", actor,
+                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO).id();
         } catch (IOException ex) {
             throw new SupervisionException(422, "RELEASE_BUNDLE_MEDIA_ERROR",
                     "商业发行包封装失败: " + ex.getMessage(), Map.of());
