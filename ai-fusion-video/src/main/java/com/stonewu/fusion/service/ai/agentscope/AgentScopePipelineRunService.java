@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.ai.agentscope;
 
+import com.stonewu.fusion.service.supervision.kernel.DispatchQueue;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import org.springframework.scheduling.annotation.Scheduled;
 import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.stonewu.fusion.service.generation.ProjectMediaPipeline;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
@@ -60,6 +63,14 @@ import java.util.Objects;
  */
 @Service
 public final class AgentScopePipelineRunService {
+    @Autowired
+    private DispatchQueue dispatchQueue;
+    @Autowired
+    private CanvasJson dispatchJson;
+
+    private record GenerationPlan(AiChatReqVO request, ProjectGenerationScope scope) {
+    }
+
     @Autowired
     private PaidDispatchService dispatch;
 
@@ -180,6 +191,38 @@ public final class AgentScopePipelineRunService {
 
     public Mono<Void> startProjectGeneration(AiChatReqVO request, CanvasActor actor, String runId,
                                              ProjectGenerationScope scope) {
+        dispatchQueue.enqueue("MCP_GENERATION", runId, scope.projectId(), actor, new GenerationPlan(request, scope), 0);
+        return Mono.empty();
+    }
+
+    @Scheduled(fixedDelay = 500)
+    public void acceptGeneration() {
+        var plan = dispatchQueue.claim("MCP_GENERATION");
+        if (plan == null) {
+            return;
+        }
+        try {
+            var payload = dispatchJson.read(plan.getPayloadJson(), GenerationPlan.class);
+            var actor = new CanvasActor(plan.getActorId(), plan.getTeamId());
+            launchGeneration(payload.request(), actor, plan.getJobId(), payload.scope())
+                    .subscribe(ignored -> {
+                    }, error -> dispatchQueue.finish(plan, null), () -> dispatchQueue.finish(plan, plan.getJobId()));
+        } catch (RuntimeException failure) {
+            dispatchQueue.finish(plan, null);
+            throw failure;
+        }
+    }
+
+    public String admissionStatus(String runId, String principal) {
+        var plan = dispatchQueue.find(runId);
+        if (plan == null || !dispatchJson.read(plan.getPayloadJson(), GenerationPlan.class)
+                .scope().principalKey().equals(principal)) {
+            return null;
+        }
+        return plan.getStatus();
+    }
+
+    private Mono<Void> launchGeneration(AiChatReqVO request, CanvasActor actor, String runId, ProjectGenerationScope scope) {
         return Mono.fromCallable(() -> prepare(request, actor.userId(), actor.teamId(), runId, scope))
                 .subscribeOn(schedulers.journal())
                 .flatMap(prepared -> coordinator.startProjectGeneration(prepared.admission(), prepared.title(), scope)

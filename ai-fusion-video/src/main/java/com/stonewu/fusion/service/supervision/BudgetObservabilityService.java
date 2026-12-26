@@ -87,7 +87,7 @@ public class BudgetObservabilityService {
             boolean warningTriggered,
             boolean budgetExceeded,
             int version,
-            List<ComputeLedgerEntity> recentLedger) {
+            List<ComputeLedgerEntity> recentLedger, Integer audioQuoteUpperBound) {
     }
 
     public record DefectRankItem(String tag, String label, int count) {
@@ -182,7 +182,20 @@ public class BudgetObservabilityService {
     @Transactional(rollbackFor = Exception.class)
     public BudgetStatus updateBudgetConfig(Long projectId, Integer maxComputeUnits, Integer warningThresholdPct,
                                            Integer imageUnitCost, Integer videoUnitCost, Boolean hardStopEnabled) {
+        return updateBudgetConfig(projectId, maxComputeUnits, warningThresholdPct, imageUnitCost,
+                videoUnitCost, hardStopEnabled, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public BudgetStatus updateBudgetConfig(Long projectId, Integer maxComputeUnits, Integer warningThresholdPct,
+            Integer imageUnitCost, Integer videoUnitCost, Boolean hardStopEnabled, Integer audioQuoteUpperBound) {
         ProjectBudgetEntity budget = lockBudgetForUpdate(projectId);
+        if (audioQuoteUpperBound != null) {
+            if (audioQuoteUpperBound <= 0) {
+                throw SupervisionException.invalid("音频报价上限须为正整数");
+            }
+            budget.setAudioQuoteUpperBound(audioQuoteUpperBound);
+        }
         if (maxComputeUnits != null) {
             if (maxComputeUnits < 0) {
                 throw SupervisionException.invalid("预算上限不能为负数");
@@ -252,12 +265,12 @@ public class BudgetObservabilityService {
         int unitCost = "STORYBOARD_VIDEO".equalsIgnoreCase(operationType)
                 ? (budget.getVideoUnitCost() == null ? 50 : budget.getVideoUnitCost())
                 : (budget.getImageUnitCost() == null ? DEFAULT_IMAGE_COST : budget.getImageUnitCost());
-        int required = safeCount * unitCost;
+        int required = Math.multiplyExact(safeCount, unitCost);
         int consumed = budget.getConsumedUnits() == null ? 0 : budget.getConsumedUnits();
         int maxUnits = budget.getMaxComputeUnits() == null ? 1000 : budget.getMaxComputeUnits();
         boolean hardStop = budget.getHardStopEnabled() == null || budget.getHardStopEnabled() == 1;
 
-        if (hardStop && consumed + required > maxUnits) {
+        if (hardStop && (long) consumed + required > maxUnits) {
             int shortfall = (consumed + required) - maxUnits;
             int recommendedTopUp = Math.max(shortfall, unitCost * 2);
             Long decisionId = runInNewTransaction(() -> upsertBudgetEscalation(
@@ -265,7 +278,7 @@ public class BudgetObservabilityService {
             throw SupervisionException.budgetExceeded(projectId, consumed, maxUnits, required, decisionId);
         }
 
-        budget.setConsumedUnits(consumed + required);
+        budget.setConsumedUnits(Math.addExact(consumed, required));
         if ("STORYBOARD_VIDEO".equalsIgnoreCase(operationType)) {
             budget.setVideoRuns((budget.getVideoRuns() == null ? 0 : budget.getVideoRuns()) + safeCount);
         } else {
@@ -282,6 +295,7 @@ public class BudgetObservabilityService {
                 .operationType(operationType)
                 .targetCount(safeCount)
                 .unitsDelta(required)
+                .unallocatedUnits(runId == null ? null : required)
                 .note("生成任务算力扣减：" + operationType + " x" + safeCount)
                 .actorId(actorId)
                 .createTime(LocalDateTime.now())
@@ -495,6 +509,6 @@ public class BudgetObservabilityService {
                 pct >= warnPct,
                 consumed >= maxUnits,
                 budget.getVersion() == null ? 0 : budget.getVersion(),
-                recent);
+                recent, budget.getAudioQuoteUpperBound());
     }
 }

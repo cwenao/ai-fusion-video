@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.production.ProductionEntry;
 import com.stonewu.fusion.mapper.generation.VideoItemMapper;
@@ -30,6 +31,7 @@ public class ProductionQueue {
     private final ProductionStore db;
     private final ResourceReadRepository resources;
     private final UserMapper users;
+    private final ChargeLedgerService charges;
     private final GenerationJobRepository jobs;
     private final VideoItemMapper videos;
 
@@ -142,6 +144,10 @@ public class ProductionQueue {
         var job = jobs.jobs(row.getSubmissionId()).getFirst();
         if (job.state().equals("SUCCEEDED")) {
             var item = videos.selectById(job.itemId());
+            if (charges.isolate(job.id(), item.getVideoUrl())) {
+                settle(row, "LATE_RESULT", null, false);
+                return null;
+            }
             var file = db.media.forUpdate(MediaReference.id(item.getVideoUrl()), scope(row).actor());
             if (!row.getProjectId().equals(file.projectId())) {
                 throw denied();

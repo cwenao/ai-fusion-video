@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -27,6 +28,7 @@ import java.util.stream.Collectors;
 @Repository
 @RequiredArgsConstructor
 public class AudioTaskRepository {
+    private final ChargeLedgerService charges;
     private final AudioTaskMapper tasks;
     private final ExecutionCoordinationMapper coordination;
     private final CanvasJson json;
@@ -75,6 +77,10 @@ public class AudioTaskRepository {
     public Optional<AudioTask> claim(String owner) {
         coordination.lockGenerationDispatch();
         LocalDateTime now = coordination.now();
+        tasks.selectList(new LambdaQueryWrapper<AudioTask>().select(AudioTask::getId)
+                .eq(AudioTask::getState, "RUNNING").lt(AudioTask::getLeaseUntil, now)
+                .isNull(AudioTask::getOutputJson).isNotNull(AudioTask::getProjectId).last("FOR UPDATE"))
+                .forEach(task -> charges.freezeUnknown(task.getId()));
         // 未收到结果时不重发付费请求；已经接收的响应可以继续解析和保存。
         tasks.update(null, new LambdaUpdateWrapper<AudioTask>().eq(AudioTask::getState, "RUNNING")
                 .lt(AudioTask::getLeaseUntil, now)
@@ -137,6 +143,9 @@ public class AudioTaskRepository {
 
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
     public void received(AudioTask task, AudioTaskData.Received output) {
+        if (task.getProjectId() != null) {
+            charges.accepted(task.getId());
+        }
         var now = coordination.now();
         tasks.update(null, active(task).set(AudioTask::getState, "INGESTING")
                 .set(AudioTask::getOutputJson, json.write(output)).set(AudioTask::getNextPollAt, now)
@@ -159,7 +168,16 @@ public class AudioTaskRepository {
     }
 
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void finish(AudioTask task, String state, AudioTaskData.Result result, String error) {
+        if (task.getProductionRunId() != null && result != null && charges.isolate(task.getId(), result)) {
+            state = "FAILED";
+            result = null;
+            error = "批次已切换，音频已隔离";
+        }
+        if (task.getProjectId() != null && task.getOutputJson() == null && !"COMPLETED".equals(state)) {
+            charges.freezeUnknown(task.getId());
+        }
         tasks.update(null, active(task).set(AudioTask::getState, state)
                 .set("COMPLETED".equals(state), AudioTask::getOutputJson, null)
                 .set(AudioTask::getResultJson, result == null ? null : json.write(result))

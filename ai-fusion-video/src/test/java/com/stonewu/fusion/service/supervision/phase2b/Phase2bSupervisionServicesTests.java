@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2b;
 
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.stonewu.fusion.common.security.crypto.CredentialCipher;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -285,7 +286,7 @@ class Phase2bSupervisionServicesTests {
         Phase2bOwnershipValidator ownership = new Phase2bOwnershipValidator(null, null, null, null, null);
         ReactiveEventOutboxService outbox = mock(ReactiveEventOutboxService.class);
 
-        var service = new ProductionRunRuntimeService(runMapper, stageMapper, decisionService, ownership, outbox);
+        var service = new ProductionRunRuntimeService(mock(RunEpochService.class), runMapper, stageMapper, decisionService, ownership, outbox);
 
         ProductionRunEntity run = ProductionRunEntity.builder()
                 .id(100L).projectId(9L).runCode("RUN-01").reviewerSessionId("reviewer-locked-A")
@@ -386,7 +387,7 @@ class Phase2bSupervisionServicesTests {
         ReactiveEventOutboxService outbox = mock(ReactiveEventOutboxService.class);
 
         when(budgetService.getBudgetStatus(42L)).thenReturn(new BudgetObservabilityService.BudgetStatus(
-                42L, 2000, 80, 0, 2000, 0.0, 10, 25, 0, 0, true, false, false, 1, List.of()));
+                42L, 2000, 80, 0, 2000, 0.0, 10, 25, 0, 0, true, false, false, 1, List.of(), null));
         BudgetPoolAllocationEntity initialized = BudgetPoolAllocationEntity.builder()
                 .id(1L).projectId(42L).explorationQuota(600).explorationConsumed(0)
                 .productionQuota(1400).productionConsumed(0).hardStopEnabled(1).version(0).build();

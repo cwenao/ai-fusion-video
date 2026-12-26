@@ -17,7 +17,10 @@ public final class AudioTaskData {
     }
 
     public record Create(@NotNull Long modelId, @NotBlank @Size(max = 80) String requestId,
-                         @NotNull @Valid Input input) {
+                         @NotNull @Valid Input input, Long projectId, Long productionRunId, Long runEpoch) {
+        public Create(Long model, String request, Input input) {
+            this(model, request, input, null, null, null);
+        }
     }
 
     public record Route(String platform, String apiUrl, String projectId) {

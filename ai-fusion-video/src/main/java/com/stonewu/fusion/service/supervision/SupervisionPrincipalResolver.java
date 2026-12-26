@@ -21,8 +21,14 @@ public class SupervisionPrincipalResolver {
         var binding = PrincipalScope.current();
         if (binding != null) {
             var principal = binding.principal();
-            credentials.getObject().recheckPrincipal(principal.credentialId(), projectId,
-                    new CanvasActor(principal.userId(), principal.teamId()), write);
+            var actor = new CanvasActor(principal.userId(), principal.teamId());
+            if (principal.credentialId() != null) {
+                credentials.getObject().recheckPrincipal(principal.credentialId(), projectId, actor, write);
+            } else if (write) {
+                access.requireProjectEditor(projectId, actor);
+            } else {
+                access.requireProject(projectId, actor);
+            }
             return principal;
         }
         var actor = actors.current();

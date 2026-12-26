@@ -1,5 +1,11 @@
 package com.stonewu.fusion.controller.supervision.phase2b;
 
+import com.stonewu.fusion.service.supervision.kernel.EpisodeScheduleCircuitBreakerService.Forecast;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
+import com.stonewu.fusion.entity.supervision.ChargeReservation;
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
+import com.stonewu.fusion.entity.supervision.RunSnapshot;
 import com.stonewu.fusion.common.CommonResult;
 import com.stonewu.fusion.entity.supervision.phase2b.EventConsumerCursorEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.EventDeliveryLogEntity;
@@ -48,6 +54,8 @@ public class Phase2bSupervisionController {
     private final VariantTournamentService tournamentService;
     private final SurgicalRepairRouterService repairRouterService;
     private final ProductionRunRuntimeService runRuntimeService;
+    private final RunEpochService epochs;
+    private final ChargeLedgerService charges;
     private final ReactiveEventOutboxService eventOutboxService;
     private final TrajectoryLedgerService trajectoryLedgerService;
     private final ShotRecipeFlywheelService recipeFlywheelService;
@@ -400,5 +408,41 @@ public class Phase2bSupervisionController {
             @PathVariable Long projectId) {
         access.requireProject(projectId, actors.current());
         return CommonResult.success(recipeFlywheelService.getFlywheelMetrics(projectId));
+    }
+
+    @GetMapping("/runs/{runId}/snapshots")
+    public CommonResult<List<RunSnapshot>> snapshots(@PathVariable Long projectId, @PathVariable Long runId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(epochs.history(projectId, runId));
+    }
+
+    @PostMapping("/runs/{runId}/{action:pause|resume|fork|rollback|ready|start|schedule}")
+    public CommonResult<RunEpochService.Receipt> control(@PathVariable Long projectId, @PathVariable Long runId,
+            @PathVariable String action, @RequestBody RunEpochService.Change change) {
+        var actor = actors.current();
+        SupervisionApproval.requireManager(access.canManageProject(projectId, actor));
+        return CommonResult.success(epochs.control(projectId, runId, action, change, actor.userId()));
+    }
+
+    @PostMapping("/charges/{submissionKey}/reconcile")
+    public CommonResult<ChargeReservation> reconcile(@PathVariable Long projectId, @PathVariable String submissionKey,
+            @RequestBody ChargeLedgerService.Reconciliation request) {
+        var actor = actors.current();
+        access.requireProject(projectId, actor);
+        return CommonResult.success(charges.reconcile(projectId, submissionKey, request,
+                new ExecutionPrincipal(actor.userId(), actor.teamId(), null)));
+    }
+
+    @GetMapping("/runs/{runId}/schedule")
+    public CommonResult<Forecast> forecast(@PathVariable Long projectId, @PathVariable Long runId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(epochs.forecast(projectId, runId));
+    }
+
+    @GetMapping("/charges")
+    public CommonResult<List<ChargeReservation>> charges(@PathVariable Long projectId,
+            @RequestParam(required = false) Long beforeId) {
+        SupervisionApproval.requireManager(access.canManageProject(projectId, actors.current()));
+        return CommonResult.success(charges.recent(projectId, beforeId));
     }
 }

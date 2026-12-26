@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.review;
 
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.generation.GenerationContentReviewEntity;
 import jakarta.annotation.PreDestroy;
@@ -41,18 +43,19 @@ public class GenerationReviewWorker {
     }
 
     private void run(GenerationContentReviewEntity job) {
-        try {
-            jobs.succeed(job.getId(), execution.review(job));
-        } catch (Exception failure) {
-            log.warn("生成素材审查未完成 [reviewId={}, reason={}]", job.getId(),
-                    failure.getClass().getSimpleName());
-            jobs.fail(job.getId(), message(failure));
-        } finally {
-            slots.release();
-        }
+        Mono.fromCallable(() -> execution.review(job)).flatMap(result -> result)
+                .publishOn(Schedulers.boundedElastic())
+                .doOnNext(result -> jobs.succeed(job.getId(), result))
+                .doFinally(signal -> slots.release())
+                .subscribe(ignored -> {
+                }, failure -> {
+                    log.warn("生成素材审查未完成 [reviewId={}, reason={}]", job.getId(),
+                            failure.getClass().getSimpleName());
+                    jobs.fail(job.getId(), message(failure));
+                });
     }
 
-    private String message(Exception failure) {
+    private String message(Throwable failure) {
         if (failure instanceof GenerationReviewFailure expected) {
             return expected.getMessage();
         }

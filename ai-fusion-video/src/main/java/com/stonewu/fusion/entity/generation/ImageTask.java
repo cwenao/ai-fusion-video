@@ -163,4 +163,9 @@ public class ImageTask extends BaseEntity {
     @TableField(exist = false)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Integer targetVersion;
+
+    @TableField(exist = false)
+    private Long productionRunId;
+    @TableField(exist = false)
+    private Long runEpoch;
 }

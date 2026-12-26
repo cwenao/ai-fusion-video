@@ -19,7 +19,6 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -102,30 +101,13 @@ public class SoniloAudioClient {
         return submitTask(apiConfig, PATH_VIDEO_TO_SFX, builder, video, prompt);
     }
 
-    /**
-     * 轮询任务直到终态。succeeded 返回完整任务 JSON；failed 抛业务异常。
-     */
-    public JSONObject awaitTask(ApiConfig apiConfig, String taskId) {
-        long deadline = System.nanoTime() + Duration.ofSeconds(properties.getTimeoutSeconds()).toNanos();
-        long pollIntervalMillis = Math.max(0, properties.getPollIntervalSeconds()) * 1000L;
-        while (true) {
-            JSONObject task = tryQueryTask(apiConfig, taskId);
-            if (task != null) {
-                String status = task.getStr("status");
-                if ("succeeded".equals(status)) {
-                    return task;
-                }
-                if ("failed".equals(status)) {
-                    throw new BusinessException(buildTaskFailureMessage(task, taskId));
-                }
-                // pending / processing 等非终态继续等
-            }
-            if (System.nanoTime() >= deadline) {
-                throw new BusinessException("等待 Sonilo 生成超时（" + properties.getTimeoutSeconds()
-                        + "s），任务仍在后台执行，task_id: " + taskId);
-            }
-            sleep(pollIntervalMillis);
+    /** 只查询一次，调用方负责持久化下次执行时间。 */
+    public JSONObject queryOnce(ApiConfig api, String taskId) {
+        var task = tryQueryTask(api, taskId);
+        if (task != null && "failed".equals(task.getStr("status"))) {
+            throw new BusinessException(buildTaskFailureMessage(task, taskId));
         }
+        return task;
     }
 
     /**
@@ -303,17 +285,5 @@ public class SoniloAudioClient {
         }
         String refundNote = Boolean.TRUE.equals(task.getBool("refunded")) ? "，费用已自动退还" : "";
         return "Sonilo 生成失败: " + message + "（task_id: " + taskId + refundNote + "）";
-    }
-
-    private void sleep(long millis) {
-        if (millis <= 0) {
-            return;
-        }
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new BusinessException("等待 Sonilo 生成被中断");
-        }
     }
 }

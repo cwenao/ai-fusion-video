@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
@@ -37,6 +38,7 @@ public class AudioTaskService {
     @Autowired
     private DispatchGuard dispatchGuard;
 
+    private final CanvasAccessPolicy access;
     private final AudioTaskRepository tasks;
     private final AiModelService models;
     private final ApiConfigService configs;
@@ -46,6 +48,11 @@ public class AudioTaskService {
 
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
     public AudioTaskData.View create(AudioTaskData.Create request, CanvasActor actor) {
+        if (request.projectId() != null) {
+            access.requireProjectEditor(request.projectId(), actor);
+        } else if (request.productionRunId() != null || request.runEpoch() != null) {
+            throw new BusinessException("请选择音频所属项目");
+        }
         String hash = json.hash(request);
         var existing = tasks.findRequest(actor.userId(), request.requestId());
         if (existing != null) {
@@ -68,6 +75,9 @@ public class AudioTaskService {
         task.setId(UUID.randomUUID().toString());
         task.setRequestId(request.requestId());
         task.setUserId(actor.userId());
+        task.setProjectId(request.projectId());
+        task.setProductionRunId(request.productionRunId());
+        task.setRunEpoch(request.runEpoch());
         task.setTeamId(actor.teamId());
         task.setModelId(model.getId());
         task.setModelName(model.getName());

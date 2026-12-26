@@ -39,7 +39,7 @@ final class McpProjectPhase2bSchemas {
             "SUBSHOT_SURGERY_SPLICED", "TABLE_READ_APPROVED",
             // === END PHASE 4 UNIFIED ===
             // BEGIN PHASE 5A
-            "SCRIPT_IR_LOCKED_AND_DERIVED", "PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED",
+            "DISPATCH_PLAN_SETTLED", "SCRIPT_IR_LOCKED_AND_DERIVED", "PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED",
             // END PHASE 5A
             // BEGIN PHASE 5B
             "ATTENTION_TRIAGE_DECIDED", "SEASON_CANON_HANDOVER_COMPLETED");
@@ -135,6 +135,7 @@ final class McpProjectPhase2bSchemas {
                 params.put("reviewerSessionId", SHORT_TOKEN);
             }
             case RUN_STAGE_ADVANCE -> {
+                params.put("runEpoch", Map.of("type", "integer", "minimum", 1));
                 required(params, required, "runId", ID);
                 required(params, required, "stageCode", Map.of("type", "string", "minLength", 1, "maxLength", 48));
                 required(params, required, "action", choice(

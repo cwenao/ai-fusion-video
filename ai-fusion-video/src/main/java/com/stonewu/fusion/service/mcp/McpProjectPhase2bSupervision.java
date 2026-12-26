@@ -152,7 +152,8 @@ class McpProjectPhase2bSupervision {
                         args.path("stageCode").asText(),
                         args.path("action").asText(),
                         args.path("reviewerSessionId").asText(null),
-                        args.path("note").asText(null));
+                        args.path("note").asText(null),
+                        args.hasNonNull("runEpoch") ? args.path("runEpoch").asLong() : null);
                 var run = runRuntimeService.advanceStage(projectId, runId, req, actorId, false);
                 return json.object(Map.of("run", run));
             });

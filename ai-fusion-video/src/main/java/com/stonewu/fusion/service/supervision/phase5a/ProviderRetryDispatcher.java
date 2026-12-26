@@ -1,5 +1,14 @@
 package com.stonewu.fusion.service.supervision.phase5a;
 
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
+import com.stonewu.fusion.service.supervision.SupervisionPrincipalResolver;
+import com.stonewu.fusion.common.security.crypto.CredentialCipher;
+import com.stonewu.fusion.service.supervision.kernel.DispatchQueue;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.mapper.supervision.phase5a.ProviderGatewayHealthAuditMapper;
+import org.springframework.scheduling.annotation.Scheduled;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.generation.job.PaidDispatchService;
@@ -44,8 +53,46 @@ class ProviderRetryDispatcher {
     private final Phase5aOwnershipHelper guard;
     private final Phase2aManagedMediaHelper media;
     private final ProviderHealthWindow gateway;
+    private final DispatchQueue queue;
+    private final ProviderGatewayHealthAuditMapper audits;
+    private final CanvasJson json;
+
+    private final CredentialCipher cipher;
+    private final SupervisionPrincipalResolver principals;
+
+    private record Retry(long auditId, Gateway gateway, String apiHash, ExecutionPrincipal principal,
+                         String sealedScope) {
+    }
+
+    @Scheduled(fixedDelay = 250)
+    public void runDue() {
+        var plan = queue.claim("PROVIDER_RETRY");
+        if (plan == null) {
+            return;
+        }
+        try {
+            var payload = json.read(plan.getPayloadJson(), Retry.class);
+            var audit = audits.selectById(payload.auditId());
+            var actor = new CanvasActor(plan.getActorId(), plan.getTeamId());
+            var scope = json.read(cipher.read(payload.sealedScope()), SupervisionRequestContext.Scope.class);
+            String task = PrincipalScope.runWith(payload.principal(), scope.holderId(), () ->
+                    SupervisionRequestContext.runWith(scope, () -> {
+                        principals.require(plan.getProjectId(), true);
+                        return execute(new Health(audit, 0, 0, 0, null), payload.gateway(), actor, payload.apiHash());
+                    }));
+            queue.finish(plan, task);
+        } catch (RuntimeException failure) {
+            queue.finish(plan, null);
+            throw failure;
+        }
+    }
+
 
     String dispatch(Health health, Gateway retry, CanvasActor actor) {
+        return execute(health, retry, actor, null);
+    }
+
+    private String execute(Health health, Gateway retry, CanvasActor actor, String expectedApi) {
         MediaIoBoundary.requireOutsideTransaction();
         dispatchGuard.requireOpen();
         var row = health.audit();
@@ -65,15 +112,24 @@ class ProviderRetryDispatcher {
         String apiHash = snapshots.fingerprint(snapshots.requireApi(model.getApiConfigId()));
         String prompt = row.getSanitizedPromptCopy() == null ? original : row.getSanitizedPromptCopy();
         String request = "phase5a-retry-" + row.getId();
-        try {
-            Thread.sleep(health.retryAfterMs());
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw conflict("RETRY_INTERRUPTED", "重试已中断，请查看通道记录");
+        if (expectedApi == null) {
+            var binding = PrincipalScope.current();
+            var principal = binding == null ? new ExecutionPrincipal(actor.userId(), actor.teamId(), null)
+                    : binding.principal();
+            var scope = SupervisionRequestContext.current();
+            var proof = new SupervisionRequestContext.Scope(scope.holderId(), scope.dispatchId(), scope.overrideToken(),
+                    false, scope.leaseTokens(), false);
+            return queue.enqueue("PROVIDER_RETRY", request, project, actor,
+                    new Retry(row.getId(), retry, apiHash, principal, cipher.write(json.write(proof))),
+                    health.retryAfterMs());
+        }
+        if (!expectedApi.equals(apiHash)) {
+            throw conflict("ROUTING_PLAN_STALE", "重试通道已变化，请重新确认");
         }
         gateway.approveRetry(row, retry, shot);
         if (tts) {
-            return audio.create(new AudioTaskData.Create(modelId, request, new AudioTaskData.Input(prompt, List.of(), null)),
+            return audio.create(new AudioTaskData.Create(modelId, request, new AudioTaskData.Input(prompt, List.of(), null),
+                    project, null, null),
                     actor).id();
         }
         var context = ResourceCommandContext.user(actor, null);

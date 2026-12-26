@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import org.springframework.context.ApplicationContext;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -409,8 +410,13 @@ class SupervisionPhase3bCapabilitiesIT {
         Long rootNodeId = batch.nodes().stream()
                 .filter(n -> n.episodeNumber() == 0)
                 .findFirst().orElseThrow().id();
+        var principal = new ExecutionPrincipal(user.getId(), null, null);
+        var rootClaim = seasonDagService.claimNextReadyNode(projectA.getId(), batch.id(), "director",
+                principal, null, null);
+        assertThat(rootClaim.node().id()).isEqualTo(rootNodeId);
         seasonDagService.completeDagNode(projectA.getId(), batch.id(), rootNodeId,
-                new SeasonBatchDagAndCircuitBreakerService.CompleteNodeRequest("SUCCEEDED", 0, null, "director"));
+                new SeasonBatchDagAndCircuitBreakerService.CompleteNodeRequest("SUCCEEDED", 0, null, "director",
+                        rootClaim.attempt(), rootClaim.leaseToken(), rootClaim.runEpoch()), principal);
 
         // 8 线程同时抢占 READY 节点（maxParallelEpisodes = 2）-> 仅 2 个不同集数节点能成功领活，零重复分配
         ExecutorService pool = Executors.newFixedThreadPool(8);
@@ -420,7 +426,7 @@ class SupervisionPhase3bCapabilitiesIT {
             final String workerId = "worker-" + i;
             futures.add(pool.submit(() -> {
                 startLatch.await();
-                return seasonDagService.claimNextReadyNode(projectA.getId(), batch.id(), workerId);
+                return seasonDagService.claimNextReadyNode(projectA.getId(), batch.id(), workerId, principal, null, null);
             }));
         }
         startLatch.countDown();

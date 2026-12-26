@@ -34,4 +34,7 @@ public class AudioTask extends BaseEntity {
     private LocalDateTime nextPollAt;
     private LocalDateTime deadlineAt;
     private String purpose;
+    private Long projectId;
+    private Long productionRunId;
+    private Long runEpoch;
 }

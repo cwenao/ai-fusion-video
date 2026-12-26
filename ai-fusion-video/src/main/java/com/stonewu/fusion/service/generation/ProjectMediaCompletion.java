@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.stonewu.fusion.service.storyboard.VideoEditGuard;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -46,6 +48,7 @@ public class ProjectMediaCompletion {
     private static final Set<String> ENDED = Set.of("SUCCEEDED", "PARTIAL_FAILED", "FAILED", "CANCELLED",
             "NEEDS_REVIEW", "UNKNOWN_SUBMISSION");
 
+    private final ChargeLedgerService charges;
     private final AgentRunMapper runs;
     private final GenerationSubmissionMapper submissions;
     private final GenerationRequestRepository requests;
@@ -170,6 +173,12 @@ public class ProjectMediaCompletion {
         }
         if (!MediaReference.managed(media)) {
             throw new BusinessException(409, "没有可回填的唯一托管素材");
+        }
+        for (var job : jobs.jobs(submission.id())) {
+            if (charges.isolate(job.id(), List.of(media))) {
+                var stale = RunEpochService.stale();
+                return Map.of("status", "error", "errorCode", stale.getErrorCode(), "details", stale.getDetails());
+            }
         }
         projects.lock(run.getProjectId());
         var resource = requireResource(run, binding, actor);

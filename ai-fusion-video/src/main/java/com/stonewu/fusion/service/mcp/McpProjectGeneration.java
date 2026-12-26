@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
+import com.stonewu.fusion.service.supervision.SupervisionException;
 import java.util.function.Supplier;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.service.generation.job.PaidDispatchService;
@@ -26,13 +28,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.TimeoutException;
 
 import static com.stonewu.fusion.service.canvas.model.CanvasValueType.ASSET_ITEM;
 import static com.stonewu.fusion.service.mcp.McpProjectValues.id;
@@ -47,7 +47,9 @@ class McpProjectGeneration {
     @Autowired
     private PaidDispatchService paid;
 
-    private static final Duration ADMISSION_TIMEOUT = Duration.ofSeconds(25);
+    @Autowired
+    private RunEpochService epochs;
+
 
     private final AgentScopePipelineRunService pipelines;
     private final AgentRunRepository runs;
@@ -149,17 +151,26 @@ class McpProjectGeneration {
             }
         }
         scope = new ProjectGenerationScope(scope.projectId(), scope.pipeline(), scope.sceneId(), scope.targetIds(),
-                scope.regenerate(), scope.requestHash(), scope.principalKey(), digests);
+                scope.regenerate(), scope.requestHash(), scope.principalKey(), digests,
+                args.hasNonNull("productionRunId") ? id(args, "productionRunId") : null,
+                args.hasNonNull("runEpoch") ? args.path("runEpoch").asLong() : null);
+        paid.verifyRun(grant.projectId(), scope.productionRunId(), scope.runEpoch());
         idempotencyLedger.bindGeneration(grant.projectId(), tool.toolName(), rawRequestId, runId, targets);
         dispatchGuard.requireOpen();
         // 3. 全部校验通过后再原子消费覆写令牌并一次性扣减算力预算（按 runId 去重，避免后台执行器二次扣费）
         commitSupervisionGuards(grant, scope, args, runId, rawRequestId);
-        // MCP 只等待后台运行受理。请求超时后，已启动的受理流程仍会完成。
-        pipelines.startProjectGeneration(request, grant.actor(), runId, scope).cache().timeout(ADMISSION_TIMEOUT)
-                .onErrorMap(TimeoutException.class, failure -> new McpProjectFailure(503, "GENERATION_ADMISSION_TIMEOUT",
-                        "暂未收到生成任务回执，请使用原 requestId 重试", Map.of()))
-                .block();
-        return status(grant, runId);
+        pipelines.startProjectGeneration(request, grant.actor(), runId, scope).subscribe();
+        var run = runs.findRun(runId);
+        if (run != null) {
+            return describe(run, scope(grant, run));
+        }
+        var receipt = json.object(Map.of("runId", runId, "status", "QUEUED", "terminal", false,
+                "targetKind", scope.pipeline() == ProjectMediaPipeline.ASSET ? "assetItem" : "shot",
+                "targetIds", scope.targetIds().stream().map(String::valueOf).toList()));
+        if (scope.sceneId() != null) {
+            receipt.put("sceneId", scope.sceneId().toString());
+        }
+        return receipt;
     }
 
     private void verifySupervisionEligibility(ProjectGrant grant, ProjectGenerationScope scope, ObjectNode args) {
@@ -183,8 +194,16 @@ class McpProjectGeneration {
             leaseService.requireWriteAllowed(grant.projectId(), targetKind, targetId, holderId);
         }
         String opType = scope.pipeline() == ProjectMediaPipeline.ASSET ? "ASSET_IMAGE" : "STORYBOARD_VIDEO";
-        budgetService.checkAndConsume(
-                grant.projectId(), opType, scope.targetIds().size(), runId, rawRequestId, grant.actor().userId());
+        try {
+            budgetService.checkAndConsume(grant.projectId(), opType, scope.targetIds().size(), runId,
+                    rawRequestId, grant.actor().userId());
+        } catch (SupervisionException failure) {
+            if (scope.productionRunId() != null && "BUDGET_EXCEEDED".equals(failure.getErrorCode())) {
+                epochs.pauseForBudget(grant.projectId(), scope.productionRunId(), scope.runEpoch(),
+                        Long.parseLong(failure.getDetails().get("decisionId").toString()));
+            }
+            throw failure;
+        }
         for (Long targetId : scope.targetIds()) {
             governanceService.requireWritable(
                     grant.projectId(), targetKind, targetId, true, scope.regenerate(), overrideToken, false);
@@ -194,7 +213,11 @@ class McpProjectGeneration {
     ObjectNode status(ProjectGrant grant, String runId) {
         var run = runs.findRun(runId);
         if (run == null) {
-            throw McpProjectFailure.missing();
+            String state = pipelines.admissionStatus(runId, grant.principal().key());
+            if (state == null) {
+                throw McpProjectFailure.missing();
+            }
+            return json.object(Map.of("runId", runId, "status", state, "terminal", "FAILED".equals(state)));
         }
         return describe(run, scope(grant, run));
     }

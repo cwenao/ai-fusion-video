@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2b;
 
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.supervision.phase2b.ProductionRunEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.ProductionStageStateEntity;
@@ -49,6 +50,7 @@ public class ProductionRunRuntimeService {
             new StageDefinition(10, "ROUGH_CUT_TIMELINE", "粗剪与音画对齐"),
             new StageDefinition(11, "FINAL_REVIEW_DELIVERY", "终审定稿交付"));
 
+    private final RunEpochService epochs;
     private final ProductionRunMapper runMapper;
     private final ProductionStageStateMapper stageMapper;
     private final DecisionInboxService decisionInboxService;
@@ -59,7 +61,11 @@ public class ProductionRunRuntimeService {
             String runCode,
             String episodeRange,
             String directorAgentId,
-            String reviewerSessionId) {
+            String reviewerSessionId,
+            Boolean draft) {
+        public CreateOrGetRunRequest(String code, String range, String director, String reviewer) {
+            this(code, range, director, reviewer, false);
+        }
     }
 
     public record BindReviewerRequest(
@@ -72,7 +78,10 @@ public class ProductionRunRuntimeService {
             String stageCode,
             String action,
             String reviewerSessionId,
-            String note) {
+            String note, Long runEpoch) {
+        public AdvanceStageRequest(String stage, String action, String reviewer, String note) {
+            this(stage, action, reviewer, note, null);
+        }
     }
 
     public record StageStateView(
@@ -104,7 +113,7 @@ public class ProductionRunRuntimeService {
             int version,
             LocalDateTime createTime,
             LocalDateTime updateTime,
-            List<StageStateView> stages) {
+            List<StageStateView> stages, long runEpoch, Long snapshotId, Long budgetPoolId) {
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -132,7 +141,8 @@ public class ProductionRunRuntimeService {
                 .reviewerSessionId(initialReviewer)
                 .reviewerBoundAt(initialReviewer == null ? null : now)
                 .currentStageCode(STANDARD_STAGES.getFirst().code())
-                .status("RUNNING")
+                .status(Boolean.TRUE.equals(req.draft()) ? "DRAFT" : "RUNNING")
+                .runEpoch(1L)
                 .version(0)
                 .createdBy(actorId)
                 .createTime(now)
@@ -150,6 +160,7 @@ public class ProductionRunRuntimeService {
             throw duplicate;
         }
 
+        boolean start = !Boolean.TRUE.equals(req.draft());
         for (StageDefinition def : STANDARD_STAGES) {
             stageMapper.insert(ProductionStageStateEntity.builder()
                     .runId(created.getId())
@@ -157,15 +168,16 @@ public class ProductionRunRuntimeService {
                     .stageOrder(def.order())
                     .stageCode(def.code())
                     .stageName(def.name())
-                    .status(def.order() == 1 ? "IN_PROGRESS" : "PENDING")
+                    .status(start && def.order() == 1 ? "IN_PROGRESS" : "PENDING")
                     .revisionRound(0)
                     .maxRevisionRounds(MAX_REVISION_ROUNDS)
-                    .startedAt(def.order() == 1 ? now : null)
+                    .startedAt(start && def.order() == 1 ? now : null)
                     .version(0)
                     .updateTime(now)
                     .build());
         }
 
+        epochs.freeze(created, null);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("runId", created.getId());
         payload.put("runCode", created.getRunCode());
@@ -210,7 +222,7 @@ public class ProductionRunRuntimeService {
         run.setReviewerBoundAt(now);
         run.setVersion((run.getVersion() == null ? 0 : run.getVersion()) + 1);
         run.setUpdateTime(now);
-        runMapper.updateById(run);
+        epochs.freeze(run, null);
         return buildRunView(run);
     }
 
@@ -219,7 +231,7 @@ public class ProductionRunRuntimeService {
      * - 送审与评审动作强制校验 reviewerSessionId 一致性（REVIEWER_SESSION_MISMATCH）；
      * - REQUEST_REVISION 时递增 revisionRound，达到 5 次仍未过关自动挂起 Run 并向 DecisionInboxService 提交升级单。
      */
-    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class, noRollbackFor = RunEpochService.Held.class)
     public ProductionRunView advanceStage(Long projectId, Long runId, AdvanceStageRequest req,
                                           Long actorId, boolean humanAction) {
         if (req == null || req.stageCode() == null || req.stageCode().isBlank()) {
@@ -236,6 +248,15 @@ public class ProductionRunRuntimeService {
         }
         ownershipValidator.requireProjectMatch(projectId, run.getProjectId(), "Production Run", runId);
 
+        // 历史人工升级单只有负责人能放行，旧界面未携带代次。显式代次仍必须匹配。
+        if (req.runEpoch() != null || !humanAction || !"FORCE_RELEASE".equals(action)
+                || !"PAUSED_ESCALATED".equals(run.getStatus())) {
+            epochs.check(run, req.runEpoch());
+        }
+        if (Set.of("PAUSED", "COMPLETED", "DRAFT", "READY").contains(run.getStatus())) {
+            throw RunEpochService.stale();
+        }
+        epochs.checkSchedule(run);
         String stageCode = req.stageCode().trim().toUpperCase();
         ProductionStageStateEntity stage = stageMapper.selectByRunAndStageForUpdate(runId, stageCode);
         if (stage == null) {
@@ -284,6 +305,7 @@ public class ProductionRunRuntimeService {
             }
             case "SUBMIT_REVIEW" -> {
                 stage.setStatus("IN_REVIEW");
+                run.setStatus("PENDING_REVIEW");
                 if (stage.getStartedAt() == null) {
                     stage.setStartedAt(now);
                 }
@@ -299,6 +321,7 @@ public class ProductionRunRuntimeService {
                 if (nextRound >= maxRounds) {
                     stage.setRevisionRound(maxRounds);
                     stage.setStatus("ESCALATED");
+                    run.setRunEpoch(RunEpochService.epoch(run) + 1);
                     run.setStatus("PAUSED_ESCALATED");
                     DecisionInboxService.DecisionView decision = decisionInboxService.submit(
                             projectId,
@@ -324,6 +347,7 @@ public class ProductionRunRuntimeService {
                     escalatedDecisionId = decision.id();
                     stage.setLastDecisionId(escalatedDecisionId);
                 } else {
+                    run.setStatus("RUNNING");
                     stage.setRevisionRound(nextRound);
                     stage.setStatus("IN_PROGRESS");
                 }
@@ -367,7 +391,7 @@ public class ProductionRunRuntimeService {
 
         run.setVersion((run.getVersion() == null ? 0 : run.getVersion()) + 1);
         run.setUpdateTime(now);
-        runMapper.updateById(run);
+        epochs.freeze(run, null);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("runId", run.getId());
@@ -443,6 +467,6 @@ public class ProductionRunRuntimeService {
                 run.getVersion() == null ? 0 : run.getVersion(),
                 run.getCreateTime(),
                 run.getUpdateTime(),
-                stageViews);
+                stageViews, RunEpochService.epoch(run), run.getSnapshotId(), run.getBudgetPoolId());
     }
 }

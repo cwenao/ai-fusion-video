@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.canvas.CanvasMediaJobEntity;
 import com.stonewu.fusion.mapper.canvas.CanvasMediaJobMapper;
@@ -122,6 +123,7 @@ class CanvasRunWiringIT {
         p.add("app.storage.local-base-path", FILES::toString);
         p.add("app.agent-workspace.local-base-path", () -> FILES.resolve("workspace").toString());
     }
+    @Autowired BudgetObservabilityService budgets;
     @Autowired StorageConfigMapper stores;
     @Autowired S3ClientFactory s3Clients;
     @Autowired ObjectStorageConfigResolver storageResolver;
@@ -1604,6 +1606,8 @@ class CanvasRunWiringIT {
         long id = IDS.incrementAndGet();
         jdbc.update("INSERT INTO sys_user(id, username, password) VALUES (?, ?, 'test-only')", id, "canvas-run-" + id);
         jdbc.update("INSERT INTO afv_project(id, name, owner_type, owner_id) VALUES (?, '运行测试项目', 1, ?)", id, id);
+        // 画布外发音频须有明确上界，使用项目负责人已核定的单轨报价。
+        budgets.updateBudgetConfig(id, null, null, null, null, true, 5);
         // 画布导入历史造型和生成资产图片必须通过对象存储，普通媒体仍按默认本地存储验收。
         if (stores.selectCount(null) == 0) {
             stores.insert(StorageConfig.builder().name("运行测试存储").type("local").basePath(FILES.toString())

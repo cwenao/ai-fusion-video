@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.media.job;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
@@ -30,6 +31,7 @@ public class ComposeBgmProcessor {
     @Autowired
     private DispatchGuard dispatchGuard;
 
+    private final ChargeLedgerService charges;
     private final CanvasJson json;
     private final MediaJobRepository jobs;
     private final EpisodeAudioJobs audio;
@@ -149,15 +151,20 @@ public class ComposeBgmProcessor {
         var submission = jobs.prepareSubmission(claim, step);
         String providerId = submission.providerId();
         if (providerId == null) {
+            String key = job.id() + "-" + step;
             if (!submission.created()) {
+                charges.freezeUnknown(key);
                 throw unknown();
             }
             jobs.check(claim);
+            charges.startAudio(job.projectId(), key, step + ":" + job.targetId(), job.context().actor().userId(), null, null);
             try {
                 providerId = step.equals("music") ? sonilo.submitMusicTask(config, video,
                         settings.prompt()) : sonilo.submitSfxTask(config, video, null);
                 jobs.acknowledge(submission.attempt(), providerId);
+                charges.accepted(key);
             } catch (RuntimeException failure) {
+                charges.freezeUnknown(key);
                 var rejected = GenerationProviderFailure.find(failure);
                 if (rejected != null) {
                     audio.rejected(job.id(), step, submission.attempt(), rejected);

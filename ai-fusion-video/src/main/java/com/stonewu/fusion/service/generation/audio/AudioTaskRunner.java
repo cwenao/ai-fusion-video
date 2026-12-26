@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.json.JSONObject;
@@ -45,6 +46,7 @@ public class AudioTaskRunner {
     private final MediaResourceQueries resources;
     private final MediaIntakeService intake;
     private final CanvasJson json;
+    private final ChargeLedgerService charges;
     private final AudioTaskRepository tasks;
 
     public AudioTaskData.Received submit(AudioTask task) {
@@ -60,6 +62,10 @@ public class AudioTaskRunner {
             sources.add(inputs.dataUri(reference, actor, resource.content().kind(), MediaIntakeService.MAX_UPLOAD_BYTES));
         }
         tasks.assertActive(task);
+        if (task.getProjectId() != null) {
+            charges.startAudio(task.getProjectId(), task.getId(), "audio:" + json.hash(input), task.getUserId(),
+                    task.getProductionRunId(), task.getRunEpoch());
+        }
         if (model.getCode().startsWith("lyria-realtime")) {
             var response = live.generate(model, api, input.text(), config, () -> tasks.assertActive(task));
             return new AudioTaskData.Received("normalized", json.write(response));

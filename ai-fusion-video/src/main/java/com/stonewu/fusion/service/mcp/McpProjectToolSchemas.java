@@ -365,6 +365,8 @@ class McpProjectToolSchemas {
             }
             case STORYBOARD_VIDEO_GENERATE, STORYBOARD_VIDEO_BATCH_GENERATE -> {
                 required(params, required, "sceneId", described(ID, "分镜场次 ID"));
+                params.put("productionRunId", ID);
+                params.put("runEpoch", Map.of("type", "integer", "minimum", 1));
                 generationTargets(params, required, tool == McpProjectTool.STORYBOARD_VIDEO_GENERATE, "shotId", "shotIds");
             }
             case STORYBOARD_VIDEO_GET, STORYBOARD_VIDEO_HISTORY -> {
@@ -428,6 +430,8 @@ class McpProjectToolSchemas {
                 return assetParentSchema(params, required);
             }
             case ASSET_IMAGE_GENERATE, ASSET_IMAGE_BATCH_GENERATE -> {
+                params.put("productionRunId", ID);
+                params.put("runEpoch", Map.of("type", "integer", "minimum", 1));
                 generationTargets(params, required, tool == McpProjectTool.ASSET_IMAGE_GENERATE, "assetItemId", "assetItemIds");
                 required(params, required, "imageModelId", described(ID, "已启用的生图模型 ID"));
                 params.putAll(properties("aspectRatio", GENERATION_DIMENSION, "resolution", GENERATION_DIMENSION));

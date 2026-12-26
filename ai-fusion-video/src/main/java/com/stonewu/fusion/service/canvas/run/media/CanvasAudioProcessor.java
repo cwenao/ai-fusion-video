@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.canvas.run.media;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import cn.hutool.json.JSONUtil;
@@ -27,6 +28,7 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class CanvasAudioProcessor {
+    private final ChargeLedgerService charges;
     private final DispatchGuard dispatchGuard;
     private final CanvasMediaJobs tasks;
     private final MediaJobRepository jobs;
@@ -76,11 +78,14 @@ public class CanvasAudioProcessor {
                 return;
             }
             String prompt = input.config().path("prompt").asText("");
+            charges.startAudio(job.projectId(), job.id(), "canvas:" + value.mediaId(),
+                    job.context().actor().userId(), null, null);
             String remoteId;
             try {
                 remoteId = input.operation() == CanvasNodeKind.MUSIC_GENERATION
                         ? sonilo.submitMusicTask(api, video, prompt) : sonilo.submitSfxTask(api, video, prompt);
             } catch (RuntimeException failure) {
+                charges.freezeUnknown(job.id());
                 var rejected = GenerationProviderFailure.find(failure);
                 if (rejected == null) {
                     throw failure;
@@ -90,11 +95,13 @@ public class CanvasAudioProcessor {
                 return;
             }
             jobs.acknowledge(intent.attempt(), remoteId);
+            charges.accepted(job.id());
             tasks.waitNext(job.claim(), "供应商已受理，等待音频", false);
             return;
         }
         var result = tasks.received(job.id());
         if (original.get().providerId() == null && result == null) {
+            charges.freezeUnknown(job.id());
             tasks.finish(job.claim(), "UNKNOWN_SUBMISSION", "远端结果未知，未取得可查询的音频回执，原请求不会自动重发",
                     null, false);
             return;

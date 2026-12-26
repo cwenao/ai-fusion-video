@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.stonewu.fusion.entity.generation.GenerationAttemptEntity;
@@ -23,6 +25,7 @@ import java.time.LocalDateTime;
 @Repository
 @RequiredArgsConstructor
 public class GenerationAttemptRepository {
+    private final ChargeLedgerService charges;
     private final GenerationAttemptMapper attempts;
     private final RemoteGenerationJobMapper remoteJobs;
     private final CanvasJson json;
@@ -52,8 +55,11 @@ public class GenerationAttemptRepository {
     /**
      * 准备和验证完成后才提交付费意图，之后恢复只能查询原回执，不能再次发送。
      */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
     public Attempt begin(RemoteGenerationJob.Claim claim, GenerationPreparedRequest prepared) {
+        if (charges.find(claim.id()) != null) {
+            charges.begin(claim.id());
+        }
         var job = jobs.leased(claim, false);
         if (job.phase().equals("NEW")) {
             prepare(claim);
@@ -129,6 +135,7 @@ public class GenerationAttemptRepository {
             }
             return;
         }
+        charges.accepted(previous.jobId());
         attempts.acknowledge(receipt.providerTaskId(), receipt.result() == null ? null : json.write(receipt.result()),
                 id);
     }

@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
+import java.util.Objects;
+import java.util.UUID;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.asset.AssetItem;
@@ -81,6 +85,9 @@ public class SeasonBatchDagAndCircuitBreakerService {
     };
     private static final TypeReference<List<HumanStopPoint>> STOP_POINT_LIST = new TypeReference<>() {
     };
+
+    @Autowired
+    private RunEpochService epochs;
 
     private final SeasonBatchRunMapper batchMapper;
     private final SeasonEpisodeDagNodeMapper nodeMapper;
@@ -251,14 +258,17 @@ public class SeasonBatchDagAndCircuitBreakerService {
     public record ClaimNodeResult(
             boolean claimed,
             String skipReason,
-            DagNodeView node) {
+            DagNodeView node, Long attempt, String leaseToken, Long runEpoch, LocalDateTime expiresAt) {
+        private ClaimNodeResult(boolean claimed, String reason, DagNodeView node) {
+            this(claimed, reason, node, null, null, null, null);
+        }
     }
 
     public record CompleteNodeRequest(
             String status,
             Integer actualUnits,
             Long linkedRunId,
-            String workerId) {
+            String workerId, Long attempt, String leaseToken, Long runEpoch) {
     }
 
     public record TripCircuitRequest(
@@ -550,8 +560,9 @@ public class SeasonBatchDagAndCircuitBreakerService {
      * 并发安全的 DAG 节点领活：
      * 确定性加锁 batch_run -> batch_nodes，严格保证多 Worker 零重复分配且活跃并行集数 <= max_parallel_episodes。
      */
-    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
-    public ClaimNodeResult claimNextReadyNode(Long projectId, Long batchId, String workerId) {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class, noRollbackFor = RunEpochService.Held.class)
+    public ClaimNodeResult claimNextReadyNode(Long projectId, Long batchId, String workerId,
+                                               ExecutionPrincipal principal, Long runId, Long expectedEpoch) {
         if (workerId == null || workerId.isBlank()) {
             throw SupervisionException.invalid("workerId 不能为空");
         }
@@ -562,6 +573,17 @@ public class SeasonBatchDagAndCircuitBreakerService {
         }
         ownershipHelper.requireProjectMatch(projectId, batch.getProjectId(), "整季批次", batchId);
 
+        if (batch.getProductionRunId() == null && runId != null) {
+            if (nodeMapper.selectCount(Wrappers.<SeasonEpisodeDagNodeEntity>lambdaQuery()
+                    .eq(SeasonEpisodeDagNodeEntity::getBatchId, batchId)
+                    .isNotNull(SeasonEpisodeDagNodeEntity::getClaimAttempt)) != 0) {
+                throw RunEpochService.stale();
+            }
+            batch.setProductionRunId(runId);
+            batchMapper.updateById(batch);
+        }
+        long epoch = checkEpoch(batch, runId, expectedEpoch);
+        LocalDateTime now = LocalDateTime.now();
         if ("COMPLETED".equals(batch.getStatus()) || "CANCELLED".equals(batch.getStatus())) {
             return new ClaimNodeResult(false, "BATCH_" + batch.getStatus(), null);
         }
@@ -573,6 +595,11 @@ public class SeasonBatchDagAndCircuitBreakerService {
         List<SeasonEpisodeDagNodeEntity> nodes = nodeMapper.selectBatchNodesForUpdate(batchId);
         Set<Integer> runningEpisodes = new HashSet<>();
         for (SeasonEpisodeDagNodeEntity n : nodes) {
+            if ("RUNNING".equals(n.getStatus()) && (n.getClaimExpiresAt() == null
+                    || !n.getClaimExpiresAt().isAfter(now) || !Objects.equals(n.getClaimedRunEpoch(), epoch))) {
+                n.setStatus("READY");
+                nodeMapper.updateById(n);
+            }
             if ("RUNNING".equals(n.getStatus()) && n.getEpisodeNumber() != null && n.getEpisodeNumber() > 0) {
                 runningEpisodes.add(n.getEpisodeNumber());
             }
@@ -598,16 +625,24 @@ public class SeasonBatchDagAndCircuitBreakerService {
             }
             candidate.setStatus("RUNNING");
             candidate.setClaimedByWorker(trimmedWorker);
+            candidate.setLinkedRunId(runId);
+            candidate.setClaimedPrincipalKey(principal.key());
+            candidate.setClaimedLeaseToken(UUID.randomUUID().toString());
+            candidate.setClaimedRunEpoch(epoch);
+            candidate.setClaimAttempt(candidate.getClaimAttempt() == null ? 1L : Math.incrementExact(candidate.getClaimAttempt()));
+            candidate.setClaimExpiresAt(now.plusMinutes(5));
             candidate.setUpdatedAt(LocalDateTime.now());
             nodeMapper.updateById(candidate);
-            return new ClaimNodeResult(true, null, toNodeView(candidate));
+            return new ClaimNodeResult(true, null, toNodeView(candidate), candidate.getClaimAttempt(),
+                    candidate.getClaimedLeaseToken(), epoch, candidate.getClaimExpiresAt());
         }
 
         return new ClaimNodeResult(false, "MAX_PARALLEL_EPISODES_REACHED", null);
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
-    public SeasonBatchView completeDagNode(Long projectId, Long batchId, Long nodeId, CompleteNodeRequest req) {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class, noRollbackFor = RunEpochService.Held.class)
+    public SeasonBatchView completeDagNode(Long projectId, Long batchId, Long nodeId, CompleteNodeRequest req,
+                                            ExecutionPrincipal principal) {
         if (req == null) {
             throw SupervisionException.invalid("节点完成参数不能为空");
         }
@@ -641,14 +676,22 @@ public class SeasonBatchDagAndCircuitBreakerService {
         }
 
         LocalDateTime now = LocalDateTime.now();
+        checkEpoch(batch, req.linkedRunId(), req.runEpoch());
+        if (!Objects.equals(req.runEpoch(), target.getClaimedRunEpoch())) {
+            throw RunEpochService.stale();
+        }
+        if (!"RUNNING".equals(target.getStatus()) || !principal.key().equals(target.getClaimedPrincipalKey())
+                || !Objects.equals(target.getClaimAttempt(), req.attempt())
+                || !Objects.equals(target.getClaimedLeaseToken(), req.leaseToken())
+                || !target.getClaimExpiresAt().isAfter(now)) {
+            throw new SupervisionException(409, "STALE_ATTEMPT_SUPERSEDED", "认领已失效，请重新领取",
+                    Map.of("retryable", false, "nextAction", "RECHECKOUT"));
+        }
         int previousActual = safeInt(target.getActualUnits());
         target.setStatus(nextStatus);
         target.setActualUnits(actualUnits);
         if (req.linkedRunId() != null) {
             target.setLinkedRunId(req.linkedRunId());
-        }
-        if (req.workerId() != null && !req.workerId().isBlank()) {
-            target.setClaimedByWorker(req.workerId().trim());
         }
         target.setUpdatedAt(now);
         nodeMapper.updateById(target);
@@ -1345,5 +1388,20 @@ public class SeasonBatchDagAndCircuitBreakerService {
             return null;
         }
         return s.length() <= maxLen ? s : s.substring(0, maxLen);
+    }
+
+    private long checkEpoch(SeasonBatchRunEntity batch, Long runId, Long expected) {
+        if (!Objects.equals(batch.getProductionRunId(), runId)) {
+            throw RunEpochService.stale();
+        }
+        if (runId == null) {
+            if (expected != null && expected != 1L) {
+                throw RunEpochService.stale();
+            }
+            return 1L;
+        }
+        var run = epochs.lock(batch.getProjectId(), runId, expected);
+        epochs.requireOpen(run);
+        return RunEpochService.epoch(run);
     }
 }

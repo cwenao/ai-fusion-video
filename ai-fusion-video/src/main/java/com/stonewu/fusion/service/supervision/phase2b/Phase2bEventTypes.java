@@ -49,7 +49,9 @@ public final class Phase2bEventTypes {
     public static final String SEASON_CANON_HANDOVER_COMPLETED = "SEASON_CANON_HANDOVER_COMPLETED";
     // END PHASE 5B
 
+    public static final String DISPATCH_PLAN_SETTLED = "DISPATCH_PLAN_SETTLED";
     public static final Set<String> ALL = Set.of(
+            DISPATCH_PLAN_SETTLED,
             RUN_STAGE_UPDATED,
             REVIEW_REQUESTED,
             GENERATION_COMPLETED,

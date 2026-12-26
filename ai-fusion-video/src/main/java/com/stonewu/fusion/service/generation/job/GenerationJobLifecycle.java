@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
+import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.stonewu.fusion.entity.generation.GenerationSubmissionEntity;
 import com.stonewu.fusion.entity.generation.RemoteGenerationJobEntity;
@@ -40,6 +43,7 @@ public class GenerationJobLifecycle {
     private final GenerationSubmissionMapper submissions;
     private final RemoteGenerationJobMapper remoteJobs;
     private final ProjectMapper projects;
+    private final ChargeLedgerService charges;
     private final GenerationJobRepository jobs;
     private final GenerationOutbox outbox;
     private final GenerationExecutionContexts contexts;
@@ -61,7 +65,7 @@ public class GenerationJobLifecycle {
     }
 
     @CacheEvict(value = {"imageTask", "videoTask", "imageItems", "videoItems"}, allEntries = true)
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = StaleResult.class)
     public void succeed(RemoteGenerationJob.Claim claim, List<RemoteGenerationResult.Output> outputs) {
         var submission = jobs.submission(jobs.get(claim.id()).submissionId());
         contexts.running(submission.kind(), submission.taskId());
@@ -72,6 +76,10 @@ public class GenerationJobLifecycle {
         if (outputs.isEmpty() || outputs.size() > job.itemIds().size()) {
             throw GenerationJobException.invalid("结果数量与固定条目集合不符");
         }
+        if (charges.isolate(job.id(), outputs)) {
+            throw new StaleResult();
+        }
+        charges.accepted(job.id());
         for (int index = 0; index < outputs.size(); index++) {
             publish(submission, job, job.itemIds().get(index), outputs.get(index));
         }
@@ -130,6 +138,9 @@ public class GenerationJobLifecycle {
         // 清理已失去业务权限的运行只写自身任务，不发布业务内容。
         lockTask(submission);
         var job = jobs.leased(claim, true);
+        if ("UNKNOWN_SUBMISSION".equals(state)) {
+            charges.freezeUnknown(job.id());
+        }
         terminalRow(job.id(), state.equals("NEEDS_REVIEW") ? "FAILED" : state, code, message);
         for (long itemId : job.itemIds()) {
             itemStates.failTaskItem(submission.kind(), itemId, submission.taskId(), message);
@@ -208,5 +219,11 @@ public class GenerationJobLifecycle {
                 .notIn(RemoteGenerationJobEntity::getState, "SUCCEEDED", "PARTIAL_FAILED", "FAILED", "CANCELLED")
                 .set(RemoteGenerationJobEntity::getCancelRequested, true));
         aggregate(submission.id());
+    }
+
+    private static class StaleResult extends SupervisionException {
+        StaleResult() {
+            super(409, "STALE_EPOCH_SUPERSEDED", "产物已隔离，请重新领取", RunEpochService.stale().getDetails());
+        }
     }
 }

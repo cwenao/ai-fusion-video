@@ -30,4 +30,9 @@ public class ProductionRunEntity {
     private Long createdBy;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
+    private Long runEpoch;
+    private Long budgetPoolId;
+    private Long snapshotId;
+    private Long holdDecisionId;
+    private String scheduleJson;
 }

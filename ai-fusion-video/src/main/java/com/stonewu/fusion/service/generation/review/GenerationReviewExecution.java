@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.review;
 
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import com.stonewu.fusion.entity.generation.GenerationContentReviewEntity;
 import com.stonewu.fusion.service.ai.provider.SingleRequestModelSupport;
 import com.stonewu.fusion.service.canvas.CanvasJson;
@@ -54,7 +56,7 @@ public class GenerationReviewExecution {
     private final GenerationContentReviewJobs jobs;
     private final CanvasJson json;
 
-    public Result review(GenerationContentReviewEntity job) throws IOException {
+    public Mono<Result> review(GenerationContentReviewEntity job) throws IOException {
         // 不创建空事务同步作用域，读取对象存储和调用审查模型时不能占用数据库连接。
         MediaIoBoundary.requireOutsideTransaction();
         var submission = submissions.submission(job.getSubmissionId());
@@ -91,15 +93,17 @@ public class GenerationReviewExecution {
                 .content(List.of(TextBlock.builder().text(json.write(data)).build(), output)).build();
         jobs.requireActive(job.getId());
         access.requireRead(submission.kind(), submission.taskId(), actor);
-        try (var model = models.provision(criteria.model(), submission.kind())) {
+        return Mono.using(() -> models.provision(criteria.model(), submission.kind()), model -> {
             var options = SingleRequestModelSupport.options(GenerateOptions.builder().maxTokens(2500).build());
-            var response = model.model().stream(List.of(system, user), List.of(), options)
+            return model.model().stream(List.of(system, user), List.of(), options)
                     .reduce(new GenerationReviewResponse.Collected(), GenerationReviewResponse.Collected::add)
-                    .block(Duration.ofMinutes(2));
-            var result = responses.read(response, limitations);
-            access.requireRead(submission.kind(), submission.taskId(), actor);
-            return result;
-        }
+                    .timeout(Duration.ofMinutes(2)).publishOn(Schedulers.boundedElastic())
+                    .map(response -> {
+                        var result = responses.read(response, limitations);
+                        access.requireRead(submission.kind(), submission.taskId(), actor);
+                        return result;
+                    });
+        });
     }
 
     private String label(Target target, GenerationKind kind) {
