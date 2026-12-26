@@ -1,5 +1,11 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.supervision.FormalAdmissionService;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
+import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import com.stonewu.fusion.service.mcp.McpProjectCredentials;
+import org.springframework.beans.factory.ObjectProvider;
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -28,6 +34,9 @@ import java.util.stream.Collectors;
 @Repository
 @RequiredArgsConstructor
 public class AudioTaskRepository {
+    private final FormalAdmissionService admission;
+    private final DispatchGuard guard;
+    private final ObjectProvider<McpProjectCredentials> credentials;
     private final ChargeLedgerService charges;
     private final AudioTaskMapper tasks;
     private final ExecutionCoordinationMapper coordination;
@@ -80,7 +89,10 @@ public class AudioTaskRepository {
         tasks.selectList(new LambdaQueryWrapper<AudioTask>().select(AudioTask::getId)
                 .eq(AudioTask::getState, "RUNNING").lt(AudioTask::getLeaseUntil, now)
                 .isNull(AudioTask::getOutputJson).isNotNull(AudioTask::getProjectId).last("FOR UPDATE"))
-                .forEach(task -> charges.freezeUnknown(task.getId()));
+                .forEach(task -> {
+                    charges.freezeUnknown(task.getId());
+                    charges.releaseUnsent(task.getId());
+                });
         // 未收到结果时不重发付费请求；已经接收的响应可以继续解析和保存。
         tasks.update(null, new LambdaUpdateWrapper<AudioTask>().eq(AudioTask::getState, "RUNNING")
                 .lt(AudioTask::getLeaseUntil, now)
@@ -97,6 +109,7 @@ public class AudioTaskRepository {
         for (var candidate : candidates) {
             var task = tasks.selectById(candidate.getId());
             if (task.getDeadlineAt().isBefore(now)) {
+                charges.releaseUnsent(task.getId());
                 tasks.update(null, new LambdaUpdateWrapper<AudioTask>().eq(AudioTask::getId, task.getId())
                         .set(AudioTask::getState, "FAILED")
                         .set(AudioTask::getErrorMessage, "任务超过等待时限，请到 Google 查看结果"));
@@ -104,6 +117,7 @@ public class AudioTaskRepository {
             }
             AiModel model = models.selectById(task.getModelId());
             if ("QUEUED".equals(task.getState()) && (model == null || !Integer.valueOf(1).equals(model.getStatus()))) {
+                charges.releaseUnsent(task.getId());
                 tasks.update(null, new LambdaUpdateWrapper<AudioTask>().eq(AudioTask::getId, task.getId())
                         .set(AudioTask::getState, "FAILED").set(AudioTask::getErrorMessage, "模型已停用，请选择其他模型"));
                 continue;
@@ -126,6 +140,26 @@ public class AudioTaskRepository {
             return Optional.of(task);
         }
         return Optional.empty();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
+    public void beginDialogue(AudioTask task, AudioTaskData.Input input) {
+        guard.requireOpen();
+        credentials.getObject().recheckPrincipal(task.getMcpCredentialId(), task.getProjectId(),
+                new CanvasActor(task.getUserId(), task.getTeamId()), true);
+        var shot = ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name().equals(task.getPurpose())
+                ? admission.require(task.getProjectId(), task.getShotId())
+                : admission.owned(task.getProjectId(), task.getShotId());
+        if (!shot.getVersion().equals(task.getShotVersion()) || !input.text().equals(shot.getDialogue())) {
+            throw new BusinessException("镜头台词已变更，请重新提交");
+        }
+        charges.begin(task.getId());
+        var current = tasks.selectOne(new LambdaQueryWrapper<AudioTask>().eq(AudioTask::getId, task.getId())
+                .eq(AudioTask::getState, "RUNNING").eq(AudioTask::getLeaseOwner, task.getLeaseOwner())
+                .ge(AudioTask::getLeaseUntil, coordination.now()).last("FOR UPDATE"));
+        if (current == null) {
+            throw new BusinessException(409, "任务执行已停止");
+        }
     }
 
     public void assertActive(AudioTask task) {
@@ -176,8 +210,12 @@ public class AudioTaskRepository {
             result = null;
             error = "批次已切换，音频已隔离";
         }
+        if (task.getShotId() != null) {
+            assertActive(task);
+        }
         if (task.getProjectId() != null && task.getOutputJson() == null && !"COMPLETED".equals(state)) {
             charges.freezeUnknown(task.getId());
+            charges.releaseUnsent(task.getId());
         }
         tasks.update(null, active(task).set(AudioTask::getState, state)
                 .set(isolated || "COMPLETED".equals(state), AudioTask::getOutputJson, null)

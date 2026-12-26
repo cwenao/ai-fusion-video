@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import org.springframework.context.ApplicationContext;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
@@ -283,7 +284,8 @@ class SupervisionPhase3bCapabilitiesIT {
                         .last("LIMIT 1"));
         assertThat(untouchedGlobal.getAttemptCount()).isZero();
 
-        new FormalShootFixture(approvalContext).prepare(projectA.getId(), ep1.getId(), user.getId(), null, List.of(shotB.getId()), null);
+        new FormalShootFixture(approvalContext).prepare(projectA.getId(), ep1.getId(), user.getId(),
+                null, List.of(shotB.getId()), null, true);
         JsonNode render25d = callMcp(mcpToken, "fusion_shot_b_tier_25d_render", Map.of(
                 "projectId", String.valueOf(projectA.getId()),
                 "requestId", "r-25d-1",
@@ -335,6 +337,10 @@ class SupervisionPhase3bCapabilitiesIT {
         assertThat(blockedGate.path("data").path("decision").path("verdict").asText())
                 .isEqualTo("ESCALATED_TASTE_CONFLICT");
 
+        String currentSource = Phase2aManagedMediaHelper.shotVideoReference(shotMapper.selectById(shotB.getId()));
+        String reviewedMedia = approvalContext.getBean(Phase2aManagedMediaHelper.class)
+                .normalizeAndVerifyProjectMedia(projectA.getId(), currentSource);
+        BlindLabelFixture.calibrate(approvalContext, projectA.getId(), shotB.getId(), reviewedMedia, actor);
         var reviewed = dependencies.target(projectA.getId(), "shot", shotB.getId());
         JsonNode approvedGate = callMcp(mcpToken, "fusion_autonomy_gate_evaluate", Map.of(
                 "projectId", String.valueOf(projectA.getId()),

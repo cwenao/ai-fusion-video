@@ -147,6 +147,8 @@ public class VocalProsodyAndAcousticService {
     }
 
     public record VocalActingScoreView(
+            String evidenceGrade,
+            String missingMandatoryChecksJson,
             Long id,
             Long projectId,
             Long episodeId,
@@ -214,6 +216,7 @@ public class VocalProsodyAndAcousticService {
     }
 
     public record ProsodyGateReport(
+            String evidenceGrade, List<String> missingMandatoryChecks,
             Long projectId,
             Long episodeId,
             int checkedCount,
@@ -362,6 +365,8 @@ public class VocalProsodyAndAcousticService {
             if (req.sourceAudioMediaId() != null) {
                 locked.setSourceAudioMediaId(srcAudioId);
             }
+            locked.setEvidenceGrade("HEURISTIC_DEGRADED");
+            locked.setMissingMandatoryChecksJson("[\"VOCAL_DYNAMICS\"]");
             if (gateInvalidatingChange) {
                 locked.setProsodyGatePassed(0);
                 locked.setProcessedAudioMediaId(null);
@@ -528,6 +533,8 @@ public class VocalProsodyAndAcousticService {
                 if (locked != null) {
                     locked.setMeasuredRmsDb(r.measuredRmsDb() == null ? null : dec(r.measuredRmsDb(), 2));
                     locked.setMeasuredDynamicRangeDb(r.measuredDynamicRangeDb() == null ? null : dec(r.measuredDynamicRangeDb(), 2));
+                    locked.setEvidenceGrade("HEURISTIC_DEGRADED");
+                    locked.setMissingMandatoryChecksJson("[\"VOCAL_DYNAMICS\"]");
                     locked.setProsodyGatePassed(r.passed() ? 1 : 0);
                     locked.setMismatchDiagnosis(r.diagnosis());
                     locked.setUpdatedAt(LocalDateTime.now());
@@ -555,7 +562,7 @@ public class VocalProsodyAndAcousticService {
             return null;
         });
 
-        return new ProsodyGateReport(projectId, episodeId, results.size(), mismatches, mismatches == 0, results);
+        return new ProsodyGateReport("HEURISTIC_DEGRADED", List.of("VOCAL_DYNAMICS"), projectId, episodeId, results.size(), mismatches, mismatches == 0, results);
     }
 
     public TableReadSessionView renderTableRead(Long projectId, TableReadRenderRequest req,
@@ -1023,6 +1030,7 @@ public class VocalProsodyAndAcousticService {
 
     private VocalActingScoreView toScoreView(VocalActingScoreEntity e) {
         return new VocalActingScoreView(
+                e.getEvidenceGrade(), e.getMissingMandatoryChecksJson(),
                 e.getId(), e.getProjectId(), e.getEpisodeId(), e.getShotId(),
                 e.getLineIndex() == null ? 0 : e.getLineIndex(),
                 e.getSpeakerCharacterId(), e.getDialogueText(), e.getEmotionTag(),

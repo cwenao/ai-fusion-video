@@ -162,6 +162,8 @@ public class PerformanceSoundscapeMasteringService {
     }
 
     public record DialogueTrackView(
+            String evidenceGrade,
+            String missingMandatoryChecksJson,
             Long id,
             Long projectId,
             Long shotId,
@@ -326,6 +328,8 @@ public class PerformanceSoundscapeMasteringService {
         PerformanceDialogueTrackEntity existing = dialogueMapper.selectForUpdate(projectId, req.shotId());
         if (existing == null) {
             PerformanceDialogueTrackEntity created = PerformanceDialogueTrackEntity.builder()
+                    .evidenceGrade("HEURISTIC_DEGRADED")
+                    .missingMandatoryChecksJson("[\"TRANSCRIPTION\",\"TIMBRE\",\"LIPSYNC\"]")
                     .projectId(projectId)
                     .shotId(req.shotId())
                     .characterAssetId(req.characterAssetId())
@@ -386,6 +390,8 @@ public class PerformanceSoundscapeMasteringService {
                 existing.setSpeechEndMs(0);
                 existing.setEnvelopeBinsJson("[]");
             }
+            existing.setEvidenceGrade("HEURISTIC_DEGRADED");
+            existing.setMissingMandatoryChecksJson("[\"TRANSCRIPTION\",\"TIMBRE\",\"LIPSYNC\"]");
             existing.setLipsyncAlignmentScore(null);
             existing.setLastIssuesJson("[]");
             existing.setGatePassed(isClosedMouthMode(deliveryMode) ? 1 : 0);
@@ -532,6 +538,8 @@ public class PerformanceSoundscapeMasteringService {
                 locked.setSpeechEndMs(finalAudioEnv.speechEndMs());
                 locked.setEnvelopeBinsJson(json.write(finalAudioEnv.bins()));
             }
+            locked.setEvidenceGrade("HEURISTIC_DEGRADED");
+            locked.setMissingMandatoryChecksJson("[\"TRANSCRIPTION\",\"TIMBRE\",\"LIPSYNC\"]");
             locked.setLipsyncAlignmentScore(outcome.score());
             locked.setGatePassed(outcome.passed() ? 1 : 0);
             locked.setLastIssuesJson(json.write(outcome.issues()));
@@ -1345,6 +1353,7 @@ public class PerformanceSoundscapeMasteringService {
         List<PerformanceIssue> issues = e.getLastIssuesJson() == null || e.getLastIssuesJson().isBlank()
                 ? List.of() : json.read(e.getLastIssuesJson(), ISSUE_LIST);
         return new DialogueTrackView(
+                e.getEvidenceGrade(), e.getMissingMandatoryChecksJson(),
                 e.getId(),
                 e.getProjectId(),
                 e.getShotId(),

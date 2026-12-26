@@ -52,7 +52,9 @@ class McpProjectPhase4bSupervision {
                         args.path("dispatchId").asText(null),
                         args.hasNonNull("episodeNo") ? args.path("episodeNo").intValue() : null,
                         args.hasNonNull("tokenBudget") ? args.path("tokenBudget").intValue() : null,
-                        args.hasNonNull("leaseTtlSeconds") ? args.path("leaseTtlSeconds").intValue() : null);
+                        args.hasNonNull("leaseTtlSeconds") ? args.path("leaseTtlSeconds").intValue() : null,
+                        args.hasNonNull("maxBytes") ? args.path("maxBytes").intValue() : null,
+                        args.hasNonNull("maxEstimatedTokens") ? args.path("maxEstimatedTokens").intValue() : null);
                 return json.object(Map.of("session", workbenchService.checkoutWorkbench(projectId, req, actorId)));
             });
             case WORKBENCH_COMMIT_STAGE -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {

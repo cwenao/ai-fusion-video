@@ -15,7 +15,8 @@ public class EpisodeScheduleCircuitBreakerService {
                        long masteringBufferMs, List<Branch> remaining) {
     }
 
-    public record Forecast(LocalDateTime completion, Map<String, LocalDateTime> latestStartAt, boolean breach) {
+    public record Forecast(LocalDateTime completion, Map<String, LocalDateTime> latestStartAt,
+                           boolean breach, Map<String, Long> jointDurationMs) {
     }
 
     // 单段最多 90 天，512 个串行节点的排队、执行和两项缓冲之和仍可安全转换为纳秒。
@@ -88,6 +89,9 @@ public class EpisodeScheduleCircuitBreakerService {
             latest.put(order.get(i).key(), plan.deadline().minusNanos(Math.multiplyExact(duration, 1000000L)));
         }
         return new Forecast(completion, latest, completion.isAfter(plan.deadline())
-                || latest.values().stream().anyMatch(now::isAfter));
+                || latest.values().stream().anyMatch(now::isAfter), Map.of(
+                        "p50", buffer + total[(int) Math.ceil(0.50 * SAMPLES) - 1],
+                        "p90", buffer + total[(int) Math.ceil(0.90 * SAMPLES) - 1],
+                        "p95", buffer + total[(int) Math.ceil(0.95 * SAMPLES) - 1]));
     }
 }

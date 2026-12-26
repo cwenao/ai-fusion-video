@@ -46,6 +46,11 @@ public class ChargeLedgerService {
     public record Reconciliation(Bill bill, String evidence, String note) {
     }
 
+    public boolean frozenForRun(long project, long run) {
+        return ledger.exists(Wrappers.<ChargeReservation>lambdaQuery().eq(ChargeReservation::getProjectId, project)
+                .eq(ChargeReservation::getRunId, run).eq(ChargeReservation::getStatus, UNKNOWN));
+    }
+
     public ChargeReservation find(String key) {
         return ledger.selectOne(Wrappers.<ChargeReservation>lambdaQuery().eq(ChargeReservation::getSubmissionKey, key));
     }
@@ -70,6 +75,12 @@ public class ChargeLedgerService {
                 throw RunEpochService.stale();
             }
         }
+        if (ledger.exists(Wrappers.<ChargeReservation>lambdaQuery()
+                .eq(ChargeReservation::getBudgetPoolId, pool.getId())
+                .eq(ChargeReservation::getTargetKey, intent.targetKey())
+                .in(ChargeReservation::getStatus, UNKNOWN, "SUBMITTING"))) {
+            throw frozen();
+        }
         var existing = find(intent.submissionKey());
         if (existing != null) {
             if (!"RESERVED".equals(existing.getStatus()) || !existing.getProjectId().equals(project)
@@ -81,12 +92,6 @@ public class ChargeLedgerService {
                 throw frozen();
             }
             return existing;
-        }
-        if (ledger.exists(Wrappers.<ChargeReservation>lambdaQuery()
-                .eq(ChargeReservation::getBudgetPoolId, pool.getId())
-                .eq(ChargeReservation::getTargetKey, intent.targetKey())
-                .in(ChargeReservation::getStatus, UNKNOWN, "SUBMITTING"))) {
-            throw frozen();
         }
         Integer quote = intent.quoteUpperBound();
         if (quote == null || quote <= 0) {
@@ -150,6 +155,18 @@ public class ChargeLedgerService {
         }
         if (transition(key, "SUBMITTING", "RESERVED") != 1) {
             throw frozen();
+        }
+    }
+
+    // 尚未产生提交意图的排队任务终止时只释放 RESERVED，已外发的状态不得走此路径。
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void releaseUnsent(String key) {
+        var row = find(key);
+        if (row != null && "RESERVED".equals(row.getStatus())) {
+            var pool = pools.selectByProjectIdForUpdate(row.getProjectId());
+            if (transition(key, "RELEASED", "RESERVED") == 1) {
+                update(pool, Math.subtractExact(pool.getConsumedUnits(), row.getQuoteUpperBound()));
+            }
         }
     }
 

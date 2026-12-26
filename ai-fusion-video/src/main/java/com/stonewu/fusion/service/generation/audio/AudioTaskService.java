@@ -50,20 +50,34 @@ public class AudioTaskService {
 
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
     public AudioTaskData.View create(AudioTaskData.Create request, CanvasActor actor) {
+        return enqueue(prepare(request, actor, null, null, ArtifactPurpose.TABLE_READ_VOICE_SAMPLE), actor);
+    }
+
+    public AudioTask prepareDialogue(AudioTaskData.Create request, CanvasActor actor,
+                                              long shot, int version, ArtifactPurpose purpose) {
+        return prepare(request, actor, shot, version, purpose);
+    }
+
+    private AudioTask prepare(AudioTaskData.Create request, CanvasActor actor,
+                                      Long shot, Integer version, ArtifactPurpose purpose) {
         if (request.projectId() != null) {
             access.requireProjectEditor(request.projectId(), actor);
             paid.verifyRun(request.projectId(), request.productionRunId(), request.runEpoch());
         } else if (request.productionRunId() != null || request.runEpoch() != null) {
             throw new BusinessException("请选择音频所属项目");
         }
-        String hash = json.hash(request);
+        String hash = shot == null ? json.hash(request) : json.hash(List.of(request, shot, version, purpose));
         var existing = tasks.findRequest(actor.userId(), request.requestId());
         if (existing != null) {
-            return repeated(existing, hash, actor);
+            repeated(existing, hash, actor);
+            return existing;
         }
         dispatchGuard.requireOpen();
         var channel = requireChannel(request.modelId());
         var model = channel.model();
+        if (shot != null && !model.getCode().contains("tts")) {
+            throw new BusinessException("请选择对白配音模型");
+        }
         var api = channel.api();
         var kinds = new ArrayList<MediaKind>();
         for (String reference : request.input().media()) {
@@ -92,12 +106,21 @@ public class AudioTaskService {
         task.setApiRouteJson(json.write(new AudioTaskData.Route(api.getPlatform(), api.getApiUrl(), api.getAppId())));
         task.setInputJson(json.write(request.input()));
         task.setInputHash(hash);
-        task.setPurpose(ArtifactPurpose.TABLE_READ_VOICE_SAMPLE.name());
+        task.setPurpose(purpose.name());
+        task.setShotId(shot);
+        task.setShotVersion(version);
         task.setState("QUEUED");
+        return task;
+    }
+
+    private AudioTaskData.View enqueue(AudioTask task, CanvasActor actor) {
+        if (task.getCreateTime() != null) {
+            return view(task);
+        }
         try {
             tasks.insert(task);
         } catch (DuplicateKeyException duplicate) {
-            return repeated(tasks.findRequest(actor.userId(), request.requestId()), hash, actor);
+            return repeated(tasks.findRequest(actor.userId(), task.getRequestId()), task.getInputHash(), actor);
         }
         return view(task);
     }

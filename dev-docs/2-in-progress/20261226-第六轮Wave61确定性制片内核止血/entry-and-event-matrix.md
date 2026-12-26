@@ -86,7 +86,7 @@
 |---|---|---|---|---|
 |RUN_STAGE_UPDATED|phase2b/ProductionRunRuntimeService.createOrGetRun、advanceStage|productionRun / runId|是|运行、阶段、状态、修订轮次|
 |REVIEW_REQUESTED|phase2b/ProductionRunRuntimeService.advanceStage|productionRun / runId|是|阶段、轮次、reviewerSessionId|
-|GENERATION_COMPLETED|phase2a/VlmContinuityCriticService.saveInCurrentTx|targetKind / targetId|是|reportId、attemptNo，表示视觉预审通过|
+|GENERATION_COMPLETED|phase2a/VlmContinuityCriticService.saveInCurrentTx|targetKind / targetId|是|reportId、attemptNo、evidenceGrade、missingMandatoryChecks，预审结果不授予自动签收权|
 |CRITIC_SELF_HEAL_REQUIRED|phase2a/VlmContinuityCriticService.saveInCurrentTx|targetKind / targetId|是|reportId、attemptNo、verdict，含升级人工|
 |DECISION_RESOLVED|DecisionInboxService.decide、phase2b/ProductionRunRuntimeService.advanceStage|decision / decisionId 或 productionRun / runId|是|决策动作，或运行阶段和轮次，须区分聚合类型|
 |TOURNAMENT_RESOLVED|phase2b/VariantTournamentService.resolveSession|tournamentSession / sessionId|是|场次、winnerCandidateId|
@@ -111,9 +111,20 @@
 |PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED|phase5a/ProviderHealthWindow.record|规范目标类型 / targetId|是，仅健康窗口及审计|auditId、outcome，付费重试另行提交|
 |ATTENTION_TRIAGE_DECIDED|phase5b/AttentionTriageAndCanvasRedlineService.decideAttentionTriage|storyboardEpisode / episodeId|是|decision、shotIds、previewId 或 eventId|
 |SEASON_CANON_HANDOVER_COMPLETED|phase5b/StudioIpVaultAndCanonHandoverService.executeSeasonCanonHandover|storyboardEpisode / 目标首集 id|是，复制后写入|lineageId、源项目和终集、目标首集|
+|DISPATCH_PLAN_SETTLED|kernel/DispatchQueue.finish|dispatchPlan / planId|是|jobId、status、resultId，按原派发作业关联|
+
+### Wave 6.2 新入口
+
+| 入口 | 权限与幂等 | 派发及回写 |
+| --- | --- | --- |
+| `fusion_project_create` | 全范围写凭证，仅当前个人或团队空间，凭证与请求编号绑定 | 资源命令返回项目和工作区，无付费操作 |
+| `fusion_storyboard_frame_generate` | 项目编辑、租约、版本、批次及代次 | 显式引导或正式用途，图像受理、预占、临发复验和来源登记 |
+| `fusion_dialogue_tts_submit` | 同上，台词从目标镜头读取 | 显式样声或正式用途，异步配音作业、报价和未知单冻结 |
+| `fusion_generation_get` | 原提交凭证 | 旧流水线和新增作业分开查询，回执不触发重发 |
+| Phase 2B 盲标及定向修复 | 管理员 REST，独立校准和候选分支 | 双重复验后经 StoryboardMutationGateway 原子晋级，停机转决策台 |
 
 ### 游标与 ACK
 
-- 27 类事件统一使用 `afv_event_outbox.id` 作为 eventId。业务命令幂等键在各自的账本、运行或资源命令处生效，publishEvent 本身每次插入新行。消费者在本地以项目、consumerId 和 eventId 去重，业务落库成功后才确认。Webhook 每次发送生成新的 `dlv-` UUID 作为 deliveryId，记录一次传输尝试。重投和 replayEvent 复用原 eventId。
-- pullEvents 按项目和可选运行、事件类型过滤，严格取 id 大于游标的事件并升序返回。显式 afterEventId 优先，否则读该项目下 consumerId 的 ACK。acknowledgeCursor 使用 upsertMonotonicCursor 单调前进。不同客户端、不同过滤条件必须使用各自稳定的 consumerId，按已处理批次确认，不能共享游标抢先跳过另一端。
-- SSE 在提交后通知，不保证跨进程持久投递。断流后按已确认游标补拉，订阅与补拉交集按 eventId 去重。自增 ID 不承诺跨事务提交顺序，后续跨实例实现还需解决晚提交空洞。双端裁决以决策版本 CAS、目标版本和依赖复验为准，事件 ACK 不授予审批权。
+- 全仓 201 个工具、28 类事件。业务写事务按项目在分配事件编号前取得序列锁。Webhook 的 deliveryId 标识单次传输，重投沿用原 eventId。
+- SSE 与拉取按 Last-Event-ID、afterCursor、旧 afterEventId 的优先级选择位点，不能倒退到同消费者已确认位置之前。消费端按项目、消费者和事件编号幂等处理后累计确认。相同过滤条件使用稳定 consumerId，不同过滤条件独立确认。
+- SSE 持续从数据库按序补拉其他实例提交的事件。游标越过保留边界时用 `SNAPSHOT_REBUILD_REQUIRED` 重建，再按 rebuiltCursorId 续拉。该控制消息不计入事件目录。事件确认不授予审批、解冻或解锁权限。

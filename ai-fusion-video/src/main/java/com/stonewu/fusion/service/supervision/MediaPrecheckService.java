@@ -150,6 +150,8 @@ public class MediaPrecheckService {
     }
 
     public record PrecheckReport(
+            String evidenceGrade,
+            String missingMandatoryChecksJson,
             Long id,
             Long projectId,
             String targetKind,
@@ -437,6 +439,8 @@ public class MediaPrecheckService {
         summary.put("defectCodes", analysis.defectCodes());
 
         MediaPrecheckEntity entity = MediaPrecheckEntity.builder()
+                .evidenceGrade("HEURISTIC_DEGRADED")
+                .missingMandatoryChecksJson("[\"SUBTITLE_OCR\",\"TRANSCRIPTION\"]")
                 .projectId(req.projectId())
                 .targetKind(normalizedKind)
                 .targetId(req.targetId())
@@ -765,6 +769,7 @@ public class MediaPrecheckService {
                 : json.read(entity.getDefectCodesJson(), new TypeReference<>() {
                 });
         return new PrecheckReport(
+                entity.getEvidenceGrade(), entity.getMissingMandatoryChecksJson(),
                 entity.getId(),
                 entity.getProjectId(),
                 entity.getTargetKind(),

@@ -55,7 +55,8 @@ class McpProjectEndpointTests {
         assertThat(initialized.getStatus()).isEqualTo(HttpStatus.OK.value());
         var initialization = mapper.readTree(initialized.getContentAsByteArray()).path("result");
         assertThat(initialization.path("protocolVersion").asText()).isEqualTo("2025-06-18");
-        assertThat(initialization.path("capabilities").has("resources")).isFalse();
+        assertThat(initialization.path("capabilities").has("resources")).isTrue();
+        assertThat(initialization.path("capabilities").has("prompts")).isTrue();
 
         var ready = request("""
                 {"jsonrpc":"2.0","method":"notifications/initialized"}
@@ -77,7 +78,7 @@ class McpProjectEndpointTests {
 
     @ParameterizedTest
     @ValueSource(strings = {"resources/list", "resources/templates/list"})
-    void returnsMethodNotFoundForUnsupportedResourceDiscovery(String method) throws Exception {
+    void discoversFiveReadOnlyProjectResources(String method) throws Exception {
         var probe = request("""
                 {"jsonrpc":"2.0","id":"resource-probe","method":"%s","params":{}}
                 """.formatted(method));
@@ -87,8 +88,7 @@ class McpProjectEndpointTests {
         var body = mapper.readTree(response.getContentAsByteArray());
         assertThat(body.path("jsonrpc").asText()).isEqualTo("2.0");
         assertThat(body.path("id").asText()).isEqualTo("resource-probe");
-        assertThat(body.at("/error/code").asInt()).isEqualTo(-32601);
-        assertThat(body.has("result")).isFalse();
+        assertThat(body.path("result").path(method.contains("templates") ? "resourceTemplates" : "resources").size()).isEqualTo(5);
     }
 
     private MockHttpServletRequest request(String body) {

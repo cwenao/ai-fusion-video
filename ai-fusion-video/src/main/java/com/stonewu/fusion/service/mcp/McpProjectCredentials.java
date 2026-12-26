@@ -199,6 +199,14 @@ public class McpProjectCredentials {
         }
     }
 
+    void requireCreation(Grant grant) {
+        if (grant.projectId() != ALL_PROJECTS_ID || !grant.canWrite()) {
+            throw McpProjectFailure.denied();
+        }
+        active(grant.credentialId());
+        access.requireActorScope(grant.actor());
+    }
+
     boolean canManage(ProjectGrant grant) {
         return access.canManageProject(grant.projectId(), grant.actor());
     }

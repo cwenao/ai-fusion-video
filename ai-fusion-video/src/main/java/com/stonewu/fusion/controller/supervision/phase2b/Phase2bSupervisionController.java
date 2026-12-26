@@ -1,5 +1,10 @@
 package com.stonewu.fusion.controller.supervision.phase2b;
 
+import com.stonewu.fusion.mapper.supervision.BlindLabelMapper;
+import com.stonewu.fusion.service.supervision.BoundedSelfHealService;
+import com.stonewu.fusion.entity.supervision.SelfHealCandidate;
+import com.stonewu.fusion.service.supervision.BlindLabelCalibrationService;
+import org.springframework.web.bind.annotation.RequestHeader;
 import com.stonewu.fusion.service.supervision.kernel.EpisodeScheduleCircuitBreakerService.Forecast;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
@@ -49,7 +54,36 @@ import java.util.List;
 @RequiredArgsConstructor
 public class Phase2bSupervisionController {
 
+    private final BoundedSelfHealService selfHeal;
+    private final BlindLabelCalibrationService calibration;
+
+    @PostMapping("/self-heal")
+    public CommonResult<SelfHealCandidate> repair(@PathVariable Long projectId,
+            @RequestBody BoundedSelfHealService.Request request) {
+        var actor = actors.current();
+        SupervisionApproval.requireManager(access.canManageProject(projectId, actor));
+        return CommonResult.success(selfHeal.repair(projectId, request, actor));
+    }
+
     private final CanvasActorResolver actors;
+
+    @GetMapping("/blind-labels/pending")
+    public CommonResult<List<BlindLabelMapper.Pending>> pendingLabels(@PathVariable Long projectId,
+            @RequestParam(defaultValue = "0") long cursor, @RequestParam(defaultValue = "20") int limit) {
+        return CommonResult.success(calibration.pending(projectId, cursor, limit, actors.current()));
+    }
+
+    @PostMapping("/blind-labels")
+    public CommonResult<List<BlindLabelCalibrationService.Result>> label(@PathVariable Long projectId,
+            @RequestBody BlindLabelCalibrationService.Label request) {
+        return CommonResult.success(calibration.record(projectId, request, actors.current()));
+    }
+
+    @GetMapping("/blind-labels")
+    public CommonResult<List<BlindLabelCalibrationService.Result>> calibration(@PathVariable Long projectId) {
+        return CommonResult.success(calibration.list(projectId, actors.current()));
+    }
+
     private final CanvasAccessPolicy access;
     private final VariantTournamentService tournamentService;
     private final SurgicalRepairRouterService repairRouterService;
@@ -275,13 +309,16 @@ public class Phase2bSupervisionController {
     public CommonResult<ReactiveEventOutboxService.PullEventsResult> pullOutboxEvents(
             @PathVariable Long projectId,
             @RequestParam(required = false) Long afterEventId,
+            @RequestParam(required = false) Long afterCursor,
+            @RequestHeader(value = "Last-Event-ID", required = false) Long lastEventId,
             @RequestParam(required = false) List<String> eventTypes,
             @RequestParam(required = false) Long runId,
             @RequestParam(required = false) String consumerId,
             @RequestParam(required = false) Integer limit) {
         access.requireProject(projectId, actors.current());
         return CommonResult.success(eventOutboxService.pullEvents(
-                projectId, afterEventId, eventTypes, runId, consumerId, limit));
+                projectId, lastEventId != null ? lastEventId : afterCursor != null ? afterCursor : afterEventId,
+                eventTypes, runId, consumerId, limit));
     }
 
     @Operation(summary = "确认消费者游标消费位点")
@@ -299,11 +336,15 @@ public class Phase2bSupervisionController {
     public SseEmitter streamEvents(
             @PathVariable Long projectId,
             @RequestParam(required = false) Long afterEventId,
+            @RequestParam(required = false) Long afterCursor,
+            @RequestHeader(value = "Last-Event-ID", required = false) Long lastEventId,
+            @RequestParam(required = false) String consumerId,
             HttpServletResponse response) {
         access.requireProject(projectId, actors.current());
         response.setHeader("Cache-Control", "no-cache, no-store, no-transform");
         response.setHeader("X-Accel-Buffering", "no");
-        return eventOutboxService.openEventStream(projectId, afterEventId);
+        return eventOutboxService.openEventStream(projectId,
+                lastEventId != null ? lastEventId : afterCursor != null ? afterCursor : afterEventId, consumerId);
     }
 
     @Operation(summary = "查询 Webhook 投递审计日志")

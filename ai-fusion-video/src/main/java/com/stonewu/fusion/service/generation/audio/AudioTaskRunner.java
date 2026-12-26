@@ -77,6 +77,10 @@ public class AudioTaskRunner {
 
 
     private void begin(AudioTask task, AudioTaskData.Input input) {
+        if (task.getShotId() != null) {
+            tasks.beginDialogue(task, input);
+            return;
+        }
         tasks.assertActive(task);
         if (task.getProjectId() != null) {
             charges.startAudio(task.getProjectId(), task.getId(), "audio:" + json.hash(input), task.getUserId(),
@@ -123,8 +127,9 @@ public class AudioTaskRunner {
             String extension = mime.contains("mpeg") || mime.contains("mp3") ? ".mp3" : ".wav";
             try {
                 var resource = intake.artifact(new ByteArrayInputStream(bytes), "生成音频" + extension, mime,
-                        task.getId() + "-audio-" + index, null, ResourceCommandContext.user(actor, null),
-                        ArtifactPurpose.TABLE_READ_VOICE_SAMPLE, MediaKind.AUDIO);
+                        task.getId() + "-audio-" + index, task.getProjectId(), ResourceCommandContext.user(actor, null),
+                        task.getShotId() == null ? ArtifactPurpose.TABLE_READ_VOICE_SAMPLE
+                                : ArtifactPurpose.valueOf(task.getPurpose()), MediaKind.AUDIO);
                 audio.add(MediaReference.of(resource.id()));
             } catch (IOException failure) {
                 throw new UncheckedIOException("生成音频保存失败", failure);

@@ -84,6 +84,25 @@ public class ModelTierCapabilityRouterService {
     @Autowired
     private StoryboardMutationGateway gateway;
 
+    // 自愈仅接受明确的 A/B 级本地处方，禁止将模型编码或 S 级别名注入候补链。
+    public boolean permitsLocalRepair(long project, long shot, List<String> tiers) {
+        var route = planMapper.selectOne(Wrappers.<ShotTierRoutingPlanEntity>lambdaQuery()
+                .eq(ShotTierRoutingPlanEntity::getProjectId, project).eq(ShotTierRoutingPlanEntity::getShotId, shot));
+        if (tiers == null || tiers.stream().anyMatch(tier -> !TIER_A.equals(tier) && !TIER_B.equals(tier))) {
+            return false;
+        }
+        if (route == null) {
+            return true;
+        }
+        return (TIER_A.equals(route.getShotTier()) || TIER_B.equals(route.getShotTier()))
+                && !premium(route.getSelectedModelCode())
+                && parseStringList(route.getFallbackChainJson()).stream().noneMatch(this::premium);
+    }
+
+    private boolean premium(String tier) {
+        return "S".equalsIgnoreCase(tier) || TIER_S.equalsIgnoreCase(tier);
+    }
+
     public static final String TIER_S = "S_HERO";
     public static final String TIER_A = "A_CORE";
     public static final String TIER_B = "B_TRANSITION";

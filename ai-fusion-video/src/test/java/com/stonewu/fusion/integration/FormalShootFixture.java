@@ -72,6 +72,11 @@ final class FormalShootFixture {
 
     String prepare(long project, long episode, long owner, Long videoModel, List<Long> ids, String draft)
             throws Exception {
+        return prepare(project, episode, owner, videoModel, ids, draft, false);
+    }
+
+    String prepare(long project, long episode, long owner, Long videoModel, List<Long> ids, String draft,
+                   boolean independentlyReviewedVoice) throws Exception {
         var helper = context.getBean(Phase2aManagedMediaHelper.class);
         var actor = new CanvasActor(owner, null);
         var temp = Files.createTempDirectory("wave61-preproduction");
@@ -96,6 +101,8 @@ final class FormalShootFixture {
             context.getBean(AssetMapper.class).insert(hero);
             context.getBean(VocalActingScoreMapper.class).insert(VocalActingScoreEntity.builder()
                     .projectId(project).shotId(ids.getFirst()).episodeId(episode).speakerCharacterId(hero.getId())
+                    .evidenceGrade(independentlyReviewedVoice ? "REAL_VLM_AUDIO" : null)
+                    .missingMandatoryChecksJson(independentlyReviewedVoice ? "[]" : null)
                     .prosodyGatePassed(1).sourceAudioMediaId(sample).dialogueText("再见").emotionTag("SAD").build());
             var vocal = context.getBean(VocalProsodyAndAcousticService.class);
             vocal.renderTableRead(project, new VocalProsodyAndAcousticService.TableReadRenderRequest(

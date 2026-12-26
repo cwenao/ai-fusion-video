@@ -40,6 +40,15 @@ import java.util.Set;
  */
 @Service
 public class SurgicalRepairRouterService {
+    public List<String> localPrescriptions(String fault) {
+        return switch (fault) {
+            case "SUBTITLE_TYPO" -> List.of("RECOMPOSE_LOCKED_TEXT");
+            case "LIPSYNC_DRIFT" -> List.of("LOCAL_AUDIO_SHIFT");
+            case "PERFORMANCE_DYNAMICS" -> List.of();
+            default -> throw SupervisionException.invalid("请选择可定位的缺陷类型");
+        };
+    }
+
     public static final String LEVEL_L1 = "L1_TIMELINE_AUDIO_TRIM";
     public static final String LEVEL_L2 = "L2_ANCHORED_CONTROLLED_REGEN";
     public static final String LEVEL_L3 = "L3_UPSTREAM_LINEAGE_DIRTY";

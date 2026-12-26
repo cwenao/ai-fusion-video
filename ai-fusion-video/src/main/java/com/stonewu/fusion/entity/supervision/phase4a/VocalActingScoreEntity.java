@@ -19,6 +19,9 @@ import java.time.LocalDateTime;
 public class VocalActingScoreEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private String evidenceGrade;
+    private String missingMandatoryChecksJson;
+
     private Long projectId;
     private Long episodeId;
     private Long shotId;
