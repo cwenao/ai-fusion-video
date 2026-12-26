@@ -48,6 +48,9 @@ public class CanvasAudioProcessor {
         }
         if (!jobs.now().isBefore(job.deadline())) {
             boolean unknown = original.isPresent() && tasks.received(job.id()) == null;
+            if (unknown) {
+                charges.freezeUnknown(job.id());
+            }
             tasks.finish(job.claim(), unknown ? "UNKNOWN_SUBMISSION" : "FAILED",
                     unknown ? "远端结果未知，已结束音频任务的本地等待" : "音频处理超过等待期限", null, false);
             return;
@@ -113,12 +116,13 @@ public class CanvasAudioProcessor {
                 return;
             }
             String state = response.getStr("status");
-            if (List.of("pending", "processing", "queued", "running").contains(state)) {
+            if (state != null && List.of("pending", "processing", "queued", "running").contains(state)) {
                 tasks.waitNext(job.claim(), job.cancelRequested() ? "供应商不支持取消，等待原任务结束" : "等待音频生成",
                         false);
                 return;
             }
             if (!"succeeded".equals(state) && !"failed".equals(state)) {
+                charges.freezeUnknown(job.id());
                 throw CanvasRunException.invalid("供应商未返回可识别的音频状态，远端结果未知");
             }
             result = json.read(response.toString(), ObjectNode.class);

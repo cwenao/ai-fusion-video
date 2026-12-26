@@ -134,6 +134,7 @@ public class ProductionRunRuntimeService {
                 ? null
                 : req.reviewerSessionId().trim();
         ProductionRunEntity created = ProductionRunEntity.builder()
+                .budgetPoolId(epochs.preparePool(projectId))
                 .projectId(projectId)
                 .runCode(code)
                 .episodeRange(req.episodeRange() == null ? "E01" : req.episodeRange().trim())
@@ -200,6 +201,7 @@ public class ProductionRunRuntimeService {
         if (req == null || req.reviewerSessionId() == null || req.reviewerSessionId().isBlank()) {
             throw SupervisionException.invalid("评审会话标识 reviewerSessionId 不能为空");
         }
+        epochs.preparePool(projectId);
         ProductionRunEntity run = runMapper.selectByIdForUpdate(runId);
         if (run == null) {
             throw SupervisionException.notFound("Production Run 不存在");
@@ -242,6 +244,7 @@ public class ProductionRunRuntimeService {
             throw SupervisionException.invalid("不支持的工序推进动作: " + req.action());
         }
 
+        epochs.preparePool(projectId);
         ProductionRunEntity run = runMapper.selectByIdForUpdate(runId);
         if (run == null) {
             throw SupervisionException.notFound("Production Run 不存在");

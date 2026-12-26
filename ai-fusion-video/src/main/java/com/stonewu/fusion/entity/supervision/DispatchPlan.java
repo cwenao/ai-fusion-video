@@ -21,4 +21,9 @@ public class DispatchPlan {
     private LocalDateTime nextRetryAt;
     private String claimToken;
     private String resultId;
+    private String businessDigest;
+    private Integer attemptCount;
+    private Integer maxAttempts;
+    private Long productionRunId;
+    private Long runEpoch;
 }

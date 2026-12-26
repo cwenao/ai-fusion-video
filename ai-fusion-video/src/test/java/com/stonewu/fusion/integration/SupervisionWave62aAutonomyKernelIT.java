@@ -1,5 +1,40 @@
 package com.stonewu.fusion.integration;
 
+import org.junit.jupiter.api.RepeatedTest;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.entity.supervision.phase2b.ProductionRunEntity;
+import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
+import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
+import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
+import com.stonewu.fusion.entity.supervision.DispatchPlan;
+import com.stonewu.fusion.mapper.supervision.DispatchPlanMapper;
+import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
+import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
+import com.stonewu.fusion.entity.generation.AudioTask;
+import com.stonewu.fusion.entity.generation.ImageTask;
+import com.stonewu.fusion.entity.generation.RemoteGenerationJobEntity;
+import com.stonewu.fusion.mapper.generation.AudioTaskMapper;
+import com.stonewu.fusion.mapper.generation.RemoteGenerationJobMapper;
+import com.stonewu.fusion.service.generation.audio.AudioTaskData;
+import com.stonewu.fusion.service.generation.audio.AudioTaskRepository;
+import com.stonewu.fusion.service.generation.audio.AudioTaskRunner;
+import com.stonewu.fusion.service.generation.audio.AudioTaskService;
+import com.stonewu.fusion.service.generation.job.GenerationJobRepository;
+import com.stonewu.fusion.service.generation.job.GenerationSubmissionService;
+import com.stonewu.fusion.service.generation.job.GenerationJobException;
+import com.stonewu.fusion.service.generation.job.GenerationPreparedRequest;
+import com.stonewu.fusion.service.generation.job.PaidDispatchService;
+import com.stonewu.fusion.service.generation.ProjectGenerationScope;
+import com.stonewu.fusion.service.generation.ProjectMediaPipeline;
+import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
+import com.stonewu.fusion.service.ai.agentscope.AgentScopePipelineRunService;
+import com.stonewu.fusion.controller.ai.vo.AiChatReqVO;
+import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.service.supervision.phase5a.RetryReplayFixture;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.context.ApplicationContext;
 import com.stonewu.fusion.entity.asset.AssetItem;
 import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
@@ -54,7 +89,24 @@ import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.*;
 
+@TestPropertySource(properties = {"afv.security.config-encryption.write-enabled=true",
+        "afv.security.config-encryption.master-key=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdee"})
 class SupervisionWave62aAutonomyKernelIT extends SupervisionPhase5IntegrationSupport {
+    @Autowired CanvasJson json;
+    @Autowired ApplicationContext context;
+    @Autowired ProductionRunMapper runs;
+    @Autowired ProjectBudgetMapper pools;
+    @Autowired DispatchPlanMapper plans;
+    @Autowired ShotTierRoutingPlanMapper routes;
+    @Autowired GenerationSubmissionService submissions;
+    @Autowired GenerationJobRepository jobs;
+    @Autowired RemoteGenerationJobMapper jobRows;
+    @Autowired PaidDispatchService paid;
+    @Autowired AudioTaskService audio;
+    @Autowired AudioTaskRepository audioTasks;
+    @Autowired AudioTaskMapper audioRows;
+    @Autowired AudioTaskRunner audioRunner;
+    @Autowired AgentScopePipelineRunService pipelines;
     @Autowired RunEpochService epochs;
     @Autowired ProductionRunRuntimeService runtime;
     @Autowired BudgetObservabilityService budgets;
@@ -362,5 +414,250 @@ class SupervisionWave62aAutonomyKernelIT extends SupervisionPhase5IntegrationSup
         assertThat(stored.getNextRetryAt()).isAfterOrEqualTo(before.plusNanos(999000000));
         assertThat(stored.getStatus()).isEqualTo("QUEUED");
         flyway.validate();
+    }
+
+    private void clearLegacyFields() {
+        runs.update(null, Wrappers.<ProductionRunEntity>lambdaUpdate().eq(ProductionRunEntity::getId, run)
+                .set(ProductionRunEntity::getRunEpoch, null).set(ProductionRunEntity::getBudgetPoolId, null));
+    }
+
+    @Test
+    void legacyFirstChargeBindsExistingPoolAndRejectsForeignPool() {
+        clearLegacyFields();
+        var row = charges.reserve(intent("legacy-" + project, 13), null);
+        assertThat(runs.selectById(run).getBudgetPoolId()).isEqualTo(row.getBudgetPoolId());
+        var other = pools.ensurePool(fixture(owner, 2).project());
+        runs.update(null, Wrappers.<ProductionRunEntity>lambdaUpdate().eq(ProductionRunEntity::getId, run)
+                .set(ProductionRunEntity::getBudgetPoolId, other.getId()));
+        rejected("STALE_EPOCH_SUPERSEDED", () -> charges.reserve(intent("wrong-" + project, 12), null));
+        assertThat(budgets.getBudgetStatus(project).remainingUnits()).isEqualTo(987);
+    }
+
+    @RepeatedTest(5)
+    void concurrentFirstPoolCreationAndLegacySnapshotNeverReverseLocks() throws Exception {
+        clearLegacyFields();
+        pools.deleteById(pools.ensurePool(project).getId());
+        var barrier = new CyclicBarrier(2);
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var freeze = workers.submit(() -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                return runtime.bindReviewer(project, run, new ProductionRunRuntimeService.BindReviewerRequest(
+                        "reviewer", false, null), false);
+            });
+            var reserve = workers.submit(() -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                return charges.reserve(intent("cold-" + project, 50), null);
+            });
+            assertThat(freeze.get(10, TimeUnit.SECONDS).budgetPoolId())
+                    .isEqualTo(reserve.get(10, TimeUnit.SECONDS).getBudgetPoolId());
+        }
+        assertThat(budgets.getBudgetStatus(project).remainingUnits()).isEqualTo(950);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"fork", "rollback"})
+    void deadlineBreachKeepsRequestedParentAndFrozenPlan(String action) {
+        var source = epochs.history(project, run).getFirst();
+        epochs.control(project, run, "pause", new Change(1, null, null, null, null), owner.getId());
+        var shot = shot(fixture, 1, UUID.randomUUID().toString());
+        routes.insert(ShotTierRoutingPlanEntity.builder().projectId(project).shotId(shot.getId())
+                .shotTier("A_CORE").shotArchetype("DIALOGUE_ACTING").selectedModelCode("changed")
+                .selectedGenerationMode("VIDEO").dialectFamily("H3").budgetPoolTarget("PRODUCTION_POOL")
+                .planVersion(5L).compiledDialectPrompt("分叉前变更提示词").build());
+        var overdue = new Plan(LocalDateTime.now().minusMinutes(1), .9, 100, 200, List.of());
+        epochs.control(project, run, "schedule", new Change(2, null, null, overdue, null), owner.getId());
+        assertThat(epochs.history(project, run).getFirst().getInputsJson()).isNotEqualTo(source.getInputsJson());
+        rejected("SCHEDULE_DEADLINE_BREACH", () -> epochs.control(project, run, action,
+                new Change(2, source.getId(), "derived", null, null), owner.getId()));
+        String code = "fork".equals(action) ? "derived" : "first";
+        var derived = runtime.listRuns(project).stream().filter(r -> code.equals(r.runCode())).findFirst().orElseThrow();
+        assertThat(derived.status()).isEqualTo("PAUSED");
+        var saved = epochs.history(project, derived.id()).getFirst();
+        assertThat(saved.getParentSnapshotId()).isEqualTo(source.getId());
+        assertThat(saved.getParentVersion()).isEqualTo(source.getRunVersion());
+        assertThat(saved).usingRecursiveComparison().comparingOnlyFields("seed", "inputsJson", "routingPlanVersion",
+                "routingDigest", "refPackDigest", "decisionDigest", "promptDigest").isEqualTo(source);
+    }
+
+    @Test
+    void allOversizedScheduleFieldsAreInvalidRequests() throws Exception {
+        for (String field : List.of("sample", "queue", "review", "mastering")) {
+            var branch = new Branch("video", List.of(), List.of(field.equals("sample") ? Long.MAX_VALUE : 1L),
+                    field.equals("queue") ? Long.MAX_VALUE : 0);
+            var invalid = new Plan(LocalDateTime.now().plusDays(1), 0.9,
+                    field.equals("review") ? Long.MAX_VALUE : 0,
+                    field.equals("mastering") ? Long.MAX_VALUE : 0, List.of(branch));
+            var response = rawPost(jwt(owner), "/api/projects/" + project + "/supervision/phase2b/runs/" + run
+                    + "/schedule", new Change(1, null, null, invalid, null));
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+            assertThat(response.body()).contains("INVALID_ARGUMENT");
+        }
+    }
+
+    @Test
+    void rejectedLeaseAndPausedDispatchLeaveNeitherReservationNorCharge() {
+        var actor = new CanvasActor(owner.getId(), null);
+        var api = ApiConfig.builder().name("未外发").platform("openai_compatible")
+                .apiUrl("http://127.0.0.1:" + port + "/no-external").apiKey("test").build();
+        apis.insert(api);
+        var model = AiModel.builder().name("image").code("IMAGE-" + project).modelType(2).status(1)
+                .apiConfigId(api.getId()).modelProtocol("openai").config("{}").build();
+        models.insert(model);
+        var accepted = tx.execute(status -> {
+            var record = submissions.image(ImageTask.builder().projectId(project).productionRunId(run)
+                    .runEpoch(1L).modelId(model.getId()).count(1).prompt("试镜").build(),
+                    "unsent-" + project, ResourceCommandContext.user(actor, null), null);
+            jobRows.update(null, Wrappers.<RemoteGenerationJobEntity>lambdaUpdate()
+                    .eq(RemoteGenerationJobEntity::getSubmissionId, record.id())
+                    .set(RemoteGenerationJobEntity::getNextPollAt, jobs.now().plusHours(1)));
+            return record;
+        });
+        var job = jobs.jobs(accepted.id()).getFirst();
+        assertThatThrownBy(() -> paid.beginSubmission(accepted, job, GenerationPreparedRequest.ordinary()))
+                .isInstanceOf(GenerationJobException.class);
+        assertThat(charges.find(job.id())).isNull();
+        var paused = epochs.control(project, run, "pause", new Change(1, null, null, null, null), owner.getId());
+        assertThat(paused.inFlightJobs()).isEmpty();
+        rejected("STALE_EPOCH_SUPERSEDED", () -> paid.beginSubmission(accepted, job, GenerationPreparedRequest.ordinary()));
+        assertThat(budgets.getBudgetStatus(project).remainingUnits()).isEqualTo(1000);
+    }
+
+    @Test
+    void failedAdmissionAndEpochChangeOnlyRefundUnallocatedCredit() {
+        var actor = new CanvasActor(owner.getId(), null);
+        for (boolean failure : List.of(true, false)) {
+            String root = "mcp-" + UUID.randomUUID();
+            budgets.checkAndConsume(project, "ASSET_IMAGE", 2, root, root, owner.getId());
+            var scope = new ProjectGenerationScope(project, ProjectMediaPipeline.ASSET, null, List.of(1L, 2L),
+                    false, "request", principal.key(), Map.of(), run, 1L);
+            tx.executeWithoutResult(status -> {
+                pipelines.startProjectGeneration(new AiChatReqVO().setProjectId(project), actor, root, scope).subscribe();
+                due(root);
+                var claimed = queue.claim("MCP_GENERATION");
+                assertThat(claimed.getJobId()).isEqualTo(root);
+                queue.finish(claimed, failure ? null : root);
+            });
+            if (failure) {
+                assertThat(budgets.getBudgetStatus(project).remainingUnits()).isEqualTo(1000);
+            } else {
+                String key = "uncertain-" + project;
+                charges.reserveAndBegin(intent(key, 15), root);
+                charges.freezeUnknown(key);
+                epochs.control(project, run, "pause", new Change(1, null, null, null, null), owner.getId());
+                queue.releaseTerminalCredits();
+                queue.releaseTerminalCredits();
+                assertThat(budgets.getBudgetStatus(project).remainingUnits()).isEqualTo(985);
+                assertThat(charges.find(key).getStatus()).isEqualTo(ChargeLedgerService.UNKNOWN);
+            }
+        }
+    }
+
+    private void due(String job) {
+        plans.update(null, Wrappers.<DispatchPlan>lambdaUpdate().eq(DispatchPlan::getJobId, job)
+                .set(DispatchPlan::getNextRetryAt, LocalDateTime.of(2000, 1, 1, 0, 0)));
+    }
+
+    @Test
+    void randomizedEncryptionReplaysOnePlanAndExpiredClaimsTerminateOnce() {
+        var actor = new CanvasActor(owner.getId(), null);
+        var api = ApiConfig.builder().name("幂等重试").platform("openai_compatible")
+                .apiUrl("http://127.0.0.1:" + port + "/no-external").apiKey("test").build();
+        apis.insert(api);
+        var model = AiModel.builder().name("retry-image").code("RETRY-" + project).modelType(2).status(1)
+                .apiConfigId(api.getId()).modelProtocol("openai").config("{}").build();
+        models.insert(model);
+        var asset = Asset.builder().userId(owner.getId()).projectId(project).name("灯笼").type("prop")
+                .ownerType(1).ownerId(owner.getId()).aiPrompt("灯笼").build();
+        assetMapper.insert(asset);
+        String channel = "api:" + api.getId();
+        var request = new Gateway("IMAGE", channel, model.getCode(), "ASSET", asset.getId(), 1, "TIMEOUT",
+                100L, channel, model.getCode(), model.getId());
+        var health = RetryReplayFixture.record(context, project, request, actor);
+        String job = RetryReplayFixture.enqueue(context, request, actor, health);
+        var first = queue.find(job);
+        assertThat(first.getPayloadJson()).contains("enc:v1:");
+        assertThat(first.getBusinessDigest()).hasSize(64);
+        assertThat(RetryReplayFixture.enqueue(context, request, actor, health)).isEqualTo(job);
+        assertThat(queue.find(job).getPayloadJson()).isEqualTo(first.getPayloadJson());
+        tx.executeWithoutResult(status -> {
+            for (int i = 1; i <= first.getMaxAttempts(); i++) {
+                due(job);
+                var claim = queue.claim("PROVIDER_RETRY");
+                assertThat(claim.getJobId()).isEqualTo(job);
+                assertThat(claim.getAttemptCount()).isEqualTo(i);
+                due(job);
+                var now = LocalDateTime.now();
+                assertThat(queue.claim("PROVIDER_RETRY")).isNull();
+                queue.finish(claim, "late-success");
+                if (i < first.getMaxAttempts()) {
+                    assertThat(queue.find(job).getNextRetryAt()).isAfter(now.plusNanos(i * 1000000000L - 10000000));
+                }
+            }
+            assertThat(queue.find(job).getStatus()).isEqualTo("FAILED");
+            assertThat(eventOutboxMapper.selectCount(Wrappers.<EventOutboxEntity>lambdaQuery()
+                    .eq(EventOutboxEntity::getAggregateId, first.getId())
+                    .eq(EventOutboxEntity::getEventType, "DISPATCH_PLAN_SETTLED"))).isOne();
+        });
+    }
+
+    @Test
+    void audioVerifiesEpochAndProjectBeforeAcceptingEvenARepeatedRequest() throws Exception {
+        epochs.control(project, run, "pause", new Change(1, null, null, null, null), owner.getId());
+        long other = fixture(owner, 2).project();
+        for (long target : List.of(project, other)) {
+            var request = new AudioTaskData.Create(1L, "stale-" + project,
+                    new AudioTaskData.Input("对白", List.of(), "Kore"), target, run, 1L);
+            var response = rawPost(jwt(owner), "/api/generation/audio/submit", request);
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(409);
+            assertThat(response.body()).contains("STALE_EPOCH_SUPERSEDED", "RECHECKOUT", "\"retryable\":false");
+        }
+    }
+
+    @Test
+    void staleAudioCannotRetrySavingAndLostLeaseNeverEntersPaidSubmission() {
+        var actor = new CanvasActor(owner.getId(), null);
+        var api = ApiConfig.builder().name("语音通道").platform("gemini")
+                .apiUrl("http://127.0.0.1:" + port + "/no-external").apiKey("test").build();
+        apis.insert(api);
+        var model = AiModel.builder().name("语音").code("gemini-2.5-flash-preview-tts").modelType(4)
+                .apiConfigId(api.getId()).modelProtocol("gemini").status(1).config("{}").build();
+        models.insert(model);
+        budgets.updateBudgetConfig(project, null, null, null, null, true, 15);
+        var input = new AudioTaskData.Input("山门", List.of(), "Kore");
+        var task = new AudioTask();
+        task.setId(UUID.randomUUID().toString());
+        task.setRequestId("voice-" + project);
+        task.setUserId(owner.getId());
+        task.setProjectId(project);
+        task.setProductionRunId(run);
+        task.setRunEpoch(1L);
+        task.setModelId(model.getId());
+        task.setModelName(model.getName());
+        task.setApiConfigId(api.getId());
+        task.setModelSnapshotJson(json.write(model));
+        task.setApiRouteJson(json.write(new AudioTaskData.Route(api.getPlatform(), api.getApiUrl(), null)));
+        task.setInputJson(json.write(input));
+        task.setInputHash(json.hash(input));
+        task.setState("RUNNING");
+        task.setLeaseOwner("live");
+        task.setLeaseUntil(LocalDateTime.now().plusDays(1));
+        audioTasks.insert(task);
+        var lost = audioRows.selectById(task.getId());
+        lost.setLeaseOwner("expired");
+        assertThatThrownBy(() -> audioRunner.submit(lost)).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("任务执行已停止");
+        assertThat(charges.find(task.getId())).isNull();
+        charges.startAudio(project, task.getId(), "audio:" + json.hash(input), owner.getId(), run, 1L);
+        charges.accepted(task.getId());
+        audioRows.update(null, Wrappers.<AudioTask>lambdaUpdate().eq(AudioTask::getId, task.getId())
+                .set(AudioTask::getOutputJson, "{}"));
+        epochs.control(project, run, "pause", new Change(1, null, null, null, null), owner.getId());
+        audioTasks.finish(audioRows.selectById(task.getId()), "COMPLETED",
+                new AudioTaskData.Result(null, List.of("media://" + UUID.randomUUID())), null);
+        assertThat(audioRows.selectById(task.getId()).getOutputJson()).isNull();
+        assertThat(audio.get(task.getId(), actor).canRetrySave()).isFalse();
+        assertThatThrownBy(() -> audio.retrySave(task.getId(), actor)).isInstanceOf(BusinessException.class);
+        assertThat(orphans.selectCount(Wrappers.<OrphanArtifact>lambdaQuery()
+                .eq(OrphanArtifact::getSubmissionKey, task.getId()))).isOne();
     }
 }

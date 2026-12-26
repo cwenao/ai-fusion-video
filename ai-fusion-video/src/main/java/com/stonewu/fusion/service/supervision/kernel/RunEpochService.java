@@ -60,10 +60,16 @@ public class RunEpochService {
         return run.getRunEpoch() == null ? 1L : run.getRunEpoch();
     }
 
+    // 旧批次可能尚未建池。任何可能冻结快照的入口都先处理缺行，再锁批次。
+    public long preparePool(long project) {
+        return budgets.ensurePool(project).getId();
+    }
+
     public ProductionRunEntity lock(long project, long id, Long expected) {
+        preparePool(project);
         var run = runs.selectByIdForUpdate(id);
         if (run == null || run.getProjectId() != project) {
-            throw SupervisionException.notFound("生产批次不存在");
+            throw stale();
         }
         check(run, expected);
         return run;
@@ -106,13 +112,21 @@ public class RunEpochService {
     }
 
     public void checkSchedule(ProductionRunEntity run) {
+        checkSchedule(run, null);
+    }
+
+    private void checkSchedule(ProductionRunEntity run, RunSnapshot source) {
         if (run.getScheduleJson() != null && schedule.evaluate(json.read(run.getScheduleJson(), Plan.class),
                 LocalDateTime.now()).breach()) {
-            throw suspend(run.getProjectId(), run, "SCHEDULE_DEADLINE_BREACH", run.getCreatedBy());
+            throw suspend(run.getProjectId(), run, "SCHEDULE_DEADLINE_BREACH", run.getCreatedBy(), source);
         }
     }
 
     public Held suspend(Long project, ProductionRunEntity run, String reason, Long actor) {
+        return suspend(project, run, reason, actor, null);
+    }
+
+    private Held suspend(Long project, ProductionRunEntity run, String reason, Long actor, RunSnapshot source) {
         var decision = DecisionInboxEntity.builder().projectId(project).decisionType("EXCEPTION_ESCALATION")
                 .category(reason).title(switch (reason) {
                     case "SCHEDULE_DEADLINE_BREACH" -> "交付预计超期，请调整工期";
@@ -125,7 +139,7 @@ public class RunEpochService {
         decisions.insert(decision);
         if (run != null) {
             run.setHoldDecisionId(decision.getId());
-            pause(run);
+            pause(run, source);
         }
         return new Held(reason, decision.getId());
     }
@@ -135,10 +149,10 @@ public class RunEpochService {
                 .eq(RunSnapshot::getRunId, id).orderByDesc(RunSnapshot::getRunVersion));
     }
 
-    private void pause(ProductionRunEntity run) {
+    private void pause(ProductionRunEntity run, RunSnapshot source) {
         run.setRunEpoch(Math.incrementExact(epoch(run)));
         run.setStatus("PAUSED");
-        advance(run, null);
+        advance(run, source);
     }
 
     // 调用者已持有批次行锁。恢复、回滚和分叉都只能从本批次的指定快照派生。
@@ -152,7 +166,7 @@ public class RunEpochService {
             if (!Set.of("RUNNING", "PENDING_REVIEW").contains(run.getStatus())) {
                 throw stale();
             }
-            pause(run);
+            pause(run, null);
         } else if ("schedule".equals(action)) {
             schedule.evaluate(change.schedule(), LocalDateTime.now());
             run.setScheduleJson(json.write(change.schedule()));
@@ -203,7 +217,7 @@ public class RunEpochService {
                 runs.insert(run);
             }
             restore(run, source, fork);
-            checkSchedule(run);
+            checkSchedule(run, source);
             advance(run, source);
         }
         var active = charges.selectList(Wrappers.<ChargeReservation>lambdaQuery()
@@ -260,7 +274,8 @@ public class RunEpochService {
 
     public void freeze(ProductionRunEntity run, RunSnapshot source) {
         if (run.getBudgetPoolId() == null) {
-            run.setBudgetPoolId(budgets.ensurePool(run.getProjectId()).getId());
+            run.setBudgetPoolId(budgets.selectOne(Wrappers.<ProjectBudgetEntity>lambdaQuery()
+                    .eq(ProjectBudgetEntity::getProjectId, run.getProjectId())).getId());
         }
         run.setRunEpoch(epoch(run));
         RunSnapshot parent = source;
@@ -292,6 +307,7 @@ public class RunEpochService {
                 Wrappers.<DecisionInboxEntity>lambdaQuery().in(DecisionInboxEntity::getId, ids)
                         .orderByAsc(DecisionInboxEntity::getId))));
         if (source != null) {
+            snapshot.setDecisionDigest(source.getDecisionDigest());
             snapshot.setInputsJson(source.getInputsJson());
             snapshot.setPromptDigest(source.getPromptDigest());
             snapshot.setRefPackDigest(source.getRefPackDigest());
@@ -324,6 +340,6 @@ public class RunEpochService {
             throw SupervisionException.invalid("请核对预算裁决单");
         }
         run.setHoldDecisionId(decisionId);
-        pause(run);
+        pause(run, null);
     }
 }

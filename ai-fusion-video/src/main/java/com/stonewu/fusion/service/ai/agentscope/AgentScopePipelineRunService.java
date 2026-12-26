@@ -191,7 +191,7 @@ public final class AgentScopePipelineRunService {
 
     public Mono<Void> startProjectGeneration(AiChatReqVO request, CanvasActor actor, String runId,
                                              ProjectGenerationScope scope) {
-        dispatchQueue.enqueue("MCP_GENERATION", runId, scope.projectId(), actor, new GenerationPlan(request, scope), 0);
+        dispatchQueue.enqueueGeneration(runId, actor, new GenerationPlan(request, scope), scope);
         return Mono.empty();
     }
 

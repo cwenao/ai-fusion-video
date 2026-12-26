@@ -170,7 +170,8 @@ public class AudioTaskRepository {
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void finish(AudioTask task, String state, AudioTaskData.Result result, String error) {
-        if (task.getProductionRunId() != null && result != null && charges.isolate(task.getId(), result)) {
+        boolean isolated = task.getProductionRunId() != null && result != null && charges.isolate(task.getId(), result);
+        if (isolated) {
             state = "FAILED";
             result = null;
             error = "批次已切换，音频已隔离";
@@ -179,7 +180,7 @@ public class AudioTaskRepository {
             charges.freezeUnknown(task.getId());
         }
         tasks.update(null, active(task).set(AudioTask::getState, state)
-                .set("COMPLETED".equals(state), AudioTask::getOutputJson, null)
+                .set(isolated || "COMPLETED".equals(state), AudioTask::getOutputJson, null)
                 .set(AudioTask::getResultJson, result == null ? null : json.write(result))
                 .set(AudioTask::getErrorMessage, error).set(AudioTask::getLeaseOwner, null)
                 .set(AudioTask::getLeaseUntil, null).set(AudioTask::getUpdateTime, coordination.now()));

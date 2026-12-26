@@ -63,7 +63,10 @@ public class ChargeLedgerService {
         if (intent.runId() != null) {
             run = epochs.lock(project, intent.runId(), intent.runEpoch());
             epochs.requireOpen(run);
-            if (!pool.getId().equals(run.getBudgetPoolId())) {
+            if (run.getBudgetPoolId() == null) {
+                run.setBudgetPoolId(pool.getId());
+                runs.updateById(run);
+            } else if (!pool.getId().equals(run.getBudgetPoolId())) {
                 throw RunEpochService.stale();
             }
         }
@@ -253,8 +256,7 @@ public class ChargeLedgerService {
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
     public void startAudio(long project, String key, String target, long actor, Long runId, Long epoch) {
         var pool = pools.ensurePool(project);
-        reserve(new Intent(project, runId, epoch, key, target, "AUDIO", pool.getAudioQuoteUpperBound(), actor), null);
-        begin(key);
+        reserveAndBegin(new Intent(project, runId, epoch, key, target, "AUDIO", pool.getAudioQuoteUpperBound(), actor), null);
     }
 
     public List<ChargeReservation> recent(long project, Long beforeId) {
@@ -262,5 +264,29 @@ public class ChargeLedgerService {
                 .eq(ChargeReservation::getProjectId, project)
                 .lt(beforeId != null, ChargeReservation::getId, beforeId)
                 .orderByDesc(ChargeReservation::getId).last("LIMIT 100"));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
+    public void reserveAndBegin(Intent intent, String prepaidRun) {
+        // reserve 已持有池与批次锁，并完成工期校验。期间不能再次触发会提交事务的挂起。
+        var row = reserve(intent, prepaidRun);
+        if (transition(row.getSubmissionKey(), "SUBMITTING", "RESERVED") != 1) {
+            throw frozen();
+        }
+    }
+
+    /** 只退还尚未划拨到任何作业的入口额度，绝不修改已发出、已冻结或已结算的预占。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void releaseUnallocated(long project, String runId) {
+        var pool = pools.selectByProjectIdForUpdate(project);
+        var credit = credits.selectOne(Wrappers.<ComputeLedgerEntity>lambdaQuery()
+                .eq(ComputeLedgerEntity::getProjectId, project).eq(ComputeLedgerEntity::getRunId, runId)
+                .gt(ComputeLedgerEntity::getUnallocatedUnits, 0).last("FOR UPDATE"));
+        if (credit == null) {
+            return;
+        }
+        update(pool, Math.subtractExact(pool.getConsumedUnits(), credit.getUnallocatedUnits()));
+        credit.setUnallocatedUnits(0);
+        credits.updateById(credit);
     }
 }

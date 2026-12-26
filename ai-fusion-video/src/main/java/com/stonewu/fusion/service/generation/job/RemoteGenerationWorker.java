@@ -224,8 +224,7 @@ public class RemoteGenerationWorker {
         }
         try (prepared) {
             verifyBeforeSubmission(job, submission);
-            paidDispatch.beforeSend(submission, job);
-            var attempt = attempts.begin(job.claim(), prepared.intent());
+            var attempt = paidDispatch.beginSubmission(submission, job, prepared.intent());
             log.debug("生成请求开始提交: jobId={}, attemptId={}", job.id(), attempt.id());
             GenerationProviderReceipt receipt;
             try {

@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.supervision.kernel;
 
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.dao.DuplicateKeyException;
+import java.util.Objects;
+import com.stonewu.fusion.service.generation.ProjectGenerationScope;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.supervision.DispatchPlan;
@@ -23,16 +27,23 @@ public class DispatchQueue {
     private final DispatchPlanMapper plans;
     private final ReactiveEventOutboxService events;
     private final CanvasJson json;
+    private final ChargeLedgerService charges;
 
-    public String enqueue(String kind, String job, long project, CanvasActor actor, Object payload, long delayMs) {
+    public String enqueueGeneration(String job, CanvasActor actor, Object payload, ProjectGenerationScope scope) {
+        return enqueue("MCP_GENERATION", job, scope.projectId(), actor, payload, payload, 0,
+                scope.productionRunId(), scope.runEpoch());
+    }
+
+    public String enqueueRetry(String job, long project, CanvasActor actor, Object business, Object sealed, long delayMs) {
+        return enqueue("PROVIDER_RETRY", job, project, actor, business, sealed, delayMs, null, null);
+    }
+
+    private String enqueue(String kind, String job, long project, CanvasActor actor, Object business, Object payload,
+                           long delayMs, Long runId, Long epoch) {
+        String digest = json.hash(business);
         var existing = find(job);
         if (existing != null) {
-            if (!existing.getKind().equals(kind) || existing.getProjectId() != project
-                    || existing.getActorId() != actor.userId() || !json.hash(json.read(existing.getPayloadJson(),
-                    Object.class)).equals(json.hash(payload))) {
-                throw SupervisionException.requestConflict(job, kind);
-            }
-            return job;
+            return replay(existing, kind, project, actor, digest);
         }
         var plan = new DispatchPlan();
         plan.setKind(kind);
@@ -41,10 +52,34 @@ public class DispatchQueue {
         plan.setActorId(actor.userId());
         plan.setTeamId(actor.teamId());
         plan.setPayloadJson(json.write(payload));
+        plan.setBusinessDigest(digest);
+        plan.setProductionRunId(runId);
+        plan.setRunEpoch(epoch);
         plan.setStatus("QUEUED");
         plan.setNextRetryAt(LocalDateTime.now().plusNanos(Math.multiplyExact(delayMs, 1000000L)));
-        plans.insert(plan);
+        try {
+            plans.insert(plan);
+        } catch (DuplicateKeyException race) {
+            return replay(find(job), kind, project, actor, digest);
+        }
         return job;
+    }
+
+    private String replay(DispatchPlan plan, String kind, long project, CanvasActor actor, String digest) {
+        if (!plan.getKind().equals(kind) || plan.getProjectId() != project
+                || plan.getActorId() != actor.userId() || !Objects.equals(plan.getTeamId(), actor.teamId())
+                || !digest.equals(plan.getBusinessDigest())) {
+            throw SupervisionException.requestConflict(plan.getJobId(), kind);
+        }
+        return plan.getJobId();
+    }
+
+    // 覆盖受理后才被取消、切代、失败或跳过的目标。逐笔短事务只归还剩余预扣。
+    @Scheduled(fixedDelay = 5000)
+    public void releaseTerminalCredits() {
+        for (var credit : plans.refundableCredits()) {
+            charges.releaseUnallocated(credit.getProjectId(), credit.getRunId());
+        }
     }
 
     public DispatchPlan find(String job) {
@@ -58,12 +93,31 @@ public class DispatchQueue {
                 .in(DispatchPlan::getStatus, "QUEUED", "CLAIMED").le(DispatchPlan::getNextRetryAt, now)
                 .orderByAsc(DispatchPlan::getNextRetryAt).last("LIMIT 1 FOR UPDATE SKIP LOCKED"));
         if (plan != null) {
+            if ("CLAIMED".equals(plan.getStatus())) {
+                retry(plan);
+                return null;
+            }
+            plan.setAttemptCount(plan.getAttemptCount() + 1);
             plan.setStatus("CLAIMED");
             plan.setClaimToken(UUID.randomUUID().toString());
             plan.setNextRetryAt(now.plusMinutes(3));
             plans.updateById(plan);
         }
         return plan;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void retry(DispatchPlan plan) {
+        if (plan.getAttemptCount() >= plan.getMaxAttempts()) {
+            finish(plan, null);
+            return;
+        }
+        long delay = 1L << Math.min(8, plan.getAttemptCount() - 1);
+        plans.update(null, Wrappers.<DispatchPlan>lambdaUpdate()
+                .eq(DispatchPlan::getId, plan.getId()).eq(DispatchPlan::getStatus, "CLAIMED")
+                .eq(DispatchPlan::getClaimToken, plan.getClaimToken())
+                .set(DispatchPlan::getStatus, "QUEUED").set(DispatchPlan::getClaimToken, null)
+                .set(DispatchPlan::getNextRetryAt, LocalDateTime.now().plusSeconds(delay)));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -74,6 +128,9 @@ public class DispatchQueue {
                 .eq(DispatchPlan::getStatus, "CLAIMED").set(DispatchPlan::getStatus, status)
                 .set(DispatchPlan::getResultId, result));
         if (written == 1) {
+            if (result == null && "MCP_GENERATION".equals(plan.getKind())) {
+                charges.releaseUnallocated(plan.getProjectId(), plan.getJobId());
+            }
             events.publishEvent(plan.getProjectId(), null, Phase2bEventTypes.DISPATCH_PLAN_SETTLED,
                     "dispatchPlan", plan.getId(), Map.of("jobId", plan.getJobId(), "status", status,
                             "resultId", result == null ? "" : result));

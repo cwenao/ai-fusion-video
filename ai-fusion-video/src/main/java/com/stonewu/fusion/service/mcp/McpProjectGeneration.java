@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import java.util.function.Supplier;
@@ -49,6 +50,9 @@ class McpProjectGeneration {
 
     @Autowired
     private RunEpochService epochs;
+
+    @Autowired
+    private ChargeLedgerService charges;
 
 
     private final AgentScopePipelineRunService pipelines;
@@ -159,7 +163,17 @@ class McpProjectGeneration {
         dispatchGuard.requireOpen();
         // 3. 全部校验通过后再原子消费覆写令牌并一次性扣减算力预算（按 runId 去重，避免后台执行器二次扣费）
         commitSupervisionGuards(grant, scope, args, runId, rawRequestId);
-        pipelines.startProjectGeneration(request, grant.actor(), runId, scope).subscribe();
+        try {
+            for (Long targetId : scope.targetIds()) {
+                String kind = scope.pipeline() == ProjectMediaPipeline.ASSET ? TargetKinds.ASSET_ITEM : TargetKinds.SHOT;
+                governanceService.requireWritable(grant.projectId(), kind, targetId, true, scope.regenerate(),
+                        args.path("overrideToken").asText(null), false);
+            }
+            pipelines.startProjectGeneration(request, grant.actor(), runId, scope).subscribe();
+        } catch (RuntimeException failure) {
+            charges.releaseUnallocated(grant.projectId(), runId);
+            throw failure;
+        }
         var run = runs.findRun(runId);
         if (run != null) {
             return describe(run, scope(grant, run));
@@ -188,7 +202,6 @@ class McpProjectGeneration {
                                          String runId, String rawRequestId) {
         String targetKind = scope.pipeline() == ProjectMediaPipeline.ASSET ? TargetKinds.ASSET_ITEM : TargetKinds.SHOT;
         String holderId = args.path("holderId").asText(null);
-        String overrideToken = args.path("overrideToken").asText(null);
         // 先校验并发租约，再消费单次覆写令牌与算力预算；预算不足在令牌消费前优先阻断，避免烧毁单次令牌
         for (Long targetId : scope.targetIds()) {
             leaseService.requireWriteAllowed(grant.projectId(), targetKind, targetId, holderId);
@@ -203,10 +216,6 @@ class McpProjectGeneration {
                         Long.parseLong(failure.getDetails().get("decisionId").toString()));
             }
             throw failure;
-        }
-        for (Long targetId : scope.targetIds()) {
-            governanceService.requireWritable(
-                    grant.projectId(), targetKind, targetId, true, scope.regenerate(), overrideToken, false);
         }
     }
 

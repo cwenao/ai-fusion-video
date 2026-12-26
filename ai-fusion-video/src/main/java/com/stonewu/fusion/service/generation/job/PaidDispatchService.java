@@ -44,6 +44,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class PaidDispatchService {
     private final ProjectBudgetMapper budgets;
+    private final GenerationAttemptRepository attempts;
     private final ChargeLedgerService charges;
     private final RunEpochService epochs;
     private final DispatchGuard guard;
@@ -288,7 +289,18 @@ public class PaidDispatchService {
 
     // 只拦截全新供应商意图，轮询、已受理回执和文件入库均可继续。
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
-    public void beforeSend(GenerationSubmission submission, RemoteGenerationJob job) {
+    public GenerationAttemptRepository.Attempt beginSubmission(GenerationSubmission submission,
+            RemoteGenerationJob job, GenerationPreparedRequest request) {
+        var binding = beforeSend(submission, job);
+        if (submission.projectId() != null) {
+            reserve(submission, job, binding);
+        }
+        // 租约、取消和尝试状态的最终校验与预占共用事务，失败不会留下未外发的预占。
+        return attempts.begin(job.claim(), request);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public JsonNode beforeSend(GenerationSubmission submission, RemoteGenerationJob job) {
         guard.requireOpen();
         var row = submissions.selectById(submission.id());
         if (row.getPurpose() == null || row.getRoutingSnapshotJson() == null) {
@@ -330,8 +342,7 @@ public class PaidDispatchService {
                     && !binding.hasNonNull("productionShots")) {
                 verifyAssetPreview(row.getProjectId(), binding.path("guideAssetItemId").asLong(),
                         binding.path("targetVersion").asInt(-1), submission.model());
-                reserve(submission, job, binding);
-                return;
+                return binding;
             }
             if (!binding.path("plans").isArray() || binding.path("plans").isEmpty()) {
                 throw stale();
@@ -346,9 +357,7 @@ public class PaidDispatchService {
                 }
             }
         }
-        if (row.getProjectId() != null) {
-            reserve(submission, job, binding);
-        }
+        return binding;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -394,7 +403,7 @@ public class PaidDispatchService {
         var amount = unit.multiply(BigDecimal.valueOf(job.itemIds().size())).setScale(0, RoundingMode.CEILING);
         Integer bound = amount.signum() > 0 && amount.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) <= 0
                 ? amount.intValueExact() : null;
-        charges.reserve(new ChargeLedgerService.Intent(submission.projectId(), runId, epoch, job.id(), target,
+        charges.reserveAndBegin(new ChargeLedgerService.Intent(submission.projectId(), runId, epoch, job.id(), target,
                 submission.kind().name(), bound, submission.userId()), binding.path("prepaidRun").textValue());
         if (runId != null && binding.has("plans")) {
             epochs.verifyRoutes(epochs.lock(submission.projectId(), runId, epoch), binding.get("plans"));

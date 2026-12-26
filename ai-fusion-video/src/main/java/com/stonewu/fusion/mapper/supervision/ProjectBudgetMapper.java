@@ -16,6 +16,7 @@ public interface ProjectBudgetMapper extends BaseMapper<ProjectBudgetEntity> {
         var query = Wrappers.<ProjectBudgetEntity>lambdaQuery().eq(ProjectBudgetEntity::getProjectId, project);
         var pool = selectOne(query);
         if (pool == null) {
+            // 并发建池直接取得唯一键排他锁，避免 INSERT IGNORE 的共享锁升级死锁。
             insertIgnoreIfAbsent(project);
             return selectByProjectIdForUpdate(project);
         }

@@ -1,5 +1,17 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import org.junit.jupiter.params.provider.CsvSource;
+import com.stonewu.fusion.mapper.media.MediaJobMapper;
+import com.stonewu.fusion.entity.media.MediaJobEntity;
+import com.stonewu.fusion.mapper.ai.ApiConfigMapper;
+import com.stonewu.fusion.entity.ai.ApiConfig;
+import com.stonewu.fusion.mapper.storyboard.StoryboardMapper;
+import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
+import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
+import com.stonewu.fusion.entity.storyboard.Storyboard;
+import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
+import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.canvas.CanvasMediaJobEntity;
@@ -138,6 +150,12 @@ class CanvasRunWiringIT {
     @Autowired MediaAccessTickets mediaTickets;
     @Autowired EpisodeBgmProperties bgmProperties;
     @Autowired CacheManager caches;
+    @Autowired ChargeLedgerService charges;
+    @Autowired MediaJobMapper mediaRows;
+    @Autowired ApiConfigMapper providers;
+    @Autowired StoryboardMapper boards;
+    @Autowired StoryboardEpisodeMapper episodes;
+    @Autowired StoryboardItemMapper shots;
     @Autowired MediaJobRepository mediaJobs;
     @Autowired CanvasMediaJobMapper audioJobs;
     @Autowired GenerationAttemptRepository generationAttempts;
@@ -1686,6 +1704,7 @@ class CanvasRunWiringIT {
         final AtomicBoolean complete = new AtomicBoolean();
         final boolean uncertain;
         volatile boolean rejected;
+        volatile boolean unrecognized;
         AudioScenario(boolean uncertain) { this.uncertain = uncertain; }
     }
     private static final class TextScenario {
@@ -1832,7 +1851,8 @@ class CanvasRunWiringIT {
             server.createContext("/v1/tasks/", exchange -> {
                 String id = exchange.getRequestURI().getPath().substring("/v1/tasks/".length());
                 var task = AUDIO.get(id);
-                byte[] response = JSON.writeValueAsBytes(Map.of("status", task.complete.get() ? "succeeded" : "processing",
+                byte[] response = JSON.writeValueAsBytes(Map.of("status",
+                        task.unrecognized ? "undocumented" : task.complete.get() ? "succeeded" : "processing",
                         "audio", Map.of("url", "data:audio/wav;base64," + Base64.getEncoder().encodeToString(wav()))));
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, response.length);
@@ -1848,5 +1868,60 @@ class CanvasRunWiringIT {
             ImageIO.write(new BufferedImage(32, 32, BufferedImage.TYPE_INT_RGB), "png", out);
             return out.toByteArray();
         } catch (IOException failure) { throw new IllegalStateException(failure); }
+    }
+
+    // 两条实际 HTTP 受理链路分别覆盖超时和不可识别状态，终结本地任务不得释放目标的扣费围栏。
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void acceptedAudioFreezesOnLostTerminalState(boolean episode, boolean timeout) throws Exception {
+        var f = fixture();
+        audioModel(f);
+        String prompt = "lost-terminal-" + f.id;
+        var scenario = new AudioScenario(false);
+        AUDIO.put(prompt, scenario);
+        String original = bgmProperties.getMusicPrompt();
+        try {
+            String media = upload(f, video(f, "green", false), "source.mp4", "video/mp4");
+            String job;
+            if (episode) {
+                providers.update(null, Wrappers.<ApiConfig>lambdaUpdate().eq(ApiConfig::getPlatform, "sonilo")
+                        .ne(ApiConfig::getId, f.id).set(ApiConfig::getStatus, 0));
+                bgmProperties.setMusicPrompt(prompt);
+                caches.getCache("episodeBgmConfig").clear();
+                var board = Storyboard.builder().projectId(f.id).title("核账测试").ownerType(1).ownerId(f.id).build();
+                boards.insert(board);
+                var ep = StoryboardEpisode.builder().storyboardId(board.getId()).title("配乐").version(0).build();
+                episodes.insert(ep);
+                shots.insert(StoryboardItem.builder().storyboardId(board.getId()).storyboardEpisodeId(ep.getId())
+                        .videoUrl("media://" + media).build());
+                job = ok(post(f, "/api/storyboard/episode/" + ep.getId() + "/compose-video",
+                        Map.of("version", 0, "requestId", id(), "includeBgm", true))).asText();
+            } else {
+                String source = id(), music = id();
+                create(f, List.of(node(source, "video", Map.of("resourceId", media)), node(music, "musicGeneration",
+                        Map.of("apiConfigId", f.id, "operation", "music", "prompt", prompt))),
+                        List.of(edge(source, "media", music, "video", 0)));
+                start(f, plan(f, "ALL", List.of(), Map.of()));
+                await().atMost(Duration.ofSeconds(25)).until(() -> scenario.posts.get() == 1);
+                job = audioJobs(f.id).getFirst().getJobId();
+            }
+            String key = episode ? job + "-music" : job;
+            await().atMost(Duration.ofSeconds(30)).until(() -> charges.find(key) != null
+                    && charges.find(key).getStatus().equals("ACCEPTED"));
+            scenario.unrecognized = !timeout;
+            var now = mediaJobs.now().minusSeconds(1);
+            mediaRows.update(null, Wrappers.<MediaJobEntity>lambdaUpdate().eq(MediaJobEntity::getId, job)
+                    .set(timeout, MediaJobEntity::getDeadlineAt, now).set(MediaJobEntity::getNextRunAt, now));
+            await().atMost(Duration.ofSeconds(25)).untilAsserted(() ->
+                    assertThat(charges.find(key).getStatus()).isEqualTo(ChargeLedgerService.UNKNOWN));
+            var charge = charges.find(key);
+            assertThatThrownBy(() -> charges.startAudio(f.id, id(), charge.getTargetKey(), f.id, null, null))
+                    .isInstanceOfSatisfying(SupervisionException.class,
+                            failure -> assertThat(failure.getErrorCode()).isEqualTo(ChargeLedgerService.UNKNOWN));
+            assertThat(scenario.posts).hasValue(1);
+        } finally {
+            bgmProperties.setMusicPrompt(original);
+            caches.getCache("episodeBgmConfig").clear();
+        }
     }
 }

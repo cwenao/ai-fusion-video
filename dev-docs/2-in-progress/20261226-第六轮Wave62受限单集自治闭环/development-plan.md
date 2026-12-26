@@ -28,7 +28,7 @@
 | afv_run_snapshot | 批次和版本唯一，冻结代次、父快照、种子、工序、路由、提示词、参考和裁决摘要 |
 | afv_charge_reservation | 提交键与外部账单分别唯一，保存报价、实扣、状态和人工核账依据 |
 | afv_orphan_artifact | 每个作业一份隔离记录，原代次和账目可追溯 |
-| afv_dispatch_plan | 作业号唯一，按类型、状态和到期时间领取，令牌保护完成回写 |
+| afv_dispatch_plan | 作业号唯一，业务摘要与加密载荷分离，记录生产批次与代次。默认最多三次，重试依次退避 1 秒、2 秒，领取令牌保护完成回写 |
 | afv_production_run、afv_season_batch_run、afv_season_episode_dag_node | 批次快照指针、共享池、裁决、工期、认领主体与尝试围栏 |
 | afv_compute_ledger、afv_project_budget、afv_audio_generation_task | 根运行未分配额度、音频报价和付费归属 |
 

@@ -82,7 +82,7 @@ class ProviderRetryDispatcher {
                     }));
             queue.finish(plan, task);
         } catch (RuntimeException failure) {
-            queue.finish(plan, null);
+            queue.retry(plan);
             throw failure;
         }
     }
@@ -119,7 +119,8 @@ class ProviderRetryDispatcher {
             var scope = SupervisionRequestContext.current();
             var proof = new SupervisionRequestContext.Scope(scope.holderId(), scope.dispatchId(), scope.overrideToken(),
                     false, scope.leaseTokens(), false);
-            return queue.enqueue("PROVIDER_RETRY", request, project, actor,
+            return queue.enqueueRetry(request, project, actor,
+                    new Retry(row.getId(), retry, apiHash, principal, json.write(proof)),
                     new Retry(row.getId(), retry, apiHash, principal, cipher.write(json.write(proof))),
                     health.retryAfterMs());
         }

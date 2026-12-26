@@ -18,21 +18,28 @@ public class EpisodeScheduleCircuitBreakerService {
     public record Forecast(LocalDateTime completion, Map<String, LocalDateTime> latestStartAt, boolean breach) {
     }
 
+    // 单段最多 90 天，512 个串行节点的排队、执行和两项缓冲之和仍可安全转换为纳秒。
+    private static final long MAX_MS = 90L * 24 * 60 * 60 * 1000;
+
+    private boolean invalid(long millis) {
+        return millis < 0 || millis > MAX_MS;
+    }
+
     private static final int SAMPLES = 4096;
 
     // 每个样本只抽取一次公共祖先。前向取汇合最大值，反向计算各任务到交付的剩余分布。
     public Forecast evaluate(Plan plan, LocalDateTime now) {
         if (plan == null || plan.deadline() == null || !(plan.confidence() > 0 && plan.confidence() <= 1)
-                || plan.humanReviewBufferMs() < 0 || plan.masteringBufferMs() < 0
+                || invalid(plan.humanReviewBufferMs()) || invalid(plan.masteringBufferMs())
                 || plan.remaining() == null || plan.remaining().size() > 512) {
-            throw SupervisionException.invalid("请检查交期、置信度和缓冲时间");
+            throw SupervisionException.invalid("请检查交期和置信度，单项缓冲应在 0 至 90 天之间");
         }
         var pending = new TreeMap<String, Branch>();
         for (var b : plan.remaining()) {
             if (b == null || b.key() == null || b.key().isBlank() || pending.put(b.key(), b) != null
                     || b.dependencies() == null || b.durationSamplesMs() == null || b.durationSamplesMs().isEmpty()
-                    || b.durationSamplesMs().stream().anyMatch(t -> t == null || t < 0) || b.queueMs() < 0) {
-                throw SupervisionException.invalid("请检查任务、依赖和耗时样本");
+                    || b.durationSamplesMs().stream().anyMatch(t -> t == null || invalid(t)) || invalid(b.queueMs())) {
+                throw SupervisionException.invalid("请检查任务及依赖，排队与单次耗时应在 0 至 90 天之间");
             }
         }
         var order = new ArrayList<Branch>();

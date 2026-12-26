@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.DispatchPlanMapper">
+    <select id="refundableCredits" resultType="com.stonewu.fusion.entity.supervision.ComputeLedgerEntity">
+        SELECT c.project_id, c.run_id
+        FROM afv_compute_ledger c
+        JOIN afv_dispatch_plan p ON p.project_id = c.project_id AND p.job_id = CAST(c.run_id AS BINARY)
+        LEFT JOIN afv_agent_run a ON a.run_id = CAST(c.run_id AS BINARY) AND a.project_id = c.project_id
+        LEFT JOIN afv_production_run r ON r.id = p.production_run_id AND r.project_id = c.project_id
+        WHERE c.unallocated_units > 0 AND p.kind = 'MCP_GENERATION'
+          AND (p.status = 'FAILED' OR a.status IN ('COMPLETED', 'FAILED', 'CANCELLED')
+               OR r.run_epoch &lt;> p.run_epoch)
+        ORDER BY c.id LIMIT 100
+    </select>
+</mapper>
