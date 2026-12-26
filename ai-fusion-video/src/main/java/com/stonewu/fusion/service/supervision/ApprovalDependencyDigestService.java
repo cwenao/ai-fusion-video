@@ -214,11 +214,14 @@ public class ApprovalDependencyDigestService {
                 anchorKeys.contains(a.getTargetKind() + ":" + a.getTargetId())).toList());
         data.put("precheck", checks.selectList(Wrappers.query(new MediaPrecheckEntity()).eq("project_id", project)
                 .eq("target_kind", TargetKinds.SHOT).eq("target_id", id).orderByDesc("id").last("LIMIT 1")));
-        data.put("critic", critics.selectList(Wrappers.<VlmCriticReportEntity>lambdaQuery()
-                .select(VlmCriticReportEntity.class, field -> !Set.of("decisionId", "summary", "signalMetricsJson")
-                        .contains(field.getProperty()))
-                .eq(VlmCriticReportEntity::getProjectId, project).eq(VlmCriticReportEntity::getTargetKind, TargetKinds.SHOT)
-                .eq(VlmCriticReportEntity::getTargetId, id).orderByDesc(VlmCriticReportEntity::getId).last("LIMIT 1")));
+        // 并发预审的报告属于输出。签收和三色复验则必须包含最新报告。
+        if (scope != VISUAL_EVALUATION_INPUT) {
+            data.put("critic", critics.selectList(Wrappers.<VlmCriticReportEntity>lambdaQuery()
+                    .select(VlmCriticReportEntity.class, field -> !Set.of("decisionId", "summary", "signalMetricsJson")
+                            .contains(field.getProperty()))
+                    .eq(VlmCriticReportEntity::getProjectId, project).eq(VlmCriticReportEntity::getTargetKind, TargetKinds.SHOT)
+                    .eq(VlmCriticReportEntity::getTargetId, id).orderByDesc(VlmCriticReportEntity::getId).last("LIMIT 1")));
+        }
         data.put("policy", project(policies, project));
         data.put("sound", sound(project, List.of(shot)));
         return evidence(scope, project, shot.getVersion(), data);
@@ -259,15 +262,31 @@ public class ApprovalDependencyDigestService {
                 .matches(row.getTargetVersion(), row.getDependencyDigest());
     }
 
+    public Evidence evaluationInput(long project, String kind, long id) {
+        if (TargetKinds.SHOT.equals(kind)) {
+            var shot = ownedShot(project, id);
+            return visual(project, shot, VISUAL_EVALUATION_INPUT);
+        }
+        return target(project, kind, id);
+    }
+
+    private StoryboardItem ownedShot(long project, long id) {
+        var header = resources.require(CanvasValueType.SHOT, id, false);
+        if (!Objects.equals(header.projectId(), project)) {
+            throw stale();
+        }
+        return shots.selectById(id);
+    }
+
     public Evidence target(long project, String kind, long id) {
         var scope = ApprovalScope.of(kind);
+        if (scope == SHOT_SIGNOFF) {
+            return visual(project, ownedShot(project, id), scope);
+        }
         var type = CanvasValueType.fromCode(kind);
         var header = resources.require(type, id, false);
         if (!Objects.equals(header.projectId(), project)) {
             throw stale();
-        }
-        if (scope == SHOT_SIGNOFF) {
-            return visual(project, shots.selectById(id), scope);
         }
         var state = new LinkedHashMap<String, Object>();
         state.put("target", header);

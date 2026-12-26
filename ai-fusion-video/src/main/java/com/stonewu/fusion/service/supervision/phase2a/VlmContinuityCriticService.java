@@ -215,7 +215,7 @@ public class VlmContinuityCriticService {
         String normalizedKind = ownershipValidator != null
                 ? ownershipValidator.validateTargetOwnership(projectId, req.targetKind(), req.targetId())
                 : TargetKinds.normalize(req.targetKind());
-        var reviewed = dependencies.target(projectId, normalizedKind, req.targetId());
+        var reviewed = dependencies.evaluationInput(projectId, normalizedKind, req.targetId());
         String verifiedMediaId = mediaHelper.normalizeAndVerifyProjectMedia(projectId, req.mediaResourceId());
         List<String> verifiedRefIds = mediaHelper.verifyProjectMediaList(projectId, req.referenceMediaIds());
 
@@ -543,7 +543,7 @@ public class VlmContinuityCriticService {
             verdict = VERDICT_ESCALATED;
         }
         // 在绑定审批依据前先保存本次视觉评分，回填决策编号和审计摘要不改变视觉依据。
-        var beforeReport = dependencies.target(projectId, targetKind, targetId);
+        var beforeReport = dependencies.evaluationInput(projectId, targetKind, targetId);
         boolean unchanged = reviewed.matches(beforeReport.targetVersion(), beforeReport.dependencyDigest());
         if (!unchanged && !runAutonomy) {
             throw ApprovalDependencyDigestService.stale();
