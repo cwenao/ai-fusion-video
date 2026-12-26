@@ -35,11 +35,6 @@ public class StoryboardResourceCreateHandler implements ResourceCommandHandler {
         return ResourceOperation.CREATE;
     }
 
-    @Override
-    public void evict() {
-        support.evict();
-    }
-
     private long parentId(ResourceCreateCommand command) {
         return StoryboardFields.id(command.fields().get(StoryboardFields.parentKey(command.resourceType())),
                 "父对象 ID");

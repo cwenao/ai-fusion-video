@@ -14,5 +14,7 @@ public interface StoryboardItemMapper extends BaseMapper<StoryboardItem> {
 
     Long lockedVideoSource(@Param("projectId") Long projectId, @Param("mediaIds") List<String> mediaIds);
 
+    List<StoryboardItem> episodeShots(@Param("episodeId") long episodeId);
+
     List<Long> composeClipIds(@Param("episodeId") long episodeId);
 }

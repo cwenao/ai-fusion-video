@@ -77,20 +77,24 @@ test("filterDecisions narrows inbox items by status and decisionType accurately"
 
 test("batch sign-off payload builders normalize defect tags, timecode and lock flag", () => {
   const approve = buildBatchApprovePayload([
-    { targetKind: "shot", targetId: 10 },
-    { targetKind: "shot", targetId: 11 },
+    { targetKind: "shot", targetId: 10, targetVersion: 3, dependencyDigest: "review-10" },
+    { targetKind: "shot", targetId: 11, targetVersion: 3, dependencyDigest: "review-11" },
   ]);
   assert.equal(approve.lockApproved, true);
   assert.equal(approve.approvals.length, 2);
+  assert.equal(approve.approvals[1].dependencyDigest, "review-11");
+  assert.equal(approve.approvals[1].targetVersion, 3);
   assert.equal(approve.rejections.length, 0);
 
   const reject = buildBatchRejectPayload(
-    [{ targetKind: "shot", targetId: 12 }],
+    [{ targetKind: "shot", targetId: 12, targetVersion: 3, dependencyDigest: "review-12" }],
     ["CHARACTER_COLLAPSE", "CHARACTER_COLLAPSE", "  "],
     " 00:01.5 ",
     " 角色侧脸漂移 ",
   );
   assert.equal(reject.lockApproved, false);
+  assert.equal(reject.rejections[0].dependencyDigest, "review-12");
+  assert.equal(reject.rejections[0].targetVersion, 3);
   assert.deepEqual(reject.rejections[0].defectTags, ["CHARACTER_COLLAPSE"]);
   assert.equal(reject.rejections[0].timecode, "00:01.5");
   assert.equal(reject.rejections[0].note, "角色侧脸漂移");

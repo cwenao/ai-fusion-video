@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -11,6 +12,7 @@ import com.stonewu.fusion.mapper.supervision.phase2a.VlmCriticReportMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.*;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.ApprovalScope;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
 import com.stonewu.fusion.service.supervision.phase3b.ModelTierCapabilityRouterService;
 import com.stonewu.fusion.service.supervision.phase4a.Phase4aOwnershipHelper;
@@ -27,6 +29,7 @@ import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
 @Component
 @RequiredArgsConstructor
 class TriageEvidence {
+    private final ApprovalDependencyDigestService dependencies;
     private final MediaPrecheckMapper prechecks;
     private final VlmCriticReportMapper critics;
     private final ShotReferencePackMapper packs;
@@ -37,9 +40,11 @@ class TriageEvidence {
     private final CanvasJson json;
 
     record Finding(long shotId, String mediaId, int version, String color, List<String> reasons,
-                   boolean hero, String evidence, Long start, Long end, String category) {
+                   boolean hero, String evidence, Long start, Long end, String category,
+                   String videoUrlDigest, String generatedVideoUrlDigest, String dependencyDigest) {
         Shot measured(long duration) {
-            return new Shot(shotId, mediaId, version, duration, color, reasons, hero, evidence);
+            return new Shot(shotId, mediaId, version, duration, color, reasons, hero, evidence,
+                    videoUrlDigest, generatedVideoUrlDigest, dependencyDigest);
         }
     }
 
@@ -71,6 +76,9 @@ class TriageEvidence {
         var route = craft.findShotRoutingReadOnly(project, id);
         boolean hero = route != null && ModelTierCapabilityRouterService.TIER_S.equals(route.getShotTier());
         List<Object> evidence = new ArrayList<>(Arrays.asList(check, report, pack, performance, lines, hero));
+        var visual = dependencies.visual(project, shot, ApprovalScope.TRIAGE);
+        var sources = json.read(visual.snapshot(), JsonNode.class).path("dependencies");
+        evidence.add(visual.dependencyDigest());
         List<String> reasons = new ArrayList<>(motionRisks);
         boolean failed = !motionRisks.isEmpty();
         if (check == null) {
@@ -131,7 +139,8 @@ class TriageEvidence {
             }
         }
         return new Finding(id, video, shot.getVersion(), failed ? "RED" : reasons.isEmpty() ? "GREEN" : "AMBER",
-                reasons, hero, json.hash(evidence), start, end, category);
+                reasons, hero, json.hash(evidence), start, end, category, json.hash(sources.required("videoUrl")),
+                json.hash(sources.required("generatedVideoUrl")), visual.dependencyDigest());
     }
 
     private JsonNode first(String raw) {

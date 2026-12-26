@@ -152,6 +152,8 @@ export interface CandidateRevision {
 }
 
 export interface TargetDiffView {
+  targetVersion: number;
+  dependencyDigest: string;
   projectId: number;
   targetKind: string;
   targetId: number;
@@ -391,8 +393,16 @@ export const supervisionApi = {
   batchSignOff(
     projectId: number,
     body: {
-      approvals: { targetKind: string; targetId: number; note?: string }[];
+      approvals: {
+        targetKind: string;
+        targetId: number;
+        targetVersion: number;
+        dependencyDigest: string;
+        note?: string;
+      }[];
       rejections: {
+        targetVersion: number;
+        dependencyDigest: string;
         targetKind: string;
         targetId: number;
         defectTags: string[];

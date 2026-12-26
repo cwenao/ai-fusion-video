@@ -35,13 +35,12 @@
     </update>
     <select id="lockChildren" resultType="Long">
         SELECT id FROM <include refid="com.stonewu.fusion.mapper.resource.ResourceReadMapper.table"/>
-        WHERE `${column}` = #{parentId} AND deleted = FALSE ORDER BY sort_order, id FOR UPDATE
+        WHERE `${column}` = #{parentId} AND deleted = FALSE ORDER BY
+        <if test="type.name() != 'SHOT'">sort_order,</if> id FOR UPDATE
     </select>
     <select id="lockEpisodeShots" resultType="Long">
         SELECT id FROM afv_storyboard_item
-        WHERE (storyboard_episode_id = #{episodeId} OR storyboard_scene_id IN (
-            SELECT id FROM afv_storyboard_scene WHERE episode_id = #{episodeId} AND deleted = FALSE
-        )) AND deleted = FALSE ORDER BY sort_order, id FOR UPDATE
+        <include refid="com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper.episodePredicate"/> ORDER BY id FOR UPDATE
     </select>
     <select id="lockProjectTitles" resultType="java.util.LinkedHashMap">
         SELECT id, version, title FROM <include refid="com.stonewu.fusion.mapper.resource.ResourceReadMapper.table"/>

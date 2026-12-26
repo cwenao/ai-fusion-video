@@ -31,6 +31,9 @@ import java.util.Objects;
  */
 @Service
 public class PartialSignOffService {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
     private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
     };
     private static final int REWORK_ESCALATION_THRESHOLD = 5;
@@ -70,7 +73,8 @@ public class PartialSignOffService {
         this.recipeFlywheelService = recipeFlywheelProvider == null ? null : recipeFlywheelProvider.getIfAvailable();
     }
 
-    public record TargetItemRef(String targetKind, Long targetId, String note) {
+    public record TargetItemRef(String targetKind, Long targetId, String note, Integer targetVersion,
+                                String dependencyDigest) {
     }
 
     public record RejectionItem(
@@ -78,7 +82,9 @@ public class PartialSignOffService {
             Long targetId,
             List<String> defectTags,
             String timecode,
-            String note) {
+            String note,
+            Integer targetVersion,
+            String dependencyDigest) {
     }
 
     public record BatchSignOffRequest(
@@ -121,7 +127,9 @@ public class PartialSignOffService {
             MediaPrecheckService.PrecheckReport latestPrecheck,
             MediaPrecheckService.PrecheckReport previousPrecheck,
             Map<String, Object> precheckMetricDelta,
-            List<CandidateRevision> revisions) {
+            List<CandidateRevision> revisions,
+            int targetVersion,
+            String dependencyDigest) {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -145,6 +153,8 @@ public class PartialSignOffService {
         if (request.approvals() != null) {
             for (TargetItemRef item : request.approvals()) {
                 String kind = TargetKinds.normalize(item.targetKind());
+                var evidence = dependencies.target(projectId, kind, item.targetId());
+                evidence.require(item.targetVersion(), item.dependencyDigest());
                 String prompt = readCurrentPrompt(kind, item.targetId());
                 String mediaUrl = readCurrentMediaUrl(kind, item.targetId());
                 String title = readCurrentTitle(kind, item.targetId());
@@ -158,6 +168,10 @@ public class PartialSignOffService {
 
                 MediaPrecheckService.PrecheckReport latestPrecheck = precheckService.getLatest(projectId, kind, item.targetId());
                 reviewEventMapper.insert(TargetReviewEventEntity.builder()
+                        .targetVersion(evidence.targetVersion())
+                        .approvalScope(evidence.scope().name())
+                        .dependencyDigest(evidence.dependencyDigest())
+                        .evidenceSnapshotJson(evidence.snapshot())
                         .projectId(projectId)
                         .targetKind(kind)
                         .targetId(item.targetId())
@@ -199,6 +213,8 @@ public class PartialSignOffService {
         if (request.rejections() != null) {
             for (RejectionItem rej : request.rejections()) {
                 String kind = TargetKinds.normalize(rej.targetKind());
+                var evidence = dependencies.target(projectId, kind, rej.targetId());
+                evidence.require(rej.targetVersion(), rej.dependencyDigest());
                 List<String> tags = DefectTag.normalizeTags(rej.defectTags());
                 if (tags.isEmpty() && (rej.note() == null || rej.note().isBlank())) {
                     throw SupervisionException.invalid("打回问题目标时请至少勾选一个缺陷标签或填写批注");
@@ -212,6 +228,10 @@ public class PartialSignOffService {
 
                 MediaPrecheckService.PrecheckReport latestPrecheck = precheckService.getLatest(projectId, kind, rej.targetId());
                 reviewEventMapper.insert(TargetReviewEventEntity.builder()
+                        .targetVersion(evidence.targetVersion())
+                        .approvalScope(evidence.scope().name())
+                        .dependencyDigest(evidence.dependencyDigest())
+                        .evidenceSnapshotJson(evidence.snapshot())
                         .projectId(projectId)
                         .targetKind(kind)
                         .targetId(rej.targetId())
@@ -295,6 +315,7 @@ public class PartialSignOffService {
             delta.put("passedTransition", previousPrecheck.passed() + " -> " + latestPrecheck.passed());
         }
 
+        var evidence = dependencies.target(projectId, kind, targetId);
         return new TargetDiffView(
                 projectId,
                 kind,
@@ -310,7 +331,9 @@ public class PartialSignOffService {
                 latestPrecheck,
                 previousPrecheck,
                 delta,
-                revisions);
+                revisions,
+                evidence.targetVersion(),
+                evidence.dependencyDigest());
     }
 
     private void escalateReworkLimit(Long projectId, String targetKind, Long targetId, int reworks,
@@ -327,7 +350,7 @@ public class PartialSignOffService {
             return;
         }
         LocalDateTime now = LocalDateTime.now();
-        decisionMapper.insert(DecisionInboxEntity.builder()
+        var pending = DecisionInboxEntity.builder()
                 .projectId(projectId)
                 .decisionType("EXCEPTION_ESCALATION")
                 .category("REWORK_LIMIT")
@@ -343,7 +366,9 @@ public class PartialSignOffService {
                 .version(0)
                 .createTime(now)
                 .updateTime(now)
-                .build());
+                .build();
+        dependencies.bind(pending, List.of(targetId));
+        decisionMapper.insert(pending);
     }
 
     private String readCurrentPrompt(String kind, Long targetId) {

@@ -122,3 +122,16 @@ test("screening previews keep the timeline separate from the first distinct mana
   const candidate = screeningCandidateMediaId(timeline, [...same, { candidates: [{ mediaResourceId: other }] }]);
   assert.equal(managedPreviewReference(candidate), `media://${other}`);
 });
+
+test("看片室切点使用下一镜证据，末帧及后端允许的尾差仍使用末镜证据", async () => {
+  const { screeningShotAt } = await loadHelpers();
+  const shots = [
+    { startTimeMs: 0, endTimeMs: 1000, dependencyDigest: "first" },
+    { startTimeMs: 1000, endTimeMs: 3000, dependencyDigest: "last" },
+  ];
+  assert.equal(screeningShotAt(shots, 999)?.dependencyDigest, "first");
+  assert.equal(screeningShotAt(shots, 1000)?.dependencyDigest, "last");
+  assert.equal(screeningShotAt(shots, 3000)?.dependencyDigest, "last");
+  assert.equal(screeningShotAt(shots, 3050)?.dependencyDigest, "last");
+  assert.equal(screeningShotAt(shots, 3051), undefined);
+});

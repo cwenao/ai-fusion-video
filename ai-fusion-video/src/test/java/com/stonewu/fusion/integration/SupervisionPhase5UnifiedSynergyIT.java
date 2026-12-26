@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -55,6 +56,9 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class SupervisionPhase5UnifiedSynergyIT extends SupervisionPhase5IntegrationSupport {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
     @Autowired
     ActionSequenceStripMapper strips;
     @Autowired
@@ -155,7 +159,9 @@ class SupervisionPhase5UnifiedSynergyIT extends SupervisionPhase5IntegrationSupp
             approvalRequired(rawPost(editor, transition,
                     Map.of("targetKind", "shot", "targetId", shot.getId(), "targetState", state)));
         }
-        var approve = Map.of("approvals", List.of(Map.of("targetKind", "shot", "targetId", shot.getId())),
+        var review = dependencies.target(f.project(), "shot", shot.getId());
+        var approve = Map.of("approvals", List.of(Map.of("targetKind", "shot", "targetId", shot.getId(),
+                        "targetVersion", review.targetVersion(), "dependencyDigest", review.dependencyDigest())),
                 "lockApproved", true);
         approvalRequired(rawPost(editor, base + "/signoff/batch", approve));
         approvalRequired(rawRequest(editor, "PUT", phase + "3b/autonomy/policy", Map.of("enabled", true)));

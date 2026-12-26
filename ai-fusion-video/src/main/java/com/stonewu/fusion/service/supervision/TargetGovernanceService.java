@@ -5,7 +5,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.OverrideAuthorizationEntity;
 import com.stonewu.fusion.entity.supervision.TargetGovernanceEntity;
-import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.supervision.OverrideAuthorizationMapper;
 import com.stonewu.fusion.mapper.supervision.TargetGovernanceMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
@@ -36,14 +35,14 @@ public class TargetGovernanceService {
 
     private final TargetGovernanceMapper governanceMapper;
     private final OverrideAuthorizationMapper overrideMapper;
-    private final StoryboardItemMapper storyboardItemMapper;
+    private final StoryboardMutationGateway gateway;
     private final Phase2bOwnershipValidator ownership;
     private final CanvasJson json;
     private final TransactionTemplate seedTransaction;
 
     public TargetGovernanceService(TargetGovernanceMapper governanceMapper,
                                    OverrideAuthorizationMapper overrideMapper,
-                                   StoryboardItemMapper storyboardItemMapper,
+                                   StoryboardMutationGateway gateway,
                                    Phase2bOwnershipValidator ownership,
                                    PlatformTransactionManager transactions,
                                    CanvasJson json) {
@@ -52,7 +51,7 @@ public class TargetGovernanceService {
         seedTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.governanceMapper = governanceMapper;
         this.overrideMapper = overrideMapper;
-        this.storyboardItemMapper = storyboardItemMapper;
+        this.gateway = gateway;
         this.ownership = ownership;
         this.json = json;
     }
@@ -142,6 +141,16 @@ public class TargetGovernanceService {
             throw SupervisionException.notFound("目标治理记录不存在，请刷新后重试");
         }
         return locked;
+    }
+
+    /** 清树、恢复可能跨场次。只锁现有治理行，删除不得为历史目标补行。 */
+    void lockExistingStructure(Long project) {
+        governanceMapper.selectList(Wrappers.<TargetGovernanceEntity>lambdaQuery()
+                .select(TargetGovernanceEntity::getTargetKind, TargetGovernanceEntity::getTargetId)
+                .eq(TargetGovernanceEntity::getProjectId, project)).stream()
+                .map(row -> new TargetKey(row.getTargetKind(), row.getTargetId()))
+                .sorted(TargetKey.ORDER).forEach(key -> governanceMapper.selectForUpdate(
+                        project, key.targetKind(), key.targetId()));
     }
 
     /** 调用方必须先锁定完整治理目标集合。 */
@@ -307,12 +316,11 @@ public class TargetGovernanceService {
         entity.setUpdateTime(now);
         updateWithVersionCheck(entity, currentVersion);
         if (TargetKinds.SHOT.equals(normalized)) {
-            ownership.lockOwnedShot(projectId, targetId);
+            var shot = ownership.lockOwnedShot(projectId, targetId);
             boolean approved = state == TargetGovernanceState.APPROVED || state == TargetGovernanceState.LOCKED;
-            storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
-                    .eq(StoryboardItem::getId, targetId)
-                    .set(StoryboardItem::getVideoReviewStatus, approved ? "APPROVED" : "PENDING")
-                    .set(StoryboardItem::getVideoLocked, state == TargetGovernanceState.LOCKED));
+            gateway.revise(projectId, targetId, shot.getVersion(), Map.of(
+                    "video_review_status", approved ? "APPROVED" : "PENDING",
+                    "video_locked", state == TargetGovernanceState.LOCKED), actorId);
         }
         return toSnapshot(entity);
     }
@@ -551,13 +559,13 @@ public class TargetGovernanceService {
             return;
         }
         StoryboardItem shot = ownership.lockOwnedShot(projectId, targetId);
-        var update = Wrappers.<StoryboardItem>lambdaUpdate()
-                .eq(StoryboardItem::getId, targetId)
-                .set(StoryboardItem::getVideoLocked, locked);
-        if (locked && (shot.getVideoReviewStatus() == null || !"APPROVED".equals(shot.getVideoReviewStatus()))) {
-            update.set(StoryboardItem::getVideoReviewStatus, "APPROVED");
+        if (locked == Boolean.TRUE.equals(shot.getVideoLocked())
+                && (!locked || "APPROVED".equals(shot.getVideoReviewStatus()))) {
+            return;
         }
-        storyboardItemMapper.update(null, update);
+        gateway.revise(projectId, targetId, shot.getVersion(), locked
+                ? Map.of("video_locked", true, "video_review_status", "APPROVED")
+                : Map.of("video_locked", false), null);
     }
 
     private void updateWithVersionCheck(TargetGovernanceEntity entity, int expectedVersion) {

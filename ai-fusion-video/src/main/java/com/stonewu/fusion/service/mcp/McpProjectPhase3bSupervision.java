@@ -117,11 +117,15 @@ class McpProjectPhase3bSupervision {
                         args.path("milestoneCategory").asText(null),
                         args.path("shotTier").asText(null),
                         args.hasNonNull("rawVlmScore") ? args.path("rawVlmScore").intValue() : null,
-                        args.hasNonNull("deterministicGatePassed") ? args.path("deterministicGatePassed").asBoolean() : null,
+                        args.has("rulesPassed") ? args.path("rulesPassed").asBoolean(false)
+                                && (!args.has("deterministicGatePassed") || args.path("deterministicGatePassed").asBoolean(false))
+                                : args.path("deterministicGatePassed").asBoolean(false),
                         args.hasNonNull("continuityWarningsCount") ? args.path("continuityWarningsCount").intValue() : null,
                         args.hasNonNull("budgetOverrunPct") ? args.path("budgetOverrunPct").intValue() : null,
                         readStringList(args.get("matchedTasteTags")),
-                        args.path("note").asText(null));
+                        args.path("note").asText(null),
+                        args.hasNonNull("targetVersion") ? args.get("targetVersion").intValue() : null,
+                        args.path("dependencyDigest").asText(null));
                 return json.object(Map.of("decision", autonomyService.evaluateAutonomyGate(projectId, req, actorId)));
             });
             case TASTE_CALIBRATION_RECORD -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {

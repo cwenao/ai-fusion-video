@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -43,6 +46,7 @@ class SeasonCanon {
     private final AssetMapper assets;
     private final StoryboardSceneMapper scenes;
     private final CanvasJson json;
+    private final ObjectMapper mapper;
 
     record Source(List<BibleCharacterVariantEntity> characters, List<BibleSceneRigEntity> locations,
                   List<WorldStateSnapshotEntity> exits, List<DeadEndMemoryEntity> blacklist,
@@ -208,11 +212,10 @@ class SeasonCanon {
             rig.setEpisodeNumber(entry.getEpisodeNumber());
             rig.setPresentPropAssetIdsJson(props(source, destination, rig.getPresentPropAssetIdsJson(), bindings));
             if (rig.getCharacterVariantMapJson() != null) {
-                Map<String, String> previous = json.read(rig.getCharacterVariantMapJson(), new TypeReference<>() {
-                });
+                var previous = characterVariants(rig.getCharacterVariantMapJson());
                 Map<String, String> actors = new TreeMap<>();
                 previous.forEach((id, code) -> actors.put(String.valueOf(
-                        asset(source, destination, Long.parseLong(id), bindings)), code));
+                        asset(source, destination, id, bindings)), code));
                 rig.setCharacterVariantMapJson(json.write(actors));
             }
             rig.setVersion(0);
@@ -252,7 +255,13 @@ class SeasonCanon {
             if (exit.getRelationshipTensionJson() != null) {
                 Map<String, Integer> before = json.read(exit.getRelationshipTensionJson(), new TypeReference<>() {
                 });
-                before.forEach((k, v) -> tension.put(bindings.getOrDefault(k, k), v));
+                before.forEach((key, value) -> {
+                    String mapped = bindings.get(key);
+                    if (mapped == null) {
+                        throw bad("relationshipTension 缺少续季映射 " + key);
+                    }
+                    tension.put(mapped, value);
+                });
             }
             exit.setPropInventoryJson(json.write(inventory));
             exit.setRelationshipTensionJson(json.write(tension));
@@ -284,6 +293,32 @@ class SeasonCanon {
         return Map.of("bindings", bindings, "variants", data.characters().size(), "sceneRigs", data.locations().size(),
                 "entryStates", data.exits().size(), "deadEnds", data.blacklist().size(),
                 "goldenMaster", prepared.golden() != null, "sourceDigest", prepared.digest());
+    }
+
+    private Map<Long, String> characterVariants(String raw) {
+        try {
+            Map<String, String> entries = mapper.readerFor(new TypeReference<Map<String, String>>() {
+            }).with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION).readValue(raw);
+            if (entries == null) {
+                throw bad("characterVariantMap 必须是角色编号映射");
+            }
+            Map<Long, String> result = new TreeMap<>();
+            entries.forEach((key, value) -> result.put(characterId(key), value));
+            return result;
+        } catch (JsonProcessingException invalid) {
+            throw bad("characterVariantMap 格式错误或角色编号重复");
+        }
+    }
+
+    private static long characterId(String key) {
+        if (key == null || !key.matches("[1-9][0-9]{0,18}")) {
+            throw bad("characterVariantMap 的角色编号必须是唯一正十进制数，收到 " + key);
+        }
+        try {
+            return Long.parseLong(key);
+        } catch (NumberFormatException overflow) {
+            throw bad("characterVariantMap 角色编号超出范围 " + key);
+        }
     }
 
     private void resolve(long source, Destination destination, String key, Map<String, String> bindings) {

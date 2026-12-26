@@ -171,6 +171,8 @@ public class Phase5bOwnershipHelper {
                 verifyTarget(key);
                 requireLease(key);
             }
+            ordered.stream().filter(key -> TargetKinds.SHOT.equals(key.kind()))
+                    .forEach(key -> boards.lockOwnedShot(key.project(), key.target()));
             return action.apply(rows);
         });
     }

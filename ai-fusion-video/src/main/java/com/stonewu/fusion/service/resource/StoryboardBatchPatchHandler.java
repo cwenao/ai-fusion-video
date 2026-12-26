@@ -34,11 +34,6 @@ public class StoryboardBatchPatchHandler implements ResourceCommandHandler {
     }
 
     @Override
-    public void evict() {
-        support.evict();
-    }
-
-    @Override
     public Long authorize(ResourceCommand input, ResourceCommandContext context, ResourceCommandReceipt previous) {
         return support.authorize(STORYBOARD, ((StoryboardBatchPatchCommand) input).storyboardId(), context, false);
     }

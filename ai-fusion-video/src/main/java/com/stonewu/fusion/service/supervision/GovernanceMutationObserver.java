@@ -10,6 +10,9 @@ import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import com.stonewu.fusion.service.resource.model.ResourceMutation;
 import com.stonewu.fusion.service.resource.model.ResourceOperation;
 import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
+import com.stonewu.fusion.service.resource.model.ResourceBindMediaCommand;
+import com.stonewu.fusion.service.resource.model.ResourceBatchWriteCommand;
+import com.stonewu.fusion.service.resource.model.StoryboardBatchPatchCommand;
 import lombok.RequiredArgsConstructor;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.stereotype.Component;
@@ -47,7 +50,7 @@ public class GovernanceMutationObserver implements ResourceMutationObserver {
             STORYBOARD, STORYBOARD_EPISODE, STORYBOARD_SCENE, SHOT);
 
     private static final Set<CanvasValueType> UPSTREAM_CASCADE_TYPES = Set.of(
-            SCRIPT_SCENE, ASSET, ASSET_ITEM);
+            SCRIPT_SCENE, ASSET, ASSET_ITEM, SHOT);
 
     private static final Set<String> NON_CONTENT_FIELDS = Set.of(
             "version", "updateTime", "items", "scenes", "episodes", "children");
@@ -75,7 +78,7 @@ public class GovernanceMutationObserver implements ResourceMutationObserver {
                 projects.computeIfAbsent(change.projectId(), ignored -> new ArrayList<>()).add(change);
             }
         }
-        Map<Long, JsonNode> before = mutation.changes().stream().anyMatch(c -> c.deleted() && c.resourceType() == SHOT)
+        Map<Long, JsonNode> before = mutation.changes().stream().anyMatch(c -> c.resourceType() == SHOT)
                 ? mutation.previousShots() : Map.of();
         projects.forEach((project, changes) -> applyProject(project, changes, before, removedProjects.contains(project),
                 trustedWriteback, context, scope));
@@ -99,7 +102,8 @@ public class GovernanceMutationObserver implements ResourceMutationObserver {
 
         Map<TargetKey, List<ImpactLineageService.NodeKey>> cascades = new HashMap<>();
         for (var change : changes) {
-            if (projectDeleted || !UPSTREAM_CASCADE_TYPES.contains(change.resourceType())) {
+            if (projectDeleted || !UPSTREAM_CASCADE_TYPES.contains(change.resourceType())
+                    || (change.resourceType() == SHOT && !contentChanged(change, before.get(change.resourceId())))) {
                 continue;
             }
             var key = target(change);
@@ -130,17 +134,57 @@ public class GovernanceMutationObserver implements ResourceMutationObserver {
         }
     }
 
+    private boolean contentChanged(ResourceChange change, JsonNode previous) {
+        if (change.deleted() || previous == null) {
+            return true;
+        }
+        var current = resources.raw(SHOT, change.resourceId(), false);
+        var review = Set.of("videoLocked", "videoReviewStatus", "videoLockReason", "structure");
+        return change.changedFields().stream().anyMatch(field -> !review.contains(field)
+                && !previous.path(field).equals(current.path(field)));
+    }
+
     private TargetKey target(ResourceChange change) {
         return new TargetKey(TargetKinds.from(change.resourceType()), change.resourceId());
     }
 
     @Override
-    public void before(ResourceCommand command, ResourceCommandContext context) {
-        if (command instanceof ResourcePatchCommand patch && patch.operation() == ResourceOperation.PATCH) {
-            if (patch.resourceType() == SHOT && patch.patch() != null && patch.patch().has("videoLockReason")) {
-                // 人类单镜解锁动作由 EditorEditPolicy 与业务层统一审计
-                return;
+    public void before(ResourceCommand command, ResourceCommandContext context, Long projectId) {
+        if (projectId == null) {
+            return;
+        }
+        // 资源处理器随后会锁项目和业务行。先取得治理闭包，避免与导演批量签收反向等待。
+        Set<TargetKey> keys = new HashSet<>();
+        if (command instanceof StoryboardBatchPatchCommand batch) {
+            batch.entries().forEach(entry -> keys.add(new TargetKey(entry.resourceType().code(), entry.resourceId())));
+        } else if (command instanceof ResourceBatchWriteCommand batch && batch.resourceType() == SHOT) {
+            batch.entries().forEach(entry -> collectShot(entry, keys));
+        } else if (command.resourceType() == SHOT && (command.operation() == ResourceOperation.PATCH
+                || command.operation() == ResourceOperation.BIND_MEDIA)) {
+            collectShot(command, keys);
+        } else if (command.operation() == ResourceOperation.RESTORE
+                || (Set.of(STORYBOARD, STORYBOARD_EPISODE, STORYBOARD_SCENE, SHOT, CanvasValueType.PROJECT)
+                .contains(command.resourceType()) && Set.of(ResourceOperation.DELETE, ResourceOperation.BATCH_DELETE,
+                ResourceOperation.MANAGE_STORYBOARD_CHILDREN).contains(command.operation()))) {
+            governanceService.lockExistingStructure(projectId);
+        }
+        if (!keys.isEmpty()) {
+            for (var key : List.copyOf(keys)) {
+                if (TargetKinds.SHOT.equals(key.targetKind())) {
+                    lineageService.downstream(projectId, key.targetKind(), key.targetId()).stream()
+                            .filter(next -> !resources.historical(CanvasValueType.fromCode(next.kind()), next.id()).deleted())
+                            .forEach(next -> keys.add(new TargetKey(next.kind(), next.id())));
+                }
             }
+            governanceService.lockTargetsForUpdate(projectId, List.copyOf(keys));
+        }
+    }
+
+    private void collectShot(ResourceCommand command, Set<TargetKey> keys) {
+        if (command instanceof ResourcePatchCommand patch) {
+            keys.add(new TargetKey(TargetKinds.SHOT, patch.resourceId()));
+        } else if (command instanceof ResourceBindMediaCommand media) {
+            keys.add(new TargetKey(TargetKinds.SHOT, media.resourceId()));
         }
     }
 

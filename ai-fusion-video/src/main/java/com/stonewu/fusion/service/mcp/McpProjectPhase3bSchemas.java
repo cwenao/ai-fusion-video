@@ -117,6 +117,9 @@ final class McpProjectPhase3bSchemas {
                 params.put("shotTier", SHOT_TIER);
                 params.put("rawVlmScore", integer(0, 100));
                 params.put("deterministicGatePassed", BOOLEAN);
+                params.put("rulesPassed", BOOLEAN);
+                params.put("targetVersion", integer(0, Integer.MAX_VALUE));
+                params.put("dependencyDigest", Map.of("type", "string", "pattern", "^[0-9a-f]{64}$"));
                 params.put("continuityWarningsCount", integer(0, 50));
                 params.put("budgetOverrunPct", integer(0, 500));
                 params.put("matchedTasteTags", array(SHORT_TOKEN, 0, 20));

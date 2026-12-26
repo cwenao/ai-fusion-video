@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import org.springframework.test.util.ReflectionTestUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
 import com.stonewu.fusion.entity.supervision.MediaPrecheckEntity;
@@ -95,6 +96,8 @@ class MediaPrecheckServiceTests {
                 "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
                 badVideo.toString());
 
+        var dependencies = mock(ApprovalDependencyDigestService.class);
+        ReflectionTestUtils.setField(service, "dependencies", dependencies);
         AtomicInteger reworks = new AtomicInteger(5);
         when(governanceService.recordPrecheckOutcome(anyLong(), anyString(), anyLong(), anyBoolean(), anyList(), anyString()))
                 .thenAnswer(inv -> new TargetGovernanceService.GovernanceSnapshot(
@@ -116,6 +119,7 @@ class MediaPrecheckServiceTests {
         assertThat(report.silenceSegments()).isNotEmpty();
 
         ArgumentCaptor<DecisionInboxEntity> captor = ArgumentCaptor.forClass(DecisionInboxEntity.class);
+        verify(dependencies).bind(any(DecisionInboxEntity.class), anyList());
         verify(decisionMapper).insert(captor.capture());
         assertThat(captor.getValue().getDecisionType()).isEqualTo("EXCEPTION_ESCALATION");
         assertThat(captor.getValue().getCategory()).isEqualTo("REWORK_LIMIT");

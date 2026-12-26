@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -50,6 +51,9 @@ import java.util.TreeSet;
 @Slf4j
 @Service
 public class VocalProsodyAndAcousticService {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
     private static final Set<String> VALID_NON_VERBAL = Set.of(
             "NONE", "COLD_LAUGH", "GASP", "HIT_GRUNT", "SIGH");
     private static final Set<String> VALID_TURN_MODES = Set.of(
@@ -563,6 +567,7 @@ public class VocalProsodyAndAcousticService {
                 projectId, epKind, req.episodeId(), false, false,
                 req.holderId(), req.overrideToken(), humanAction);
 
+        var input = dependencies.audio(projectId, req.episodeId(), null, 0);
         List<VocalActingScoreEntity> scores = scoreMapper.selectList(Wrappers.<VocalActingScoreEntity>lambdaQuery()
                 .eq(VocalActingScoreEntity::getProjectId, projectId)
                 .eq(VocalActingScoreEntity::getEpisodeId, req.episodeId())
@@ -736,6 +741,7 @@ public class VocalProsodyAndAcousticService {
             ownership.requireControlledWriteAllowed(
                     projectId, epKind, req.episodeId(), false, false,
                     req.holderId(), req.overrideToken(), humanAction);
+            input.require(0, dependencies.audio(projectId, req.episodeId(), null, 0).dependencyDigest());
             // 严格按 (shotId ASC, lineIndex ASC) 加行锁，杜绝并发 renderTableRead AB-BA 死锁
             List<VocalActingScoreEntity> lockOrdered = new ArrayList<>(scores);
             lockOrdered.sort(Comparator.comparing(VocalActingScoreEntity::getShotId)
@@ -755,6 +761,12 @@ public class VocalProsodyAndAcousticService {
             if (locked == null) {
                 throw SupervisionException.notFound("Table Read 会话初始化失败");
             }
+            int revision = locked.getTargetVersion() == null ? 1 : locked.getTargetVersion() + 1;
+            var evidence = dependencies.audio(projectId, req.episodeId(), finalAudio, revision);
+            locked.setApprovalScope(evidence.scope().name());
+            locked.setTargetVersion(evidence.targetVersion());
+            locked.setDependencyDigest(evidence.dependencyDigest());
+            locked.setEvidenceSnapshotJson(evidence.snapshot());
             locked.setRenderedAudioMediaId(finalAudio);
             locked.setRenderedVideoMediaId(finalVideo);
             locked.setTotalDurationMs(finalDur);
@@ -813,6 +825,12 @@ public class VocalProsodyAndAcousticService {
                         "存在未通过情绪能量对齐门禁的台词，请先修复并通过门禁后再锁定",
                         Map.of("emotionMismatchCount", locked.getEmotionMismatchCount() == null ? 0 : locked.getEmotionMismatchCount()));
             }
+            if (locked.getTargetVersion() == null || locked.getEvidenceSnapshotJson() == null
+                    || !"AUDIO_TABLE_READ".equals(locked.getApprovalScope())) {
+                throw ApprovalDependencyDigestService.stale();
+            }
+            var live = dependencies.audio(projectId, req.episodeId(), locked.getRenderedAudioMediaId(), locked.getTargetVersion());
+            live.require(locked.getTargetVersion(), locked.getDependencyDigest());
             locked.setHumanApproved(1);
             locked.setApprovedBy(actorId);
             locked.setApprovedNote(req.note() == null ? "总导演确认节奏锁稿" : req.note().trim());
@@ -1037,7 +1055,7 @@ public class VocalProsodyAndAcousticService {
                 e.getOverlapInterruptCount() == null ? 0 : e.getOverlapInterruptCount(),
                 e.getEmotionMismatchCount() == null ? 0 : e.getEmotionMismatchCount(),
                 Integer.valueOf(1).equals(e.getGatePassed()),
-                Integer.valueOf(1).equals(e.getHumanApproved()),
+                dependencies.approved(e),
                 e.getApprovedBy(), e.getApprovedNote(), e.getApprovedAt(),
                 e.getUpdatedAt());
     }

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase4b;
 
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -78,6 +79,9 @@ import javax.imageio.ImageIO;
  */
 @Service
 public class AgentWorkbenchAndWorldContinuityService {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
     public static final Map<String, List<String>> STAGE_CURATED_TOOLS = Map.of(
             "SCRIPT", List.of(
                     "fusion_script_ir_compile_and_gate",
@@ -1173,7 +1177,7 @@ public class AgentWorkbenchAndWorldContinuityService {
                 trSummary.put("overlapInterruptCount", tr.getOverlapInterruptCount());
                 trSummary.put("emotionMismatchCount", tr.getEmotionMismatchCount());
                 trSummary.put("gatePassed", Integer.valueOf(1).equals(tr.getGatePassed()));
-                trSummary.put("humanApproved", Integer.valueOf(1).equals(tr.getHumanApproved()));
+                trSummary.put("humanApproved", dependencies.approved(tr));
                 trSummary.put("renderedAudioMediaId", tr.getRenderedAudioMediaId());
                 ctx.put("tableReadReadiness", trSummary);
             }

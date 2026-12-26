@@ -50,6 +50,9 @@ import java.util.regex.Pattern;
  */
 @Service
 public class MediaPrecheckService {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
     private static final Pattern BLACK_DETECT = Pattern.compile(
             "black_start:([0-9.]+)\\s+black_end:([0-9.]+)\\s+black_duration:([0-9.]+)");
     private static final Pattern SILENCE_START = Pattern.compile("silence_start:\\s*([0-9.]+)");
@@ -511,10 +514,11 @@ public class MediaPrecheckService {
             existing.setEvidenceJson(evidence);
             existing.setVersion((existing.getVersion() == null ? 0 : existing.getVersion()) + 1);
             existing.setUpdateTime(now);
+            dependencies.bind(existing, List.of(targetId));
             decisionMapper.updateById(existing);
             return;
         }
-        decisionMapper.insert(DecisionInboxEntity.builder()
+        var pending = DecisionInboxEntity.builder()
                 .projectId(projectId)
                 .decisionType("EXCEPTION_ESCALATION")
                 .category("REWORK_LIMIT")
@@ -529,7 +533,9 @@ public class MediaPrecheckService {
                 .version(0)
                 .createTime(now)
                 .updateTime(now)
-                .build());
+                .build();
+        dependencies.bind(pending, List.of(targetId));
+        decisionMapper.insert(pending);
     }
 
     private Map<String, Object> evaluateDurationAndSubtitles(double actualSec, Double expectedDurationSec,

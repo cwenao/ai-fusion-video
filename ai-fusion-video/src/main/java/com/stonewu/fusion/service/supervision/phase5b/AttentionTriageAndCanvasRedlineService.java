@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.phase4a.MangaFxLayerSpecEntity;
@@ -45,6 +48,12 @@ import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
 @Service
 @RequiredArgsConstructor
 public class AttentionTriageAndCanvasRedlineService {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
+    @Autowired
+    private StoryboardMutationGateway gateway;
+
     private final Phase5bOwnershipHelper ownership;
     private final Phase4bOwnershipHelper boards;
     private final CanvasAccessPolicy access;
@@ -217,7 +226,10 @@ public class AttentionTriageAndCanvasRedlineService {
         // 红灯画框会将动势改为待重验。允许该变化，仍严格比对原片、版本和独立预审证据。
         if (!shot.equals(fresh) && !("RED".equals(shot.color()) && "RED".equals(fresh.color())
                 && shot.version() == fresh.version() && shot.mediaId().equals(fresh.mediaId())
-                && shot.evidence().equals(fresh.evidence()))) {
+                && fresh.videoUrlDigest().equals(shot.videoUrlDigest())
+                && fresh.generatedVideoUrlDigest().equals(shot.generatedVideoUrlDigest())
+                && fresh.dependencyDigest().equals(shot.dependencyDigest())
+                && fresh.evidence().equals(shot.evidence()))) {
             throw conflict("镜头或预检结果已变更，请重新生成审片");
         }
         boards.findOwnedShot(project, shotId);
@@ -246,6 +258,11 @@ public class AttentionTriageAndCanvasRedlineService {
         List<Key> keys = new ArrayList<>();
         keys.add(new Key(project, TargetKinds.STORYBOARD_EPISODE, episode));
         targets.forEach(shot -> keys.add(new Key(project, TargetKinds.SHOT, shot)));
+        if (req.decision() == Decision.ADOPT_ZERO_COST_PREVIEW) {
+            for (long shot : targets) {
+                gateway.downstream(project, shot).forEach(node -> keys.add(new Key(project, node.kind(), node.id())));
+            }
+        }
         return ownership.locked(keys, rows -> {
             if (!access.canManageProject(project, actor)) {
                 throw humanRequired();
@@ -261,11 +278,14 @@ public class AttentionTriageAndCanvasRedlineService {
             event.put("actorId", actor.userId());
             event.put("shotIds", targets);
             if (green) {
-                for (long target : targets) {
+                for (long target : targets.stream().sorted().toList()) {
                     checkShot(project, triage, target, risks);
                 }
-                var approvals = targets.stream().map(t -> new PartialSignOffService.TargetItemRef(
-                        TargetKinds.SHOT, t, "三帧胶片墙签收")).toList();
+                var approvals = targets.stream().map(t -> {
+                    var current = dependencies.target(project, TargetKinds.SHOT, t);
+                    return new PartialSignOffService.TargetItemRef(TargetKinds.SHOT, t, "三帧胶片墙签收",
+                            current.targetVersion(), current.dependencyDigest());
+                }).toList();
                 signOff.batchSignOff(project, new PartialSignOffService.BatchSignOffRequest(
                         approvals, List.of(), true), actor.userId());
                 triages.update(null, Wrappers.<EpisodeAttentionTriageEntity>lambdaUpdate()
@@ -283,9 +303,8 @@ public class AttentionTriageAndCanvasRedlineService {
                         throw conflict("请先解锁原片再采纳预修");
                     }
                     String ref = MediaReference.of(boards.validateRequiredMedia(project, red.getPreviewMediaId(), "预览"));
-                    shots.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
-                            .eq(StoryboardItem::getId, shot.shotId()).set(StoryboardItem::getVideoUrl, ref)
-                            .set(StoryboardItem::getGeneratedVideoUrl, ref).set(StoryboardItem::getVersion, shot.version() + 1));
+                    gateway.revise(project, shot.shotId(), shot.version(), Map.of(
+                            "video_url", ref, "generated_video_url", ref, "video_review_status", "PENDING"), actor.userId());
                 } else if (req.decision() == Decision.AUTHORIZE_PAID_L15) {
                     if (red.getCompiledL15PlanId() == null) {
                         red.setCompiledL15PlanId(plan(project, shot, red.getDefectWindowStartMs(), red.getDefectCategory()));

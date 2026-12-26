@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase4b;
 
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
@@ -77,6 +78,9 @@ import java.util.regex.Pattern;
  */
 @Service
 public class ExecutiveBriefAndDirectiveService {
+    @Autowired
+    private StoryboardMutationGateway gateway;
+
     public static final String OPTION_SALVAGE = "OPTION_A_SALVAGE";
     public static final String OPTION_HERO_UPGRADE = "OPTION_B_HERO_UPGRADE";
     public static final String OPTION_WAIVER = "OPTION_C_WAIVER";
@@ -466,9 +470,8 @@ public class ExecutiveBriefAndDirectiveService {
         return runInTransaction(() -> {
             // 全局锁序：按目标类型及数值 ID 升序锁定全部关联目标的 afv_target_governance 行最先
             if (normalizedDecisionKind != null) {
-                for (Long tid : allDecisionTargetIds) {
-                    governanceService.lockRowForUpdate(projectId, normalizedDecisionKind, tid);
-                }
+                governanceService.lockTargetsForUpdate(projectId, allDecisionTargetIds.stream()
+                        .map(tid -> new TargetGovernanceService.TargetKey(normalizedDecisionKind, tid)).toList());
             }
             StoryboardItem salvageShot = null;
             if (OPTION_SALVAGE.equals(chosen) && TargetKinds.SHOT.equals(normalizedDecisionKind)
@@ -491,24 +494,25 @@ public class ExecutiveBriefAndDirectiveService {
             Long createdPrescriptionId = null;
             String overrideToken = decidedView.overrideToken();
 
-            if ("PENDING".equals(decidedView.status())) {
-                int ttlMinutes = req.overrideTtlMinutes() == null ? 60 : Math.max(5, req.overrideTtlMinutes());
-                if (OPTION_SALVAGE.equals(chosen)) {
-                    decidedView = decisionInboxService.decide(
-                            projectId, decisionId,
-                            new DecisionInboxService.DecideRequest(
-                                    "REJECT_WITH_INSTRUCTIONS", note, List.of(DefectTag.ACTION_DISCONTINUITY.name()),
-                                    null, null, null, decidedView.version()),
-                            actorId);
-                } else {
-                    decidedView = decisionInboxService.decide(
-                            projectId, decisionId,
-                            new DecisionInboxService.DecideRequest(
-                                    "GRANT_OVERRIDE", note, List.of(),
-                                    "SINGLE_USE", ttlMinutes, null, decidedView.version()),
-                            actorId);
-                    overrideToken = decidedView.overrideToken();
-                }
+            if (!"PENDING".equals(decidedView.status())) {
+                throw new SupervisionException(409, "BRIEF_ALREADY_RESOLVED", "决策已处理，请刷新简报", Map.of());
+            }
+            int ttlMinutes = req.overrideTtlMinutes() == null ? 60 : Math.max(5, req.overrideTtlMinutes());
+            if (OPTION_SALVAGE.equals(chosen)) {
+                decidedView = decisionInboxService.decide(
+                        projectId, decisionId,
+                        new DecisionInboxService.DecideRequest(
+                                "REJECT_WITH_INSTRUCTIONS", note, List.of(DefectTag.ACTION_DISCONTINUITY.name()),
+                                null, null, null, decidedView.version()),
+                        actorId);
+            } else {
+                decidedView = decisionInboxService.decide(
+                        projectId, decisionId,
+                        new DecisionInboxService.DecideRequest(
+                                "GRANT_OVERRIDE", note, List.of(),
+                                "SINGLE_USE", ttlMinutes, null, decidedView.version()),
+                        actorId);
+                overrideToken = decidedView.overrideToken();
             }
 
             if ((OPTION_SALVAGE.equals(chosen) || OPTION_HERO_UPGRADE.equals(chosen))
@@ -828,7 +832,7 @@ public class ExecutiveBriefAndDirectiveService {
             }
         }
         List<ImpactLineageService.NodeKey> governanceClosure = computeGovernanceLockClosure(
-                projectId, sortedShotIds, preSceneIds, preEpisodeIds, Boolean.TRUE.equals(req.propagateDirty()));
+                projectId, sortedShotIds, preSceneIds, preEpisodeIds, true);
         for (ImpactLineageService.NodeKey nk : governanceClosure) {
             ownershipHelper.validateCanonicalTargetOwnership(projectId, CanonicalTargetKey.format(nk.kind(), nk.id()));
         }
@@ -1028,8 +1032,11 @@ public class ExecutiveBriefAndDirectiveService {
                     shotUpdated = true;
                 }
                 if (shotUpdated) {
-                    shot.setVersion((shot.getVersion() == null ? 0 : shot.getVersion()) + 1);
-                    storyboardItemMapper.updateById(shot);
+                    Map<String, Object> patch = new LinkedHashMap<>();
+                    patch.put("duration", shot.getDuration());
+                    patch.put("video_prompt", shot.getVideoPrompt());
+                    patch.put("custom_data", shot.getCustomData());
+                    gateway.revise(projectId, shotId, shot.getVersion(), patch, actorId);
                 }
 
                 // 闭环 K：当前事务内直接更新已预初始化的 afv_manga_fx_layer_spec（零嵌套 REQUIRES_NEW）
@@ -1052,7 +1059,7 @@ public class ExecutiveBriefAndDirectiveService {
                     }
                 }
 
-                if (Boolean.TRUE.equals(req.propagateDirty())) {
+                if (!shotUpdated && Boolean.TRUE.equals(req.propagateDirty())) {
                     lineageService.propagateDirty(
                             projectId, TargetKinds.SHOT, shotId,
                             "导演手令 " + entity.getDirectiveCode() + " 批量修订触发下游标脏", actorId, humanAction);

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.asset.Asset;
@@ -49,6 +50,9 @@ import java.util.function.Supplier;
 @Service
 @RequiredArgsConstructor
 public class BudgetObservabilityService {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
     private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
     };
 
@@ -320,6 +324,7 @@ public class BudgetObservabilityService {
             existing.setRequestedBudgetUnits(recommendedTopUp);
             existing.setVersion((existing.getVersion() == null ? 0 : existing.getVersion()) + 1);
             existing.setUpdateTime(now);
+            dependencies.bind(existing, List.of());
             decisionMapper.updateById(existing);
             return existing.getId();
         }
@@ -338,6 +343,7 @@ public class BudgetObservabilityService {
                 .createTime(now)
                 .updateTime(now)
                 .build();
+        dependencies.bind(created, List.of());
         decisionMapper.insert(created);
         return created.getId();
     }

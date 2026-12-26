@@ -7,7 +7,6 @@ import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import lombok.RequiredArgsConstructor;
-import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
@@ -23,9 +22,5 @@ public class StoryboardCommandSupport {
                 CanvasErrorCode.RESOURCE_DELETED, "分镜对象不存在或已删除", Map.of()));
         access.requireProject(header.projectId(), context.actor());
         return header.projectId();
-    }
-
-    @CacheEvict(value = {"storyboard", "storyboardEpisode", "storyboardScene", "storyboardItem", "storyboardStatistics", "resourceDocument"}, allEntries = true)
-    public void evict() {
     }
 }

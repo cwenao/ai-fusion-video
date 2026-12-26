@@ -1,5 +1,6 @@
 package com.stonewu.fusion.repository.resource;
 
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
@@ -25,6 +26,7 @@ import static com.stonewu.fusion.service.canvas.model.CanvasValueType.*;
 @Repository
 @RequiredArgsConstructor
 public class StoryboardMutationRepository {
+    private final StoryboardMutationGateway gateway;
     private final ResourceMutationMapper mutations;
     private final StoryboardItemMapper shots;
     private final ResourceReadRepository resources;
@@ -113,7 +115,15 @@ public class StoryboardMutationRepository {
         }
 
         private List<ResourceHeader> findChildren(CanvasValueType type, String column, long parentId) {
-            return mutations.lockChildren(type, column, parentId).stream().map(id -> header(type, id)).toList();
+            var children = mutations.lockChildren(type, column, parentId).stream().map(id -> header(type, id)).toList();
+            if (type != SHOT) {
+                return children;
+            }
+            // SQL 按镜头 ID 取锁；插入位置、重排和命令响应仍按业务顺序返回。
+            Map<Long, Integer> order = new HashMap<>();
+            children.forEach(item -> order.put(item.resourceId(), data(item).path("sortOrder").intValue()));
+            return children.stream().sorted(Comparator.comparingInt((ResourceHeader item) -> order.get(item.resourceId()))
+                    .thenComparingLong(ResourceHeader::resourceId)).toList();
         }
 
         public ObjectNode patch(ResourceHeader current, Map<String, Object> fields) {
@@ -125,7 +135,7 @@ public class StoryboardMutationRepository {
             before.add(json.object(Map.of("header", current, "data", previous)));
             Map<String, Object> columns = new LinkedHashMap<>();
             fields.forEach((key, value) -> columns.put(StoryboardFields.column(key), value));
-            int rows = mutations.patch(current.resourceType(), current.resourceId(), current.version(), columns, false);
+            int rows = gateway.patch(current.resourceType(), current.resourceId(), current.version(), columns, false);
             if (rows != 1) {
                 throw new CanvasException(409, CanvasErrorCode.VERSION_CONFLICT, "分镜版本已变化", Map.of());
             }
@@ -151,7 +161,7 @@ public class StoryboardMutationRepository {
             values.put("create_time", now);
             values.put("update_time", now);
             var row = new NewResource(type, values);
-            mutations.insert(row);
+            gateway.create(row, false);
             long id = row.getId();
             changes.add(ResourceMutations.change(type, id, board.projectId(), 0, false, List.copyOf(fields.keySet())));
             ObjectNode created = data(header(type, id));

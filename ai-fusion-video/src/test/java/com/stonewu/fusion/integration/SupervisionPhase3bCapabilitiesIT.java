@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -82,6 +83,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionPhase3bCapabilitiesIT {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
 
     @Container
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.6")
@@ -325,9 +329,12 @@ class SupervisionPhase3bCapabilitiesIT {
         assertThat(blockedGate.path("data").path("decision").path("verdict").asText())
                 .isEqualTo("ESCALATED_TASTE_CONFLICT");
 
+        var reviewed = dependencies.target(projectA.getId(), "shot", shotB.getId());
         JsonNode approvedGate = callMcp(mcpToken, "fusion_autonomy_gate_evaluate", Map.of(
                 "projectId", String.valueOf(projectA.getId()),
                 "requestId", "r-auto-ok",
+                "targetVersion", reviewed.targetVersion(),
+                "dependencyDigest", reviewed.dependencyDigest(),
                 "targetKind", "shot",
                 "targetId", String.valueOf(shotB.getId()),
                 "shotTier", "B_TRANSITION",

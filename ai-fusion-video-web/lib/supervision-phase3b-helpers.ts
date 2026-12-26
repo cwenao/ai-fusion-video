@@ -74,6 +74,17 @@ export function computeLaplaceWinRatePct(
   return Math.round((num * 1000) / den) / 10;
 }
 
+// 与后端 resolveTimecode 保持一致，切点归下一镜，仅末镜允许 50 毫秒尾差。
+export function screeningShotAt<T extends { startTimeMs: number; endTimeMs: number }>(
+  shots: readonly T[],
+  timecodeMs: number,
+): T | undefined {
+  return shots.find((shot, index) =>
+    timecodeMs >= shot.startTimeMs &&
+    (timecodeMs < shot.endTimeMs || (index === shots.length - 1 && timecodeMs <= shot.endTimeMs + 50)),
+  );
+}
+
 export function formatEpisodeTimecode(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) {
     return "00:00.00";

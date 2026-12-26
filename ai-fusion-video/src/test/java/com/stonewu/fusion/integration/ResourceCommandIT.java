@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.stonewu.fusion.service.production.StageBaselines;
 
 import com.stonewu.fusion.service.storyboard.VideoEditGuard;
@@ -228,7 +229,7 @@ class ResourceCommandIT {
                 CanvasAccessPolicy.class, CanvasGraphRepository.class, CanvasJournalRepository.class, CanvasSnapshotCache.class,
                 CanvasRequestValidator.class, CanvasQueryService.class, ProjectResourcePatchHandler.class, ResourceHistoryCache.class,
                 VideoEditGuard.class, EditorCommands.class, StageBaselines.class, EditorEditPolicy.class, ResourceCommandService.class, ResourceEventProjectionService.class, ResourceChangeFeed.class, ProjectFields.class,
-                ProjectWorkspaceRepository.class, ProjectCreateHandler.class, ProjectDeleteHandler.class, ProjectInitializeHandler.class,
+                StoryboardMutationGateway.class, ProjectWorkspaceRepository.class, ProjectCreateHandler.class, ProjectDeleteHandler.class, ProjectInitializeHandler.class,
                 ResourceQueryService.class, ResourceAccessPolicy.class, ResourceSnapshotCache.class, ScriptMutationRepository.class, ScriptFields.class, ScriptCommandSupport.class,
                 ScriptResourcePatchHandler.class, ScriptResourceCreateHandler.class, ScriptResourceDeleteHandler.class,
                 ScriptSourceSplitter.class, ScriptSourceHandler.class, ScriptClearHandler.class, ScriptScenesHandler.class, AssetFields.class, AssetCommandSupport.class,

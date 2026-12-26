@@ -47,10 +47,8 @@ public class ResourceBindMediaHandler implements ResourceCommandHandler {
     }
 
     @Override
-    public void evict() {
-        assets.evict();
-        projects.evict();
-        storyboards.evict();
+    public void evict(ResourceCommand command) {
+        delegate(command.resourceType()).evict(command);
     }
 
     @Override

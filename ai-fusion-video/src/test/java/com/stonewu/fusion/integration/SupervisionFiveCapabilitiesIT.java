@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -118,6 +119,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionFiveCapabilitiesIT {
+    @Autowired
+    private ApprovalDependencyDigestService dependencies;
+
 
     @Container
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.6")
@@ -814,15 +818,21 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(syncedLineage.at("/ok").asBoolean()).isTrue();
         assertThat(syncedLineage.at("/data/edgeCount").asInt()).isGreaterThanOrEqualTo(4);
 
+        var firstApproval = dependencies.target(projectId, "shot", shot1Independent.getId());
+        var thirdApproval = dependencies.target(projectId, "shot", shot3Dependent.getId());
+        var rejection = dependencies.target(projectId, "shot", shot2Dependent.getId());
         var signOff = restPost(jwt, "/api/supervision/projects/" + projectId + "/signoff/batch", Map.of(
                 "approvals", List.of(
-                        Map.of("targetKind", "shot", "targetId", shot1Independent.getId(), "note", "镜头1合格锁稿"),
-                        Map.of("targetKind", "shot", "targetId", shot3Dependent.getId(), "note", "镜头3合格锁稿")),
+                        Map.of("targetKind", "shot", "targetId", shot1Independent.getId(), "note", "镜头1合格锁稿",
+                                "targetVersion", firstApproval.targetVersion(), "dependencyDigest", firstApproval.dependencyDigest()),
+                        Map.of("targetKind", "shot", "targetId", shot3Dependent.getId(), "note", "镜头3合格锁稿",
+                                "targetVersion", thirdApproval.targetVersion(), "dependencyDigest", thirdApproval.dependencyDigest())),
                 "rejections", List.of(
                         Map.of("targetKind", "shot", "targetId", shot2Dependent.getId(),
                                 "defectTags", List.of("CHARACTER_COLLAPSE", "LIP_SYNC_MISMATCH"),
                                 "timecode", "00:01.2",
-                                "note", "角色侧脸崩坏且口型偏慢")),
+                                "note", "角色侧脸崩坏且口型偏慢",
+                                "targetVersion", rejection.targetVersion(), "dependencyDigest", rejection.dependencyDigest())),
                 "lockApproved", true));
         assertThat(signOff.at("/data/approvedTargets")).hasSize(2);
         assertThat(signOff.at("/data/rejectedTargets")).hasSize(1);
