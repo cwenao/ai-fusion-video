@@ -87,6 +87,6 @@ export function isPreviousSeasonCandidate(project: StudioProject, source: Studio
     && project.ownerId > 0 && source.ownerType === project.ownerType && source.ownerId === project.ownerId;
 }
 
-export function redlineLocked(protection: Overview["redlineProtection"], shotId: number) {
+export function redlineLocked(protection: Pick<NonNullable<Overview["redlineProtection"]>, "episodeLocked" | "lockedShotIds"> | null, shotId: number) {
   return protection !== null && (protection.episodeLocked || protection.lockedShotIds.includes(shotId));
 }

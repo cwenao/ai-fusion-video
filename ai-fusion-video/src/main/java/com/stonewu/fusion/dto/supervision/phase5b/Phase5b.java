@@ -61,7 +61,11 @@ public final class Phase5b {
     public record Episode(long id, int number, String title) {
     }
 
-    public record RedlineProtection(boolean episodeLocked, List<Long> lockedShotIds) {
+    public record RedlineTarget(String targetKind, long targetId, int targetVersion) {
+    }
+
+    public record RedlineProtection(boolean episodeLocked, List<Long> lockedShotIds,
+                                    Map<Long, List<RedlineTarget>> targetsByShot) {
     }
 
     public record Overview(List<Episode> episodes, Triage triage, List<VaultItem> vault,

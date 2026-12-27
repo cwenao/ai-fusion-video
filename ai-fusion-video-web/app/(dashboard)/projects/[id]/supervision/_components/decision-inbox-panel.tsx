@@ -159,7 +159,7 @@ export function DecisionInboxPanel({ projectId, decisions, loading, onRefresh }:
         expectedVersion: item.version,
       });
       if (updated.overrideToken) {
-        toast.success(`裁决已生效，已签发覆写令牌：${updated.overrideToken}`);
+        toast.success("已签发单次覆写授权");
       } else {
         toast.success("裁决动作已执行并联动更新状态");
       }
@@ -386,14 +386,6 @@ export function DecisionInboxPanel({ projectId, decisions, loading, onRefresh }:
                         </div>
                       ))}
                     </div>
-                  </div>
-                )}
-
-                {item.overrideToken && (
-                  <div className="rounded-lg border border-border/30 bg-background/70 px-3 py-2 text-xs flex flex-wrap items-center gap-2">
-                    <KeyRound className="size-3.5 text-primary" />
-                    <span className="text-muted-foreground">受控覆写令牌：</span>
-                    <code className="font-mono font-medium">{item.overrideToken}</code>
                   </div>
                 )}
 

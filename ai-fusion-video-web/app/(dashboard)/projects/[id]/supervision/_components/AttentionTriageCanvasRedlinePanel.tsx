@@ -1,14 +1,16 @@
 "use client";
 
-import { useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { Check, CircleAlert, Clapperboard, Pencil, ShieldCheck } from "lucide-react";
 import { SafeImage } from "@/components/media/managed-image";
 import { ManagedVideo } from "@/components/media/managed-video";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { supervisionPhase5bApi as api, type Box, type Decision, type Defect, type RedPreview, type ReviewShot } from "@/lib/api/supervision-phase5b";
+import { supervisionPhase5bApi as api, type Box, type Decision, type Defect, type Overview, type RedPreview, type ReviewShot } from "@/lib/api/supervision-phase5b";
 import { decisionLabels, defectLabels, normalizedBox, redlineLocked, strategyLabels, type Point } from "@/lib/supervision-phase5b-helpers";
+import { directorApi, type DecisionLink, type Target } from "@/lib/api/supervision-director";
+import { toastApiError } from "@/lib/api/toast-api-error";
 import { StudioPicker, useStudioOverview } from "./phase5b-controls";
 
 function point(event: PointerEvent<HTMLCanvasElement>): Point {
@@ -16,13 +18,71 @@ function point(event: PointerEvent<HTMLCanvasElement>): Point {
   return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
 }
 
-function RedlinePlayer({ shot, preview, disabled, locked, compile }: {
+function RedlinePlayer({ shot, preview, disabled, locked, compile, projectId, targets, canManage, pending }: {
   shot: ReviewShot;
   preview: RedPreview;
   disabled: boolean;
   locked: boolean;
-  compile: (frameTimeMs: number, box: Box, defect: Defect) => void;
+  canManage: boolean;
+  projectId: number;
+  targets: Target[];
+  pending?: DecisionLink;
+  compile: (frameTimeMs: number, box: Box, defect: Defect, token?: string) => void;
 }) {
+  const token = useRef<string | undefined>(undefined);
+  const [expires, setExpires] = useState(0);
+  const [seconds, setSeconds] = useState(0);
+  const [issuing, setIssuing] = useState(false);
+  const [requested, setRequested] = useState(false);
+  const mounted = useRef(false);
+  const blocked = locked && !seconds;
+  const target = targets[0];
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      token.current = undefined;
+    };
+  }, []);
+  useEffect(() => {
+    if (!expires) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((expires - Date.now()) / 1000));
+      setSeconds(remaining);
+      if (!remaining) {
+        token.current = undefined;
+        setExpires(0);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [expires]);
+
+  async function issue() {
+    const deadline = Date.now() + 299000;
+    setIssuing(true);
+    try {
+      const existing = pending?.targetKind === target.targetKind && pending.targetId === target.targetId
+        && pending.targetVersion === target.targetVersion ? pending : undefined;
+      if (!canManage) {
+        await directorApi(projectId).requestOverride(target);
+        setRequested(true);
+        return;
+      }
+      const grant = await directorApi(projectId).issue(target, existing);
+      if (mounted.current && deadline > Date.now()) {
+        token.current = grant;
+        setExpires(deadline);
+        setSeconds(Math.ceil((deadline - Date.now()) / 1000));
+      }
+    } catch (error) {
+      toastApiError(error, "签发失败，请刷新后重试");
+    } finally {
+      setIssuing(false);
+    }
+  }
+
   const video = useRef<HTMLVideoElement>(null);
   const origin = useRef<Point | null>(null);
   const [time, setTime] = useState<number>();
@@ -106,13 +166,22 @@ function RedlinePlayer({ shot, preview, disabled, locked, compile }: {
       ) : preview.humanDecision === "PENDING" && (
         <div className="flex flex-wrap items-center gap-2">
           {locked && (
-            <p role="status" className="w-full rounded-lg border border-border/20 bg-muted p-3 text-sm">
-              当前分集、场次或镜头已锁稿，请先在监督决策台解锁后再生成画框处方。
-            </p>
+            <div className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-border/20 bg-muted p-3 text-sm">
+              {targets.map(t => <span key={t.targetKind}>{t.targetKind} #{t.targetId} · v{t.targetVersion}</span>)}
+              <span>已锁稿 · 画框微创 · 单次有效</span>
+              {targets.length > 1 ? <span>存在多层锁稿，请先在工具与诊断中处理关联锁稿。</span>
+                : !canManage && !disabled && !requested && !pending ?
+                  <Button variant="outline" disabled={issuing} onClick={issue}>申请单次覆写令</Button>
+                : !canManage ? <span>请由管理员或总导演签发并提交。</span>
+                : seconds > 0 ? <span role="timer">剩余 {seconds} 秒</span>
+                : <Button variant="outline" disabled={issuing || disabled} onClick={issue}>
+                  {issuing ? "签发中…" : "申请并签发单次覆写令"}
+                </Button>}
+            </div>
           )}
           <Button
             variant="outline"
-            disabled={disabled || locked || !ready}
+            disabled={disabled || blocked || !ready}
             onClick={() => {
               const player = video.current;
               if (!player) {
@@ -141,8 +210,17 @@ function RedlinePlayer({ shot, preview, disabled, locked, compile }: {
           {(active || locked) && (
             <Button
               variant="outline"
-              disabled={disabled || locked || !box}
-              onClick={() => active && box && compile(time, box, defect)}
+              disabled={disabled || blocked || !box}
+              onClick={() => {
+                if (!active || !box || (locked && (!token.current || expires <= Date.now()))) {
+                  return;
+                }
+                const once = token.current;
+                token.current = undefined;
+                setSeconds(0);
+                setExpires(0);
+                compile(time, box, defect, once);
+              }}
             >
               生成处方
             </Button>
@@ -154,16 +232,32 @@ function RedlinePlayer({ shot, preview, disabled, locked, compile }: {
   );
 }
 
-export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
+export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision, episodeId, target, linkedShot, onDraft, overview }: {
+  episodeId?: number;
+  overview?: Overview;
+  target?: DecisionLink;
+  linkedShot?: number;
+  onDraft?: (annotation: number) => void;
   projectId: number; onDecision: () => Promise<void>;
 }) {
-  const { data, episode, busy, run, reload, status } = useStudioOverview(projectId, true);
+  const { data, episode, busy, run, reload, status } = useStudioOverview(projectId, true, episodeId, overview);
   const [selected, setSelected] = useState<number>();
   const [authorize, setAuthorize] = useState(false);
   const triage = data?.triage;
-  const red = triage?.previews.find((p) => p.id === selected) ?? triage?.previews[0];
+  const linked = triage?.previews.find(p => p.shotId === linkedShot ||
+    data?.redlineProtection?.targetsByShot[p.shotId]?.some(t => t.targetKind === target?.targetKind &&
+      t.targetId === target?.targetId && t.targetVersion === target?.targetVersion));
+  const red = triage?.previews.find((p) => p.id === selected) ?? linked ?? triage?.previews[0];
+  const linkedId = linked?.id;
+  const focus = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (linkedId) {
+      focus.current?.focus();
+    }
+  }, [linkedId]);
   const original = triage?.shots.find((s) => s.shotId === red?.shotId);
   const locked = Boolean(red && data && redlineLocked(data.redlineProtection, red.shotId));
+  const targets = red ? data?.redlineProtection?.targetsByShot[red.shotId] ?? [] : [];
   const greens = triage?.shots.filter((shot) => shot.color === "GREEN").length;
   const amber = triage?.shots.filter((shot) => shot.color === "AMBER") ?? [];
 
@@ -188,7 +282,7 @@ export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
     <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-border/30 bg-card/50 p-4 backdrop-blur-sm">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto font-semibold">三色审片</h2>
-        <div className="min-w-0 max-w-full">
+        {!episodeId && <div className="min-w-0 max-w-full">
           <StudioPicker
             label="选择分集"
             disabled={busy}
@@ -196,11 +290,14 @@ export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
             items={data.episodes.map((e) => ({ value: e.id, label: `第 ${e.number} 集 · ${e.title}` }))}
             onChange={reload}
           />
-        </div>
+        </div>}
         <Button
           variant={triage ? "outline" : "default"}
           disabled={busy || !data.canEdit || data.redlineProtection?.episodeLocked}
-          onClick={() => run(() => api.build(projectId, episode), "审片已生成")}
+          onClick={() => run(async () => {
+            await api.build(projectId, episode);
+            await onDecision();
+          }, "审片已生成")}
         >
           {busy ? "处理中…" : triage ? "重新生成" : "生成审片"}
         </Button>
@@ -217,7 +314,8 @@ export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
             <Badge variant="destructive"><CircleAlert />红灯 {triage.previews.length}</Badge>
           </div>
           {red && original && (
-            <section className="flex min-w-0 flex-col gap-3 rounded-lg border border-border/20 bg-background/70 p-3">
+            <section ref={focus} tabIndex={-1} data-selected={red.id === linkedId}
+              className="flex min-w-0 flex-col gap-3 rounded-lg border border-border/20 bg-background/70 p-3 focus-visible:ring-2 focus-visible:ring-ring data-[selected=true]:border-primary">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-medium text-destructive">红灯 · 预修对比</h3>
                 <div className="min-w-0">
@@ -237,16 +335,25 @@ export function AttentionTriageCanvasRedlinePanel({ projectId, onDecision }: {
                 <p className="text-sm text-muted-foreground">尚未定位局部瑕疵，当前展示整镜。请暂停原片，在首帧之后画框指定返修切点。</p>
               )}
               <RedlinePlayer
-                key={`${red.id}-${locked}`}
+                key={`${red.id}-${triage.revision}-${JSON.stringify(targets)}-${data.canManage}`}
+                projectId={projectId}
+                canManage={data.canManage}
+                targets={targets}
+                pending={linkedId === red.id ? target : undefined}
                 shot={original}
                 preview={red}
                 disabled={busy || !data.canEdit}
                 locked={locked}
-                compile={(frameTimeMs, box, defect) => run(
-                  () => api.compile(projectId, { episodeId: episode, previewId: red.id, frameTimeMs, box, defect }),
+                compile={(frameTimeMs, box, defect, token) => run(
+                  async () => {
+                    await api.compile(projectId, { episodeId: episode, previewId: red.id, frameTimeMs, box, defect }, token);
+                    await onDecision();
+                  },
                   "画框处方已生成",
                 )}
               />
+              {red.linkedAnnotationId && onDraft && data.canEdit && <Button variant="outline"
+                onClick={() => onDraft(red.linkedAnnotationId!)}>草拟为规则</Button>}
               {red.humanDecision === "PENDING" && data.canManage && (
                 <div className="flex flex-wrap gap-2">
                   <Button disabled={busy || locked} onClick={() => decide("ADOPT_ZERO_COST_PREVIEW", red.id)}>采纳预修并替换原片</Button>

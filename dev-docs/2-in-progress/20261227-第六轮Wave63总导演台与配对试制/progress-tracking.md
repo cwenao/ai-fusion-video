@@ -46,3 +46,18 @@
 - 默认全量单测 1,734 项，包含整场多镜预检的十进制批次、代次和签名透传，以及 Flyway 命名、MCP 工具、运维边界和生产禁同步休眠门禁。Java 使用无界面模式并开启全部 FFmpeg 用例。
 - 17 套容器 IT 229 项，专项由 9 项增至 15 项，原有 16 套 214 项。最终源码按 4 套 36 项与 13 套 193 项分批复核，逐类计数与整套运行一致，未重复计数。两类测试共 1,963 项，均为 0 失败、0 错误、0 跳过。
 - Flyway validate 成功验证 64 份迁移。比对隔离构建目录与交付树源码一致。仅从 R1 日志提取 96 个容器 ID，逐个确认已回收。前端、common/security、旧迁移无变更，生产代码无 Thread.sleep。
+
+## 6.3b 总导演台与配对试制
+
+- 线性基线为 `426991efe641a642217f71794d247ad6d3cde069`。本阶段保留 26 个原工序入口，集中到工具与诊断抽屉，增加模型策略和四维盲标。主区按待决、待审、进度定位，支持目标版本、同因组、决策、分集与试制会话深链。
+- 项目级 SSE 按十进制事件号去重，断线退避 1 至 30 秒。重建事件校验快照游标，三任务聚合刷新成功才推进。任务切换保持原订阅。决策卡显示本版本 Orca 投递状态，外部链接指向项目内决策页。组内各决策独立裁决，部分失败后刷新未完成项。
+- 保留签收时导演看到的依赖与锁版本。每组独立提交，冲突展示旧版和现版，其他组保留已签回执。影响预估与计费试制显式触发，支持两至四路同步、独听、选优和二次确认。评分按同项目、镜头和候选媒体读取，只有本地探测时标识 LOCAL_PROBE。
+- 画框按分集、场次和镜头返回实际保护对象。编辑者可申请，管理者签发并本人使用。授权只存组件内存，提交即移除，禁止写请求重放或跟随重定向。多层不同类别的锁须先处理关联锁。规则回放绑定草稿版本和回放摘要，确认、撤销均单独执行。
+- 十组基准先独立运行旧逐镜流程，再复演新状态机。每合格分钟导演操作模型从 728 秒降到 272 秒，下降 62.64%。技术盲检均为 10/11，单位实付 201.17 降至 198.17，模拟准时率 60% 升至 100%。每臂包含失败实付 773 单元。完整口径见 `paired-benchmark-report.md`，共享契约与下沉条件见 `cross-line-contract-alignment.md`。
+
+### 隔离验收
+
+- JDK 21、FFmpeg、FFprobe、MySQL 8.4.6 和 Redis 7.4.5。默认测试 1,734 项。容器 IT 按 6.1a、6.1b、6.2a、6.2b、6.3a、6.3b、运维观测依次为 19、21、20、12、15、10、3 项，共 100 项，均零失败、零错误、零跳过。Flyway 成功校验 64 份迁移。MCP 201 个工具、5 类只读资源、3 个提示词契约保持，生产源码无 Thread.sleep。
+- 使用 `RETAKE_FFMPEG_TEST=true sh ./mvnw -Dtest.ffmpeg=true -Dtest.minio.image=cgr.dev/chainguard/minio:latest test` 跑默认套件，容器套件追加 `-Dtest=SupervisionWave63bPairedBenchmarkIT,SupervisionWave63aDirectorBridgeIT,SupervisionWave62bAutonomyLoopIT,SupervisionWave62aAutonomyKernelIT,SupervisionWave61aKernelIntegrityIT,SupervisionWave61bAdmissionRoutingReplayIT,OpsObservabilityIT`。仅按本次各测试日志记录精确核对 51 个容器 ID，均已回收。
+- 监督前端 68 项，Chromium 7 项，均无失败或跳过。浏览器连接本地 Next 生产构建，拦截接口，使用 FFmpeg 实片验证解码联播、独听、选优、重连补拉、组冲突、申请与签发、规则确认与撤销、明暗与窄屏键盘焦点。服务端事务和签名由独立容器用例覆盖。TypeScript、全部 22 个变更文件的零警告 ESLint 和 Next 构建通过。
+- 无 SQL、公共安全目录和共享 UI 源码变更。仅本地提交，未发布、推送或改动其他仓库。

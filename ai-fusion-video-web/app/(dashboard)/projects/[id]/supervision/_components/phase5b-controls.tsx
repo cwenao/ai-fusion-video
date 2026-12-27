@@ -37,13 +37,16 @@ export function StudioPicker<T extends string | number>({ value, items, onChange
   );
 }
 
-export function useStudioOverview(projectId: number, withEpisode = false) {
+export function useStudioOverview(projectId: number, withEpisode = false, initialEpisode?: number, snapshot?: Overview) {
   const [data, setData] = useState<Overview>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [episode, setEpisode] = useState<number>();
+  const [episode, setEpisode] = useState(initialEpisode);
   const [version, setVersion] = useState(0);
   useEffect(() => {
+    if (snapshot) {
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     const load = async () => {
@@ -63,7 +66,7 @@ export function useStudioOverview(projectId: number, withEpisode = false) {
       }
     });
     return () => controller.abort();
-  }, [projectId, episode, version, withEpisode]);
+  }, [projectId, episode, version, withEpisode, snapshot]);
 
   function reload(next = episode) {
     setFailed(false);
@@ -88,5 +91,5 @@ export function useStudioOverview(projectId: number, withEpisode = false) {
   const status = failed
     ? <Button variant="outline" onClick={() => reload()}>加载失败，重试</Button>
     : <span role="status" className="text-sm text-muted-foreground">正在读取项目…</span>;
-  return { data, episode, busy, run, reload, status };
+  return { data: snapshot ?? data, episode, busy, run, reload, status };
 }

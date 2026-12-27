@@ -39,6 +39,7 @@ public class DirectorDeskService {
     private final EpisodeAttentionTriageMapper triages;
     private final OverrideAuthorizationMapper grants;
     private final CanvasJson json;
+    private final OrcaApprovalBridge bridge;
 
     public record Progress(Long runId, Long runEpoch, String status, ReshootPlanService.Money budget,
                            LocalDateTime projectedCompletionAt, Map<String, LocalDateTime> latestStartAt,
@@ -88,7 +89,8 @@ public class DirectorDeskService {
     }
 
     public record Link(Long decisionId, Integer decisionVersion, String title, String targetKind, Long targetId,
-                       Integer targetVersion, String dependencyDigest, String recommendedTab, Long sessionId) {
+                       Integer targetVersion, String dependencyDigest, String recommendedTab, Long sessionId,
+                       String orcaStatus, Integer requestedBudgetUnits) {
     }
 
     public record Card(String causeGroupKey, List<Link> items) {
@@ -96,9 +98,11 @@ public class DirectorDeskService {
 
     public List<Card> decisions(long project) {
         var cards = new LinkedHashMap<String, List<Link>>();
-        for (var row : decisions.selectList(Wrappers.<DecisionInboxEntity>lambdaQuery()
+        var pending = decisions.selectList(Wrappers.<DecisionInboxEntity>lambdaQuery()
                 .eq(DecisionInboxEntity::getProjectId, project).eq(DecisionInboxEntity::getStatus, "PENDING")
-                .orderByAsc(DecisionInboxEntity::getId))) {
+                .orderByAsc(DecisionInboxEntity::getId));
+        var states = bridge.deliveryStates(project, pending);
+        for (var row : pending) {
             var data = historical(row.getEvidenceJson());
             var category = row.getCategory();
             String key = data.path("runId").asText(data.path("faultCode").asText(
@@ -109,19 +113,20 @@ public class DirectorDeskService {
             cards.computeIfAbsent(cause, k -> new ArrayList<>()).add(new Link(row.getId(), row.getVersion(),
                     OverrideRedaction.clean(row.getTitle()), row.getTargetKind() == null ? "project" : row.getTargetKind(),
                     row.getTargetId() == null ? project : row.getTargetId(), row.getTargetVersion(),
-                    row.getDependencyDigest(), session == null ? "decisions" : "review", session));
+                    row.getDependencyDigest(), session == null ? "decisions" : "review", session,
+                    states.get(row.getId()), row.getRequestedBudgetUnits()));
         }
         for (var rule : rules.list(project, "DRAFT_REPLAYED")) {
             var key = "RULE:" + rule.getSourceKind() + ":" + rule.getSourceId();
             cards.computeIfAbsent(key, k -> new ArrayList<>()).add(new Link(null, null, "审阅规则回放",
                     "rule", rule.getId(), rule.getVersion(), rules.replayDigest(project, rule.getId()),
-                    "decisions", null));
+                    "decisions", null, null, null));
         }
         for (var trial : trials.selectList(Wrappers.<RepresentativeTrial>lambdaQuery()
                 .eq(RepresentativeTrial::getProjectId, project).eq(RepresentativeTrial::getStatus, "SELECTED"))) {
             cards.computeIfAbsent("TRIAL:" + trial.getScopeDigest(), k -> new ArrayList<>()).add(
                     new Link(null, null, "确认代表镜", "shot", trial.getShotId(), trial.getTargetVersion(),
-                            trial.getDependencyDigest(), "review", trial.getSessionId()));
+                            trial.getDependencyDigest(), "review", trial.getSessionId(), null, null));
         }
         return cards.entrySet().stream().map(e -> new Card(e.getKey(), e.getValue())).toList();
     }

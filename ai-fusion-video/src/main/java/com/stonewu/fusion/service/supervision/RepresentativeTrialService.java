@@ -2,6 +2,8 @@ package com.stonewu.fusion.service.supervision;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.supervision.director.RepresentativeTrial;
+import com.stonewu.fusion.entity.supervision.phase2a.VlmCriticReportEntity;
+import com.stonewu.fusion.mapper.supervision.phase2a.VlmCriticReportMapper;
 import com.stonewu.fusion.mapper.supervision.director.RepresentativeTrialMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
@@ -21,6 +23,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -31,6 +34,7 @@ import java.util.concurrent.*;
 @RequiredArgsConstructor
 public class RepresentativeTrialService {
     private final RepresentativeTrialMapper trials;
+    private final VlmCriticReportMapper reports;
     private final VariantTournamentService tournaments;
     private final DecisionInboxService decisions;
     private final ReshootPlanService plans;
@@ -69,7 +73,8 @@ public class RepresentativeTrialService {
 
     public record Candidate(Long candidateId, String branchLabel, String videoUrl, String audioUrl,
                             long durationMs, int actualUnits, int quoteUpperBound, String model, String dialect,
-                            String evidenceGrade, int width, int height, boolean hasAudio, String promptDiff) {
+                            String evidenceGrade, int width, int height, boolean hasAudio, String promptDiff,
+                            BigDecimal qualityScore, Integer characterConsistencyScore, Integer motionAnatomyScore) {
     }
 
     public record Comparison(Long sessionId, Long decisionId, Long representativeShotId, int targetVersion,
@@ -97,13 +102,28 @@ public class RepresentativeTrialService {
         var view = tournaments.getSession(project, session);
         var candidates = view.candidates().stream().map(row -> {
             var data = json.object(row.params());
+            // 同一镜头可能有多版候选。只展示该候选媒体的最新报告，不把原片评分挪给变体。
+            var report = reports.selectOne(Wrappers.<VlmCriticReportEntity>lambdaQuery()
+                    .eq(VlmCriticReportEntity::getProjectId, project)
+                    .eq(VlmCriticReportEntity::getTargetKind, TargetKinds.SHOT)
+                    .eq(VlmCriticReportEntity::getTargetId, trial.getShotId())
+                    .eq(VlmCriticReportEntity::getMediaResourceId, row.mediaResourceId())
+                    .orderByDesc(VlmCriticReportEntity::getId).last("LIMIT 1"));
             return new Candidate(row.id(), row.branchLabel(), row.mediaUrl(), data.path("audioUrl").textValue(),
                     data.path("durationMs").asLong(), row.computeUnitsCost(), data.path("quoteUpperBound").asInt(),
-                    "FFmpeg", "LOCAL_FILTER", "LOCAL_PROBE", data.path("width").asInt(), data.path("height").asInt(),
-                    data.path("hasAudio").asBoolean(), row.promptText());
+                    "FFmpeg", "LOCAL_FILTER", report == null ? "LOCAL_PROBE" : report.getEvidenceGrade(),
+                    data.path("width").asInt(), data.path("height").asInt(),
+                    data.path("hasAudio").asBoolean(), row.promptText(),
+                    report == null ? row.qualityScore() : score(report),
+                    report == null ? null : report.getCharacterConsistencyScore(),
+                    report == null ? null : report.getMotionAnatomyScore());
         }).toList();
         return new Comparison(trial.getSessionId(), trial.getDecisionId(), trial.getShotId(), trial.getTargetVersion(),
                 trial.getDependencyDigest(), trial.getScopeDigest(), trial.getStatus(), view.winnerCandidateId(), candidates);
+    }
+
+    private BigDecimal score(VlmCriticReportEntity report) {
+        return report.getOverallScore() == null ? null : BigDecimal.valueOf(report.getOverallScore());
     }
 
     private TransactionTemplate tx() {
