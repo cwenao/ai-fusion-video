@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -330,7 +331,7 @@ public class VariantTournamentService {
                 .title(req.title().trim())
                 .brief(req.brief() == null ? null : req.brief().trim())
                 .maxCandidates(maxCandidates)
-                .status("OPEN")
+                .status(trial ? "RENDERING" : "OPEN")
                 .createdBy(actorId)
                 .version(0)
                 .createTime(now)
@@ -362,7 +363,7 @@ public class VariantTournamentService {
         if (trial != TRIAL_ANCHOR.equals(session.getAnchorType())) {
             throw SupervisionException.invalid("代表镜仅接受试制结果");
         }
-        if (!"OPEN".equals(session.getStatus())) {
+        if (!(trial ? "RENDERING" : "OPEN").equals(session.getStatus())) {
             throw SupervisionException.invalid("赛马会话已结束，无法继续提交候选分支，当前状态: " + session.getStatus());
         }
 
@@ -562,6 +563,37 @@ public class VariantTournamentService {
         return toSessionView(session, candidates);
     }
 
+    // 候选完成前不可被普通赛马列表认领；会话与试制状态由同一事务发布。
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void finishTrial(long project, long sessionId, boolean ready) {
+        var session = sessionMapper.selectByIdForUpdate(sessionId);
+        if (session == null || session.getProjectId() != project || !TRIAL_ANCHOR.equals(session.getAnchorType())
+                || !"RENDERING".equals(session.getStatus())) {
+            throw SupervisionException.invalid("试制状态已变化，请刷新");
+        }
+        if (ready && listCandidatesBySession(sessionId).size() != session.getMaxCandidates()) {
+            throw SupervisionException.invalid("试制候选尚未全部完成");
+        }
+        if (!ready) {
+            candidateMapper.update(null, Wrappers.<TournamentCandidateEntity>lambdaUpdate()
+                    .eq(TournamentCandidateEntity::getSessionId, sessionId)
+                    .eq(TournamentCandidateEntity::getProjectId, project)
+                    .set(TournamentCandidateEntity::getStatus, "ARCHIVED"));
+        }
+        session.setStatus(ready ? "OPEN" : "CANCELLED");
+        session.setUpdateTime(LocalDateTime.now());
+        session.setVersion(session.getVersion() + 1);
+        sessionMapper.updateById(session);
+    }
+
+    private TournamentSessionView visibleSession(TournamentSessionEntity session) {
+        if (TRIAL_ANCHOR.equals(session.getAnchorType())
+                && Set.of("RENDERING", "CANCELLED").contains(session.getStatus())) {
+            return toSessionView(session, List.of());
+        }
+        return toSessionView(session, listCandidatesBySession(session.getId()));
+    }
+
     public List<TournamentSessionView> listSessions(Long projectId, String status) {
         var query = Wrappers.<TournamentSessionEntity>lambdaQuery()
                 .eq(TournamentSessionEntity::getProjectId, projectId);
@@ -572,7 +604,7 @@ public class VariantTournamentService {
         List<TournamentSessionEntity> sessions = sessionMapper.selectList(query);
         List<TournamentSessionView> views = new ArrayList<>(sessions.size());
         for (TournamentSessionEntity s : sessions) {
-            views.add(toSessionView(s, listCandidatesBySession(s.getId())));
+            views.add(visibleSession(s));
         }
         return views;
     }
@@ -583,7 +615,7 @@ public class VariantTournamentService {
             throw SupervisionException.notFound("赛马会话不存在");
         }
         ownershipValidator.requireProjectMatch(projectId, session.getProjectId(), "赛马会话", sessionId);
-        return toSessionView(session, listCandidatesBySession(sessionId));
+        return visibleSession(session);
     }
 
     private List<TournamentCandidateEntity> listCandidatesBySession(Long sessionId) {

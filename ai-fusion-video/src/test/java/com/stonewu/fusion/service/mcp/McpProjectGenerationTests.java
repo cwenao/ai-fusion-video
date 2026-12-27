@@ -4,6 +4,7 @@ import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
+import com.stonewu.fusion.service.supervision.ReshootPlanService;
 import org.springframework.test.util.ReflectionTestUtils;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -100,6 +101,8 @@ class McpProjectGenerationTests {
                 mock(TargetGovernanceService.class), mock(TargetLeaseService.class),
                 idempotencyLedger, mock(BudgetObservabilityService.class));
         ReflectionTestUtils.setField(generation, "dispatchGuard", mock(DispatchGuard.class));
+        // 未冻结场景仍应继续执行归属、锁态和整批准入校验。
+        ReflectionTestUtils.setField(generation, "reshoots", mock(ReshootPlanService.class));
         var paid = mock(PaidDispatchService.class);
         when(paid.assetModel(PROJECT, actor.userId(), 6L)).thenReturn(6L);
         var plan = ShotTierRoutingPlanEntity.builder().planVersion(1L).targetVersion(6)

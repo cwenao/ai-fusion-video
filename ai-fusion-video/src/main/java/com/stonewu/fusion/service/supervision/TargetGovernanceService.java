@@ -34,6 +34,9 @@ import java.util.UUID;
  */
 @Service
 public class TargetGovernanceService {
+    static final Set<String> OVERRIDE_ACTIONS = Set.of("CANVAS_REDLINE", "ATTENTION_TRIAGE",
+            "GOVERNANCE_TRANSITION", "DECISION_REVIEW", "TARGET_WRITE");
+
     private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
     };
 
@@ -379,8 +382,11 @@ public class TargetGovernanceService {
             int ttlMinutes, String allowedAction) {
         SupervisionApproval.requireManager(PrincipalScope.current() == null);
         String action = allowedAction == null ? "TARGET_WRITE" : allowedAction;
-        if (!Set.of("CANVAS_REDLINE", "ATTENTION_TRIAGE", "GOVERNANCE_TRANSITION", "DECISION_REVIEW", "TARGET_WRITE").contains(action)) {
+        if (!OVERRIDE_ACTIONS.contains(action)) {
             throw SupervisionException.invalid("请选择允许覆写的操作");
+        }
+        if (grantedBy == null || grantedBy <= 0) {
+            throw SupervisionException.invalid("请确认授权人身份");
         }
         if (decisionId == null && allowedAction != null) {
             throw SupervisionException.invalid("指定动作的授权需要绑定审批单");
@@ -534,12 +540,14 @@ public class TargetGovernanceService {
             throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", message, Map.of());
         }
         if (consume) {
-            audit.append(project, auth.getId(), "CONSUME_" + action, auth.getGrantedBy(), auth.getLockVersion());
+            audit.append(project, auth.getId(), "CONSUME_" + action, auth.getApproverPrincipal(), auth.getLockVersion());
         }
     }
 
     private void verifyBinding(OverrideAuthorizationEntity grant, String action) {
-        if (grant.getApproverPrincipal() == null || grant.getLockVersion() == null) {
+        if (grant.getApproverPrincipal() == null || grant.getApproverPrincipal() <= 0
+                || !grant.getApproverPrincipal().equals(grant.getGrantedBy()) || grant.getLockVersion() == null
+                || grant.getDecisionId() != null && grant.getTargetVersion() == null) {
             throw ApprovalDependencyDigestService.stale();
         }
         long project = grant.getProjectId();
@@ -571,7 +579,7 @@ public class TargetGovernanceService {
                         .eq(OverrideAuthorizationEntity::getTargetId, targetId));
         LocalDateTime now = LocalDateTime.now();
         if (auth == null
-                || (auth.getExpiresAt() != null && auth.getExpiresAt().isBefore(now))
+                || auth.getExpiresAt() == null || !auth.getExpiresAt().isAfter(now)
                 || auth.getRemainingUses() == null
                 || auth.getRemainingUses() <= 0) {
             throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
@@ -640,7 +648,7 @@ public class TargetGovernanceService {
         if (updated == 0) {
             throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
         }
-        audit.append(projectId, auth.getId(), "CONSUME_TARGET_WRITE", auth.getGrantedBy(), auth.getLockVersion());
+        audit.append(projectId, auth.getId(), "CONSUME_TARGET_WRITE", auth.getApproverPrincipal(), auth.getLockVersion());
     }
 
     private void syncShotVideoLock(Long projectId, String targetKind, Long targetId, boolean locked) {

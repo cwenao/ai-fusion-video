@@ -24,6 +24,33 @@ import com.stonewu.fusion.service.generation.ProjectMediaPipeline;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.*;
+import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
+import com.stonewu.fusion.entity.supervision.phase2b.ProductionRunEntity;
+import com.stonewu.fusion.mapper.supervision.DecisionInboxMapper;
+import com.stonewu.fusion.mapper.supervision.director.CritiqueRuleMapper;
+import com.stonewu.fusion.mapper.supervision.director.RepresentativeTrialMapper;
+import com.stonewu.fusion.mapper.supervision.phase2b.TournamentCandidateMapper;
+import com.stonewu.fusion.entity.supervision.director.CritiqueRule;
+import com.stonewu.fusion.entity.supervision.director.RepresentativeTrial;
+import com.stonewu.fusion.entity.supervision.phase2b.TournamentCandidateEntity;
+import com.stonewu.fusion.entity.generation.VideoTask;
+import com.stonewu.fusion.service.generation.job.PaidDispatchService;
+import org.apache.ibatis.executor.Executor;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.plugin.Intercepts;
+import org.apache.ibatis.plugin.Invocation;
+import org.apache.ibatis.plugin.Signature;
+import org.apache.ibatis.session.ResultHandler;
+import org.apache.ibatis.session.RowBounds;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.context.annotation.Bean;
+import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.system.SystemConfigService;
 import com.stonewu.fusion.mapper.supervision.OverrideAuthorizationMapper;
 import com.stonewu.fusion.entity.supervision.OverrideAuthorizationEntity;
@@ -56,7 +83,16 @@ import static org.assertj.core.api.Assertions.*;
         "afv.ops.readonly-token=31415926-abcd-4702-b3ea-8238dbaadb21",
         "afv.security.outbound.allowlist=127.0.0.1", "app.supervision.orca.poll-ms=3600000"})
 class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSupport {
+    @Autowired ImpactLineageService impacts;
+    @Autowired PaidDispatchService paid;
+    @Autowired VariantTournamentService tournaments;
+    @Autowired RepresentativeTrialMapper trialRows;
+    @Autowired TournamentCandidateMapper candidates;
+    @Autowired CritiqueRuleMapper ruleRows;
+    @Autowired WriteBarrier barrier;
     @Autowired ProductionRunRuntimeService runs;
+    @Autowired ProductionRunMapper runRows;
+    @Autowired DecisionInboxMapper decisionRows;
     @Autowired SystemConfigService settings;
     @Autowired OverrideAuthorizationMapper overrides;
     @Autowired RunEpochService epochs;
@@ -81,6 +117,51 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
     private String base;
     private HttpServer server;
     private final String secret = UUID.randomUUID().toString();
+
+    @TestConfiguration
+    static class BarrierConfig {
+        @Bean
+        WriteBarrier writeBarrier() {
+            return new WriteBarrier();
+        }
+    }
+
+    // 使用真实 SQL，在第二次插入落库后、事务提交前注入故障。通道测试在扫描与读取之间撤销配置。
+    @Intercepts({
+            @Signature(type = Executor.class, method = "update", args = {MappedStatement.class, Object.class}),
+            @Signature(type = Executor.class, method = "query",
+                    args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class})
+    })
+    static class WriteBarrier implements Interceptor {
+        private volatile String statement;
+        private final AtomicInteger remaining = new AtomicInteger();
+        private CountDownLatch reached;
+        private CountDownLatch release;
+
+        void arm(String name, int count) {
+            reached = new CountDownLatch(1);
+            release = new CountDownLatch(1);
+            remaining.set(count);
+            statement = name;
+        }
+
+        @Override
+        public Object intercept(Invocation invocation) throws Throwable {
+            Object result = invocation.proceed();
+            var id = ((MappedStatement) invocation.getArgs()[0]).getId();
+            if (id.equals(statement) && remaining.decrementAndGet() == 0) {
+                statement = null;
+                reached.countDown();
+                if (!release.await(20, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("等待并发请求超时");
+                }
+                if (id.endsWith(".insert")) {
+                    throw new IllegalStateException("第二路写入中断");
+                }
+            }
+            return result;
+        }
+    }
 
     @BeforeEach
     void prepare() {
@@ -151,6 +232,109 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
         }
     }
 
+    @Test
+    void missingLegacyProofsRemainReadableAndNeverAuthorize() throws Exception {
+        var target = emptyShot(f);
+        for (var raw : Arrays.asList(null, "{broken", "null")) {
+            decisionRows.insert(DecisionInboxEntity.builder().projectId(f.project()).title("待确认")
+                    .decisionType("EXCEPTION_ESCALATION").category("REWORK_LIMIT").evidenceJson(raw)
+                    .status("PENDING").version(0).build());
+        }
+        for (var expires : Arrays.asList(null, LocalDateTime.now().plusMinutes(5))) {
+            overrides.insert(OverrideAuthorizationEntity.builder().projectId(f.project()).targetKind("shot")
+                    .targetId(target.getId()).expiresAt(expires).grantMode("SINGLE_USE").grantedBy(owner.getId())
+                    .authToken(UUID.randomUUID().toString()).remainingUses(1).build());
+        }
+        assertThat(get("/director/decisions")).hasSize(3);
+        var grants = get("/director/review?episodeId=" + f.episode()).path("overrides");
+        assertThat(grants).hasSize(2);
+        grants.forEach(g -> assertThat(g.path("status").asText()).isEqualTo("EXPIRED"));
+    }
+
+    @Test
+    void malformedGroupCannotAbortAnotherGroupBeforeItsTransaction() throws Exception {
+        String clip = footage();
+        var a = shot(f, 1, clip);
+        var scene = StoryboardScene.builder().storyboardId(f.board()).episodeId(f.episode())
+                .sceneNumber("S2").sceneHeading("院外").version(0).build();
+        storyboardSceneMapper.insert(scene);
+        var other = new Fixture(f.project(), f.episode(), scene.getId(), f.board());
+        var b = shot(other, 2, clip);
+        var c = shot(other, 3, clip);
+        var groups = get("/signoff/groups?episodeId=" + f.episode());
+        var bad = groups.get(1);
+        ((ArrayNode) bad.path("shots")).add(bad.at("/shots/1"));
+        var result = post("/signoff/groups", Map.of("groups", List.of(bad, groups.get(0)), "lockApproved", true));
+        assertThat(result.at("/0/status").asText()).isEqualTo("REOPENED");
+        assertThat(result.at("/0/conflicts/0/expected/targetId").asLong()).isEqualTo(c.getId());
+        assertThat(result.at("/1/status").asText()).isEqualTo("SIGNED");
+        assertThat(governanceService.getSnapshot(f.project(), "shot", a.getId()).state()).isEqualTo("LOCKED");
+        for (var item : List.of(b, c)) {
+            assertThat(governanceService.getSnapshot(f.project(), "shot", item.getId()).state()).isEqualTo("DRAFT");
+        }
+    }
+
+    @Test
+    void upstreamDirtyPropagationFreezesOnlyAffectedShotsWithoutAPreview() {
+        var untouched = emptyShot(f);
+        var affected = new ArrayList<Long>();
+        for (int i = 0; i < 4; i++) {
+            long shotId = emptyShot(f).getId();
+            affected.add(shotId);
+            impacts.addEdge(f.project(), "storyboardScene", f.scene(), "shot", shotId, "DEPENDS_ON");
+        }
+        impacts.propagateDirty(f.project(), "storyboardScene", f.scene(), "场景重设", owner.getId());
+        for (var id : affected) {
+            assertThatThrownBy(() -> plans.requireProduction(f.project(), null, null, List.of(id)))
+                    .isInstanceOfSatisfying(SupervisionException.class,
+                            error -> assertThat(error.getErrorCode()).isEqualTo("REPRESENTATIVE_REQUIRED"));
+        }
+        plans.requireProduction(f.project(), null, null, List.of(untouched.getId()));
+    }
+
+    @Test
+    void partialFailureClosesSessionAndReplayNeverPublishesHalfASnapshot() throws Exception {
+        var shot = shot(f, 1, footage());
+        long run = runs.createOrGetRun(f.project(), new ProductionRunRuntimeService.CreateOrGetRunRequest(
+                "partial", "E1", "director", "reviewer"), owner.getId()).id();
+        var source = new ReshootPlanService.Source("global", f.project(), run, 1);
+        var proof = plans.preview(f.project(), source).affectedShots().getFirst();
+        var request = new RepresentativeTrialService.Request("partial", source, shot.getId(),
+                proof.targetVersion(), proof.dependencyDigest(), null);
+        String path = "/tournaments/representative";
+        barrier.arm(TournamentCandidateMapper.class.getName() + ".insert", 2);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var response = pool.submit(() -> rawPost(jwt, base + path, request));
+            long session;
+            try {
+                assertThat(barrier.reached.await(30, TimeUnit.SECONDS)).isTrue();
+                var trial = trialRows.selectOne(Wrappers.<RepresentativeTrial>lambdaQuery()
+                        .eq(RepresentativeTrial::getProjectId, f.project()));
+                session = trial.getSessionId();
+                assertThat(candidates.selectCount(Wrappers.<TournamentCandidateEntity>lambdaQuery()
+                        .eq(TournamentCandidateEntity::getSessionId, session))).isOne();
+                var replay = post(path, request);
+                assertThat(replay.path("status").asText()).isEqualTo("RENDERING");
+                assertThat(replay.path("candidates")).isEmpty();
+                assertThat(get("/tournaments/" + session + "/compare")).isEqualTo(replay);
+                assertThat(tournaments.listSessions(f.project(), "OPEN")).isEmpty();
+            } finally {
+                barrier.release.countDown();
+            }
+            assertThat(response.get().statusCode()).isEqualTo(409);
+            var failed = post(path, request);
+            assertThat(failed.path("status").asText()).isEqualTo("FAILED");
+            assertThat(failed.path("candidates")).isEmpty();
+            assertThat(tournaments.getSession(f.project(), session).status()).isEqualTo("CANCELLED");
+            assertThat(candidates.selectOne(Wrappers.<TournamentCandidateEntity>lambdaQuery()
+                    .eq(TournamentCandidateEntity::getSessionId, session)).getStatus()).isEqualTo("ARCHIVED");
+            assertThat(plans.totals(f.project()).reservedUnits()).isZero();
+            assertThat(get("/director/decisions")).isEmpty();
+            assertThat(post(path, new RepresentativeTrialService.Request("retry", source, shot.getId(),
+                    proof.targetVersion(), proof.dependencyDigest(), null)).path("status").asText()).isEqualTo("READY");
+        }
+    }
+
     // 真转码、双路计费、放量前后及通过后片源再漂移。
     @Test
     void representativeBudgetScheduleAndRelease() throws Exception {
@@ -177,6 +361,27 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
         var scope = new ProjectGenerationScope(f.project(), ProjectMediaPipeline.VIDEO, f.scene(), ids, true,
                 "request", "principal", Map.of(), run, 1L);
         assertThatThrownBy(() -> plans.requireBulk(scope)).isInstanceOf(SupervisionException.class);
+        // 同一冻结范围拆成两镜、单镜，甚至省略批次身份也不能逃逸。
+        for (var id : ids) {
+            assertThatThrownBy(() -> paid.video(VideoTask.builder().projectId(f.project()).shotId(id)
+                    .productionRunId(run).runEpoch(1L).build(), null, null))
+                    .isInstanceOfSatisfying(SupervisionException.class,
+                            error -> assertThat(error.getErrorCode()).isEqualTo("REPRESENTATIVE_REQUIRED"));
+            assertThatThrownBy(() -> plans.requireProduction(f.project(), null, null, List.of(id)))
+                    .isInstanceOf(SupervisionException.class);
+            assertThatThrownBy(() -> plans.requireBulk(new ProjectGenerationScope(f.project(),
+                    ProjectMediaPipeline.VIDEO, f.scene(), List.of(id), true, "one", "caller", Map.of(), run, 1L)))
+                    .isInstanceOf(SupervisionException.class);
+        }
+        assertThatThrownBy(() -> plans.requireProduction(f.project(), run, 1L, ids.subList(1, 3)))
+                .isInstanceOf(SupervisionException.class);
+        assertThatThrownBy(() -> plans.requireDirective(f.project(), 998L, List.of(ids.getFirst())))
+                .isInstanceOf(SupervisionException.class);
+        var single = callMcpRpc(mcp, "tools/call", Map.of("name", "fusion_storyboard_video_generate",
+                "arguments", Map.of("projectId", String.valueOf(f.project()), "shotId", ids.getFirst().toString(),
+                        "sceneId", String.valueOf(f.scene()), "regenerate", true,
+                        "orchestrationModelId", "1", "requestId", "split-one")));
+        assertThat(single.toString()).contains("REPRESENTATIVE_REQUIRED");
         var shot = impact.at("/affectedShots/0");
         var request = Map.of("requestId", "pair-1", "source", source, "representativeShotId", ids.getFirst(),
                 "targetVersion", shot.path("targetVersion"), "dependencyDigest", shot.path("dependencyDigest"),
@@ -209,6 +414,19 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
                 "expectedVersion", 0, "winnerCandidateId", trial.at("/candidates/0/candidateId")));
         post("/lineage/approve-representative", approval);
         plans.requireBulk(scope);
+        plans.requireProduction(f.project(), run, 1L, ids.subList(1, 3));
+        plans.requireProduction(f.project(), run, 1L, List.of(ids.getFirst()));
+        // 同代次计划已经超期或暂停时，旧的批准记录不能放行。
+        var late = new Plan(LocalDateTime.now().minusHours(1), 0.95, 800, 1000, schedule.remaining());
+        runRows.update(null, Wrappers.<ProductionRunEntity>lambdaUpdate().eq(ProductionRunEntity::getId, run)
+                .set(ProductionRunEntity::getScheduleJson, mapper.writeValueAsString(late)));
+        assertThatThrownBy(() -> plans.requireBulk(scope)).isInstanceOf(SupervisionException.class);
+        runRows.update(null, Wrappers.<ProductionRunEntity>lambdaUpdate().eq(ProductionRunEntity::getId, run)
+                .set(ProductionRunEntity::getScheduleJson, mapper.writeValueAsString(schedule))
+                .set(ProductionRunEntity::getStatus, "PAUSED"));
+        assertThatThrownBy(() -> plans.requireBulk(scope)).isInstanceOf(SupervisionException.class);
+        runRows.update(null, Wrappers.<ProductionRunEntity>lambdaUpdate().eq(ProductionRunEntity::getId, run)
+                .set(ProductionRunEntity::getStatus, "RUNNING"));
         assertThat(get("/director/progress").at("/budget/spentActualUnits").asLong()).isEqualTo(total);
         storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate().eq(StoryboardItem::getId, ids.getFirst())
                 .set(StoryboardItem::getVideoPrompt, "重新定调"));
@@ -291,8 +509,8 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
             assertThat(List.of(left.get(), right.get()).stream().filter(code -> code == 200).count()).isOne();
         }
         assertThat(transition(jwt, id, token).statusCode()).isIn(403, 409, 423);
-        assertThat(audit.selectCount(Wrappers.<DirectorAudit>lambdaQuery().eq(DirectorAudit::getProjectId, f.project())
-                .eq(DirectorAudit::getOperation, "CONSUME_GOVERNANCE_TRANSITION"))).isOne();
+        assertThat(audit.selectOne(Wrappers.<DirectorAudit>lambdaQuery().eq(DirectorAudit::getProjectId, f.project())
+                .eq(DirectorAudit::getOperation, "CONSUME_GOVERNANCE_TRANSITION")).getActorId()).isEqualTo(owner.getId());
         assertThat(get("/director/review?episodeId=" + f.episode()).toString()).doesNotContain(token);
         events.publishEvent(f.project(), null, "RUN_STAGE_UPDATED", "shot", id, Map.of("note", token));
         assertThat(eventOutboxMapper.selectList(Wrappers.<EventOutboxEntity>lambdaQuery()
@@ -331,6 +549,42 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
     }
 
     @Test
+    void invalidHistoricalCastAndEmptyRulePayloadsReturnActionableErrors() throws Exception {
+        var shot = emptyShot(f);
+        var note = ScreeningRoomNoteEntity.builder().projectId(f.project()).episodeId(f.episode())
+                .resolvedShotId(shot.getId()).episodeTimecodeMs(0L).actionType("ROUTE_REPAIR")
+                .directorComment("低饱和").createdAt(LocalDateTime.now()).build();
+        notes.insert(note);
+        var good = new CritiqueRulePromotionService.Draft("SCREENING_NOTE", note.getId(),
+                "低饱和", List.of("薄雾"), List.of("艳红"), List.of(), List.of(), 1, 1);
+        ObjectNode invalidIds = mapper.valueToTree(good);
+        invalidIds.put("characterIds", "[broken");
+        var invalidResponse = rawPost(jwt, base + "/critique-rules", invalidIds);
+        assertThat(invalidResponse.statusCode()).isEqualTo(400);
+        assertThat(invalidResponse.body()).contains("INVALID_ARGUMENT");
+        var draft = post("/critique-rules", good);
+        long id = draft.at("/rule/id").asLong();
+        var confirm = Map.of("version", 0, "replayDigest", draft.path("replayDigest"));
+        for (String invalid : List.of("{}", "[null]", "[1.25]", "[\"9999999999999999999999999\"]")) {
+            storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
+                    .eq(StoryboardItem::getId, shot.getId()).set(StoryboardItem::getCharacterIds, invalid));
+            var rejected = rawPost(jwt, base + "/critique-rules", good);
+            assertThat(rejected.statusCode()).as(rejected.body()).isEqualTo(400);
+            assertThat(rejected.body()).contains("INVALID_ARGUMENT");
+        }
+        storyboardItemMapper.update(null, Wrappers.<StoryboardItem>lambdaUpdate()
+                .eq(StoryboardItem::getId, shot.getId()).set(StoryboardItem::getCharacterIds, "[]"));
+        ruleRows.update(null, Wrappers.<CritiqueRule>lambdaUpdate().eq(CritiqueRule::getId, id)
+                .set(CritiqueRule::getSceneIdsJson, "{}"));
+        var path = base + "/critique-rules/" + id + "/activate";
+        assertThat(rawPost(jwt, path, confirm).statusCode()).isEqualTo(400);
+        ruleRows.update(null, Wrappers.<CritiqueRule>lambdaUpdate().eq(CritiqueRule::getId, id)
+                .set(CritiqueRule::getSceneIdsJson, "[]").set(CritiqueRule::getNegativeExamplesJson, "[]"));
+        assertThat(rawPost(jwt, path, confirm).statusCode()).isEqualTo(400);
+        assertThat(ruleRows.selectById(id).getStatus()).isEqualTo("DRAFT_REPLAYED");
+    }
+
+    @Test
     void promotionRequiresReplayAndOnlyAffectsSubsequentWork() throws Exception {
         var shot = emptyShot(f);
         lock(f, "shot", shot.getId(), owner);
@@ -339,6 +593,11 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
                 .resolvedShotId(shot.getId()).episodeTimecodeMs(0L).actionType("ROUTE_REPAIR")
                 .directorComment("不要冷光").createdAt(LocalDateTime.now()).build();
         notes.insert(note);
+        for (var examples : List.of(List.<String>of(), List.of(" "), List.of("正常", ""))) {
+            var invalid = new CritiqueRulePromotionService.Draft("SCREENING_NOTE", note.getId(), "保持暖光",
+                    examples, List.of("冷光"), List.of(), List.of(), 1, 2);
+            assertThat(rawPost(jwt, base + "/critique-rules", invalid).statusCode()).isEqualTo(400);
+        }
         var draft = post("/critique-rules", new CritiqueRulePromotionService.Draft("SCREENING_NOTE", note.getId(),
                 "保持暖光", List.of("夕阳"), List.of("冷光"), List.of(), List.of(f.scene()), 1, 2));
         assertThat(draft.at("/potentialFalseImpactShots/0/lockState").asText()).isEqualTo("LOCKED");
@@ -374,6 +633,30 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
     }
 
     @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void channelDeletedAfterScanDoesNotAttemptDelivery(CapturedOutput output) throws Exception {
+        assertThat(OverrideRedaction.clean(null)).isNull();
+        var path = base + "/external-approvals/channel";
+        assertThat(rawRequest(jwt, "PUT", path, Map.of("enabled", true, "secretKey", secret,
+                "targetUrl", "http://127.0.0.1:1/review")).statusCode()).isEqualTo(200);
+        var item = submit("EPISODE_CUT", emptyShot(f).getId());
+        barrier.arm(DecisionInboxMapper.class.getName() + ".pendingExternal", 1);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var delivery = pool.submit(bridge::dispatch);
+            try {
+                assertThat(barrier.reached.await(10, TimeUnit.SECONDS)).isTrue();
+                channels.deleteById(channels.selectList(null).stream().filter(c -> c.getProjectId() == f.project())
+                        .findFirst().orElseThrow().getId());
+            } finally {
+                barrier.release.countDown();
+            }
+            delivery.get();
+        }
+        assertThat(output.getAll()).doesNotContain("外部裁决投递中止", "外部通知失败");
+        assertThat(inbox.get(f.project(), item.path("id").asLong()).status()).isEqualTo("PENDING");
+    }
+
+    @Test
     void signedL3OnlyAndOneWinnerEvenWhenBrowserAndOrcaRace() throws Exception {
         var bodies = new CopyOnWriteArrayList<String>();
         var status = new AtomicInteger(200);
@@ -394,7 +677,8 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
         var path = base + "/external-approvals/";
         assertThat(rawRequest(jwt, "PUT", path + "channel", Map.of("enabled", true, "secretKey", secret,
                 "targetUrl", "http://127.0.0.1:" + server.getAddress().getPort() + "/review")).statusCode()).isEqualTo(200);
-        assertThat(channels.selectList(null).getFirst().getSecretKey()).startsWith("enc:v1:");
+        assertThat(channels.selectList(null).stream().filter(c -> c.getProjectId() == f.project())
+                .findFirst().orElseThrow().getSecretKey()).startsWith("enc:v1:");
         var link = Map.of("enabled", true, "externalId", "editor", "userId", owner.getId());
         assertThat(rawRequest(jwt, "PUT", path + "bindings", link).statusCode()).isEqualTo(200);
         var shot = emptyShot(f);
@@ -446,6 +730,18 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
         assertThat(callback(input, secret).body()).contains("REPLAY");
         assertThat(countEvents(f.project(), "DECISION_RESOLVED")).isOne();
         assertThat(inbox.get(f.project(), id).version()).isOne();
+        var reviewer = user();
+        projectMemberMapper.insert(ProjectMember.builder().projectId(f.project()).userId(reviewer.getId()).role(2).build());
+        assertThat(rawRequest(jwt, "PUT", path + "bindings", Map.of("enabled", true, "externalId", "reviewer",
+                "userId", reviewer.getId())).statusCode()).isEqualTo(200);
+        var external = submit("EPISODE_CUT", emptyShot(f).getId());
+        bridge.dispatch();
+        var signed = signedInput(external, "reviewer", now);
+        assertThat(callback(signed, secret).body()).contains("APPLIED");
+        assertThat(callback(signed, secret).body()).contains("REPLAY");
+        assertThat(audit.selectOne(Wrappers.<DirectorAudit>lambdaQuery().eq(DirectorAudit::getProjectId, f.project())
+                .eq(DirectorAudit::getSubjectId, external.path("id").asLong())
+                .eq(DirectorAudit::getOperation, "ORCA_DECIDED")).getActorId()).isEqualTo(reviewer.getId());
         var drifted = emptyShot(f);
         var stale = submit("EPISODE_CUT", drifted.getId());
         bridge.dispatch();
@@ -464,7 +760,7 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
         status.set(503);
         var next = submit("EPISODE_CUT", emptyShot(f).getId());
         bridge.dispatch();
-        assertThat(bodies).hasSize(4);
+        assertThat(bodies).hasSize(5);
         assertThat(post("/decisions/" + next.path("id").asText() + "/decide",
                 Map.of("action", "APPROVE_AND_LOCK")).path("status").asText()).isEqualTo("APPROVED_LOCKED");
     }

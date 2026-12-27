@@ -78,10 +78,21 @@ public class RepresentativeTrialService {
     }
 
     public Comparison compare(long project, long session) {
+        var snapshot = new TransactionTemplate(transactions);
+        snapshot.setReadOnly(true);
+        snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        return snapshot.execute(status -> readComparison(project, session));
+    }
+
+    private Comparison readComparison(long project, long session) {
         var trial = trials.selectOne(Wrappers.<RepresentativeTrial>lambdaQuery()
                 .eq(RepresentativeTrial::getProjectId, project).eq(RepresentativeTrial::getSessionId, session));
         if (trial == null) {
             throw SupervisionException.notFound("试制记录不存在");
+        }
+        if ("RENDERING".equals(trial.getStatus()) || "FAILED".equals(trial.getStatus())) {
+            return new Comparison(session, null, trial.getShotId(), trial.getTargetVersion(),
+                    trial.getDependencyDigest(), trial.getScopeDigest(), trial.getStatus(), null, List.of());
         }
         var view = tournaments.getSession(project, session);
         var candidates = view.candidates().stream().map(row -> {
@@ -171,16 +182,20 @@ public class RepresentativeTrialService {
             tx().executeWithoutResult(status -> {
                 epochs.requireOpen(epochs.lock(project, trial.getRunId(), trial.getRunEpoch()));
                 evidence.target(project, TargetKinds.SHOT, id).require(input.targetVersion(), input.dependencyDigest());
+                tournaments.finishTrial(project, trial.getSessionId(), true);
                 trial.setDecisionId(decisions.requestSelection(project, tournaments.getSession(project,
                         trial.getSessionId()), actor.userId()));
                 trial.setStatus("READY");
                 trials.updateById(trial);
             });
-            return compare(project, trial.getSessionId());
         } catch (IOException | RuntimeException failure) {
+            tx().executeWithoutResult(status -> {
+                tournaments.finishTrial(project, trial.getSessionId(), false);
+                trial.setStatus("FAILED");
+                trial.setDecisionId(null);
+                trials.updateById(trial);
+            });
             keys.forEach(ledger::releaseUnsent);
-            trial.setStatus("FAILED");
-            trials.updateById(trial);
             Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
             if (cause instanceof SupervisionException error) {
                 throw error;
@@ -189,6 +204,7 @@ public class RepresentativeTrialService {
         } finally {
             media.deleteQuietly(source);
         }
+        return compare(project, trial.getSessionId());
     }
 
     private RepresentativeTrial register(long project, Request input, CanvasActor actor, List<Variant> variants,

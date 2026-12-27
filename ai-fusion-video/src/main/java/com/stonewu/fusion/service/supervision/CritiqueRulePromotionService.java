@@ -2,6 +2,7 @@ package com.stonewu.fusion.service.supervision;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.director.CritiqueReplay;
 import com.stonewu.fusion.entity.supervision.director.CritiqueRule;
@@ -50,10 +51,60 @@ public class CritiqueRulePromotionService {
     public record Confirmation(int version, String replayDigest) {
     }
 
-    private static final TypeReference<List<Long>> IDS = new TypeReference<>() {
-    };
+    private record Scope(List<Long> characters, List<Long> scenes) {
+    }
 
-    private boolean matches(CritiqueRule rule, StoryboardItem shot) {
+    private JsonNode array(String raw, String label) {
+        if (raw != null && !raw.isBlank()) {
+            try {
+                var value = json.read(raw, JsonNode.class);
+                if (value.isArray()) {
+                    return value;
+                }
+            } catch (IllegalArgumentException | IllegalStateException malformed) {
+                throw SupervisionException.invalid(label + "格式错误，请检查后重新保存");
+            }
+        }
+        throw SupervisionException.invalid(label + "应为列表，请检查后重新保存");
+    }
+
+    private List<Long> ids(String raw, String label) {
+        var result = new ArrayList<Long>();
+        for (var value : array(raw, label)) {
+            if ((!value.isTextual() && !value.isIntegralNumber()) || !value.asText().matches("[1-9][0-9]{0,18}")) {
+                throw SupervisionException.invalid(label + "包含无效编号");
+            }
+            try {
+                result.add(Long.parseLong(value.asText()));
+            } catch (NumberFormatException overflow) {
+                throw SupervisionException.invalid(label + "编号超出范围");
+            }
+        }
+        return result;
+    }
+
+    private void validateExamples(String raw, String label) {
+        var values = array(raw, label);
+        if (values.isEmpty()) {
+            throw SupervisionException.invalid("请至少填写一个" + label);
+        }
+        for (var example : values) {
+            if (!example.isTextual() || example.textValue().isBlank()) {
+                throw SupervisionException.invalid(label + "内容不能为空");
+            }
+        }
+    }
+
+    private Scope scope(CritiqueRule rule) {
+        if (rule.getConstraintText() == null || rule.getConstraintText().isBlank()) {
+            throw SupervisionException.invalid("请填写规则约束");
+        }
+        validateExamples(rule.getPositiveExamplesJson(), "正例");
+        validateExamples(rule.getNegativeExamplesJson(), "反例");
+        return new Scope(ids(rule.getCharacterIdsJson(), "适用角色"), ids(rule.getSceneIdsJson(), "适用场景"));
+    }
+
+    private boolean matches(CritiqueRule rule, Scope scope, StoryboardItem shot) {
         if (shot.getStoryboardEpisodeId() == null) {
             return false;
         }
@@ -62,21 +113,19 @@ public class CritiqueRulePromotionService {
                 || episode.getEpisodeNumber() > rule.getEffectiveToEpisode()) {
             return false;
         }
-        var scenes = json.read(rule.getSceneIdsJson(), IDS);
-        var cast = json.read(rule.getCharacterIdsJson(), IDS);
-        return (scenes.isEmpty() || scenes.contains(shot.getStoryboardSceneId()))
-                && (cast.isEmpty() || shot.getCharacterIds() != null && !shot.getCharacterIds().isBlank()
-                && !Collections.disjoint(cast, json.read(shot.getCharacterIds(), IDS)));
+        var cast = shot.getCharacterIds() == null ? List.<Long>of() : ids(shot.getCharacterIds(), "镜头出场角色");
+        return (scope.scenes().isEmpty() || scope.scenes().contains(shot.getStoryboardSceneId()))
+                && (scope.characters().isEmpty() || !Collections.disjoint(scope.characters(), cast));
     }
 
     private List<Impact> replay(CritiqueRule rule) {
+        var scope = scope(rule);
         var impacts = new ArrayList<Impact>();
         for (var shot : shots.projectShots(rule.getProjectId())) {
-            if (matches(rule, shot)) {
+            if (matches(rule, scope, shot)) {
                 var state = governance.getSnapshot(rule.getProjectId(), TargetKinds.SHOT, shot.getId());
-                String reason = "集数在生效范围内"
-                        + (json.read(rule.getSceneIdsJson(), IDS).isEmpty() ? "" : "，场景匹配")
-                        + (json.read(rule.getCharacterIdsJson(), IDS).isEmpty() ? "" : "，出场角色匹配");
+                String reason = "集数在生效范围内" + (scope.scenes().isEmpty() ? "" : "，场景匹配")
+                        + (scope.characters().isEmpty() ? "" : "，出场角色匹配");
                 impacts.add(new Impact(shot.getId(), shot.getShotNumber(), state.state(), shot.getVersion(), reason));
             }
         }
@@ -85,8 +134,7 @@ public class CritiqueRulePromotionService {
 
     @Transactional
     public View draft(long project, Draft input, long actor) {
-        if (input.constraintText() == null || input.constraintText().isBlank() || input.positiveExamples() == null
-                || input.negativeExamples() == null || input.characterIds() == null || input.sceneIds() == null
+        if (input.characterIds() == null || input.sceneIds() == null
                 || input.effectiveFromEpisode() < 1 || input.effectiveToEpisode() < input.effectiveFromEpisode()) {
             throw SupervisionException.invalid("请填写约束、正反例、角色场景和有效集数");
         }
@@ -146,15 +194,36 @@ public class CritiqueRulePromotionService {
         if (active.isEmpty()) {
             return List.of();
         }
-        var shot = shots.selectById(id);
-        return active.stream().filter(r -> matches(r, shot)).map(CritiqueRule::getConstraintText).toList();
+        var shot = ownership.findOwnedShot(project, id);
+        if (shot == null) {
+            throw SupervisionException.notFound("镜头不存在，请刷新");
+        }
+        return active.stream().filter(r -> matches(r, scope(r), shot)).map(CritiqueRule::getConstraintText).toList();
+    }
+
+    public String replayDigest(long project, long ruleId) {
+        var record = replays.selectOne(Wrappers.<CritiqueReplay>lambdaQuery()
+                .select(CritiqueReplay::getReplayDigest)
+                .eq(CritiqueReplay::getRuleId, ruleId).eq(CritiqueReplay::getProjectId, project));
+        return record == null ? null : record.getReplayDigest();
     }
 
     private View view(CritiqueRule rule) {
         var record = replays.selectOne(Wrappers.<CritiqueReplay>lambdaQuery()
                 .eq(CritiqueReplay::getRuleId, rule.getId()).eq(CritiqueReplay::getProjectId, rule.getProjectId()));
-        return new View(rule, record.getReplayDigest(), json.read(record.getImpactsJson(), new TypeReference<>() {
-        }));
+        if (record == null || record.getReplayDigest() == null || record.getImpactsJson() == null) {
+            throw ApprovalDependencyDigestService.stale();
+        }
+        try {
+            List<Impact> impacts = json.read(record.getImpactsJson(), new TypeReference<>() {
+            });
+            if (impacts == null || impacts.contains(null)) {
+                throw SupervisionException.invalid("回放清单不完整，请重新草拟规则");
+            }
+            return new View(rule, record.getReplayDigest(), impacts);
+        } catch (IllegalStateException | IllegalArgumentException malformed) {
+            throw SupervisionException.invalid("回放清单格式错误，请重新草拟规则");
+        }
     }
 
     public View get(long project, long id) {

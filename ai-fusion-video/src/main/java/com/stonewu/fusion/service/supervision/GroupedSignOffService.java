@@ -81,17 +81,8 @@ public class GroupedSignOffService {
 
     // 每次提交只锁预览中导演确认的成员。冲突保留原组和双方依据，绝不重分组后继续签。
     public List<Result> submit(long project, Request request, long actor) {
-        var ids = new HashSet<Long>();
-        var groups = new HashSet<String>();
         if (request.groups() == null || request.groups().isEmpty()) {
             throw SupervisionException.invalid("请选择待签收分组");
-        }
-        for (var group : request.groups()) {
-            if (group == null || group.groupKey() == null || !groups.add(group.groupKey())
-                    || group.shots() == null || group.shots().isEmpty()
-                    || group.shots().stream().anyMatch(m -> m == null || m.targetId() == null || !ids.add(m.targetId()))) {
-                throw SupervisionException.invalid("请检查分组和镜头清单，不能重复或为空");
-            }
         }
         var tx = new TransactionTemplate(transactions);
         tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -107,18 +98,43 @@ public class GroupedSignOffService {
                     return result;
                 }));
             } catch (SupervisionException conflict) {
-                if (conflict.getCode() != 409 && conflict.getCode() != 404) {
+                if (conflict.getCode() >= 500) {
                     throw conflict;
                 }
-                results.add(new Result(group.groupKey(), "REOPENED", group.shots(),
-                        List.of(new Difference(null, null, conflict.getErrorCode()))));
+                var target = conflict.getDetails().get("targetId");
+                var member = group.shots().stream().filter(m -> m != null && Objects.equals(String.valueOf(m.targetId()), target))
+                        .findFirst().orElse(null);
+                results.add(reopen(group, member, conflict.getErrorCode()));
             }
         }
         return results;
     }
 
+    private Result reopen(Group group, Member member, String reason) {
+        return new Result(group == null ? null : group.groupKey(), "REOPENED",
+                group == null || group.shots() == null ? List.of() : group.shots(),
+                List.of(new Difference(member, null, reason)));
+    }
+
     private Result commit(long project, Group group, boolean lock, long actor) {
-        var keys = group.shots().stream().map(s -> new TargetKey(TargetKinds.SHOT, s.targetId())).toList();
+        if (group == null || group.groupKey() == null || group.groupKey().isBlank()
+                || group.shots() == null || group.shots().isEmpty()) {
+            return reopen(group, null, "INVALID_GROUP");
+        }
+        var ids = new HashSet<Long>();
+        var keys = new ArrayList<TargetKey>();
+        for (var input : group.shots()) {
+            if (input == null || input.targetId() == null || input.targetId() <= 0) {
+                return reopen(group, input, "INVALID_MEMBER");
+            }
+            if (!ids.add(input.targetId())) {
+                return reopen(group, input, "DUPLICATE_MEMBER");
+            }
+            if (ownership.findOwnedShot(project, input.targetId()) == null) {
+                return reopen(group, input, "RESOURCE_NOT_FOUND");
+            }
+            keys.add(new TargetKey(TargetKinds.SHOT, input.targetId()));
+        }
         governance.lockTargetsForUpdate(project, keys);
         var changes = new ArrayList<Difference>();
         var approvals = new ArrayList<TargetItemRef>();

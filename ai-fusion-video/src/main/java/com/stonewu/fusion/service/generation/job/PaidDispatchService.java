@@ -165,6 +165,7 @@ public class PaidDispatchService {
             if (task.getGuideShotId() == null || task.getRefImageUrls() != null || task.getProductionRunId() == null) {
                 throw ambiguous();
             }
+            reshoots.requireProduction(project, task.getProductionRunId(), task.getRunEpoch(), List.of(task.getGuideShotId()));
             admission.require(project, task.getGuideShotId());
             purpose = ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT;
         }
@@ -238,9 +239,7 @@ public class PaidDispatchService {
         }
         var ids = task.getProductionShots() == null ? List.of(task.getShotId())
                 : List.copyOf(task.getProductionShots().keySet());
-        if (ids.size() > 1) {
-            reshoots.requireProduction(task.getProjectId(), task.getProductionRunId(), task.getRunEpoch(), ids);
-        }
+        reshoots.requireProduction(task.getProjectId(), task.getProductionRunId(), task.getRunEpoch(), ids);
         var plans = new ArrayList<ShotTierRoutingPlanEntity>();
         for (long id : ids) {
             var route = select(task.getProjectId(), id, run, frozen == null && task.getDependencyDigest() == null);
@@ -349,6 +348,8 @@ public class PaidDispatchService {
             }
             boolean guide = binding.hasNonNull("guideShotId");
             if (ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name().equals(row.getPurpose())) {
+                reshoots.requireProduction(row.getProjectId(), binding.path("productionRunId").asLong(),
+                        binding.path("runEpoch").asLong(), List.of(binding.required("guideShotId").asLong()));
                 var shot = admission.require(row.getProjectId(), binding.required("guideShotId").asLong());
                 if (shot.getVersion() != binding.required("targetVersion").asInt()) {
                     throw stale();
@@ -378,6 +379,11 @@ public class PaidDispatchService {
             if (!binding.path("plans").isArray() || binding.path("plans").isEmpty()) {
                 throw stale();
             }
+            var ids = new ArrayList<Long>();
+            binding.path("plans").forEach(plan -> ids.add(plan.path("shotId").asLong()));
+            reshoots.requireProduction(row.getProjectId(),
+                    binding.hasNonNull("productionRunId") ? binding.get("productionRunId").asLong() : null,
+                    binding.hasNonNull("runEpoch") ? binding.get("runEpoch").asLong() : null, ids);
             for (var snapshot : binding.path("plans")) {
                 var current = select(row.getProjectId(), snapshot.path("shotId").asLong(),
                         submission.context().agentRunId(), false);

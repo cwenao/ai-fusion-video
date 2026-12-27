@@ -1,6 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase4b;
 
 import org.springframework.test.util.ReflectionTestUtils;
+import com.stonewu.fusion.service.supervision.ReshootPlanService;
+import com.stonewu.fusion.service.supervision.ReshootFreezeRegistry;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.storyboard.Storyboard;
@@ -185,6 +187,7 @@ class Phase4bSupervisionServicesTests {
                 mock(ReactiveEventOutboxService.class),
                 ownership, null, json);
 
+        ReflectionTestUtils.setField(service, "freezes", mock(ReshootFreezeRegistry.class));
         when(sbMapper.selectList(any())).thenReturn(List.of(Storyboard.builder().id(10L).projectId(1L).build()));
         when(epMapper.selectList(any())).thenReturn(List.of(
                 StoryboardEpisode.builder().id(100L).storyboardId(10L).episodeNumber(1).title("Ep1").build()));
@@ -374,6 +377,8 @@ class Phase4bSupervisionServicesTests {
                 null, null,
                 ownership, null, json);
 
+        ReflectionTestUtils.setField(service, "reshoots", mock(ReshootPlanService.class));
+        ReflectionTestUtils.setField(service, "freezes", mock(ReshootFreezeRegistry.class));
         when(sbMapper.selectList(any())).thenReturn(List.of(Storyboard.builder().id(10L).projectId(1L).build()));
         when(epMapper.selectList(any())).thenReturn(List.of(
                 StoryboardEpisode.builder().id(100L).storyboardId(10L).episodeNumber(1).title("Ep1").build()));

@@ -114,3 +114,12 @@ CREATE TABLE afv_external_callback (
     created_at DATETIME(6) NOT NULL COMMENT '回签时间',
     UNIQUE KEY uk_callback (project_id, callback_id)
 ) ENGINE=InnoDB COMMENT='外部回签凭据摘要';
+
+CREATE TABLE afv_reshoot_freeze (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '冻结范围编号',
+    project_id BIGINT NOT NULL COMMENT '项目编号',
+    source_kind VARCHAR(32) NOT NULL COMMENT '变更来源类型',
+    source_id BIGINT NOT NULL COMMENT '变更来源编号',
+    shot_ids_json JSON NOT NULL COMMENT '受影响镜头编号集合',
+    UNIQUE KEY uk_reshoot_source (project_id, source_kind, source_id)
+) ENGINE=InnoDB COMMENT='跨请求的重拍授权范围';

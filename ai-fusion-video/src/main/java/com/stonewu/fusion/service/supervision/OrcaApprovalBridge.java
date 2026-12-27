@@ -217,8 +217,11 @@ public class OrcaApprovalBridge {
 
     private void deliver(DecisionInboxEntity row) {
         var channel = channel(row.getProjectId());
+        if (channel == null || !Boolean.TRUE.equals(channel.getEnabled())) {
+            return;
+        }
         String kind = level(row);
-        if (kind == null || !channel.getEnabled()) {
+        if (kind == null) {
             return;
         }
         var delivery = new ExternalDelivery();
@@ -257,7 +260,7 @@ public class OrcaApprovalBridge {
     public Receipt callback(long project, String signature, String raw) {
         MediaIoBoundary.requireOutsideTransaction();
         var channel = channel(project);
-        if (signature == null || channel == null || !channel.getEnabled()
+        if (signature == null || channel == null || !Boolean.TRUE.equals(channel.getEnabled())
                 || SupervisionRequestContext.current().overrideToken() != null
                 || !MessageDigest.isEqual(signature.getBytes(StandardCharsets.UTF_8),
                 WebhookUrlValidator.signHmacSha256(cipher.read(channel.getSecretKey()), project + "." + raw)
@@ -285,7 +288,7 @@ public class OrcaApprovalBridge {
         var id = input.decisionId();
         var active = channels.selectOne(Wrappers.<OrcaChannel>lambdaQuery()
                 .eq(OrcaChannel::getProjectId, project).last("FOR SHARE"));
-        if (active == null || !active.getEnabled() || !active.getSecretKey().equals(verified.getSecretKey())) {
+        if (active == null || !Boolean.TRUE.equals(active.getEnabled()) || !active.getSecretKey().equals(verified.getSecretKey())) {
             throw denied(project, id);
         }
         var identity = binding(project, input.externalId());
@@ -332,6 +335,7 @@ public class OrcaApprovalBridge {
         var request = new DecisionInboxService.DecideRequest(input.action(), "外部审批确认", List.of(),
                 null, null, decision.getRequestedBudgetUnits(), input.decisionVersion(), null, input.winnerCandidateId());
         var result = inbox.decideFromOrca(project, id, request, identity.getUserId());
+        audit.append(project, id, "ORCA_DECIDED", identity.getUserId(), result.version());
         return new Receipt("APPLIED", id, result.status(), result.version(), link(project, id));
     }
 }

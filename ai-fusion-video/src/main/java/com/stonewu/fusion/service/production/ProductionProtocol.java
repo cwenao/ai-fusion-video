@@ -90,12 +90,30 @@ public final class ProductionProtocol {
                               @NotNull @Pattern(regexp = "[0-9]{1,19}") String seed,
                               @NotNull @Pattern(regexp = "NATIVE|MUTE_IN_EDIT|SEPARATE") String soundIntent,
                               @Pattern(regexp = ID) String reviewModelId, @Pattern(regexp = "[1-9][0-9]{0,18}") String previsRevisionId,
-                              @Valid Segment segment) {
+                              @Valid Segment segment, @Pattern(regexp = "[1-9][0-9]{0,18}") String productionRunId,
+                              @Positive Long runEpoch) {
+        public PlanRequest {
+            if ((productionRunId == null) != (runEpoch == null)) {
+                throw invalid("制作批次与代次须同时指定");
+            }
+            if (productionRunId != null) {
+                positiveId(productionRunId);
+            }
+        }
+
+        public PlanRequest(Version scene, String scriptRevisionId, List<Shot> shots, List<Input> inputs,
+                           Workflow workflow, String prompt, Integer durationSeconds, String aspectRatio,
+                           String resolution, String seed, String soundIntent, String reviewModelId,
+                           String previsRevisionId, Segment segment) {
+            this(scene, scriptRevisionId, shots, inputs, workflow, prompt, durationSeconds, aspectRatio, resolution,
+                    seed, soundIntent, reviewModelId, previsRevisionId, segment, null, null);
+        }
+
         PlanRequest retry(Version failed) {
             var target = new Segment(segment.takeId(), segment.cutMap(), segment.regionId(), segment.start(),
                     segment.end(), failed);
             return new PlanRequest(scene, scriptRevisionId, shots, inputs, workflow, prompt, durationSeconds, aspectRatio,
-                    resolution, seed, soundIntent, reviewModelId, previsRevisionId, target);
+                    resolution, seed, soundIntent, reviewModelId, previsRevisionId, target, productionRunId, runEpoch);
         }
     }
 

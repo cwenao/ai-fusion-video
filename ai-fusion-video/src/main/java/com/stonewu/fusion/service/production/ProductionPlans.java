@@ -1,6 +1,6 @@
 package com.stonewu.fusion.service.production;
 
-import java.util.LinkedHashMap;
+import com.stonewu.fusion.entity.generation.VideoTask;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -54,6 +54,19 @@ public class ProductionPlans {
                   @JsonInclude(JsonInclude.Include.NON_NULL) String boardApproval,
                   @JsonInclude(JsonInclude.Include.NON_NULL) PrevisReferences.Link previs,
                   Map<Long, String> signedRoutes) {
+        // 批次和镜头签名只取自已确认的冻结快照，执行方不得在消费时替换。
+        void bindTargets(VideoTask task) {
+            var versions = new LinkedHashMap<Long, Integer>();
+            for (var shot : request.shots()) {
+                versions.put(positiveId(shot.shot().id()), shot.shot().version());
+            }
+            if (request.productionRunId() != null) {
+                task.setProductionRunId(positiveId(request.productionRunId()));
+                task.setRunEpoch(request.runEpoch());
+            }
+            task.setProductionShots(versions);
+            task.setSignedRoutes(signedRoutes);
+        }
     }
 
     record Take(Version plan, ProductionScenes.Scene scene, Source original, String publicTaskId,
@@ -376,12 +389,7 @@ public class ProductionPlans {
             verifyApproval(s, row, frozen);
             db.move(row, "CONSUMED");
             var task = workflows.task(s.project(), active, frozen.request());
-            var versions = new LinkedHashMap<Long, Integer>();
-            for (var shot : frozen.request().shots()) {
-                versions.put(positiveId(shot.shot().id()), shot.shot().version());
-            }
-            task.setProductionShots(versions);
-            task.setSignedRoutes(frozen.signedRoutes());
+            frozen.bindTargets(task);
             var result = submissions.videoFrozen(task, "production:" + row.getId(),
                     ResourceCommandContext.user(s.actor(), null), null, active.model(), active.apiHash(),
                     review(s, frozen.request()));

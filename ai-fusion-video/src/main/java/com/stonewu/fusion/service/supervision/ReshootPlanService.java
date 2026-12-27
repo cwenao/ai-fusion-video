@@ -3,6 +3,7 @@ package com.stonewu.fusion.service.supervision;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.supervision.director.DirectorPolicy;
+import com.stonewu.fusion.entity.supervision.director.ReshootFreeze;
 import com.stonewu.fusion.entity.supervision.director.RepresentativeTrial;
 import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
 import com.stonewu.fusion.mapper.supervision.director.DirectorPolicyMapper;
@@ -35,6 +36,7 @@ public class ReshootPlanService {
     private final StoryboardItemMapper shots;
     private final DirectorDirectiveMapper directives;
     private final DirectorPolicyMapper policies;
+    private final ReshootFreezeRegistry freezes;
     private final ImpactLineageService lineage;
     private final TargetGovernanceService governance;
     private final ApprovalDependencyDigestService evidence;
@@ -107,13 +109,17 @@ public class ReshootPlanService {
         policies.insertOrUpdate(value);
     }
 
-    private int limit(long project) {
-        var configured = policy(project);
-        return configured == null ? 3 : configured.getMaxDirectBulkReshootShots();
+    public Impact preview(long project, Source source) {
+        var impact = evaluate(project, source);
+        if (impact.representativeRequired()) {
+            freezes.register(project, source.sourceKind(), source.sourceId(),
+                    impact.affectedShots().stream().map(Shot::shotId).toList());
+        }
+        return impact;
     }
 
     // 影响面取血缘与当前出场关系的并集。声线和锚点同时检查签收证据中实际绑定的引用。
-    public Impact preview(long project, Source source) {
+    public Impact evaluate(long project, Source source) {
         var run = runs.selectById(source.runId());
         if (run == null || run.getProjectId() != project) {
             throw SupervisionException.notFound("运行不存在");
@@ -189,7 +195,7 @@ public class ReshootPlanService {
                     state.state(), state.version(), lower, upper, plan == null ? null : plan.getRoutingDigest()));
         }
         Forecast schedule = run.getScheduleJson() == null ? null : epochs.forecast(project, run.getId());
-        int max = limit(project);
+        int max = freezes.limit(project);
         String scope = json.hash(Arrays.asList(source, affected, sourceRevision,
                 directive == null ? null : directive.getPatchActionsJson()));
         return new Impact(source, affected, scope, totals(project).spentActualUnits(),
@@ -219,7 +225,7 @@ public class ReshootPlanService {
         }
         epochs.requireOpen(epochs.lock(project, trial.getRunId(), trial.getRunEpoch()));
         governance.lockTargetsForUpdate(project, List.of(new TargetGovernanceService.TargetKey(TargetKinds.SHOT, trial.getShotId())));
-        var impact = preview(project, source(trial));
+        var impact = evaluate(project, source(trial));
         if (!trial.getScopeDigest().equals(impact.scopeDigest()) || !impact.scopeDigest().equals(input.scopeDigest())
                 || !trial.getTargetVersion().equals(input.targetVersion())
                 || !trial.getDependencyDigest().equals(input.dependencyDigest())) {
@@ -232,64 +238,100 @@ public class ReshootPlanService {
         return impact;
     }
 
-    public void requireDirective(long project, long id, List<Long> shots) {
-        if (shots.size() <= limit(project)) {
+    public void requireDirective(long project, long id, List<Long> ids) {
+        boolean large = ids.size() > freezes.limit(project);
+        var blocked = freezes.intersecting(project, ids);
+        if (!large && blocked.isEmpty()) {
             return;
         }
-        var approvals = trials.selectList(Wrappers.<RepresentativeTrial>lambdaQuery()
-                .eq(RepresentativeTrial::getProjectId, project).eq(RepresentativeTrial::getSourceKind, "directive")
-                .eq(RepresentativeTrial::getSourceId, id).eq(RepresentativeTrial::getStatus, "APPROVED")
-                .isNotNull(RepresentativeTrial::getApprovedBy).orderByDesc(RepresentativeTrial::getId));
-        for (var trial : approvals) {
-            var run = runs.selectById(trial.getRunId());
-            if (run == null || !"RUNNING".equals(run.getStatus()) || RunEpochService.epoch(run) != trial.getRunEpoch()) {
-                continue;
-            }
-            var current = preview(project, source(trial));
-            if (current.scopeDigest().equals(trial.getScopeDigest()) && !Boolean.TRUE.equals(current.deadlineBreach())
-                    && current.affectedShots().stream().map(Shot::shotId).sorted().toList().equals(shots)) {
-                return;
-            }
+        guard.requireOpen();
+        var approvals = approvals(project, null, null);
+        if (large && !approved(project, "directive", id, ids, approvals)) {
+            throw required();
         }
-        throw required();
+        requireCoverage(project, ids, blocked, approvals);
     }
 
     public void requireBulk(ProjectGenerationScope scope) {
-        if (scope.regenerate()) {
-            requireBulk(scope.projectId(), scope.productionRunId(), scope.runEpoch(), scope.targetIds());
-        }
+        requireBulk(scope.projectId(), scope.productionRunId(), scope.runEpoch(), scope.targetIds(), scope.regenerate());
     }
 
     public void requireProduction(long project, Long run, Long epoch, List<Long> ids) {
-        if (ids.size() > limit(project) && shots.selectByIds(ids).stream()
-                .anyMatch(s -> s.getGeneratedVideoUrl() != null || s.getVideoUrl() != null)) {
-            requireBulk(project, run, epoch, ids);
-        }
+        boolean existing = ids.size() > freezes.limit(project) && shots.selectByIds(ids).stream()
+                .anyMatch(shot -> shot.getGeneratedVideoUrl() != null || shot.getVideoUrl() != null);
+        requireBulk(project, run, epoch, ids, existing);
     }
 
-    private void requireBulk(long project, Long run, Long epoch, List<Long> ids) {
-        if (ids.size() <= limit(project)) {
+    private void requireBulk(long project, Long run, Long epoch, List<Long> ids, boolean regenerate) {
+        var blocked = freezes.intersecting(project, ids);
+        boolean large = regenerate && ids.size() > freezes.limit(project);
+        if (!large && blocked.isEmpty()) {
+            if (regenerate && (run != null || epoch != null) && !executable(project, run, epoch)) {
+                throw RunEpochService.stale();
+            }
             return;
         }
         guard.requireOpen();
         if (run == null || epoch == null) {
             throw required();
         }
-        var candidates = trials.selectList(Wrappers.<RepresentativeTrial>lambdaQuery()
-                .eq(RepresentativeTrial::getProjectId, project)
-                .eq(RepresentativeTrial::getRunId, run)
-                .eq(RepresentativeTrial::getRunEpoch, epoch)
-                .eq(RepresentativeTrial::getStatus, "APPROVED").isNotNull(RepresentativeTrial::getApprovedBy));
-        for (var trial : candidates) {
-            if ("directive".equals(trial.getSourceKind())) {
-                continue;
-            }
-            var impact = preview(project, source(trial));
-            if (trial.getScopeDigest().equals(impact.scopeDigest())
-                    && impact.affectedShots().stream().map(Shot::shotId).toList().containsAll(ids)) {
-                return;
+        var approvals = approvals(project, run, epoch);
+        requireCoverage(project, ids, blocked, approvals);
+        if (large && !approved(project, null, null, ids, approvals)) {
+            throw required();
+        }
+    }
+
+    private boolean executable(long project, Long runId, Long epoch) {
+        if (runId == null || epoch == null) {
+            return false;
+        }
+        var run = runs.selectById(runId);
+        return run != null && run.getProjectId() == project && "RUNNING".equals(run.getStatus())
+                && RunEpochService.epoch(run) == epoch
+                && (run.getScheduleJson() == null || !epochs.forecast(project, runId).breach());
+    }
+
+    private void requireCoverage(long project, List<Long> ids, List<ReshootFreeze> blocked,
+                                 List<RepresentativeTrial> approvals) {
+        for (var block : blocked) {
+            var targets = new HashSet<>(Arrays.asList(json.read(block.getShotIdsJson(), Long[].class)));
+            var intersection = ids.stream().filter(targets::contains).toList();
+            if (!approved(project, block.getSourceKind(), block.getSourceId(), intersection, approvals)) {
+                throw required();
             }
         }
-        throw required();
+    }
+
+    private List<RepresentativeTrial> approvals(long project, Long run, Long epoch) {
+        return trials.selectList(Wrappers.<RepresentativeTrial>lambdaQuery()
+                .eq(RepresentativeTrial::getProjectId, project)
+                .eq(run != null, RepresentativeTrial::getRunId, run)
+                .eq(epoch != null, RepresentativeTrial::getRunEpoch, epoch)
+                .eq(RepresentativeTrial::getStatus, "APPROVED")
+                .isNotNull(RepresentativeTrial::getApprovedBy).orderByDesc(RepresentativeTrial::getId));
+    }
+
+    private boolean approved(long project, String kind, Long id, List<Long> requested,
+                             List<RepresentativeTrial> approvals) {
+        for (var trial : approvals) {
+            if (kind != null && (!kind.equals(trial.getSourceKind()) || !id.equals(trial.getSourceId()))) {
+                continue;
+            }
+            if (kind == null && "directive".equals(trial.getSourceKind())) {
+                continue;
+            }
+            var run = runs.selectById(trial.getRunId());
+            if (run == null || run.getProjectId() != project || !"RUNNING".equals(run.getStatus())
+                    || RunEpochService.epoch(run) != trial.getRunEpoch()) {
+                continue;
+            }
+            var current = evaluate(project, source(trial));
+            if (trial.getScopeDigest().equals(current.scopeDigest()) && !Boolean.TRUE.equals(current.deadlineBreach())
+                    && current.affectedShots().stream().map(Shot::shotId).toList().containsAll(requested)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

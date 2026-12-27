@@ -9,6 +9,9 @@ import com.stonewu.fusion.service.supervision.ReshootPlanService;
 import com.stonewu.fusion.service.supervision.GroupedSignOffService;
 import com.stonewu.fusion.entity.supervision.director.CritiqueRule;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.supervision.LayeredModelDefaultPolicyService;
 import com.stonewu.fusion.service.supervision.FormalAdmissionService;
@@ -58,6 +61,13 @@ import java.util.Map;
 @RequestMapping("/api/supervision/projects/{projectId}")
 @RequiredArgsConstructor
 public class SupervisionController {
+
+    private final SupervisionExceptionHandler errors;
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<CommonResult<Map<String, Object>>> invalidRequest() {
+        return errors.handleSupervisionException(SupervisionException.invalid("请检查请求中的编号、列表和字段格式"));
+    }
 
     private final DirectorDeskService desk;
     private final OrcaApprovalBridge bridge;
@@ -549,8 +559,10 @@ public class SupervisionController {
     @PostMapping("/lineage/impact")
     public CommonResult<ReshootPlanService.Impact> impact(@PathVariable long projectId,
             @RequestBody ReshootPlanService.Source source) {
-        access.requireProject(projectId, actors.current());
-        return CommonResult.success(plans.preview(projectId, source));
+        var actor = actors.current();
+        access.requireProject(projectId, actor);
+        return CommonResult.success(access.canEditProject(projectId, actor)
+                ? plans.preview(projectId, source) : plans.evaluate(projectId, source));
     }
 
     public record ReshootPolicy(int maxDirectBulkReshootShots) {

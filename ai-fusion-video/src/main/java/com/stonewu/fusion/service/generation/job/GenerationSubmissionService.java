@@ -250,7 +250,12 @@ public class GenerationSubmissionService {
         }
         contexts.prepare(task, context);
         if (task.getShotId() != null) {
-            task.setDependencyDigest(boundDigest(context, task.getShotId(), task.getDependencyDigest()));
+            var scope = projectScope(context);
+            if (scope != null) {
+                task.setProductionRunId(scope.productionRunId());
+                task.setRunEpoch(scope.runEpoch());
+                task.setDependencyDigest(routeDigest(scope, task.getShotId()));
+            }
         }
         var binding = task.getGuideAssetItemId() == null ? dispatch.video(task, frozen, context.agentRunId())
                 : dispatch.assetPreview(task, frozen, context, nodeRunId);
@@ -303,16 +308,28 @@ public class GenerationSubmissionService {
         return jobs.submission(submissionId);
     }
 
-    private String boundDigest(ResourceCommandContext context, long targetId, String supplied) {
+    private ProjectGenerationScope projectScope(ResourceCommandContext context) {
         if (context.agentRunId() == null) {
-            return supplied;
+            return null;
         }
         String root = resolveRootRunId(context.agentRunId());
         if (!root.startsWith(ProjectGenerationScope.RUN_ID_PREFIX)) {
-            return supplied;
+            return null;
         }
         var scope = ProjectGenerationScope.fromRun(agentRunMapper.selectByRunId(root), json);
-        if (scope == null || scope.routeDigests() == null || !scope.routeDigests().containsKey(targetId)) {
+        if (scope == null) {
+            throw GenerationJobException.invalid("请重新确认批次的生成范围");
+        }
+        return scope;
+    }
+
+    private String boundDigest(ResourceCommandContext context, long targetId, String supplied) {
+        var scope = projectScope(context);
+        return scope == null ? supplied : routeDigest(scope, targetId);
+    }
+
+    private String routeDigest(ProjectGenerationScope scope, long targetId) {
+        if (scope.routeDigests() == null || !scope.routeDigests().containsKey(targetId)) {
             throw GenerationJobException.invalid("请重新确认生成目标与路由计划");
         }
         return scope.routeDigests().get(targetId);

@@ -9,6 +9,6 @@ public final class OverrideRedaction {
     }
 
     public static String clean(String input) {
-        return PRIVATE.matcher(input).replaceAll("[已脱敏]");
+        return input == null ? null : PRIVATE.matcher(input).replaceAll("[已脱敏]");
     }
 }
