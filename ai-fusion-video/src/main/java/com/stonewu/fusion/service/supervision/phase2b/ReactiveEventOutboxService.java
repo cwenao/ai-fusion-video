@@ -21,6 +21,7 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.system.ConfigSecrets;
+import com.stonewu.fusion.service.supervision.OverrideRedaction;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -196,7 +197,7 @@ public class ReactiveEventOutboxService {
                 .eventType(normalizedType)
                 .aggregateKind(aggregateKind.trim())
                 .aggregateId(aggregateId)
-                .payloadJson(json.write(body))
+                .payloadJson(OverrideRedaction.clean(json.write(body)))
                 .status("PENDING")
                 .attemptCount(0)
                 .maxAttempts(DEFAULT_MAX_ATTEMPTS)
@@ -584,7 +585,7 @@ public class ReactiveEventOutboxService {
             return new Outcome("DELIVERED", nextAttemptNo, LocalDateTime.now(), null, List.of());
         }
 
-        String envelopeJson = buildWebhookEnvelope(event);
+        String envelopeJson = OverrideRedaction.clean(buildWebhookEnvelope(event));
         List<DeliveryAttemptRecord> attemptLogs = new ArrayList<>();
         boolean allSucceeded = true;
         String lastErr = null;

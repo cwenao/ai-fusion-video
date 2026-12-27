@@ -90,7 +90,7 @@ class OpsObservabilityIT extends ConfigSecuritySupport {
             var handler = (StatementHandler) invocation.getTarget();
             String sql = handler.getBoundSql().getSql();
             if (sql.contains("AS timed_out") || sql.contains("AS stalled") || sql.contains("AS overdue")
-                    || sql.contains("AS occurred_at")) {
+                    || sql.contains("AS oldest_undelivered_age_seconds") || sql.contains("AS occurred_at")) {
                 Statement statement = (Statement) invocation.getArgs()[0];
                 assertThat(TransactionSynchronizationManager.isCurrentTransactionReadOnly()).isTrue();
                 assertThat(statement.getConnection().isReadOnly()).isTrue();
@@ -172,7 +172,7 @@ class OpsObservabilityIT extends ConfigSecuritySupport {
         assertThat(response.getStatusCode().value()).as(response.getBody()).isEqualTo(200);
         headers(response);
         assertThat(response.getHeaders().getPragma()).isEqualTo("no-cache");
-        assertThat(check.validated.get() - before).isEqualTo(5);
+        assertThat(check.validated.get() - before).isEqualTo(6);
         var body = json.readTree(response.getBody());
         assertThat(body.size()).isEqualTo(6);
         assertThat(body.required("schema_version").asText()).isEqualTo("1.0");
@@ -181,7 +181,7 @@ class OpsObservabilityIT extends ConfigSecuritySupport {
         assertThat(body.required("health")).isEqualTo(json.readTree("""
                 {"status":"UP","database":"UP","redis":"UP"}
                 """));
-        assertThat(body.required("queues").size()).isEqualTo(4);
+        assertThat(body.required("queues").size()).isEqualTo(5);
         assertThat(body.toString()).doesNotContain(":null", "NaN", "Infinity", TOKEN, "leak");
         return body;
     }
@@ -233,6 +233,7 @@ class OpsObservabilityIT extends ConfigSecuritySupport {
                  "afv_generation_submission":{"total":4,
                   "by_state":{"QUEUED":1,"RUNNING":1,"SUCCEEDED":1,"CANCEL_REQUESTED":1},
                   "stalled_count":2,"stalled_threshold_seconds":7200},
+                 "afv_event_outbox":{"pending_count":0,"dead_letter_count":0,"oldest_undelivered_age_seconds":0},
                  "afv_async_outbox":{"total":3,"by_state":{"PENDING":2,"DELIVERED":1},
                   "pending_count":2,"high_attempt_active_count":1,"overdue_pending_count":1}}
                 """));

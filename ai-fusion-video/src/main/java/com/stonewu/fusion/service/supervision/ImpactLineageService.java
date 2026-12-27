@@ -42,6 +42,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
@@ -293,6 +294,28 @@ public class ImpactLineageService {
         return lineageMapper.selectList(Wrappers.<TargetLineageEntity>lambdaQuery()
                 .eq(TargetLineageEntity::getProjectId, projectId)
                 .orderByAsc(TargetLineageEntity::getId));
+    }
+
+    List<StoryboardItem> affectedShots(long project, String kind, long id) {
+        var all = storyboardItemMapper.projectShots(project);
+        if ("global".equals(kind) && project == id) {
+            return all;
+        }
+        var linked = new HashSet<>(downstream(project, kind, id));
+        var cast = new HashSet<Long>();
+        if (TargetKinds.ASSET.equals(kind)) {
+            assetItemMapper.selectList(Wrappers.<AssetItem>lambdaQuery().eq(AssetItem::getAssetId, id))
+                    .forEach(item -> cast.add(item.getId()));
+        } else if (TargetKinds.ASSET_ITEM.equals(kind)) {
+            cast.add(id);
+        }
+        return all.stream().filter(shot -> linked.contains(new NodeKey(TargetKinds.SHOT, shot.getId()))
+                || TargetKinds.STORYBOARD_SCENE.equals(kind) && Objects.equals(id, shot.getStoryboardSceneId())
+                || TargetKinds.STORYBOARD_EPISODE.equals(kind) && Objects.equals(id, shot.getStoryboardEpisodeId())
+                || TargetKinds.STORYBOARD.equals(kind) && Objects.equals(id, shot.getStoryboardId())
+                || TargetKinds.SHOT.equals(kind) && id == shot.getId()
+                || cast.contains(shot.getSceneAssetItemId()) || parseIds(shot.getCharacterIds()).stream().anyMatch(cast::contains)
+                || parseIds(shot.getPropIds()).stream().anyMatch(cast::contains)).toList();
     }
 
     List<NodeKey> downstream(Long projectId, String normalizedSource, Long sourceId) {

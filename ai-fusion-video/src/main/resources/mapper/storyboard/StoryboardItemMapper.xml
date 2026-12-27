@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper">
+    <select id="projectShots" resultType="com.stonewu.fusion.entity.storyboard.StoryboardItem">
+        SELECT i.* FROM afv_storyboard_item i JOIN afv_storyboard b ON i.storyboard_id = b.id
+        WHERE b.project_id = #{projectId} AND b.deleted = FALSE AND i.deleted = FALSE
+        ORDER BY i.storyboard_episode_id, i.storyboard_scene_id, i.sort_order, i.id
+    </select>
     <sql id="episodePredicate">
         WHERE (storyboard_episode_id = #{episodeId} OR storyboard_scene_id IN (
             SELECT id FROM afv_storyboard_scene WHERE episode_id = #{episodeId} AND deleted = FALSE

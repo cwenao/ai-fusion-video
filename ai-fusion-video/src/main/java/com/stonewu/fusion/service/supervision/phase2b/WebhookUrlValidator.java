@@ -41,7 +41,7 @@ public class WebhookUrlValidator {
         policy = new OutboundPolicy(allowed);
     }
 
-    OkHttpClient client() {
+    public OkHttpClient client() {
         return OutboundHttp.guard(new OkHttpClient.Builder(), policy)
                 .connectTimeout(Duration.ofSeconds(5))
                 .readTimeout(Duration.ofSeconds(30))

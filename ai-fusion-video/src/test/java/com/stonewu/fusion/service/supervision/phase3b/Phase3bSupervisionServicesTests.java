@@ -3,6 +3,7 @@ package com.stonewu.fusion.service.supervision.phase3b;
 import com.stonewu.fusion.service.supervision.BlindLabelCalibrationService;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import com.stonewu.fusion.service.supervision.LayeredModelDefaultPolicyService;
+import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.stonewu.fusion.service.supervision.ApprovalScope;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -142,6 +143,10 @@ class Phase3bSupervisionServicesTests {
                 inboxService, providerOf(null), providerOf(null), mediaHelper, ownershipHelper, null, json);
 
         ReflectionTestUtils.setField(router, "policy", mock(LayeredModelDefaultPolicyService.class));
+        // 换模型重编译时仍须带上当前生效的导演约束，并将约束快照纳入报价签名。
+        var critique = mock(CritiqueRulePromotionService.class);
+        when(critique.constraints(10L, 55L)).thenReturn(List.of("保持轴线方向"));
+        ReflectionTestUtils.setField(router, "critiqueRules", critique);
         when(ownershipHelper.findOwnedShot(10L, 55L)).thenReturn(StoryboardItem.builder().id(55L).version(7).duration(BigDecimal.valueOf(4)).build());
         PromptShotSpecEntity spec = PromptShotSpecEntity.builder()
                 .subjectVariantAnchors("林墨穿黑色风衣")
@@ -210,6 +215,8 @@ class Phase3bSupervisionServicesTests {
         assertThat(step1.fellBack()).isTrue();
         assertThat(step1.exhaustedEscalated()).isFalse();
         assertThat(step1.plan().selectedModelCode()).isEqualTo("H3_STANDARD");
+        assertThat(step1.plan().compiledDialectPrompt()).contains("保持轴线方向");
+        assertThat(step1.plan().frozenQuote()).containsKey("critiqueDigest");
         assertThat(step1.updatedProfile().smoothedWinRate()).isEqualByComparingTo(BigDecimal.valueOf(0.6000));
 
         // 第二次再失败 -> 降级链耗尽升级人类决策台

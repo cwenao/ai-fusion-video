@@ -37,6 +37,7 @@ import java.util.Set;
 
 import static com.stonewu.fusion.service.canvas.model.CanvasValueType.*;
 import static com.stonewu.fusion.service.mcp.McpProjectValues.id;
+import com.stonewu.fusion.service.supervision.OverrideRedaction;
 import static com.stonewu.fusion.service.mcp.McpProjectValues.ids;
 import static com.stonewu.fusion.service.resource.AssetFields.IMAGE_PROMPT;
 
@@ -51,26 +52,38 @@ class McpProjectTools {
     @Autowired
     private ProjectReadModel readModel;
 
+    private static long resourceNumber(String value) {
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException invalid) {
+            throw McpProjectFailure.invalid("uri", "资源编号或分页参数超出范围");
+        }
+    }
+
     ReadResourceResult read(Grant grant, String uri) {
         var match = RESOURCE.matcher(uri);
         if (!match.matches()) {
             throw McpProjectFailure.invalid("uri", "资源地址无效");
         }
-        long project = match.group(1) == null ? grant.projectId() : Long.parseLong(match.group(1));
+        long project = match.group(1) == null ? grant.projectId() : resourceNumber(match.group(1));
         credentials.recheckRead(grant, project);
         Map<String, Long> params = new LinkedHashMap<>();
         if (match.group(3) != null) {
             for (String pair : match.group(3).split("&", -1)) {
                 var field = pair.split("=", -1);
                 if (field.length != 2 || !Set.of("limit", "cursor", "runId").contains(field[0])
-                        || !field[1].matches("[0-9]{1,19}") || params.put(field[0], Long.parseLong(field[1])) != null) {
+                        || !field[1].matches("[0-9]{1,19}") || params.put(field[0], resourceNumber(field[1])) != null) {
                     throw McpProjectFailure.invalid("uri", "资源分页参数无效");
                 }
             }
         }
+        if (params.getOrDefault("runId", 1L) == 0L || params.getOrDefault("limit", 50L) < 1
+                || params.getOrDefault("limit", 50L) > 100) {
+            throw McpProjectFailure.invalid("uri", "请检查批次编号，每页数量应为 1 至 100");
+        }
         var page = readModel.read(project, match.group(2), params.get("runId"), params.getOrDefault("cursor", 0L),
-                Math.toIntExact(params.getOrDefault("limit", 50L)));
-        return new ReadResourceResult(List.of(new TextResourceContents(uri, "application/json", json.write(page))));
+                params.getOrDefault("limit", 50L).intValue());
+        return new ReadResourceResult(List.of(new TextResourceContents(uri, "application/json", OverrideRedaction.clean(json.write(page)))));
     }
 
     private final McpProjectCredentials credentials;

@@ -41,6 +41,8 @@ import com.stonewu.fusion.service.supervision.FormalAdmissionService;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import com.stonewu.fusion.service.supervision.ReshootPlanService;
+import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
 
 @Service
 @RequiredArgsConstructor
@@ -51,6 +53,8 @@ public class PaidDispatchService {
     private final ChargeLedgerService charges;
     private final RunEpochService epochs;
     private final DispatchGuard guard;
+    private final ReshootPlanService reshoots;
+    private final CritiqueRulePromotionService critiqueRules;
     private final GenerationModelSnapshot models;
     private final FormalAdmissionService admission;
     private final ShotTierRoutingPlanMapper routes;
@@ -115,6 +119,10 @@ public class PaidDispatchService {
         }
         var selected = model.orElseThrow(this::exhausted);
         var quote = json.read(plan.getFrozenQuoteJson(), JsonNode.class);
+        var rules = critiqueRules.constraints(project, shot);
+        if (rules.isEmpty() ? quote.has("critiqueDigest") : !json.hash(rules).equals(quote.path("critiqueDigest").asText())) {
+            throw stale();
+        }
         if (quote.path("modelId").asLong() != selected.getId()
                 || quote.path("apiConfigId").asLong() != selected.getApiConfigId()) {
             throw stale();
@@ -230,6 +238,9 @@ public class PaidDispatchService {
         }
         var ids = task.getProductionShots() == null ? List.of(task.getShotId())
                 : List.copyOf(task.getProductionShots().keySet());
+        if (ids.size() > 1) {
+            reshoots.requireProduction(task.getProjectId(), task.getProductionRunId(), task.getRunEpoch(), ids);
+        }
         var plans = new ArrayList<ShotTierRoutingPlanEntity>();
         for (long id : ids) {
             var route = select(task.getProjectId(), id, run, frozen == null && task.getDependencyDigest() == null);

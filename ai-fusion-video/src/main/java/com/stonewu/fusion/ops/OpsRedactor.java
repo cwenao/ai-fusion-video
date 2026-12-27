@@ -17,6 +17,7 @@ public final class OpsRedactor {
     private static final String SEPARATOR = "[\\s\"'：:=,，\\-【\\[（(]*+";
     private static final String CODE = "(?=[a-z0-9]{0,11}[0-9])[a-z0-9]{4,12}(?![a-z0-9])";
     private static final List<Pattern> SECRETS = List.of(
+            sensitive("ovr-[0-9a-f]{32}|x-fusion-override-token"),
             sensitive("\\b(?:Bearer|Basic)\\s+[^\\s\"',;<>]+"),
             sensitive("://[^\\s/?#@]+@"),
             sensitive("[?&](?:" + KEYS + "|key|code)=[^\\s&#\"']*"),

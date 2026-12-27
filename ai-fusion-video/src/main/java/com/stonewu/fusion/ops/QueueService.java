@@ -29,7 +29,7 @@ public class QueueService {
     @Transactional(readOnly = true, timeout = 5)
     public QueueSummary snapshot(QueueSummary.Health health) {
         String checkedAt = Instant.now().toString();
-        var queues = new QueueSummary.Queues(media(), remote(), submissions(), outbox());
+        var queues = new QueueSummary.Queues(media(), remote(), submissions(), outbox(), mapper.events());
         var errors = mapper.recentErrors().stream().map(row -> new QueueSummary.RecentError(
                 row.source(), row.jobId(), row.state(), redactor.clean(row.code()), redactor.clean(row.message()),
                 row.occurredAt().toInstant(ZoneOffset.UTC).toString())).toList();

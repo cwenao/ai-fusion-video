@@ -23,6 +23,7 @@ import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import java.util.function.Supplier;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
+import com.stonewu.fusion.service.supervision.ReshootPlanService;
 import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.controller.ai.vo.AiChatReqVO;
@@ -62,6 +63,8 @@ import static com.stonewu.fusion.service.mcp.McpProjectValues.ids;
 class McpProjectGeneration {
     @Autowired
     private DispatchGuard dispatchGuard;
+    @Autowired
+    private ReshootPlanService reshoots;
 
     @Autowired
     private PaidDispatchService paid;
@@ -271,6 +274,9 @@ class McpProjectGeneration {
                 scope.regenerate(), scope.requestHash(), scope.principalKey(), digests,
                 args.hasNonNull("productionRunId") ? id(args, "productionRunId") : null,
                 args.hasNonNull("runEpoch") ? args.path("runEpoch").asLong() : null);
+        if (scope.pipeline() == ProjectMediaPipeline.VIDEO && scope.regenerate() && scope.targetIds().size() > 1) {
+            reshoots.requireBulk(scope);
+        }
         paid.verifyRun(grant.projectId(), scope.productionRunId(), scope.runEpoch());
         idempotencyLedger.bindGeneration(grant.projectId(), tool.toolName(), rawRequestId, runId, targets);
         dispatchGuard.requireOpen();

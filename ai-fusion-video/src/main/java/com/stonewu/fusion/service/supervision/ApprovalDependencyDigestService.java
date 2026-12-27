@@ -28,6 +28,9 @@ import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.supervision.MediaPrecheckMapper;
 import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
+import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
+import com.stonewu.fusion.entity.supervision.phase2b.ProductionRunEntity;
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.BibleSceneRigMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.PromptShotSpecMapper;
@@ -87,6 +90,7 @@ public class ApprovalDependencyDigestService {
     private final PerformanceDialogueTrackMapper performance;
     private final VoiceCastBindingMapper voices;
     private final ProjectBudgetMapper budgets;
+    private final ProductionRunMapper productionRuns;
     private final BudgetPoolAllocationMapper pools;
     private final ShotTierRoutingPlanMapper routes;
     private final AutonomyGovernancePolicyMapper policies;
@@ -417,6 +421,14 @@ public class ApprovalDependencyDigestService {
             return evidence(BUDGET_QUOTA, project, budget.isEmpty() ? 0 : budget.getFirst().getVersion(),
                     Arrays.asList(budget, project(pools, project), project(routes, project), row.getRequestedBudgetUnits()));
         }
+        if ("SCHEDULE_DEADLINE_BREACH".equals(row.getCategory())) {
+            long id = json.read(row.getEvidenceJson(), JsonNode.class).path("runId").asLong();
+            var current = productionRuns.selectByIdForUpdate(id);
+            if (current == null || current.getProjectId() != project || !row.getId().equals(current.getHoldDecisionId())) {
+                throw stale();
+            }
+            return schedule(current, current.getVersion(), RunEpochService.epoch(current));
+        }
         if (kind == null && ids.isEmpty() && "REWORK_LIMIT".equals(row.getCategory())) {
             var header = resources.require(CanvasValueType.PROJECT, project, false);
             return evidence(NARRATIVE, project, header.version(), Arrays.asList(header, json.read(row.getEvidenceJson(), JsonNode.class)));
@@ -451,7 +463,21 @@ public class ApprovalDependencyDigestService {
 
     public void bind(DecisionInboxEntity row, List<Long> ids) {
         lockTargets(row, ids);
-        Evidence value = decision(row, ids);
+        bindEvidence(row, decision(row, ids));
+    }
+
+    // 暂停事务会推进一次批次版本及代次，必须签收暂停后的确切交付计划。
+    public void bindScheduleHold(DecisionInboxEntity row, ProductionRunEntity run) {
+        bindEvidence(row, schedule(run, Math.incrementExact(run.getVersion()),
+                Math.incrementExact(RunEpochService.epoch(run))));
+    }
+
+    private Evidence schedule(ProductionRunEntity run, int version, long epoch) {
+        return evidence(NARRATIVE, run.getProjectId(), version, Map.of("runId", run.getId(),
+                "runEpoch", epoch, "schedule", json.read(run.getScheduleJson(), JsonNode.class)));
+    }
+
+    private void bindEvidence(DecisionInboxEntity row, Evidence value) {
         row.setTargetVersion(value.targetVersion());
         row.setApprovalScope(value.scope().name());
         row.setDependencyDigest(value.dependencyDigest());

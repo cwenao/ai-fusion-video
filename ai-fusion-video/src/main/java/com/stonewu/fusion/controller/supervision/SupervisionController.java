@@ -1,6 +1,14 @@
 package com.stonewu.fusion.controller.supervision;
 
 import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.DirectorDeskService;
+import com.stonewu.fusion.service.supervision.OrcaApprovalBridge;
+import com.stonewu.fusion.service.supervision.RepresentativeTrialService;
+import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
+import com.stonewu.fusion.service.supervision.ReshootPlanService;
+import com.stonewu.fusion.service.supervision.GroupedSignOffService;
+import com.stonewu.fusion.entity.supervision.director.CritiqueRule;
+import org.springframework.web.bind.annotation.RequestHeader;
 import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.supervision.LayeredModelDefaultPolicyService;
 import com.stonewu.fusion.service.supervision.FormalAdmissionService;
@@ -51,6 +59,12 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class SupervisionController {
 
+    private final DirectorDeskService desk;
+    private final OrcaApprovalBridge bridge;
+    private final RepresentativeTrialService trials;
+    private final CritiqueRulePromotionService rules;
+    private final GroupedSignOffService groups;
+    private final ReshootPlanService plans;
     private final CanvasActorResolver actors;
     private final CanvasAccessPolicy access;
     private final TargetGovernanceService governanceService;
@@ -142,7 +156,7 @@ public class SupervisionController {
         boolean humanAction = access.canManageProject(projectId, actor);
         leaseService.requireWriteAllowed(projectId, req.targetKind(), req.targetId(),
                 SupervisionRequestContext.current().holderId());
-        return CommonResult.success(governanceService.transition(
+        return CommonResult.success(governanceService.transitionFromSite(
                 projectId,
                 req.targetKind(),
                 req.targetId(),
@@ -492,5 +506,133 @@ public class SupervisionController {
                 req.imageUnitCost(),
                 req.videoUnitCost(),
                 req.hardStopEnabled(), req.audioQuoteUpperBound()));
+    }
+
+    private CanvasActor manager(long project) {
+        var actor = actors.current();
+        SupervisionApproval.requireManager(access.canManageProject(project, actor));
+        return actor;
+    }
+
+    @GetMapping("/director/progress")
+    public CommonResult<DirectorDeskService.Progress> progress(@PathVariable long projectId,
+            @RequestParam(required = false) Long runId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(desk.progress(projectId, runId));
+    }
+
+    @GetMapping("/director/decisions")
+    public CommonResult<List<DirectorDeskService.Card>> cards(@PathVariable long projectId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(desk.decisions(projectId));
+    }
+
+    @GetMapping("/director/review")
+    public CommonResult<DirectorDeskService.Review> review(@PathVariable long projectId, @RequestParam long episodeId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(desk.review(projectId, episodeId));
+    }
+
+    @GetMapping("/signoff/groups")
+    public CommonResult<List<GroupedSignOffService.Group>> previewGroups(@PathVariable long projectId,
+            @RequestParam long episodeId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(groups.preview(projectId, episodeId));
+    }
+
+    @PostMapping("/signoff/groups")
+    public CommonResult<List<GroupedSignOffService.Result>> signGroups(@PathVariable long projectId,
+            @RequestBody GroupedSignOffService.Request request) {
+        return CommonResult.success(groups.submit(projectId, request, manager(projectId).userId()));
+    }
+
+    @PostMapping("/lineage/impact")
+    public CommonResult<ReshootPlanService.Impact> impact(@PathVariable long projectId,
+            @RequestBody ReshootPlanService.Source source) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(plans.preview(projectId, source));
+    }
+
+    public record ReshootPolicy(int maxDirectBulkReshootShots) {
+    }
+
+    @PutMapping("/lineage/reshoot-policy")
+    public CommonResult<Boolean> configureReshoots(@PathVariable long projectId, @RequestBody ReshootPolicy policy) {
+        manager(projectId);
+        plans.configure(projectId, policy.maxDirectBulkReshootShots());
+        return CommonResult.success(true);
+    }
+
+    @PostMapping("/tournaments/representative")
+    public CommonResult<RepresentativeTrialService.Comparison> trial(@PathVariable long projectId,
+            @RequestBody RepresentativeTrialService.Request request) {
+        var actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        return CommonResult.success(trials.create(projectId, request, actor));
+    }
+
+    @GetMapping("/tournaments/{sessionId}/compare")
+    public CommonResult<RepresentativeTrialService.Comparison> compare(@PathVariable long projectId,
+            @PathVariable long sessionId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(trials.compare(projectId, sessionId));
+    }
+
+    @PostMapping("/lineage/approve-representative")
+    public CommonResult<ReshootPlanService.Impact> approve(@PathVariable long projectId,
+            @RequestBody ReshootPlanService.Approval request) {
+        return CommonResult.success(plans.approve(projectId, request, manager(projectId).userId()));
+    }
+
+    @PostMapping("/critique-rules")
+    public CommonResult<CritiqueRulePromotionService.View> draft(@PathVariable long projectId,
+            @RequestBody CritiqueRulePromotionService.Draft input) {
+        var actor = actors.current();
+        access.requireProjectEditor(projectId, actor);
+        return CommonResult.success(rules.draft(projectId, input, actor.userId()));
+    }
+
+    @GetMapping("/critique-rules")
+    public CommonResult<List<CritiqueRule>> rules(@PathVariable long projectId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(rules.list(projectId, null));
+    }
+
+    @GetMapping("/critique-rules/{ruleId}")
+    public CommonResult<CritiqueRulePromotionService.View> replay(@PathVariable long projectId,
+            @PathVariable long ruleId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(rules.get(projectId, ruleId));
+    }
+
+    @PostMapping("/critique-rules/{ruleId}/activate")
+    public CommonResult<CritiqueRulePromotionService.View> activate(@PathVariable long projectId,
+            @PathVariable long ruleId, @RequestBody CritiqueRulePromotionService.Confirmation input) {
+        return CommonResult.success(rules.change(projectId, ruleId, input, true));
+    }
+
+    @PostMapping("/critique-rules/{ruleId}/revoke")
+    public CommonResult<CritiqueRulePromotionService.View> revoke(@PathVariable long projectId,
+            @PathVariable long ruleId, @RequestBody CritiqueRulePromotionService.Confirmation input) {
+        return CommonResult.success(rules.change(projectId, ruleId, input, false));
+    }
+
+    @PutMapping("/external-approvals/channel")
+    public CommonResult<Boolean> channel(@PathVariable long projectId, @RequestBody OrcaApprovalBridge.Channel input) {
+        manager(projectId);
+        bridge.configure(projectId, input);
+        return CommonResult.success(true);
+    }
+
+    @PutMapping("/external-approvals/bindings")
+    public CommonResult<Boolean> binding(@PathVariable long projectId, @RequestBody OrcaApprovalBridge.Binding input) {
+        bridge.bind(projectId, input, manager(projectId).userId());
+        return CommonResult.success(true);
+    }
+
+    @PostMapping("/external-approvals/callback")
+    public CommonResult<OrcaApprovalBridge.Receipt> callback(@PathVariable long projectId,
+            @RequestHeader(value = "X-Fusion-Signature", required = false) String signature, @RequestBody String raw) {
+        return CommonResult.success(bridge.callback(projectId, signature, raw));
     }
 }

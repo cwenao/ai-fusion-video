@@ -2,6 +2,7 @@ package com.stonewu.fusion.service.supervision.phase3b;
 
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.FormalAdmissionService;
+import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
 import com.stonewu.fusion.service.supervision.SupervisionPrincipalResolver;
 import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
@@ -72,6 +73,8 @@ import java.util.function.Supplier;
  */
 @Service
 public class ModelTierCapabilityRouterService {
+    @Autowired
+    private CritiqueRulePromotionService critiqueRules;
     @Autowired
     private FormalAdmissionService admission;
 
@@ -1311,6 +1314,11 @@ public class ModelTierCapabilityRouterService {
         quote.put("unitPrice", model.getCostUnitsPerSec());
         quote.put("estimatedUnits", plan.getEstimatedComputeUnits());
         quote.put("branches", plan.getTournamentBranchCount());
+        var constraints = critiqueRules.constraints(plan.getProjectId(), shot.getId());
+        if (!constraints.isEmpty()) {
+            quote.put("critiqueDigest", json.hash(constraints));
+            plan.setCompiledDialectPrompt(plan.getCompiledDialectPrompt() + "\n导演约束：" + String.join("\n", constraints));
+        }
         if (policy.hasVideoCatalog(plan.getProjectId())
                 && !"STATIC_25D_MOTION".equals(model.getGenerationMode())) {
             var selected = policy.video(plan.getProjectId(), plan.getSelectedModelCode())

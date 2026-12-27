@@ -53,6 +53,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -384,7 +385,35 @@ public class AutonomyPolicyAndScreeningService {
             Long tournamentSessionId,
             Long winnerCandidateId,
             Integer targetVersion,
+            String dependencyDigest,
+            List<PartialSignOffService.TargetItemRef> range) {
+        public SubmitScreeningActionRequest(
+            Long episodeId,
+            Long manifestId,
+            String screeningMediaId,
+            Long episodeTimecodeMs,
+            Long fallbackShotId,
+            SurgicalRepairRouterService.RegionBox regionBox,
+            String actionType,
+            String directorComment,
+            List<String> defectTags,
+            String preferredRepairLevel,
+            Boolean alsoCalibrateTaste,
+            String tasteOverrideType,
+            String tasteDimension,
+            String tasteTag,
+            Integer tasteScoreDelta,
+            Long tournamentSessionId,
+            Long winnerCandidateId,
+            Integer targetVersion,
             String dependencyDigest) {
+            this(episodeId, manifestId, screeningMediaId, episodeTimecodeMs,
+                    fallbackShotId, regionBox, actionType, directorComment,
+                    defectTags, preferredRepairLevel, alsoCalibrateTaste, tasteOverrideType,
+                    tasteDimension, tasteTag, tasteScoreDelta, tournamentSessionId,
+                    winnerCandidateId, targetVersion, dependencyDigest, null);
+        }
+
     }
 
     public record ScreeningActionResult(
@@ -1127,18 +1156,30 @@ public class AutonomyPolicyAndScreeningService {
                             req.tasteScoreDelta()),
                     actorId);
         } else if ("BATCH_SIGN_OFF_RANGE".equals(actionType)) {
-            if (resolvedShotId == null) {
-                throw SupervisionException.invalid("批量放行需要指定有效时间码或 fallbackShotId");
+            List<PartialSignOffService.TargetItemRef> range = req.range();
+            if (range == null && resolvedShotId != null) {
+                range = List.of(new PartialSignOffService.TargetItemRef(TargetKinds.SHOT, resolvedShotId,
+                        req.directorComment(), req.targetVersion(), req.dependencyDigest()));
             }
-            partialSignOffService.batchSignOff(
-                    projectId,
-                    new PartialSignOffService.BatchSignOffRequest(
-                            List.of(new PartialSignOffService.TargetItemRef(
-                                    TargetKinds.SHOT, resolvedShotId, req.directorComment(),
-                                    req.targetVersion(), req.dependencyDigest())),
-                            List.of(),
-                            humanAction),
-                    actorId);
+            if (range == null || range.isEmpty()) {
+                throw SupervisionException.invalid("请选择待签收镜头");
+            }
+            var ids = new HashSet<Long>();
+            for (var ref : range) {
+                if (ref == null || !TargetKinds.SHOT.equals(ref.targetKind()) || ref.targetId() == null
+                        || !ids.add(ref.targetId())) {
+                    throw SupervisionException.invalid("请检查签收镜头清单");
+                }
+                var shot = ownershipHelper.findOwnedShot(projectId, ref.targetId());
+                if (shot == null || req.episodeId() != null && !req.episodeId().equals(shot.getStoryboardEpisodeId())) {
+                    throw SupervisionException.invalid("签收镜头不属于所选分集");
+                }
+            }
+            if (resolvedShotId != null && !ids.contains(resolvedShotId)) {
+                throw SupervisionException.invalid("签收范围须包含当前镜头");
+            }
+            partialSignOffService.batchSignOff(projectId,
+                    new PartialSignOffService.BatchSignOffRequest(range, List.of(), humanAction), actorId);
             signedOffRange = true;
         } else if ("SWAP_TOURNAMENT_WINNER".equals(actionType)) {
             if (tournamentService == null

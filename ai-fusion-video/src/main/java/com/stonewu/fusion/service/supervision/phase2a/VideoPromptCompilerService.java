@@ -24,6 +24,7 @@ import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMaste
 import com.stonewu.fusion.service.supervision.phase3a.SpatialStageBlockingService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -49,6 +50,8 @@ import java.util.regex.Pattern;
  */
 @Service
 public class VideoPromptCompilerService {
+    @Autowired
+    private CritiqueRulePromotionService critiqueRules;
     @Autowired
     private StoryboardMutationGateway gateway;
 
@@ -574,6 +577,9 @@ public class VideoPromptCompilerService {
         }
 
         String compiledPrompt = renderDeterministicPrompt(profileCode, durationSec, resolvedSlots, orderedRefs);
+        for (String rule : critiqueRules.constraints(projectId, req.shotId())) {
+            compiledPrompt += "\n导演约束：" + rule;
+        }
         String snapshotHash = sha256(json.write(Map.of(
                 "modelProfile", profileCode,
                 "targetDurationSec", round2(durationSec),
