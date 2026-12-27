@@ -1,149 +1,185 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Clapperboard, Compass, Radar, SlidersHorizontal } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
+import { Activity, Clapperboard, Inbox, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import {
-  SUPERVISION_GROUPS,
-  type SupervisionGroupKey,
-  type SupervisionTabKey,
-} from "@/lib/supervision-navigation";
-import {
-  buildTriModeLaneMap,
-  classifyTabToTriModeLane,
-  primaryTabs,
-  TRI_MODE_LANES,
-  type TriModeLaneKey,
-} from "@/lib/supervision-phase4b-helpers";
+import { SUPERVISION_GROUPS, type SupervisionGroupKey, type SupervisionTabKey } from "@/lib/supervision-navigation";
+import { directorApi, type Snapshot } from "@/lib/api/supervision-director";
+import { initialTask, tasks, type Task } from "@/lib/supervision-director";
+import { toastApiError } from "@/lib/api/toast-api-error";
+import { useProject } from "../../project-context";
+import { useSupervisionEventStream } from "./use-supervision-event-stream";
+import { Decisions, ProgressPanel } from "./director-panels";
+import { ReviewPanel } from "./director-review";
+import { PolicyCalibration } from "./policy-calibration";
 
-interface ShowrunnerTriModeShellProps {
+interface Props {
+  projectId: number;
   activeTab: SupervisionTabKey;
   activeGroup: SupervisionGroupKey;
-  pendingDecisions: number;
-  rerunCount: number;
   onSelectTab: (tab: SupervisionTabKey) => void;
   onSelectGroup: (group: SupervisionGroupKey) => void;
+  loadTools: () => Promise<void>;
   children: ReactNode;
 }
 
-const icons = {
-  "inbox-directives": Compass,
-  "screening-craft": Clapperboard,
-  "season-radar": Radar,
-};
-
-export function ShowrunnerTriModeShell({
-  activeTab, activeGroup, pendingDecisions, rerunCount, onSelectTab, onSelectGroup, children,
-}: ShowrunnerTriModeShellProps) {
+function Tools({ projectId, activeTab, activeGroup, onSelectTab, onSelectGroup, loadTools, children }: Props) {
   const [open, setOpen] = useState(false);
-  const lanes = useMemo(() => buildTriModeLaneMap(SUPERVISION_GROUPS), []);
-  const lane = classifyTabToTriModeLane(activeTab, activeGroup);
-  const counts = { "inbox-directives": pendingDecisions, "screening-craft": rerunCount, "season-radar": 0 };
-  const featured = lanes[lane].filter(({ tab }) => primaryTabs[lane].includes(tab.key));
-  const current = lanes[lane].find(({ tab }) => tab.key === activeTab);
-  const laneBar = useRef<HTMLDivElement>(null);
-  const workspaceBar = useRef<HTMLDivElement>(null);
+  const [policy, setPolicy] = useState(false);
+  function toggle(value: boolean) {
+    setOpen(value);
+    if (value) {
+      void loadTools();
+    }
+  }
+  return (
+    <Sheet open={open} onOpenChange={toggle}>
+      <Button variant="outline" onClick={() => toggle(true)} aria-expanded={open}>
+        <SlidersHorizontal />工具与诊断
+      </Button>
+      <SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-6xl">
+        <SheetHeader>
+          <SheetTitle>工具与诊断</SheetTitle>
+          <SheetDescription>Agent 运行态深潜检查器 · 按工序查看配置和执行记录</SheetDescription>
+        </SheetHeader>
+        <div className="grid min-w-0 gap-4 p-4 lg:grid-cols-[14rem_minmax(0,1fr)]">
+          <nav aria-label="工具目录" className="flex min-w-0 flex-col gap-2">
+            <Button variant={policy ? "secondary" : "outline"} aria-pressed={policy} onClick={() => setPolicy(true)}>
+              模型策略与盲标校准
+            </Button>
+            {SUPERVISION_GROUPS.map(group => (
+              <details key={group.key} open={activeGroup === group.key}>
+                <summary className="cursor-pointer rounded-lg p-2 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring">
+                  {group.label}
+                </summary>
+                <div className="flex flex-col gap-2 p-1">
+                  {group.tabs.map(tab => (
+                    <Button key={tab.key} className="w-full justify-start"
+                      variant={!policy && tab.key === activeTab ? "secondary" : "ghost"}
+                      aria-pressed={!policy && tab.key === activeTab}
+                      onClick={() => {
+                        setPolicy(false);
+                        onSelectGroup(group.key);
+                        onSelectTab(tab.key);
+                      }}>
+                      {tab.label}
+                    </Button>
+                  ))}
+                </div>
+              </details>
+            ))}
+          </nav>
+          <div className="flex min-w-0 flex-col gap-4 p-1">
+            {policy ? <PolicyCalibration projectId={projectId} /> : children}
+          </div>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
 
-  useEffect(() => {
-    // 从检查器或另一条航道切换时也要显示当前项，只移动各自的水平滚动区。
-    for (const bar of [laneBar.current, workspaceBar.current]) {
-      const selected = bar?.querySelector('[aria-pressed="true"], [aria-current="page"]');
-      if (bar && selected) {
-        const bounds = bar.getBoundingClientRect();
-        const item = selected.getBoundingClientRect();
-        bar.scrollBy({ left: item.left + item.width / 2 - bounds.left - bounds.width / 2 });
+const icons = { progress: Activity, decide: Inbox, review: Clapperboard };
+
+export function ShowrunnerTriModeShell(props: Props) {
+  const { projectId } = props;
+  const { project } = useProject();
+  const search = useSearchParams();
+  const query = new URLSearchParams(search.toString());
+  const episode = Number(query.get("episodeId")) || undefined;
+  const runId = Number(query.get("runId")) || undefined;
+  const [data, setData] = useState<Snapshot>();
+  const [landing, setLanding] = useState<Task>();
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const route = search.toString();
+  const resolved = useRef<{ route: string; episode?: number } | null>(null);
+  const queue = useRef(Promise.resolve());
+  const reload = useCallback(() => {
+    const next = queue.current.then(async () => {
+      try {
+        const previous = resolved.current;
+        const selected = previous?.route === route ? previous.episode : episode;
+        const location = new URLSearchParams(route);
+        const locate = location.get("task") === "review" || !route ? location : undefined;
+        const snapshot = await directorApi(projectId).snapshot(selected, runId, locate);
+        resolved.current = { route, episode: snapshot.episode };
+        setLanding(current => current ?? initialTask(snapshot, new URLSearchParams()));
+        setData(snapshot);
+        setFailed(false);
+      } catch (error) {
+        setFailed(true);
+        throw error;
       }
+    });
+    queue.current = next.catch(() => setFailed(true));
+    return next;
+  }, [projectId, episode, runId, route]);
+  useEffect(() => {
+    void reload().catch(error => toastApiError(error, "导演台读取失败"));
+  }, [reload]);
+  const stream = useSupervisionEventStream(projectId, reload);
+  const task = data ? (query.size ? initialTask(data, query) : landing) : null;
+  const highlighted = query.toString();
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const selected = bar.current?.querySelector('[aria-pressed="true"]');
+    if (selected && bar.current) {
+      bar.current.scrollLeft = selected.getBoundingClientRect().left - bar.current.getBoundingClientRect().left
+        + bar.current.scrollLeft + (selected.clientWidth - bar.current.clientWidth) / 2;
     }
-  }, [activeTab, lane]);
+  }, [task]);
 
-  const selectLane = (next: TriModeLaneKey) => {
-    const target = lanes[next].find(({ tab }) => tab.key === primaryTabs[next][0]);
-    if (target) {
-      onSelectTab(target.tab.key);
+  function navigate(task: Task, fields: Record<string, string> = {}) {
+    const params = new URLSearchParams({ task, ...fields });
+    if (data?.episode && !fields.targetId && !params.has("episodeId")) {
+      params.set("episodeId", String(data.episode));
     }
+    if (runId) {
+      params.set("runId", String(runId));
+    }
+    window.history.pushState(null, "", "?" + params);
+  }
+  const refresh = () => {
+    setBusy(true);
+    void reload().catch(error => toastApiError(error, "刷新失败")).finally(() => setBusy(false));
   };
-
+  const loading = !data || (episode && episode !== data.episode) || (runId && runId !== data.progress.runId);
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <nav className="flex min-w-0 flex-wrap items-center justify-center gap-2 rounded-xl border border-border/30 bg-card/50 p-3 backdrop-blur-sm lg:justify-start">
-        <div
-          ref={laneBar}
-          aria-label="总导演三态主航道"
-          className="flex min-w-0 scroll-px-1 gap-2 overflow-x-auto p-1 max-lg:basis-full"
-        >
-          {TRI_MODE_LANES.map((item) => {
-            const Icon = icons[item.key];
-            return (
-              <Button
-                key={item.key}
-                className="shrink-0"
-                variant={lane === item.key ? "secondary" : "ghost"}
-                aria-pressed={lane === item.key}
-                title={item.description}
-                onClick={() => selectLane(item.key)}
-              >
-                <Icon />
-                {item.label}
-                {counts[item.key] > 0 && <Badge variant="outline">{counts[item.key]}</Badge>}
-              </Button>
-            );
-          })}
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-sm text-muted-foreground">{project?.name ?? `项目 #${projectId}`}</p>
+          <h1 className="text-2xl font-semibold tracking-tight">总导演台</h1>
         </div>
-        <Button variant="outline" className="lg:ml-auto" onClick={() => setOpen(true)} aria-expanded={open}>
-          <SlidersHorizontal />工程检查器
-        </Button>
-      </nav>
-      <div
-        ref={workspaceBar}
-        aria-label="当前工作区"
-        className="flex min-w-0 scroll-px-1 items-center gap-2 overflow-x-auto p-1"
-      >
-        {featured.map(({ tab }) => (
-          <Button
-            key={tab.key}
-            className="shrink-0"
-            aria-pressed={tab.key === activeTab}
-            variant={tab.key === activeTab ? "secondary" : "ghost"}
-            onClick={() => onSelectTab(tab.key)}
-          >
-            {tab.label}
+        <div className="flex gap-2">
+          <Button aria-label="刷新导演台" size="icon" variant="outline" disabled={busy} onClick={refresh}>
+            <RefreshCw className={busy ? "animate-spin" : ""} />
           </Button>
-        ))}
-        {current && !featured.includes(current) && <Badge variant="outline" aria-current="page">{current.tab.label}</Badge>}
-      </div>
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent className="overflow-y-auto">
-          <SheetHeader>
-            <SheetTitle>Agent 运行态深潜检查器</SheetTitle>
-            <SheetDescription>按工序查看配置、诊断和执行记录</SheetDescription>
-          </SheetHeader>
-          <div className="flex min-w-0 flex-col gap-4 p-4">
-            {SUPERVISION_GROUPS.map((group) => (
-              <section key={group.key} className="flex min-w-0 flex-col gap-2">
-                <h3 className="text-sm font-semibold">{group.label}</h3>
-                {group.tabs.map((tab) => (
-                  <Button
-                    key={tab.key}
-                    className="w-full justify-start"
-                    variant={tab.key === activeTab ? "secondary" : "ghost"}
-                    aria-pressed={tab.key === activeTab}
-                    onClick={() => {
-                      onSelectGroup(group.key);
-                      onSelectTab(tab.key);
-                      setOpen(false);
-                    }}
-                  >
-                    {tab.label}
-                  </Button>
-                ))}
-              </section>
-            ))}
-          </div>
-        </SheetContent>
-      </Sheet>
-      {children}
+          <Tools {...props} />
+        </div>
+      </header>
+      <nav ref={bar} className="flex min-w-0 gap-2 overflow-x-auto p-1" aria-label="导演任务">
+        {(Object.keys(tasks) as Task[]).map(key => {
+          const Icon = icons[key];
+          return <Button key={key} variant={task === key ? "default" : "ghost"} aria-pressed={key === task}
+            onClick={() => navigate(key)}>
+            <Icon />{tasks[key]}{key === "decide" && data?.cards.length ? ` · ${data.cards.length}` : ""}
+          </Button>;
+        })}
+      </nav>
+      {failed && <p role="alert" className="text-destructive">导演台同步失败，请刷新后再操作。</p>}
+      {loading && !failed && <p role="status">正在读取任务…</p>}
+      {!loading && data && (
+        <>
+          {task === "progress" && <ProgressPanel progress={data.progress} stream={stream} />}
+          {task === "decide" && <Decisions key={highlighted} projectId={projectId} data={data} query={query}
+            navigate={navigate} reload={reload} />}
+          {task === "review" && <ReviewPanel key={highlighted} projectId={projectId} data={data} query={query}
+            navigate={navigate} reload={reload} />}
+        </>
+      )}
     </div>
   );
 }

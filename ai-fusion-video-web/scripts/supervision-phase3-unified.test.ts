@@ -162,8 +162,17 @@ test("SKILL.md stays 100% verbatim aligned with McpProjectTool.java and all 16 E
     path.join(repoRoot, ".agents/skills/fusion-multi-model-orchestration/SKILL.md"),
     "utf8",
   );
+  const endpoint = fs.readFileSync(
+    path.join(repoRoot, "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectEndpoint.java"),
+    "utf8",
+  );
+  const prompts = new Set(endpoint.match(/fusion_prompt_[a-z_]+/g));
+  assert.equal(prompts.size, 3);
   const mentioned = skill.match(/fusion_[a-z0-9_]+/g) ?? [];
   for (const tok of mentioned) {
+    if (tok.startsWith("fusion_prompt_") && prompts.has(tok)) {
+      continue;
+    }
     if (tok.endsWith("_")) {
       assert.ok(
         Array.from(allTools).some((t) => t.startsWith(tok)),

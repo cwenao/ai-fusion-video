@@ -1,4 +1,6 @@
-import { http } from "./client";
+import { http, getApiBaseUrl } from "./client";
+import { readAuthSession } from "./refresh-session";
+import type { Target } from "./supervision-director";
 
 export type Box = [number, number, number, number];
 export type Defect = "IDENTITY_BLEED" | "EXTRA_DIGITS_LIMB" | "TRAILING_LIP_FLAP" | "MOMENTUM_REVERSE" | "SAFE_ZONE_OCCLUSION";
@@ -88,7 +90,11 @@ export interface Overview {
   canManage: boolean;
   canEdit: boolean;
   vaultAvailable: boolean;
-  redlineProtection: { episodeLocked: boolean; lockedShotIds: number[] } | null;
+  redlineProtection: {
+    episodeLocked: boolean;
+    lockedShotIds: number[];
+    targetsByShot: Record<number, Target[]>;
+  } | null;
 }
 
 const base = (projectId: number) => `/api/projects/${projectId}/supervision/phase5b`;
@@ -104,8 +110,35 @@ export const supervisionPhase5bApi = {
   decide(projectId: number, body: { episodeId: number; revision: string; decision: Decision; previewId?: number }) {
     return http.post<never, Triage>(`${base(projectId)}/attention-triage/decide`, { ...body, humanAction: true });
   },
-  compile(projectId: number, body: { episodeId: number; previewId: number; frameTimeMs: number; box: Box; defect: Defect }) {
-    return http.post<never, RedPreview>(`${base(projectId)}/canvas-redline/to-prescription`, body);
+  async compile(projectId: number, body: {
+    episodeId: number; previewId: number; frameTimeMs: number; box: Box; defect: Defect;
+  }, token?: string) {
+    const path = `${base(projectId)}/canvas-redline/to-prescription`;
+    if (!token) {
+      return http.post<never, RedPreview>(path, body);
+    }
+    // 单次写禁止自动重放和跨站重定向，错误对象不携带请求配置。
+    const session = readAuthSession();
+    if (!session) {
+      throw new Error("请重新登录后签发覆写令");
+    }
+    const response = await fetch(getApiBaseUrl() + path, {
+      method: "POST", redirect: "error", cache: "no-store",
+      headers: {
+        Authorization: "Bearer " + session.accessToken,
+        "Content-Type": "application/json",
+        "X-Fusion-Override-Token": token,
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      throw new Error("画框提交失败，请核对锁稿版本和画框时间后重新签发");
+    }
+    const result = await response.json();
+    if (result.code !== 0) {
+      throw new Error("画框未生效，请刷新目标后重试");
+    }
+    return result.data as RedPreview;
   },
   promote(projectId: number, body: {
     assetCategory: Category; sourceAssetId: number; vaultCode: string; title: string; genreTags: string[];

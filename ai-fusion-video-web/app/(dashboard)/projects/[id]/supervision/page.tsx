@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useParams } from "next/navigation";
 import {
   Activity,
@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { MainContentFrame } from "@/components/dashboard/main-content-frame";
-import { Badge } from "@/components/ui/badge";
+
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -49,7 +49,7 @@ import {
   type SupervisionGroupKey,
   type SupervisionTabKey,
 } from "@/lib/supervision-navigation";
-import { useProject } from "../project-context";
+
 import { DecisionInboxPanel } from "./_components/decision-inbox-panel";
 import { GatesPrecheckPanel } from "./_components/gates-precheck-panel";
 import { ObservabilityPanel } from "./_components/observability-panel";
@@ -154,7 +154,7 @@ function renderTabIcon(tab: SupervisionTabKey) {
 
 export default function ProjectSupervisionPage() {
   const projectId = Number(useParams().id);
-  const { project } = useProject();
+
   const reduceMotion = useReducedMotion();
 
   const [activeGroup, setActiveGroup] = useState<SupervisionGroupKey>("phase4b-showrunner");
@@ -219,10 +219,6 @@ export default function ProjectSupervisionPage() {
     }
   }, [projectId]);
 
-  useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
-
   const handleGroupSelect = (groupKey: SupervisionGroupKey) => {
     setActiveGroup(groupKey);
   };
@@ -233,10 +229,6 @@ export default function ProjectSupervisionPage() {
     setActiveGroup(findGroupForTab(typedTab));
   };
 
-  const pendingDecisions = decisions.filter((item) => item.status === "PENDING").length;
-  const rerunCount = manifest?.totalRerunTargets ?? 0;
-  const budgetPct = funnel?.budget?.usagePct ?? 0;
-
   return (
     <MainContentFrame className="pb-3">
       <motion.div
@@ -245,73 +237,21 @@ export default function ProjectSupervisionPage() {
         transition={{ duration: 0.3, ease: [0.25, 0.46, 0.45, 0.94] }}
         className="space-y-6"
       >
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <ShieldCheck className="size-5 text-primary" />
-              <h1 className="text-2xl font-semibold tracking-tight">监督决策台</h1>
-              <Badge variant="outline" className="max-w-full truncate">{project?.name ?? `项目 #${projectId}`}</Badge>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              统一编排治理锁稿、总导演看片与整季调度、剧集圣经与视觉预剪、叙事走位与声景母带及赛马飞轮。
-            </p>
+        <ShowrunnerTriModeShell
+          key={projectId}
+          projectId={projectId}
+          activeTab={activeTab}
+          activeGroup={activeGroup}
+          onSelectTab={handleTabChange}
+          onSelectGroup={handleGroupSelect}
+          loadTools={loadAll}
+        >
+          <div className="flex justify-end">
+            <Button variant="outline" onClick={loadAll} disabled={loading}>
+              <RefreshCw />刷新工具
+            </Button>
           </div>
-          <Button variant="outline" onClick={loadAll} disabled={loading}>
-            <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />
-            刷新全部
-          </Button>
-        </div>
-
-        {/* 顶部关键状态摘要条 */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="rounded-xl border border-border/30 bg-card/50 p-4 backdrop-blur-sm">
-            <div className="text-xs text-muted-foreground">待人类拍板事项</div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-semibold">{pendingDecisions}</span>
-              <span className="text-xs text-muted-foreground">/ 共 {decisions.length} 项</span>
-            </div>
-          </div>
-          <div className="rounded-xl border border-border/30 bg-card/50 p-4 backdrop-blur-sm">
-            <div className="text-xs text-muted-foreground">最小重跑清单目标</div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-semibold">{rerunCount}</span>
-              <span className="text-xs text-muted-foreground">
-                标脏 {manifest?.countByState?.DIRTY ?? 0} · 打回 {manifest?.countByState?.REJECTED ?? 0}
-              </span>
-            </div>
-          </div>
-          <div className="rounded-xl border border-border/30 bg-card/50 p-4 backdrop-blur-sm">
-            <div className="text-xs text-muted-foreground">活跃并发写入租约</div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-semibold">{leases.length}</span>
-              <span className="text-xs text-muted-foreground">预检流水 {prechecks.length} 条</span>
-            </div>
-          </div>
-          <div className="rounded-xl border border-border/30 bg-card/50 p-4 backdrop-blur-sm">
-            <div className="text-xs text-muted-foreground">算力预算使用率</div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-semibold">{budgetPct}%</span>
-              <span className="text-xs text-muted-foreground">
-                {funnel?.budget?.consumedUnits ?? 0} / {funnel?.budget?.maxComputeUnits ?? 1000} 单元
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {loading && decisions.length === 0 && targets.length === 0 ? (
-          <div role="status" aria-label="正在加载监督决策台" className="flex justify-center py-20">
-            <Loader2 className="size-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : (
-          // === BEGIN PHASE 4B ===
-          <ShowrunnerTriModeShell
-            activeTab={activeTab}
-            activeGroup={activeGroup}
-            pendingDecisions={pendingDecisions}
-            rerunCount={rerunCount}
-            onSelectTab={(tab) => handleTabChange(tab)}
-            onSelectGroup={handleGroupSelect}
-          >
+          {loading && <Loader2 role="status" aria-label="正在加载工具" className="size-5 animate-spin" />}
           <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4">
             <TabsList className="sr-only">
               <TabsTrigger value={activeTab}>
@@ -457,8 +397,7 @@ export default function ProjectSupervisionPage() {
             </TabsContent>
             {/* END PHASE 5B */}
           </Tabs>
-          </ShowrunnerTriModeShell>
-        )}
+        </ShowrunnerTriModeShell>
       </motion.div>
     </MainContentFrame>
   );

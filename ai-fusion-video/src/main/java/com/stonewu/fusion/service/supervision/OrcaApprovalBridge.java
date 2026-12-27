@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.common.security.crypto.CredentialCipher;
 import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
+import com.stonewu.fusion.entity.supervision.SelfHealCandidate;
+import com.stonewu.fusion.mapper.supervision.SelfHealCandidateMapper;
 import com.stonewu.fusion.entity.supervision.director.*;
 import com.stonewu.fusion.mapper.supervision.DecisionInboxMapper;
 import com.stonewu.fusion.mapper.supervision.director.*;
@@ -48,6 +50,7 @@ public class OrcaApprovalBridge {
     private final ExternalDeliveryMapper deliveries;
     private final ExternalCallbackMapper callbacks;
     private final DecisionInboxMapper pending;
+    private final SelfHealCandidateMapper candidates;
     private final DecisionInboxService inbox;
     private final WebhookUrlValidator urls;
     private final CredentialCipher cipher;
@@ -140,7 +143,39 @@ public class OrcaApprovalBridge {
     }
 
     private String link(long project, Long id) {
-        return "/supervision?projectId=" + project + "&tab=decisions" + (id == null ? "" : "&decisionId=" + id);
+        return "/projects/" + project + "/supervision?task=decide" + (id == null ? "" : "&decisionId=" + id);
+    }
+
+    Map<Long, String> deliveryStates(long project, List<DecisionInboxEntity> rows) {
+        var states = new HashMap<Long, String>();
+        var channel = channel(project);
+        var versions = new HashMap<Long, Integer>();
+        var escalations = rows.stream().filter(row -> "REWORK_LIMIT".equals(row.getCategory()))
+                .map(DecisionInboxEntity::getId).toList();
+        var eligible = new HashSet<Long>();
+        if (!escalations.isEmpty()) {
+            candidates.selectList(Wrappers.<SelfHealCandidate>lambdaQuery().select(SelfHealCandidate::getDecisionId)
+                    .eq(SelfHealCandidate::getProjectId, project).in(SelfHealCandidate::getDecisionId, escalations))
+                    .forEach(row -> eligible.add(row.getDecisionId()));
+        }
+        for (var row : rows) {
+            if (row.getDependencyDigest() != null && row.getTargetVersion() != null && level(row) != null
+                    && (!"REWORK_LIMIT".equals(row.getCategory()) || eligible.contains(row.getId()))) {
+                states.put(row.getId(), channel == null ? "UNCONFIGURED"
+                        : Boolean.TRUE.equals(channel.getEnabled()) ? "PENDING" : "DISABLED");
+                versions.put(row.getId(), row.getVersion());
+            }
+        }
+        if (!versions.isEmpty()) {
+            for (var receipt : deliveries.selectList(Wrappers.<ExternalDelivery>lambdaQuery()
+                    .eq(ExternalDelivery::getProjectId, project).eq(ExternalDelivery::getChannelKey, "ORCA")
+                    .in(ExternalDelivery::getDecisionId, versions.keySet()))) {
+                if (Objects.equals(versions.get(receipt.getDecisionId()), receipt.getDecisionVersion())) {
+                    states.replace(receipt.getDecisionId(), "PENDING", receipt.getStatus());
+                }
+            }
+        }
+        return states;
     }
 
     private String level(DecisionInboxEntity row) {

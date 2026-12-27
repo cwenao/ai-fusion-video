@@ -185,10 +185,20 @@ public class AttentionTriageAndCanvasRedlineService {
             ids.add(shot.getStoryboardSceneId());
         }
         var locked = ownership.protectedTargets(project, ids);
+        var targets = new LinkedHashMap<Long, List<RedlineTarget>>();
+        var revisions = new HashMap<Key, RedlineTarget>();
+        for (var shot : reds) {
+            var keys = List.of(new Key(project, TargetKinds.STORYBOARD_EPISODE, episode),
+                    new Key(project, TargetKinds.STORYBOARD_SCENE, shot.getStoryboardSceneId()),
+                    new Key(project, TargetKinds.SHOT, shot.getId()));
+            targets.put(shot.getId(), keys.stream().filter(locked::contains)
+                    .map(key -> revisions.computeIfAbsent(key, k -> new RedlineTarget(k.kind(), k.target(),
+                            dependencies.target(project, k.kind(), k.target()).targetVersion()))).toList());
+        }
         return new RedlineProtection(locked.contains(new Key(project, TargetKinds.STORYBOARD_EPISODE, episode)),
                 reds.stream().filter(shot -> locked.contains(new Key(project, TargetKinds.SHOT, shot.getId()))
                         || locked.contains(new Key(project, TargetKinds.STORYBOARD_SCENE, shot.getStoryboardSceneId())))
-                        .map(StoryboardItem::getId).toList());
+                        .map(StoryboardItem::getId).toList(), targets);
     }
 
     private Triage current(long project, long episode, String revision) {

@@ -333,7 +333,7 @@ public class DecisionInboxService {
                 if (TargetGovernanceState.parse(state.state()).isProtected()) {
                     if (external) {
                         throw new SupervisionException(403, "RETURN_TO_SITE", "目标已锁稿，请回站处理",
-                                Map.of("deepLink", "/supervision?projectId=" + projectId + "&decisionId=" + decisionId));
+                                Map.of("deepLink", "/projects/" + projectId + "/supervision?task=decide&decisionId=" + decisionId));
                     }
                     if ("REJECT_WITH_INSTRUCTIONS".equals(action)
                             || SupervisionRequestContext.current().overrideToken() != null) {

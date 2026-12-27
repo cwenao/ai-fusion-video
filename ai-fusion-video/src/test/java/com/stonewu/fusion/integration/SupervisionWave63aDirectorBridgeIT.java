@@ -531,6 +531,11 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
                 .defectFramesJson(mapper.writeValueAsString(List.of(Map.of(
                         "timestampSec", 2.85, "code", "IDENTITY_BLEED")))).build());
         var triage = restPost(jwt, f.url("attention-triage/build"), Map.of("episodeId", f.episode())).path("data");
+        var overview = rawRequest(jwt, "GET", f.url("overview?episodeId=" + f.episode()), null);
+        var target = mapper.readTree(overview.body()).at("/data/redlineProtection/targetsByShot/" + shot.getId() + "/0");
+        assertThat(target.path("targetKind").asText()).isEqualTo("shot");
+        assertThat(target.path("targetId").asLong()).isEqualTo(shot.getId());
+        assertThat(target.path("targetVersion").asInt(-1)).isEqualTo(storyboardItemMapper.selectById(shot.getId()).getVersion());
         var token = grant(shot.getId(), "CANVAS_REDLINE");
         var path = URI.create("http://localhost:" + port + f.url("canvas-redline/to-prescription"));
         for (int time : List.of(4000, 2400, 2500)) {
@@ -690,7 +695,10 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
         bridge.dispatch();
         bridge.dispatch();
         assertThat(bodies).hasSize(1);
-        assertThat(bodies.getFirst()).contains("::orca-visual", "MILESTONE_GATE", "deepLink")
+        assertThat(get("/director/decisions").findValuesAsText("orcaStatus"))
+                .contains("DELIVERED").doesNotContain("PENDING");
+        assertThat(bodies.getFirst()).contains("::orca-visual", "MILESTONE_GATE", "deepLink",
+                        "/projects/" + f.project() + "/supervision?task=decide&decisionId=" + item.path("id").asLong())
                 .doesNotContain(secret, "ovr-", "X-Fusion-Override-Token", "media://");
         long now = Instant.now().getEpochSecond();
         var input = signedInput(item, "editor", now);

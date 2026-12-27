@@ -1,0 +1,282 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { chromium } from "playwright-core";
+
+// 仅连接本地 Next，浏览器内拦截全部 API；媒体由本机 FFmpeg 生成，测试真实解码与时间轴。
+const origin = "http://127.0.0.1:" + Number(process.argv[2] ?? 41638);
+const clip = execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=240x136:r=12:d=3",
+  "-f", "lavfi", "-i", "sine=duration=3", "-c:v", "libvpx", "-c:a", "libopus", "-f", "webm", "pipe:1"]);
+const media = [randomUUID(), randomUUID()];
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const members = [1, 2].map(targetId => ({ targetId, targetKind: "shot", targetVersion: 4,
+  dependencyDigest: "proof-" + targetId, shotNumber: "S-" + targetId, lockState: "DRAFT", lockVersion: 0 }));
+const groups = members.map(m => ({ groupKey: "group-" + m.targetId, shots: [m] }));
+const candidates = ["A", "B"].map((branchLabel, i) => ({
+  candidateId: i + 40, branchLabel, videoUrl: "/api/media-content/" + media[i], durationMs: 3000,
+  model: "FFmpeg", dialect: "LOCAL_FILTER", evidenceGrade: i ? "HEURISTIC_DEGRADED" : "REAL_VLM_AUDIO",
+  qualityScore: i ? null : 95, actualUnits: 2, quoteUpperBound: 3, hasAudio: true, width: 240, height: 136, promptDiff: branchLabel,
+}));
+
+async function setup(t, query, narrow = false, manage = true) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? "/usr/bin/chromium" });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: narrow ? { width: 390, height: 844 } : { width: 1366, height: 900 } });
+  await context.addCookies([{ name: "auth-token", value: "fixture", url: origin }]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const state = { streams: [], decisions: [], sign: [], compiled: 0, reads: 0, rule: null, mode: "READY", errors: [] };
+  page.on("pageerror", err => state.errors.push(err.message));
+  await page.addInitScript(() => {
+    localStorage.setItem("auth-storage", JSON.stringify({ version: 0,
+      state: { user: { id: 1, username: "desk", roles: [] }, token: "fixture", refreshToken: "fixture" } }));
+  });
+  await context.route("**/api/**", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    const payload = request.postData() ? request.postDataJSON() : null;
+    let data = [];
+    if (path.endsWith("/events/stream")) {
+      state.streams.push(url.searchParams.get("afterCursor"));
+      return route.fulfill({ contentType: "text/event-stream", body: state.streams.length === 1
+        ? 'event:SNAPSHOT_REBUILD_REQUIRED\nid:22\ndata:{"rebuiltCursorId":22}\n\n'
+        : 'id:22\ndata:{}\n\n' });
+    }
+    if (path.endsWith("/project/7")) {
+      data = { id: 7, name: "山门", ownerId: 1, type: 1 };
+    } else if (path.endsWith("/director/progress")) {
+      state.reads++;
+      data = { runId: 7, runEpoch: 2, status: "RUNNING", budget: { spentActualUnits: 5, reservedUnits: 8, frozenCount: 1 },
+        latestEventCursor: "22", latestStartAt: {}, deadlineBreach: true };
+    } else if (path.endsWith("/director/decisions")) {
+      data = [{ causeGroupKey: "REWORK_LIMIT:same", items: members.map(m => ({
+        ...m, title: "同因故障", decisionId: m.targetId, decisionVersion: 3, orcaStatus: "DELIVERED",
+      })).filter(m => !state.decisions.includes(m.decisionId)) },
+      { causeGroupKey: "TOURNAMENT_SELECTION:12", items: [{ ...members[0], sessionId: 12, title: "对播",
+        decisionId: state.mode === "READY" ? 11 : null, decisionVersion: state.mode === "READY" ? 0 : null }] }]
+        .filter(c => c.items.length);
+    } else if (path.endsWith("/director/review")) {
+      data = { sessionIds: [12], groups: state.sign.length ? [groups[1]] : groups, overrides: [] };
+    } else if (path.endsWith("/signoff/groups")) {
+      state.sign.push(payload);
+      data = [{ ...groups[0], status: "SIGNED", conflicts: [] }, { ...groups[1], status: "REOPENED",
+        conflicts: [{ expected: members[1], current: { ...members[1], dependencyDigest: "updated", targetVersion: 5 } }] }];
+    } else if (path.endsWith("/phase5b/overview")) {
+      data = { episodes: [{ id: 6, number: 1, title: "入山" }], canEdit: true, canManage: manage,
+        redlineProtection: { episodeLocked: false, lockedShotIds: [1], targetsByShot: { 1: [members[0]] } },
+        triage: { episodeId: 6, revision: "r4", shots: [{ shotId: 1, mediaId: media[0], durationMs: 3000, reasons: [], color: "RED" }],
+          previews: [{ id: 10, shotId: 1, previewMediaId: media[1], humanDecision: "PENDING", zeroCostStrategy: "L1_TAIL_TRIM",
+            defectWindowStartMs: 1000, defectWindowEndMs: 2600, linkedAnnotationId: state.compiled ? 72 : null }] } };
+    } else if (path.endsWith("/display")) {
+      data = { localUrl: "data:video/webm;base64," + clip.toString("base64"), expiresAt: new Date(Date.now() + 120000).toISOString() };
+    } else if (path.endsWith("/lineage/impact")) {
+      assert.equal(payload.runEpoch, 2);
+      data = { source: payload, scopeDigest: "scope", representativeRequired: true,
+        estimatedIncrementalMinUnits: 3, estimatedIncrementalMaxUnits: 10, spentActualUnits: 5,
+        affectedShots: [{ ...members[0], shotId: 1, minUnits: 3, maxUnits: 10 }], latestStartAt: {}, deadlineBreach: true };
+    } else if (path.endsWith("/tournaments/representative")) {
+      assert.deepEqual(payload.variants, ["WARM", "COOL"]);
+      assert.equal(payload.dependencyDigest, "proof-1");
+      data = { sessionId: 12, representativeShotId: 1, decisionId: 11, targetVersion: 4,
+        dependencyDigest: "proof-1", scopeDigest: "scope", status: state.mode, candidates };
+    } else if (path.endsWith("/screening/workspace")) {
+      data = { recentNotes: [{ id: 72, directorComment: "保持暖光" }] };
+    } else if (path.endsWith("/compare")) {
+      data = { sessionId: 12, representativeShotId: 1, decisionId: 11, targetVersion: 4, dependencyDigest: "proof-1",
+        scopeDigest: "scope", status: state.mode, candidates, winnerCandidateId: state.mode !== "READY" ? 41 : null };
+    } else if (path.endsWith("/decisions") && payload) {
+      state.requested = payload;
+      data = { id: 9, version: 0, evidence: { targetVersion: 4 } };
+    } else if (path.endsWith("/decide")) {
+      if (payload.action === "GRANT_OVERRIDE") {
+        assert.equal(payload.allowedAction, "CANVAS_REDLINE");
+        assert.equal(manage, true);
+        data = { overrideToken: "ovr-browser-fixture" };
+      } else if (payload.action === "SELECT_WINNER") {
+        assert.equal(payload.winnerCandidateId, 41);
+        state.mode = "SELECTED";
+      } else {
+        assert.equal(payload.expectedVersion, 3);
+        state.decisions.push(Number(path.split("/").at(-2)));
+      }
+    } else if (path.endsWith("/approve-representative")) {
+      assert.equal(payload.scopeDigest, "scope");
+      state.mode = "APPROVED";
+      data = { affectedShots: [], latestStartAt: {}, scopeDigest: "scope", source: {} };
+    } else if (path.endsWith("/to-prescription")) {
+      assert.equal(request.headers()["x-fusion-override-token"], "ovr-browser-fixture");
+      assert.equal(request.postData().includes("ovr-"), false);
+      state.compiled++;
+    } else if (path.endsWith("/critique-rules") && !payload) {
+      data = state.rule ? [state.rule] : [];
+    } else if (path.includes("/critique-rules")) {
+      if (path.endsWith("/activate")) {
+        assert.equal(payload.replayDigest, "replay-7");
+        state.rule = { ...state.rule, status: "ACTIVE", version: 1 };
+      } else if (path.endsWith("/revoke")) {
+        assert.equal(payload.version, 1);
+        state.rule = { ...state.rule, status: "REVOKED", version: 2 };
+      } else {
+        assert.equal(payload.sourceId, 72);
+        state.rule = { ...payload, id: 4, status: "DRAFT_REPLAYED", version: 0 };
+      }
+      data = { rule: state.rule, replayDigest: "replay-7",
+        potentialFalseImpactShots: [{ ...members[0], shotId: 1, lockState: "LOCKED", reason: "色温相近" }] };
+    }
+    if (!path.endsWith("/to-prescription")) {
+      assert.equal(request.headers()["x-fusion-override-token"], undefined);
+    }
+    return route.fulfill({ json: { code: 0, data } });
+  });
+  await page.goto(origin + "/projects/7/supervision" + query, { waitUntil: "domcontentloaded" });
+  await page.getByRole("heading", { name: "总导演台" }).waitFor();
+  return { page, state };
+}
+
+test("默认待办、同因整组决策、游标断流补拉和明暗键盘焦点", async t => {
+  const { page, state } = await setup(t, "");
+  await button(page, "整组批准并锁稿").waitFor();
+  assert.equal(await page.getByText("同因故障 · 2 项").count(), 1);
+  await button(page, "整组批准并锁稿").click();
+  await button(page, "整组批准并锁稿").waitFor({ state: "hidden" });
+  assert.deepEqual(state.decisions.sort(), [1, 2]);
+  await button(page, "看进度").click();
+  await page.getByText(/游标 22 \/ 22/).waitFor();
+  await page.waitForFunction(() => document.body.innerText.includes("2 秒后重连"));
+  assert.deepEqual(state.streams.slice(0, 2), ["0", "22"]);
+  assert.ok(state.reads >= 2);
+  for (const dark of [false, true]) {
+    await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
+    await button(page, "看进度").focus();
+    await page.keyboard.press("Tab");
+    assert.ok(await page.evaluate(() => {
+      const e = document.activeElement;
+      const style = getComputedStyle(e);
+      return e.matches(":focus-visible") && style.boxShadow !== "none" && style.color !== style.backgroundColor;
+    }));
+  }
+  await button(page, "工具与诊断").click();
+  await button(page, "模型策略与盲标校准").waitFor();
+  assert.deepEqual(state.errors, []);
+});
+
+test("局部漂移只重开冲突组，保留其他签收", async t => {
+  const { page, state } = await setup(t, "?task=review&group=group-1");
+  await page.getByText(/当前目标 · .*group-1/).waitFor();
+  await page.getByText(/依赖组 group-2/).click();
+  for (const checkbox of await page.getByRole("checkbox").all()) {
+    await checkbox.check();
+  }
+  await button(page, "签收并锁定 2 组").click();
+  await page.getByText("已签收 · S-1").waitFor();
+  await page.getByText(/v5 · updated/).waitFor();
+  assert.equal(state.sign[0].groups.length, 2);
+  assert.equal(await page.getByText(/冲突重开/).count(), 1);
+  assert.deepEqual(state.errors, []);
+});
+
+test("深链定位试制，实际双路播放、跳转、独听、胜出及放量", async t => {
+  const { page, state } = await setup(t, "?task=review&sessionId=12&targetKind=shot&targetId=1&targetVersion=4");
+  await button(page, "同步播放").click();
+  await page.waitForFunction(() => Array.from(document.querySelectorAll("video[aria-label]"))
+    .every(video => video.currentTime > .15 && !video.paused));
+  await button(page, "同步暂停").click();
+  await page.getByLabel("主时间码").press("ArrowRight");
+  await button(page, "独听 A").click();
+  await button(page, "独听 B").click();
+  const players = await page.locator("video[aria-label]").evaluateAll(list => list.map(v => [v.currentTime, v.muted, v.paused]));
+  assert.equal(players.length, 2);
+  assert.ok(Math.abs(players[0][0] - players[1][0]) < .08);
+  assert.deepEqual(players.map(p => p.slice(1)), [[true, true], [false, true]]);
+  await button(page, "选定 B").click();
+  await button(page, "确认代表镜并解锁整批重拍").click();
+  await page.getByText(/代表镜已确认/).waitFor();
+  assert.equal(state.mode, "APPROVED");
+  assert.deepEqual(state.errors, []);
+});
+
+test("窄屏锁稿画框只发一次令牌，历史误伤确认前无效，确认后能撤销", async t => {
+  const { page, state } = await setup(t, "?task=review", true);
+  await button(page, "申请并签发单次覆写令").click();
+  await button(page, "暂停画框").click();
+  const canvas = page.locator("canvas[aria-label]");
+  await canvas.scrollIntoViewIfNeeded();
+  const box = await canvas.boundingBox();
+  await page.mouse.move(box.x + 15, box.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 110, box.y + 65);
+  await page.mouse.up();
+  await button(page, "生成处方").click();
+  await button(page, "草拟为规则").click();
+  assert.equal(state.compiled, 1);
+  assert.equal(await page.getByRole("timer").count(), 0);
+  assert.equal(await page.evaluate(() => (JSON.stringify(localStorage) + JSON.stringify(sessionStorage)
+    + document.body.innerText).includes("ovr-browser-fixture")), false);
+  await button(page, "保存草稿并回放历史镜").click();
+  await page.waitForFunction(() => document.querySelector("input[name=constraintText]").matches(":invalid"));
+  for (const [name, value] of Object.entries({ constraintText: "保持暖光", positive: "晚霞", negative: "冷光", from: "1", to: "3" })) {
+    const input = page.locator(`input[name=${name}]`);
+    await input.fill(value);
+    assert.ok(await input.evaluate(e => e.getBoundingClientRect().right < window.innerWidth - 3));
+  }
+  await button(page, "保存草稿并回放历史镜").click();
+  await page.getByText(/LOCKED · 色温相近/).waitFor();
+  assert.equal(state.rule.status, "DRAFT_REPLAYED");
+  await button(page, "确认加版生效（仅约束后续）").click();
+  await button(page, "一键撤销").click();
+  await button(page, "一键撤销").waitFor({ state: "hidden" });
+  assert.equal(state.rule.status, "REVOKED");
+  assert.deepEqual(state.errors, []);
+});
+
+test("大范围改向展示交期风险与费用上界，按当前代次试制无声片可用的冷暖调", async t => {
+  const { page, state } = await setup(t, "?task=review");
+  await button(page, "预估影响").click();
+  await page.getByText(/整批重拍已冻结/).waitFor();
+  await page.getByText(/预计逾期/).waitFor();
+  await page.getByText(/3–10 单元/).waitFor();
+  await button(page, "提交计费试制").click();
+  await button(page, "同步播放").waitFor();
+  assert.deepEqual(state.errors, []);
+});
+
+test("编辑者只能申请本人无权签发，版本过期的试制深链拒绝选优", async t => {
+  const { page, state } = await setup(t, "?task=review&sessionId=12&targetKind=shot&targetId=1&targetVersion=3", false, false);
+  await page.getByText(/链接与试制版本不一致/).waitFor();
+  assert.equal(await button(page, "选定 A").count(), 0);
+  await button(page, "申请单次覆写令").click();
+  await page.getByText(/请由管理员或总导演签发并提交/).waitFor();
+  assert.equal(state.requested.evidence.revision, 4);
+  assert.equal(state.requested.category, "LOCKED_OVERRIDE");
+  assert.equal(await button(page, "申请并签发单次覆写令").count(), 0);
+  assert.equal(state.compiled, 0);
+});
+
+test("看片批注填入草稿，桌面与窄屏首末及中间字段保持完整键盘焦点", async t => {
+  const { page, state } = await setup(t, "?task=review");
+  await button(page, "读取看片批注").click();
+  await button(page, "草拟为规则").click();
+  assert.equal(await page.locator("input[name=constraintText]").inputValue(), "保持暖光");
+  for (const width of [1366, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const dark of [false, true]) {
+      await page.evaluate(theme => document.documentElement.classList.toggle("dark", theme), dark);
+      for (const name of ["constraintText", "negative", "to"]) {
+        const control = page.locator(`input[name=${name}]`);
+        await control.evaluate(e => e.scrollIntoView({ block: "center" }));
+        await control.focus();
+        await control.press("Tab");
+        await page.keyboard.press("Shift+Tab");
+        assert.ok(await control.evaluate(e => {
+          const rect = e.getBoundingClientRect();
+          const style = getComputedStyle(e);
+          return e.matches(":focus-visible") && style.boxShadow !== "none"
+            && rect.left >= 4 && rect.top >= 4 && rect.right <= innerWidth - 4 && rect.bottom <= innerHeight - 4;
+        }));
+      }
+    }
+  }
+  assert.deepEqual(state.errors, []);
+});
