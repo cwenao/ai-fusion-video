@@ -10,6 +10,8 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 public interface StoryboardItemMapper extends BaseMapper<StoryboardItem> {
+    List<StoryboardItem> projectShots(@Param("projectId") long projectId);
+
     long totalDurationSeconds(@Param("storyboardId") long storyboardId);
 
     Long lockedVideoSource(@Param("projectId") Long projectId, @Param("mediaIds") List<String> mediaIds);

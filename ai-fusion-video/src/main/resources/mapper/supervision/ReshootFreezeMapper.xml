@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.director.ReshootFreezeMapper">
+    <insert id="freeze">
+        INSERT INTO afv_reshoot_freeze (project_id, source_kind, source_id, shot_ids_json)
+        VALUES (#{project}, #{kind}, #{source}, #{ids}) AS incoming
+        ON DUPLICATE KEY UPDATE shot_ids_json = incoming.shot_ids_json
+    </insert>
+    <select id="intersecting" resultType="com.stonewu.fusion.entity.supervision.director.ReshootFreeze">
+        SELECT * FROM afv_reshoot_freeze
+        WHERE project_id = #{project} AND JSON_OVERLAPS(shot_ids_json, CAST(#{ids} AS JSON))
+        ORDER BY source_kind, source_id
+    </select>
+</mapper>

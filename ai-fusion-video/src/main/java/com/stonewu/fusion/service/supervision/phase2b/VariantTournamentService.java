@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -41,6 +42,7 @@ import java.util.stream.Collectors;
  */
 @Service
 public class VariantTournamentService {
+    public static final String TRIAL_ANCHOR = "REPRESENTATIVE_TRIAL";
     public static final String POOL_EXPLORATION = "EXPLORATION";
     public static final String POOL_PRODUCTION = "PRODUCTION";
     public static final Set<String> ANCHOR_TYPES = Set.of(
@@ -294,12 +296,22 @@ public class VariantTournamentService {
 
     @Transactional(rollbackFor = Exception.class)
     public TournamentSessionView createSession(Long projectId, CreateTournamentRequest req, Long actorId) {
+        return create(projectId, req, actorId, false);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public TournamentSessionView createTrial(Long project, Long shot, int count, long actor) {
+        return create(project, new CreateTournamentRequest(TargetKinds.SHOT, shot, TRIAL_ANCHOR,
+                "代表镜试制", null, count), actor, true);
+    }
+
+    private TournamentSessionView create(Long projectId, CreateTournamentRequest req, Long actorId, boolean trial) {
         if (req == null) {
             throw SupervisionException.invalid("赛马创建参数不能为空");
         }
         String normalizedKind = ownershipValidator.validateTargetOwnership(projectId, req.targetKind(), req.targetId());
         String anchorType = req.anchorType() == null ? "" : req.anchorType().trim().toUpperCase();
-        if (!ANCHOR_TYPES.contains(anchorType)) {
+        if (!trial && !ANCHOR_TYPES.contains(anchorType)) {
             throw SupervisionException.invalid("不支持的赛马锚点类型: " + req.anchorType());
         }
         if (req.title() == null || req.title().isBlank()) {
@@ -319,7 +331,7 @@ public class VariantTournamentService {
                 .title(req.title().trim())
                 .brief(req.brief() == null ? null : req.brief().trim())
                 .maxCandidates(maxCandidates)
-                .status("OPEN")
+                .status(trial ? "RENDERING" : "OPEN")
                 .createdBy(actorId)
                 .version(0)
                 .createTime(now)
@@ -331,6 +343,15 @@ public class VariantTournamentService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public CandidateView submitCandidate(Long projectId, Long sessionId, SubmitCandidateRequest req, Long actorId) {
+        return submit(projectId, sessionId, req, actorId, false);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public CandidateView submitTrial(Long project, Long session, SubmitCandidateRequest req, long actor) {
+        return submit(project, session, req, actor, true);
+    }
+
+    private CandidateView submit(Long projectId, Long sessionId, SubmitCandidateRequest req, Long actorId, boolean trial) {
         if (req == null) {
             throw SupervisionException.invalid("候选分支参数不能为空");
         }
@@ -339,7 +360,10 @@ public class VariantTournamentService {
             throw SupervisionException.notFound("赛马会话不存在");
         }
         ownershipValidator.requireProjectMatch(projectId, session.getProjectId(), "赛马会话", sessionId);
-        if (!"OPEN".equals(session.getStatus())) {
+        if (trial != TRIAL_ANCHOR.equals(session.getAnchorType())) {
+            throw SupervisionException.invalid("代表镜仅接受试制结果");
+        }
+        if (!(trial ? "RENDERING" : "OPEN").equals(session.getStatus())) {
             throw SupervisionException.invalid("赛马会话已结束，无法继续提交候选分支，当前状态: " + session.getStatus());
         }
 
@@ -363,7 +387,7 @@ public class VariantTournamentService {
         }
 
         int cost = req.computeUnitsCost() == null ? 0 : req.computeUnitsCost();
-        if (cost > 0) {
+        if (!trial && cost > 0) {
             chargePool(projectId, POOL_EXPLORATION, cost,
                     "赛马会话 #" + sessionId + " 分支 " + label + " 探索消耗", actorId);
         }
@@ -402,6 +426,16 @@ public class VariantTournamentService {
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public TournamentSessionView resolveSession(Long projectId, Long sessionId, ResolveTournamentRequest req,
                                                 Long actorId) {
+        return resolve(projectId, sessionId, req, actorId, false);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public TournamentSessionView resolveTrial(Long project, Long session, ResolveTournamentRequest req, long actor) {
+        return resolve(project, session, req, actor, true);
+    }
+
+    private TournamentSessionView resolve(Long projectId, Long sessionId, ResolveTournamentRequest req,
+                                          Long actorId, boolean trial) {
         if (req == null || req.winnerCandidateId() == null) {
             throw SupervisionException.invalid("必须指定胜出候选编号 winnerCandidateId");
         }
@@ -410,6 +444,9 @@ public class VariantTournamentService {
             throw SupervisionException.notFound("赛马会话不存在");
         }
         ownershipValidator.requireProjectMatch(projectId, session.getProjectId(), "赛马会话", sessionId);
+        if (trial != TRIAL_ANCHOR.equals(session.getAnchorType())) {
+            throw SupervisionException.invalid("请在代表镜决策卡中确认胜出分支");
+        }
         if (!"OPEN".equals(session.getStatus())) {
             throw new SupervisionException(409, "TOURNAMENT_ALREADY_RESOLVED",
                     "赛马会话已完成裁定，禁止重复拍板",
@@ -526,6 +563,37 @@ public class VariantTournamentService {
         return toSessionView(session, candidates);
     }
 
+    // 候选完成前不可被普通赛马列表认领；会话与试制状态由同一事务发布。
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void finishTrial(long project, long sessionId, boolean ready) {
+        var session = sessionMapper.selectByIdForUpdate(sessionId);
+        if (session == null || session.getProjectId() != project || !TRIAL_ANCHOR.equals(session.getAnchorType())
+                || !"RENDERING".equals(session.getStatus())) {
+            throw SupervisionException.invalid("试制状态已变化，请刷新");
+        }
+        if (ready && listCandidatesBySession(sessionId).size() != session.getMaxCandidates()) {
+            throw SupervisionException.invalid("试制候选尚未全部完成");
+        }
+        if (!ready) {
+            candidateMapper.update(null, Wrappers.<TournamentCandidateEntity>lambdaUpdate()
+                    .eq(TournamentCandidateEntity::getSessionId, sessionId)
+                    .eq(TournamentCandidateEntity::getProjectId, project)
+                    .set(TournamentCandidateEntity::getStatus, "ARCHIVED"));
+        }
+        session.setStatus(ready ? "OPEN" : "CANCELLED");
+        session.setUpdateTime(LocalDateTime.now());
+        session.setVersion(session.getVersion() + 1);
+        sessionMapper.updateById(session);
+    }
+
+    private TournamentSessionView visibleSession(TournamentSessionEntity session) {
+        if (TRIAL_ANCHOR.equals(session.getAnchorType())
+                && Set.of("RENDERING", "CANCELLED").contains(session.getStatus())) {
+            return toSessionView(session, List.of());
+        }
+        return toSessionView(session, listCandidatesBySession(session.getId()));
+    }
+
     public List<TournamentSessionView> listSessions(Long projectId, String status) {
         var query = Wrappers.<TournamentSessionEntity>lambdaQuery()
                 .eq(TournamentSessionEntity::getProjectId, projectId);
@@ -536,7 +604,7 @@ public class VariantTournamentService {
         List<TournamentSessionEntity> sessions = sessionMapper.selectList(query);
         List<TournamentSessionView> views = new ArrayList<>(sessions.size());
         for (TournamentSessionEntity s : sessions) {
-            views.add(toSessionView(s, listCandidatesBySession(s.getId())));
+            views.add(visibleSession(s));
         }
         return views;
     }
@@ -547,7 +615,7 @@ public class VariantTournamentService {
             throw SupervisionException.notFound("赛马会话不存在");
         }
         ownershipValidator.requireProjectMatch(projectId, session.getProjectId(), "赛马会话", sessionId);
-        return toSessionView(session, listCandidatesBySession(sessionId));
+        return visibleSession(session);
     }
 
     private List<TournamentCandidateEntity> listCandidatesBySession(Long sessionId) {

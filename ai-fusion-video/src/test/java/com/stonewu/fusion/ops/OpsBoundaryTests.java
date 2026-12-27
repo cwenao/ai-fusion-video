@@ -23,7 +23,7 @@ import static org.mockito.Mockito.when;
 
 class OpsBoundaryTests {
     @Test
-    void onlyFourQueueTablesAndNoBusinessServicesOrWriteStatements() throws IOException {
+    void onlyFiveQueueTablesAndNoBusinessServicesOrWriteStatements() throws IOException {
         var tables = Pattern.compile("\\b(?:from|join)\\s+([^\\s]+)");
         for (String dir : List.of("src/main/java/com/stonewu/fusion/ops", "src/main/resources/mapper/ops")) {
             try (var files = Files.walk(Path.of(dir))) {
@@ -32,7 +32,7 @@ class OpsBoundaryTests {
                 for (var path : sources) {
                     String source = Files.readString(path).toLowerCase(Locale.ROOT);
                     assertThat(source).as(path.toString()).doesNotContain("afv_api_config", "afv_system_config",
-                            "afv_storage_config", "afv_event_subscription", "sys_user", "verification_code",
+                            "afv_orca_channel", "afv_external_approver_binding", "payload_json", "afv_storage_config", "afv_event_subscription", "sys_user", "verification_code",
                             "mcp_credential", "com.stonewu.fusion.service.", "com.stonewu.fusion.mapper.",
                             "com.stonewu.fusion.entity.", "com.stonewu.fusion.security.", "java.sql.",
                             "jdbctemplate", "@select(", "@insert(", "@update(", "@delete(");
@@ -42,7 +42,7 @@ class OpsBoundaryTests {
                         int references = 0;
                         while (matches.find()) {
                             assertThat(matches.group(1)).isIn("afv_media_job", "afv_remote_generation_job",
-                                    "afv_generation_submission", "afv_async_outbox");
+                                    "afv_generation_submission", "afv_async_outbox", "afv_event_outbox");
                             references++;
                         }
                         assertThat(references).isPositive();

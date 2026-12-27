@@ -1,6 +1,8 @@
 package com.stonewu.fusion.service.mcp;
 
 import io.modelcontextprotocol.spec.McpSchema.*;
+import io.modelcontextprotocol.spec.McpError;
+import io.modelcontextprotocol.spec.McpSchema.JSONRPCResponse.JSONRPCError;
 import io.modelcontextprotocol.server.McpStatelessServerFeatures.*;
 import io.modelcontextprotocol.util.DefaultMcpUriTemplateManager;
 import com.stonewu.fusion.service.supervision.phase2b.ProjectReadModel;
@@ -58,10 +60,10 @@ class McpProjectEndpoint {
             String template = "fusion://projects/{projectId}/" + path;
             specification.resourceTemplates(new SyncResourceTemplateSpecification(
                     new ResourceTemplate(template, path, "项目只读数据", "application/json", null),
-                    (context, request) -> tools.read((Grant) context.get(GRANT_KEY), request.uri())));
+                    (context, request) -> read(tools, (Grant) context.get(GRANT_KEY), request.uri())));
             specification.resources(new SyncResourceSpecification(
                     new Resource("fusion://current/" + path, path, "当前项目只读数据", "application/json", null),
-                    (context, request) -> tools.read((Grant) context.get(GRANT_KEY), request.uri())));
+                    (context, request) -> read(tools, (Grant) context.get(GRANT_KEY), request.uri())));
         }
         PROMPTS.forEach((name, text) -> specification.prompts(new SyncPromptSpecification(
                 new Prompt(name, text, List.of()), (context, request) -> new GetPromptResult(text,
@@ -82,6 +84,15 @@ class McpProjectEndpoint {
                     });
         }
         server = specification.build();
+    }
+
+    private ReadResourceResult read(McpProjectTools tools, Grant grant, String uri) {
+        try {
+            return tools.read(grant, uri);
+        } catch (McpProjectFailure failure) {
+            throw new McpError(new JSONRPCError(failure.getCode(), failure.getErrorCode(),
+                    Map.of("message", failure.getMessage(), "details", failure.getDetails())));
+        }
     }
 
     @RequestMapping(McpProjectSecurity.ENDPOINT)

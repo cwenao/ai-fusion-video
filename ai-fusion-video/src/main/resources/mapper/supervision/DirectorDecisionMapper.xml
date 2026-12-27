@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.DecisionInboxMapper">
+    <select id="pendingExternal" resultType="com.stonewu.fusion.entity.supervision.DecisionInboxEntity">
+        SELECT d.* FROM afv_decision_inbox d
+        JOIN afv_orca_channel c ON c.project_id = d.project_id AND c.enabled = TRUE
+        WHERE d.status = 'PENDING' AND d.dependency_digest IS NOT NULL AND d.target_version IS NOT NULL
+          AND (d.category IN ('BUDGET_EXCEEDED','SCHEDULE_DEADLINE_BREACH','TOURNAMENT_SELECTION')
+               OR (d.category = 'REWORK_LIMIT' AND EXISTS (
+                   SELECT 1 FROM afv_self_heal_candidate h WHERE h.project_id = d.project_id AND h.decision_id = d.id))
+               OR (d.decision_type = 'MILESTONE_LOCK' AND d.category NOT IN ('LOCKED_OVERRIDE','REWORK_LIMIT')))
+          AND NOT EXISTS (SELECT 1 FROM afv_external_delivery x WHERE x.project_id = d.project_id
+              AND x.decision_id = d.id AND x.decision_version = d.version AND x.channel_key = 'ORCA')
+        ORDER BY d.id LIMIT 32
+    </select>
+</mapper>

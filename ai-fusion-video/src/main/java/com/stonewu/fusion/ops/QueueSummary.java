@@ -21,7 +21,13 @@ public record QueueSummary(
     public record Queues(@JsonProperty("afv_media_job") Media media,
                          @JsonProperty("afv_remote_generation_job") Remote remote,
                          @JsonProperty("afv_generation_submission") Submission submission,
-                         @JsonProperty("afv_async_outbox") Outbox outbox) {
+                         @JsonProperty("afv_async_outbox") Outbox outbox,
+                         @JsonProperty("afv_event_outbox") Events events) {
+    }
+
+    public record Events(@JsonProperty("pending_count") long pendingCount,
+                         @JsonProperty("dead_letter_count") long deadLetterCount,
+                         @JsonProperty("oldest_undelivered_age_seconds") long oldestUndeliveredAgeSeconds) {
     }
 
     public record Media(@JsonProperty("total") long total,

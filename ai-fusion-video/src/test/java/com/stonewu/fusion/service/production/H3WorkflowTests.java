@@ -7,6 +7,7 @@ import cn.hutool.json.JSONObject;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.ai.AiModel;
+import com.stonewu.fusion.entity.generation.VideoTask;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiInputBinding;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.generation.GenerationModelCapabilityService;
@@ -37,6 +38,25 @@ class H3WorkflowTests {
         }
         return new PlanRequest(scene, "2", List.of(new Shot(new Version("3", 1), 0, 9000)), inputs, workflow, text,
                 9, "16:9", "720p", "11", "NATIVE", null, null, null);
+    }
+
+    @Test
+    void signedMultiShotPlanBindsEpochAndRoutesTogether() {
+        var source = json.object(request("双镜重拍", "IMAGE"));
+        var signed = Map.of(3L, "first", 4L, "second");
+        source.put("productionRunId", "9007199254740993").put("runEpoch", 7);
+        source.putArray("shots").add(json.object(new Shot(new Version("3", 1), 0, 4000)))
+                .add(json.object(new Shot(new Version("4", 8), 4000, 9000)));
+        var plan = json.read(source.toString(), PlanRequest.class);
+        var frozen = new ProductionPlans.Frozen(null, plan, List.of(), null, List.of(), Map.of(), null, null, signed);
+        var task = new VideoTask();
+        frozen.bindTargets(task);
+        assertThat(task.getProductionRunId()).isEqualTo(9007199254740993L);
+        assertThat(task.getRunEpoch()).isEqualTo(7);
+        assertThat(task.getProductionShots()).containsExactly(entry(3L, 1), entry(4L, 8));
+        assertThat(task.getSignedRoutes()).isEqualTo(signed);
+        source.remove("runEpoch");
+        assertThatThrownBy(() -> json.read(source.toString(), PlanRequest.class)).isInstanceOf(IllegalStateException.class);
     }
 
     // A 连发时，等待中的 B 获得下一次机会。刚入队的 C 不能借首次发单抢在 A 的旧任务之前。

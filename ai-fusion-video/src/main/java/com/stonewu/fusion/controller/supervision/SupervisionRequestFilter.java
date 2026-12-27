@@ -12,6 +12,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -30,6 +31,11 @@ public class SupervisionRequestFilter extends OncePerRequestFilter {
         String holderId = trimToNull(request.getHeader(HEADER_HOLDER_ID));
         String dispatchId = trimToNull(request.getHeader(HEADER_DISPATCH_ID));
         String overrideToken = trimToNull(request.getHeader(HEADER_OVERRIDE_TOKEN));
+        if (overrideToken != null && (Collections.list(request.getHeaders(HEADER_OVERRIDE_TOKEN)).size() != 1
+                || overrideToken.contains(","))) {
+            response.sendError(400, "请只提供一个覆写令牌");
+            return;
+        }
         String proof = trimToNull(request.getHeader("X-Fusion-Lease-Token"));
         List<String> tokens = proof == null ? List.of() : Arrays.stream(proof.split(",")).map(String::trim).toList();
         if (holderId == null && dispatchId == null && overrideToken == null && tokens.isEmpty()) {

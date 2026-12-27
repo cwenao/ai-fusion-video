@@ -52,7 +52,7 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
             if (config != null && Integer.valueOf(1).equals(config.getStatus())) {
                 if (config.getApiUrl() == null || config.getApiUrl().isBlank() || config.getApiKey() == null
                         || config.getApiKey().isBlank()) {
-                    return null;
+                    continue;
                 }
                 String base = config.getApiUrl().replaceAll("/+$", "");
                 if (!base.endsWith("/chat/completions")) {
@@ -243,7 +243,10 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                 .append("只允许 PASS、FAIL、UNKNOWN。证据不足填 UNKNOWN。返回 strata 对象，")
                 .append("用短字符串标记 dialect、occlusion、multi_character_frame、art_style。");
         if (input.promptSpec() != null && input.promptSpec().compiledPrompt() != null) {
-            sb.append("【8维编译视频提示词】\n").append(input.promptSpec().compiledPrompt()).append("\n");
+            // 回放历史编译结果时移除当时的附加约束，使用本次审阅实时匹配的规则。
+            String compiled = input.promptSpec().compiledPrompt();
+            int marker = compiled.indexOf("\n导演约束：");
+            sb.append("【8维编译视频提示词】\n").append(marker < 0 ? compiled : compiled.substring(0, marker)).append("\n");
         }
         if (input.aestheticAvoidanceRules() != null && !input.aestheticAvoidanceRules().isEmpty()) {
             sb.append("【项目审美负面禁忌】\n").append(String.join("\n", input.aestheticAvoidanceRules())).append("\n");

@@ -23,6 +23,10 @@ public class OverrideAuthorizationEntity {
     private Long decisionId;
     private String targetKind;
     private Long targetId;
+    private Long approverPrincipal;
+    private String allowedAction;
+    private Integer targetVersion;
+    private Integer lockVersion;
     private String grantMode;
     private Long grantedBy;
     private String reason;

@@ -3,7 +3,13 @@ package com.stonewu.fusion.service.supervision;
 import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
+import com.stonewu.fusion.entity.supervision.director.RepresentativeTrial;
+import com.stonewu.fusion.mapper.supervision.director.RepresentativeTrialMapper;
+import com.stonewu.fusion.service.supervision.phase2b.VariantTournamentService;
+import org.springframework.context.annotation.Lazy;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
 import com.stonewu.fusion.entity.supervision.OverrideAuthorizationEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.BudgetPoolAllocationEntity;
@@ -40,7 +46,13 @@ public class DecisionInboxService {
             "ANIMATIC_PRE_VIZ",
             // === END PHASE 2A ===
             "REWORK_LIMIT", "LOCKED_OVERRIDE", "BUDGET_EXCEEDED");
-    public static final Set<String> ACTIONS = Set.of(
+    @Autowired
+    @Lazy
+    private VariantTournamentService tournaments;
+    @Autowired
+    private RepresentativeTrialMapper trials;
+
+    public static final Set<String> ACTIONS = Set.of("APPROVE_SCHEDULE", "SELECT_WINNER",
             "APPROVE_AND_LOCK", "REJECT_WITH_INSTRUCTIONS", "GRANT_OVERRIDE", "UNLOCK", "APPROVE_BUDGET_TOPUP");
     private static final TypeReference<List<Long>> LONG_LIST = new TypeReference<>() {
     };
@@ -100,7 +112,12 @@ public class DecisionInboxService {
             String grantMode,
             Integer overrideTtlMinutes,
             Integer approvedBudgetUnits,
-            Integer expectedVersion) {
+            Integer expectedVersion,
+            String allowedAction, Long winnerCandidateId) {
+        public DecideRequest(String action, String note, List<String> tags, String mode,
+                             Integer ttl, Integer units, Integer version) {
+            this(action, note, tags, mode, ttl, units, version, null, null);
+        }
     }
 
     public record DecisionView(
@@ -197,6 +214,20 @@ public class DecisionInboxService {
         return toView(entity);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Long requestSelection(long project, VariantTournamentService.TournamentSessionView session, long actor) {
+        var now = LocalDateTime.now();
+        var row = DecisionInboxEntity.builder().projectId(project).decisionType("EXCEPTION_ESCALATION")
+                .category("TOURNAMENT_SELECTION").title("代表镜选优").status("PENDING").targetKind(TargetKinds.SHOT)
+                .targetId(session.targetId()).requestedBy(actor).requesterRole("SYSTEM").version(0)
+                .createTime(now).updateTime(now).evidenceJson(json.write(Map.of("sessionId", session.id(),
+                        "candidateIds", session.candidates().stream().map(VariantTournamentService.CandidateView::id).toList())))
+                .build();
+        dependencies.bind(row, List.of(session.targetId()));
+        decisionMapper.insert(row);
+        return row.getId();
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public boolean approvedAnimatic(Long projectId, Long decisionId, Long manifestId, String mediaId) {
         return approvedAnimatic(projectId, decisionId, manifestId, mediaId, null);
@@ -241,19 +272,34 @@ public class DecisionInboxService {
             query.eq(DecisionInboxEntity::getDecisionType, decisionType.trim().toUpperCase());
         }
         query.orderByDesc(DecisionInboxEntity::getCreateTime).orderByDesc(DecisionInboxEntity::getId);
-        return decisionMapper.selectList(query).stream().map(this::toView).toList();
+        return decisionMapper.selectList(query).stream().map(row -> {
+            row.setOverrideToken(null);
+            return toView(row);
+        }).toList();
     }
 
     public DecisionView get(Long projectId, Long decisionId) {
         DecisionInboxEntity entity = requireEntity(projectId, decisionId);
+        entity.setOverrideToken(null);
         return toView(entity);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public DecisionView decide(Long projectId, Long decisionId, DecideRequest req, Long actorId) {
-        DecisionInboxEntity entity = requireEntity(projectId, decisionId);
+        return resolve(projectId, decisionId, req, actorId, false);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public DecisionView decideFromOrca(Long projectId, Long decisionId, DecideRequest req, Long actorId) {
+        return resolve(projectId, decisionId, req, actorId, true);
+    }
+
+    private DecisionView resolve(Long projectId, Long decisionId, DecideRequest req, Long actorId, boolean external) {
+        SupervisionApproval.requireManager(PrincipalScope.current() == null);
+        DecisionInboxEntity entity = lockDecision(projectId, decisionId);
         if (!"PENDING".equals(entity.getStatus())) {
-            throw SupervisionException.invalid("该决策事项已处理，当前状态为 " + entity.getStatus());
+            throw new SupervisionException(409, "ALREADY_DECIDED", "该决策已处理，请刷新",
+                    Map.of("status", entity.getStatus(), "version", entity.getVersion()));
         }
         int currentVersion = entity.getVersion() == null ? 0 : entity.getVersion();
         if (req.expectedVersion() != null && !req.expectedVersion().equals(currentVersion)) {
@@ -264,6 +310,10 @@ public class DecisionInboxService {
             throw SupervisionException.invalid("不支持的裁决动作: " + req.action());
         }
 
+        if ("SELECT_WINNER".equals(action) != "TOURNAMENT_SELECTION".equals(entity.getCategory())
+                || "APPROVE_SCHEDULE".equals(action) != "SCHEDULE_DEADLINE_BREACH".equals(entity.getCategory())) {
+            throw ApprovalDependencyDigestService.stale();
+        }
         List<Long> affectedIds = collectTargetIds(entity);
         if ("APPROVE_BUDGET_TOPUP".equals(action) != "BUDGET_EXCEEDED".equals(entity.getCategory())
                 && !"REJECT_WITH_INSTRUCTIONS".equals(action)) {
@@ -273,11 +323,53 @@ public class DecisionInboxService {
             throw ApprovalDependencyDigestService.stale();
         }
         dependencies.verify(entity, affectedIds);
+        boolean review = "APPROVE_AND_LOCK".equals(action) || "REJECT_WITH_INSTRUCTIONS".equals(action);
+        if (external && ("GRANT_OVERRIDE".equals(action) || "UNLOCK".equals(action))) {
+            throw new SupervisionException(403, "RETURN_TO_SITE", "请回站申请覆写", Map.of());
+        }
+        if (review && !"BUDGET_EXCEEDED".equals(entity.getCategory())) {
+            for (var id : affectedIds) {
+                var state = governanceService.getSnapshot(projectId, entity.getTargetKind(), id);
+                if (TargetGovernanceState.parse(state.state()).isProtected()) {
+                    if (external) {
+                        throw new SupervisionException(403, "RETURN_TO_SITE", "目标已锁稿，请回站处理",
+                                Map.of("deepLink", "/supervision?projectId=" + projectId + "&decisionId=" + decisionId));
+                    }
+                    if ("REJECT_WITH_INSTRUCTIONS".equals(action)
+                            || SupervisionRequestContext.current().overrideToken() != null) {
+                        governanceService.requireActionApproval(projectId,
+                                new TargetGovernanceService.TargetKey(entity.getTargetKind(), id),
+                                true, "请先申请该目标的复审授权", "DECISION_REVIEW");
+                    }
+                }
+            }
+        }
         String nextStatus;
         String overrideToken = null;
         String note = req.note() == null ? "" : req.note().trim();
 
         switch (action) {
+            case "APPROVE_SCHEDULE" -> nextStatus = "SCHEDULE_APPROVED";
+            case "SELECT_WINNER" -> {
+                var proof = json.read(entity.getEvidenceJson(), JsonNode.class);
+                long sessionId = proof.path("sessionId").asLong();
+                var session = tournaments.getSession(projectId, sessionId);
+                if (req.winnerCandidateId() == null || !session.targetId().equals(entity.getTargetId())
+                        || !session.candidates().stream().map(VariantTournamentService.CandidateView::id).toList()
+                        .equals(json.read(proof.path("candidateIds").toString(), LONG_LIST))) {
+                    throw ApprovalDependencyDigestService.stale();
+                }
+                tournaments.resolveTrial(projectId, sessionId, new VariantTournamentService.ResolveTournamentRequest(
+                        req.winnerCandidateId(), List.of(), note), actorId);
+                if (trials.update(null, Wrappers.<RepresentativeTrial>lambdaUpdate()
+                        .eq(RepresentativeTrial::getProjectId, projectId)
+                        .eq(RepresentativeTrial::getSessionId, sessionId)
+                        .eq(RepresentativeTrial::getDecisionId, decisionId)
+                        .eq(RepresentativeTrial::getStatus, "READY").set(RepresentativeTrial::getStatus, "SELECTED")) != 1) {
+                    throw ApprovalDependencyDigestService.stale();
+                }
+                nextStatus = "SELECTED";
+            }
             case "APPROVE_AND_LOCK" -> {
                 nextStatus = "APPROVED_LOCKED";
                 if (entity.getTargetKind() != null) {
@@ -299,7 +391,7 @@ public class DecisionInboxService {
             case "REJECT_WITH_INSTRUCTIONS" -> {
                 nextStatus = "REJECTED";
                 List<String> tags = DefectTag.normalizeTags(req.defectTags());
-                if (entity.getTargetKind() != null) {
+                if (entity.getTargetKind() != null && !"BUDGET_EXCEEDED".equals(entity.getCategory())) {
                     for (Long targetId : affectedIds) {
                         governanceService.recordReviewDecision(
                                 projectId, entity.getTargetKind(), targetId,
@@ -318,11 +410,11 @@ public class DecisionInboxService {
                 String mode = "UNLOCK".equals(action) || "UNLOCK".equalsIgnoreCase(req.grantMode())
                         ? "UNLOCK"
                         : "SINGLE_USE";
-                int ttlMinutes = req.overrideTtlMinutes() == null ? 60 : req.overrideTtlMinutes();
-                List<OverrideAuthorizationEntity> authorizations = governanceService.issueOverrideAuthorizations(
+                int ttlMinutes = req.overrideTtlMinutes() == null ? 15 : req.overrideTtlMinutes();
+                List<OverrideAuthorizationEntity> authorizations = governanceService.issueBoundAuthorizations(
                         projectId, decisionId, entity.getTargetKind(), affectedIds, mode, actorId,
-                        note.isBlank() ? "决策台批准覆写授权" : note, ttlMinutes);
-                if (!authorizations.isEmpty()) {
+                        note.isBlank() ? "决策台批准覆写授权" : note, ttlMinutes, req.allowedAction());
+                if ("SINGLE_USE".equals(mode) && !authorizations.isEmpty()) {
                     overrideToken = authorizations.getFirst().getAuthToken();
                 }
             }
@@ -345,7 +437,7 @@ public class DecisionInboxService {
         entity.setDecisionNote(note);
         entity.setDecidedBy(actorId);
         entity.setDecidedAt(now);
-        entity.setOverrideToken(overrideToken);
+        entity.setOverrideToken(null);
         entity.setVersion(currentVersion + 1);
         entity.setUpdateTime(now);
         int updated = decisionMapper.update(entity, Wrappers.<DecisionInboxEntity>lambdaUpdate()
@@ -374,6 +466,7 @@ public class DecisionInboxService {
                     projectId, null, Phase2bEventTypes.DECISION_RESOLVED, "decision", entity.getId(), payload);
         }
 
+        entity.setOverrideToken(overrideToken);
         return toView(entity);
     }
 
@@ -426,6 +519,15 @@ public class DecisionInboxService {
         locked.setVersion((locked.getVersion() == null ? 0 : locked.getVersion()) + 1);
         locked.setUpdateTime(LocalDateTime.now());
         budgetPoolMapper.updateById(locked);
+    }
+
+    public DecisionInboxEntity lockDecision(long project, long id) {
+        var row = decisionMapper.selectOne(Wrappers.<DecisionInboxEntity>lambdaQuery()
+                .eq(DecisionInboxEntity::getProjectId, project).eq(DecisionInboxEntity::getId, id).last("FOR UPDATE"));
+        if (row == null) {
+            throw SupervisionException.notFound("决策事项不存在");
+        }
+        return row;
     }
 
     private DecisionInboxEntity requireEntity(Long projectId, Long decisionId) {

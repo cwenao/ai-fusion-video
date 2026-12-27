@@ -40,6 +40,16 @@
         GROUP BY state
     </select>
 
+    <select id="events" timeout="5" resultType="com.stonewu.fusion.ops.QueueSummary$Events">
+        SELECT COUNT(CASE WHEN status IN ('PENDING','PROCESSING') THEN 1 END) AS pending_count,
+               COUNT(CASE WHEN status = 'DEAD_LETTER' THEN 1 END) AS dead_letter_count,
+               COALESCE(GREATEST(0, TIMESTAMPDIFF(SECOND,
+                   MIN(CASE WHEN status IN ('PENDING','PROCESSING') THEN create_time END), CURRENT_TIMESTAMP)), 0)
+                   AS oldest_undelivered_age_seconds
+        FROM afv_event_outbox
+        WHERE status IN ('PENDING','PROCESSING','DEAD_LETTER')
+    </select>
+
     <!-- 每个来源先取前 20。发件箱无更新时间，按 AsyncOutboxMapper.backoff 的递增后次数反推。 -->
     <select id="recentErrors" timeout="5" resultType="com.stonewu.fusion.ops.QueueMapper$ErrorRow">
         (SELECT 'afv_media_job' AS source, CONVERT(id USING utf8mb4) COLLATE utf8mb4_unicode_ci AS job_id, status AS state,

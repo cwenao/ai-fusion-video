@@ -23,6 +23,7 @@ import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import java.util.function.Supplier;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
+import com.stonewu.fusion.service.supervision.ReshootPlanService;
 import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.controller.ai.vo.AiChatReqVO;
@@ -62,6 +63,8 @@ import static com.stonewu.fusion.service.mcp.McpProjectValues.ids;
 class McpProjectGeneration {
     @Autowired
     private DispatchGuard dispatchGuard;
+    @Autowired
+    private ReshootPlanService reshoots;
 
     @Autowired
     private PaidDispatchService paid;
@@ -159,6 +162,7 @@ class McpProjectGeneration {
             long run = id(args, "productionRunId");
             long epoch = args.path("runEpoch").longValue();
             var purpose = ArtifactPurpose.valueOf(args.path("purpose").asText());
+            reshoots.requireProduction(project, run, epoch, List.of(shotId));
             String request = json.hash(List.of(grant.principal().key(), key));
             var voiceTask = tool == McpProjectTool.DIALOGUE_TTS_SUBMIT
                     ? prepareVoice(grant, args, shotId, run, epoch, request, purpose) : null;
@@ -243,9 +247,14 @@ class McpProjectGeneration {
             case STORYBOARD_VIDEO_GENERATE, STORYBOARD_VIDEO_BATCH_GENERATE -> new ProjectGenerationScope(grant.projectId(),
                     ProjectMediaPipeline.VIDEO, id(args, "sceneId"), tool == McpProjectTool.STORYBOARD_VIDEO_GENERATE
                     ? List.of(id(args, "shotId")) : ids(args, "shotIds"), args.path("regenerate").asBoolean(),
-                    requestHash, grant.principal().key());
+                    requestHash, grant.principal().key(), Map.of(),
+                    args.hasNonNull("productionRunId") ? id(args, "productionRunId") : null,
+                    args.hasNonNull("runEpoch") ? args.path("runEpoch").asLong() : null);
             default -> throw new IllegalStateException("MCP 工具未登记生成流程");
         };
+        if (scope.pipeline() == ProjectMediaPipeline.VIDEO) {
+            reshoots.requireBulk(scope);
+        }
         // 1. 先执行无副作用的租约与覆写资格预检，不消费令牌、不扣减预算
         verifySupervisionEligibility(grant, scope, args);
         // 2. 完成全部业务参数、模型与跨项目归属校验，非法参数/外项目目标在此阶段直接失败，不消耗单次令牌或算力预算

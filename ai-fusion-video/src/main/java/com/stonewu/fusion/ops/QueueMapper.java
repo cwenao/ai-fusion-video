@@ -32,5 +32,7 @@ public interface QueueMapper {
 
     List<OutboxRow> outbox();
 
+    QueueSummary.Events events();
+
     List<ErrorRow> recentErrors();
 }

@@ -24,6 +24,7 @@ import com.stonewu.fusion.service.supervision.phase3b.AutonomyPolicyAndScreening
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -52,6 +53,8 @@ import java.util.Map;
 @Slf4j
 @Service
 public class VlmContinuityCriticService {
+    @Autowired
+    private CritiqueRulePromotionService critiqueRules;
     @Autowired
     private ApprovalDependencyDigestService dependencies;
 
@@ -307,6 +310,10 @@ public class VlmContinuityCriticService {
             List<String> avoidanceRules = aesthetic.avoidanceRules().stream()
                     .map(r -> r.getTitle() + "：" + r.getContent()).toList();
 
+            if (TargetKinds.SHOT.equals(normalizedKind)) {
+                avoidanceRules = new ArrayList<>(avoidanceRules);
+                avoidanceRules.addAll(critiqueRules.constraints(projectId, req.targetId()));
+            }
             Path audio = null;
             if (isVideo && probe.hasAudio() && probe.durationSec() <= 90 && remoteVisionProvider.isAvailable()) {
                 audio = Files.createTempFile("critic-", ".wav");

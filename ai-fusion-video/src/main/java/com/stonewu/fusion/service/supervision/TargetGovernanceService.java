@@ -1,6 +1,10 @@
 package com.stonewu.fusion.service.supervision;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
+import java.util.Set;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.OverrideAuthorizationEntity;
@@ -30,9 +34,20 @@ import java.util.UUID;
  */
 @Service
 public class TargetGovernanceService {
+    static final Set<String> OVERRIDE_ACTIONS = Set.of("CANVAS_REDLINE", "ATTENTION_TRIAGE",
+            "GOVERNANCE_TRANSITION", "DECISION_REVIEW", "TARGET_WRITE");
+
     private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
     };
 
+    @Autowired
+    @Lazy
+    private ApprovalDependencyDigestService dependencies;
+    @Autowired
+    @Lazy
+    private SupervisionPrincipalResolver principals;
+    @Autowired
+    private DirectorAuditLog audit;
     private final TargetGovernanceMapper governanceMapper;
     private final OverrideAuthorizationMapper overrideMapper;
     private final StoryboardMutationGateway gateway;
@@ -189,6 +204,21 @@ public class TargetGovernanceService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public GovernanceSnapshot transitionFromSite(Long projectId, String kind, Long id, Integer version,
+                                                 TargetGovernanceState state, Long actor, String reason,
+                                                 String token, boolean manager) {
+        if (SupervisionRequestContext.current().overrideToken() != null) {
+            var locked = lockRowForUpdate(projectId, kind, id);
+            if (!TargetGovernanceState.parse(locked.getState()).isProtected()) {
+                throw SupervisionException.lockedOverwrite(kind, id, locked.getState());
+            }
+            requireActionApproval(projectId, new TargetKey(kind, id), true,
+                    "请重新申请目标状态覆写", "GOVERNANCE_TRANSITION");
+        }
+        return transition(projectId, kind, id, version, state, actor, reason, token, manager);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public GovernanceSnapshot transition(Long projectId, String targetKind, Long targetId,
                                          Integer expectedVersion, TargetGovernanceState nextState,
                                          Long actorId, String reason, String overrideToken,
@@ -342,15 +372,39 @@ public class TargetGovernanceService {
                                                                          String targetKind, List<Long> targetIds,
                                                                          String grantMode, Long grantedBy,
                                                                          String reason, int ttlMinutes) {
+        return issueBoundAuthorizations(projectId, decisionId, targetKind, targetIds, grantMode,
+                grantedBy, reason, ttlMinutes, null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public List<OverrideAuthorizationEntity> issueBoundAuthorizations(Long projectId, Long decisionId,
+            String targetKind, List<Long> targetIds, String grantMode, Long grantedBy, String reason,
+            int ttlMinutes, String allowedAction) {
+        SupervisionApproval.requireManager(PrincipalScope.current() == null);
+        String action = allowedAction == null ? "TARGET_WRITE" : allowedAction;
+        if (!OVERRIDE_ACTIONS.contains(action)) {
+            throw SupervisionException.invalid("请选择允许覆写的操作");
+        }
+        if (grantedBy == null || grantedBy <= 0) {
+            throw SupervisionException.invalid("请确认授权人身份");
+        }
+        if (decisionId == null && allowedAction != null) {
+            throw SupervisionException.invalid("指定动作的授权需要绑定审批单");
+        }
+        if (decisionId != null) {
+            var principal = principals.require(projectId, true);
+            SupervisionApproval.requireManager(principal.userId() == grantedBy && principals.canForceRelease(projectId, principal));
+        }
         if (targetIds == null || targetIds.isEmpty()) {
             throw SupervisionException.invalid("签发覆写授权至少需要一个目标");
         }
         String normalized = TargetKinds.normalize(targetKind);
         String mode = "UNLOCK".equalsIgnoreCase(grantMode) ? "UNLOCK" : "SINGLE_USE";
-        LocalDateTime now = LocalDateTime.now();
+        // 授权表时间列精度为秒，向下截断避免数据库舍入延长有效期。
+        LocalDateTime now = LocalDateTime.now().withNano(0);
         String sharedToken = "ovr-" + UUID.randomUUID().toString().replace("-", "");
         List<TargetKey> targets = targetIds.stream().map(id -> new TargetKey(normalized, id)).distinct().toList();
-        if ("UNLOCK".equals(mode)) {
+        if ("UNLOCK".equals(mode) || decisionId != null) {
             lockTargetsForUpdate(projectId, targets);
         } else {
             targets.forEach(key -> ownership.validateTargetOwnership(projectId, normalized, key.targetId()));
@@ -360,20 +414,26 @@ public class TargetGovernanceService {
         for (TargetKey target : targets) {
             Long targetId = target.targetId();
             OverrideAuthorizationEntity auth = OverrideAuthorizationEntity.builder()
-                    .authToken(sharedToken)
+                    .authToken(json.hash(sharedToken))
                     .projectId(projectId)
                     .decisionId(decisionId)
                     .targetKind(normalized)
                     .targetId(targetId)
                     .grantMode(mode)
+                    .approverPrincipal(grantedBy)
+                    .allowedAction(action)
+                    .targetVersion(decisionId == null ? null : dependencies.target(projectId, normalized, targetId).targetVersion())
+                    .lockVersion(getSnapshot(projectId, normalized, targetId).version())
                     .grantedBy(grantedBy)
                     .reason(reason)
-                    .remainingUses("UNLOCK".equals(mode) ? 100 : 1)
-                    .expiresAt(now.plusMinutes(Math.max(5, ttlMinutes)))
+                    .remainingUses("UNLOCK".equals(mode) ? 0 : 1)
+                    .expiresAt(now.plusMinutes(Math.clamp(ttlMinutes, 1, 15)))
                     .createTime(now)
                     .build();
             overrideMapper.insert(auth);
+            auth.setAuthToken(sharedToken);
             created.add(auth);
+            audit.append(projectId, auth.getId(), "ISSUE_" + mode, grantedBy, auth.getLockVersion());
 
             if ("UNLOCK".equals(mode)) {
                 TargetGovernanceEntity existing = lockRowForUpdate(projectId, normalized, targetId);
@@ -446,6 +506,10 @@ public class TargetGovernanceService {
 
     // 动作序列、剧本与画框处方只授权本次写入，不解除原片锁定。预检只验票，回填时同事务消费。
     public void requireSingleUseApproval(Long project, TargetKey key, boolean consume, String message) {
+        requireActionApproval(project, key, consume, message, "TARGET_WRITE");
+    }
+
+    public void requireActionApproval(Long project, TargetKey key, boolean consume, String message, String action) {
         String token = SupervisionRequestContext.current().overrideToken();
         if (token == null || !token.matches("ovr-[0-9a-f]{32}")) {
             throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", message, Map.of());
@@ -455,7 +519,7 @@ public class TargetGovernanceService {
                 .eq(OverrideAuthorizationEntity::getProjectId, project)
                 .eq(OverrideAuthorizationEntity::getTargetKind, key.targetKind())
                 .eq(OverrideAuthorizationEntity::getTargetId, key.targetId())
-                .eq(OverrideAuthorizationEntity::getAuthToken, token)
+                .eq(OverrideAuthorizationEntity::getAuthToken, json.hash(token))
                 .eq(OverrideAuthorizationEntity::getGrantMode, "SINGLE_USE")
                 .isNotNull(OverrideAuthorizationEntity::getGrantedBy)
                 .gt(OverrideAuthorizationEntity::getExpiresAt, now)
@@ -463,12 +527,42 @@ public class TargetGovernanceService {
         if (auth == null) {
             throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", message, Map.of());
         }
+        verifyBinding(auth, action);
+        if (consume && !TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("覆写必须与目标一起提交");
+        }
         if (consume && overrideMapper.update(null, Wrappers.<OverrideAuthorizationEntity>lambdaUpdate()
                 .eq(OverrideAuthorizationEntity::getId, auth.getId())
                 .eq(OverrideAuthorizationEntity::getRemainingUses, 1)
+                .gt(OverrideAuthorizationEntity::getExpiresAt, LocalDateTime.now())
                 .set(OverrideAuthorizationEntity::getRemainingUses, 0)
                 .set(OverrideAuthorizationEntity::getConsumedAt, now)) != 1) {
             throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", message, Map.of());
+        }
+        if (consume) {
+            audit.append(project, auth.getId(), "CONSUME_" + action, auth.getApproverPrincipal(), auth.getLockVersion());
+        }
+    }
+
+    private void verifyBinding(OverrideAuthorizationEntity grant, String action) {
+        if (grant.getApproverPrincipal() == null || grant.getApproverPrincipal() <= 0
+                || !grant.getApproverPrincipal().equals(grant.getGrantedBy()) || grant.getLockVersion() == null
+                || grant.getDecisionId() != null && grant.getTargetVersion() == null) {
+            throw ApprovalDependencyDigestService.stale();
+        }
+        long project = grant.getProjectId();
+        if (grant.getDecisionId() != null) {
+            SupervisionApproval.requireManager(PrincipalScope.current() == null && action.equals(grant.getAllowedAction()));
+            var caller = principals.require(project, true);
+            SupervisionApproval.requireManager(caller.userId() == grant.getApproverPrincipal()
+                    && principals.canForceRelease(project, caller));
+            if (!grant.getTargetVersion().equals(dependencies.target(project, grant.getTargetKind(),
+                    grant.getTargetId()).targetVersion())) {
+                throw ApprovalDependencyDigestService.stale();
+            }
+        }
+        if (getSnapshot(project, grant.getTargetKind(), grant.getTargetId()).version() != grant.getLockVersion()) {
+            throw ApprovalDependencyDigestService.stale();
         }
     }
 
@@ -479,17 +573,18 @@ public class TargetGovernanceService {
         }
         OverrideAuthorizationEntity auth = overrideMapper.selectOne(
                 Wrappers.<OverrideAuthorizationEntity>lambdaQuery()
-                        .eq(OverrideAuthorizationEntity::getAuthToken, overrideToken.trim())
+                        .eq(OverrideAuthorizationEntity::getAuthToken, json.hash(overrideToken.trim()))
                         .eq(OverrideAuthorizationEntity::getProjectId, projectId)
                         .eq(OverrideAuthorizationEntity::getTargetKind, targetKind)
                         .eq(OverrideAuthorizationEntity::getTargetId, targetId));
         LocalDateTime now = LocalDateTime.now();
         if (auth == null
-                || (auth.getExpiresAt() != null && auth.getExpiresAt().isBefore(now))
+                || auth.getExpiresAt() == null || !auth.getExpiresAt().isAfter(now)
                 || auth.getRemainingUses() == null
                 || auth.getRemainingUses() <= 0) {
             throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
         }
+        verifyBinding(auth, "TARGET_WRITE");
         return auth;
     }
 
@@ -547,11 +642,13 @@ public class TargetGovernanceService {
                 Wrappers.<OverrideAuthorizationEntity>lambdaUpdate()
                         .eq(OverrideAuthorizationEntity::getId, auth.getId())
                         .eq(OverrideAuthorizationEntity::getRemainingUses, auth.getRemainingUses())
+                        .gt(OverrideAuthorizationEntity::getExpiresAt, LocalDateTime.now())
                         .set(OverrideAuthorizationEntity::getRemainingUses, nextUses)
                         .set(OverrideAuthorizationEntity::getConsumedAt, now));
         if (updated == 0) {
             throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
         }
+        audit.append(projectId, auth.getId(), "CONSUME_TARGET_WRITE", auth.getApproverPrincipal(), auth.getLockVersion());
     }
 
     private void syncShotVideoLock(Long projectId, String targetKind, Long targetId, boolean locked) {

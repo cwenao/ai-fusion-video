@@ -86,10 +86,16 @@ public class Phase5bOwnershipHelper {
         states.requireWritable(key.project(), key.kind(), key.target(), false, false, null, false);
     }
 
-    void redlineWritable(Key key, TargetGovernanceEntity row) {
-        if (TargetGovernanceState.parse(row.getState()).isProtected()) {
-            states.requireSingleUseApproval(key.project(), new TargetGovernanceService.TargetKey(key.kind(), key.target()),
-                    true, "当前分集、场次或镜头已锁稿，请先解锁或提供一次性破锁授权后再生成画框处方");
+    void requireAction(Map<Key, TargetGovernanceEntity> rows, String action) {
+        var protectedKeys = rows.entrySet().stream()
+                .filter(e -> TargetGovernanceState.parse(e.getValue().getState()).isProtected())
+                .map(Map.Entry::getKey).toList();
+        if (protectedKeys.isEmpty() && SupervisionRequestContext.current().overrideToken() != null) {
+            throw humanRequired();
+        }
+        for (Key key : protectedKeys) {
+            states.requireActionApproval(key.project(), new TargetGovernanceService.TargetKey(key.kind(), key.target()),
+                    true, "当前分集、场次或镜头已锁稿，请先解锁或提供一次性破锁授权", action);
         }
     }
 

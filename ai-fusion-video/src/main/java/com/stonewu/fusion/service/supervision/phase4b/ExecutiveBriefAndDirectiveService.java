@@ -44,6 +44,8 @@ import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticSer
 import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.ReshootPlanService;
+import com.stonewu.fusion.service.supervision.ReshootFreezeRegistry;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -78,6 +80,10 @@ import java.util.regex.Pattern;
  */
 @Service
 public class ExecutiveBriefAndDirectiveService {
+    @Autowired
+    private ReshootPlanService reshoots;
+    @Autowired
+    private ReshootFreezeRegistry freezes;
     @Autowired
     private StoryboardMutationGateway gateway;
 
@@ -765,6 +771,7 @@ public class ExecutiveBriefAndDirectiveService {
             existing.setStatus("DRY_RUN_READY");
             existing.setUpdatedAt(now);
             directiveMapper.updateById(existing);
+            freezes.register(projectId, "directive", existing.getId(), matched.stream().map(MatchedTargetItem::shotId).toList());
             return toDirectiveView(existing);
         }
 
@@ -783,6 +790,7 @@ public class ExecutiveBriefAndDirectiveService {
                 .updatedAt(now)
                 .build();
         directiveMapper.insert(created);
+        freezes.register(projectId, "directive", created.getId(), matched.stream().map(MatchedTargetItem::shotId).toList());
         return toDirectiveView(created);
     }
 
@@ -911,6 +919,7 @@ public class ExecutiveBriefAndDirectiveService {
                 throw SupervisionException.invalid("已取消的手令无法执行");
             }
 
+            reshoots.requireDirective(projectId, entity.getId(), sortedShotIds);
             // 消除 TOCTOU：从实时加锁态重新计算 liveLockedCount（含受影响的父级 STORYBOARD_SCENE / STORYBOARD_EPISODE 保护态）
             Set<String> lockedParentKeys = new LinkedHashSet<>();
             PatchActions actions = json.read(entity.getPatchActionsJson(), PatchActions.class);
@@ -1096,6 +1105,7 @@ public class ExecutiveBriefAndDirectiveService {
             entity.setExecutedAt(now);
             entity.setUpdatedAt(now);
             directiveMapper.updateById(entity);
+            freezes.completeDirective(projectId, entity.getId());
 
             // 严格单事务只发布 1 条 DIRECTOR_DIRECTIVE_EXECUTED 聚合事件
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -1103,7 +1113,7 @@ public class ExecutiveBriefAndDirectiveService {
             payload.put("directiveCode", entity.getDirectiveCode());
             payload.put("matchedCount", lockedShots.size());
             payload.put("lockedTargetBreakCount", liveLockedCount);
-            payload.put("batchOverrideToken", batchOverrideToken);
+            payload.put("hasBatchOverrideToken", batchOverrideToken != null);
             payload.put("mangaFxUpdatedCount", mangaFxUpdatedCount);
             payload.put("acousticRigUpdatedCount", acousticRigUpdatedCount);
             payload.put("estimatedCreditsCost", entity.getEstimatedCreditsCost());

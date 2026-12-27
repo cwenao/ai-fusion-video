@@ -266,6 +266,16 @@
       "description": "可选。取自 fusion_editor_document_get 返回的同场共享锁时预演最新修订，仅用于审片回看。",
       "pattern": "^[1-9][0-9]{0,18}$"
     },
+    "productionRunId": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,18}$",
+      "description": "与 runEpoch 成对指定，确认重拍时使用试制所属批次。"
+    },
+    "runEpoch": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "制作批次当前代次。"
+    },
     "segment": {
       "type": "object",
       "description": "局部补拍预检。使用已确认的分段版本，原片帧从 0 开始，入帧包含、出帧不包含。",

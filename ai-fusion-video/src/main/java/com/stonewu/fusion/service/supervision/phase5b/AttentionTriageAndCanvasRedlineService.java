@@ -21,6 +21,7 @@ import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.supervision.PartialSignOffService;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase2b.SurgicalRepairRouterService;
@@ -271,7 +272,7 @@ public class AttentionTriageAndCanvasRedlineService {
             if (green && (triage.greenBatchSignedOff() || targets.isEmpty())) {
                 throw conflict("没有待签收的绿灯镜头");
             }
-            rows.forEach(ownership::writable);
+            ownership.requireAction(rows, "ATTENTION_TRIAGE");
             var risks = motionRisks(project, episode);
             var event = new LinkedHashMap<String, Object>();
             event.put("decision", req.decision());
@@ -299,7 +300,9 @@ public class AttentionTriageAndCanvasRedlineService {
                     if (red.getPaidCreditCost().signum() != 0) {
                         throw conflict("预览积分异常，请重新生成");
                     }
-                    if (Boolean.TRUE.equals(shots.selectById(shot.shotId()).getVideoLocked())) {
+                    if (Boolean.TRUE.equals(shots.selectById(shot.shotId()).getVideoLocked())
+                            && !TargetGovernanceState.parse(rows.get(new Key(project, TargetKinds.SHOT, shot.shotId()))
+                                    .getState()).isProtected()) {
                         throw conflict("请先解锁原片再采纳预修");
                     }
                     String ref = MediaReference.of(boards.validateRequiredMedia(project, red.getPreviewMediaId(), "预览"));
@@ -350,7 +353,7 @@ public class AttentionTriageAndCanvasRedlineService {
         }
         return ownership.locked(keys, rows -> {
             access.requireProjectEditor(project, actor);
-            rows.forEach(ownership::redlineWritable);
+            ownership.requireAction(rows, "CANVAS_REDLINE");
             var triage = current(project, episode, view.revision());
             var red = pending(triage, preview);
             Shot shot = checkShot(project, triage, target, motionRisks(project, episode));

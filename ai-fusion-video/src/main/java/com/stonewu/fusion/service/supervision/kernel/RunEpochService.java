@@ -15,6 +15,9 @@ import com.stonewu.fusion.mapper.supervision.phase2b.ProductionStageStateMapper;
 import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import com.stonewu.fusion.service.supervision.kernel.EpisodeScheduleCircuitBreakerService.Plan;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -28,6 +31,9 @@ import java.util.concurrent.ThreadLocalRandom;
 @Service
 @RequiredArgsConstructor
 public class RunEpochService {
+    @Autowired
+    @Lazy
+    private ApprovalDependencyDigestService proofs;
     private final ProductionRunMapper runs;
     private final ProductionStageStateMapper stages;
     private final RunSnapshotMapper snapshots;
@@ -136,6 +142,11 @@ public class RunEpochService {
                 .status("PENDING").version(0).createTime(LocalDateTime.now()).updateTime(LocalDateTime.now())
                 .evidenceJson(json.write(Map.of("runId", run == null ? "" : run.getId().toString(), "reason", reason)))
                 .build();
+        if ("BUDGET_EXCEEDED".equals(reason)) {
+            proofs.bind(decision, List.of());
+        } else if ("SCHEDULE_DEADLINE_BREACH".equals(reason)) {
+            proofs.bindScheduleHold(decision, run);
+        }
         decisions.insert(decision);
         if (run != null) {
             run.setHoldDecisionId(decision.getId());
@@ -234,7 +245,8 @@ public class RunEpochService {
                 .set(DecisionInboxEntity::getDecisionAction, "RELEASE").set(DecisionInboxEntity::getStatus, "APPROVED")
                 .set(DecisionInboxEntity::getDecidedBy, actor).set(DecisionInboxEntity::getDecidedAt, LocalDateTime.now())
                 .set(DecisionInboxEntity::getDecisionNote, note));
-        if (changed != 1 && !"BUDGET_APPROVED".equals(decisions.selectById(run.getHoldDecisionId()).getStatus())) {
+        if (changed != 1 && !Set.of("BUDGET_APPROVED", "SCHEDULE_APPROVED").contains(
+                decisions.selectById(run.getHoldDecisionId()).getStatus())) {
             throw SupervisionException.invalid("裁决状态已变化，请重新确认");
         }
         runs.update(null, Wrappers.<ProductionRunEntity>lambdaUpdate().eq(ProductionRunEntity::getId, run.getId())

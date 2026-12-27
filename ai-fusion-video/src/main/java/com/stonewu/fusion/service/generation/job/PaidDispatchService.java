@@ -41,6 +41,8 @@ import com.stonewu.fusion.service.supervision.FormalAdmissionService;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import com.stonewu.fusion.service.supervision.ReshootPlanService;
+import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
 
 @Service
 @RequiredArgsConstructor
@@ -51,6 +53,8 @@ public class PaidDispatchService {
     private final ChargeLedgerService charges;
     private final RunEpochService epochs;
     private final DispatchGuard guard;
+    private final ReshootPlanService reshoots;
+    private final CritiqueRulePromotionService critiqueRules;
     private final GenerationModelSnapshot models;
     private final FormalAdmissionService admission;
     private final ShotTierRoutingPlanMapper routes;
@@ -115,6 +119,10 @@ public class PaidDispatchService {
         }
         var selected = model.orElseThrow(this::exhausted);
         var quote = json.read(plan.getFrozenQuoteJson(), JsonNode.class);
+        var rules = critiqueRules.constraints(project, shot);
+        if (rules.isEmpty() ? quote.has("critiqueDigest") : !json.hash(rules).equals(quote.path("critiqueDigest").asText())) {
+            throw stale();
+        }
         if (quote.path("modelId").asLong() != selected.getId()
                 || quote.path("apiConfigId").asLong() != selected.getApiConfigId()) {
             throw stale();
@@ -157,6 +165,7 @@ public class PaidDispatchService {
             if (task.getGuideShotId() == null || task.getRefImageUrls() != null || task.getProductionRunId() == null) {
                 throw ambiguous();
             }
+            reshoots.requireProduction(project, task.getProductionRunId(), task.getRunEpoch(), List.of(task.getGuideShotId()));
             admission.require(project, task.getGuideShotId());
             purpose = ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT;
         }
@@ -230,6 +239,7 @@ public class PaidDispatchService {
         }
         var ids = task.getProductionShots() == null ? List.of(task.getShotId())
                 : List.copyOf(task.getProductionShots().keySet());
+        reshoots.requireProduction(task.getProjectId(), task.getProductionRunId(), task.getRunEpoch(), ids);
         var plans = new ArrayList<ShotTierRoutingPlanEntity>();
         for (long id : ids) {
             var route = select(task.getProjectId(), id, run, frozen == null && task.getDependencyDigest() == null);
@@ -338,6 +348,8 @@ public class PaidDispatchService {
             }
             boolean guide = binding.hasNonNull("guideShotId");
             if (ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name().equals(row.getPurpose())) {
+                reshoots.requireProduction(row.getProjectId(), binding.path("productionRunId").asLong(),
+                        binding.path("runEpoch").asLong(), List.of(binding.required("guideShotId").asLong()));
                 var shot = admission.require(row.getProjectId(), binding.required("guideShotId").asLong());
                 if (shot.getVersion() != binding.required("targetVersion").asInt()) {
                     throw stale();
@@ -367,6 +379,11 @@ public class PaidDispatchService {
             if (!binding.path("plans").isArray() || binding.path("plans").isEmpty()) {
                 throw stale();
             }
+            var ids = new ArrayList<Long>();
+            binding.path("plans").forEach(plan -> ids.add(plan.path("shotId").asLong()));
+            reshoots.requireProduction(row.getProjectId(),
+                    binding.hasNonNull("productionRunId") ? binding.get("productionRunId").asLong() : null,
+                    binding.hasNonNull("runEpoch") ? binding.get("runEpoch").asLong() : null, ids);
             for (var snapshot : binding.path("plans")) {
                 var current = select(row.getProjectId(), snapshot.path("shotId").asLong(),
                         submission.context().agentRunId(), false);
