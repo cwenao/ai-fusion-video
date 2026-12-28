@@ -194,10 +194,14 @@ public class NewApiVideoProtocolSupport {
     }
 
     private String resolveInputImage(VideoTask task) {
+        List<String> referenceImages = parseJsonUrls(task.getReferenceImageUrls());
+        if ((task.getShotId() != null || task.getProductionShots() != null)
+                && referenceImages.size() + (StrUtil.isNotBlank(task.getFirstFrameImageUrl()) ? 1 : 0) > 1) {
+            throw new BusinessException("当前视频协议只能传入一张参考图，请更换多图参考模型");
+        }
         if (StrUtil.isNotBlank(task.getFirstFrameImageUrl())) {
             return task.getFirstFrameImageUrl();
         }
-        List<String> referenceImages = parseJsonUrls(task.getReferenceImageUrls());
         return referenceImages.isEmpty() ? null : referenceImages.get(0);
     }
 

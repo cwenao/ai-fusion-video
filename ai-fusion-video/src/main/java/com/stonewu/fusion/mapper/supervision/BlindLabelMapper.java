@@ -8,18 +8,20 @@ public interface BlindLabelMapper {
     record Pending(long reportId, long shotId, String mediaResourceId, String strataJson) {
     }
 
-    List<Pending> pending(long project, long cursor, int limit);
+    List<Pending> pending(long project, long cursor, int limit, String version);
 
-    record Counts(String stratum, int samples, int positives, int falsePass, int falseReject, String state) {
+    record Counts(String stratum, int samples, int positives, int falsePass, int falseReject, String state,
+                  int heldSamples, int heldPositives, int heldFp, int heldFn) {
     }
 
-    int sample(long project, long report, String strata, boolean predicted, boolean truth, long actor);
+    int sample(long project, long report, String strata, boolean predicted, boolean truth, long actor,
+               String version, String family, boolean held);
 
-    int accumulate(long project, String key, boolean truth, boolean predicted);
+    int accumulate(long project, String key, boolean truth, boolean predicted, String version, boolean held);
 
-    Counts lock(long project, String key);
+    Counts lock(long project, String key, String version);
 
-    List<Counts> list(long project);
+    List<Counts> list(long project, String version);
 
     int state(long project, String key, String state);
 }

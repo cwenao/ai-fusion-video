@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.production.ProductionEntry;
@@ -28,6 +30,9 @@ import static com.stonewu.fusion.service.editor.EditorProtocol.denied;
 @Component
 @RequiredArgsConstructor
 public class ProductionQueue {
+    @Autowired
+    private DeliverySnapshotService snapshots;
+
     private final ProductionStore db;
     private final ResourceReadRepository resources;
     private final UserMapper users;
@@ -182,8 +187,17 @@ public class ProductionQueue {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public MediaResource publish(ProductionEntry row, Supplier<MediaResource> register,
                                  String kind, Function<Source, Object> result) {
+        charges.lockDispatch();
         lockPublication(row);
         var file = register.get();
+        if ("EXPORT".equals(row.getKindCode())) {
+            var delivery = db.read(row, ProductionTimelines.Delivery.class);
+            if (!snapshots.publish(row.getProjectId(), Long.parseLong(row.getSubjectId()), delivery.ticket(),
+                    delivery.request().manifestDigest(), file.id())) {
+                settle(row, "LATE_RESULT", null, false);
+                return file;
+            }
+        }
         var source = Source.from(file);
         bind(row, result.apply(source), source, kind);
         return file;

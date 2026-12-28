@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.stonewu.fusion.service.supervision.RecheckEvidence;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
@@ -53,6 +54,8 @@ import java.util.TreeSet;
 @Slf4j
 @Service
 public class VocalProsodyAndAcousticService {
+    @Autowired
+    private RecheckEvidence history;
 
     @Autowired
     private ApprovalDependencyDigestService dependencies;
@@ -338,7 +341,8 @@ public class VocalProsodyAndAcousticService {
             }
             Long previousEpisodeId = locked.getEpisodeId();
             boolean gateInvalidatingChange =
-                    !Objects.equals(locked.getDialogueText(), trimmedDialogue)
+                    !Objects.equals(locked.getSpeakerCharacterId(), req.speakerCharacterId())
+                            || !Objects.equals(locked.getDialogueText(), trimmedDialogue)
                             || !Objects.equals(locked.getEmotionTag(), emotion)
                             || locked.getArousalLevel() == null
                             || Math.abs(locked.getArousalLevel().doubleValue() - arousal) > 0.001
@@ -365,9 +369,10 @@ public class VocalProsodyAndAcousticService {
             if (req.sourceAudioMediaId() != null) {
                 locked.setSourceAudioMediaId(srcAudioId);
             }
-            locked.setEvidenceGrade("HEURISTIC_DEGRADED");
-            locked.setMissingMandatoryChecksJson("[\"VOCAL_DYNAMICS\"]");
             if (gateInvalidatingChange) {
+                var pending = new RecheckEvidence.Grade(List.of("VOCAL_DYNAMICS"), false);
+                locked.setEvidenceGrade(pending.name());
+                locked.setMissingMandatoryChecksJson(json.write(pending.missing()));
                 locked.setProsodyGatePassed(0);
                 locked.setProcessedAudioMediaId(null);
                 locked.setMismatchDiagnosis(null);
@@ -531,10 +536,18 @@ public class VocalProsodyAndAcousticService {
             for (ProsodyGateLineResult r : results) {
                 VocalActingScoreEntity locked = scoreMapper.selectForUpdate(projectId, r.shotId(), r.lineIndex());
                 if (locked != null) {
+                    var original = scores.stream().filter(s -> s.getId().equals(locked.getId())).findFirst().orElseThrow();
+                    if (!original.equals(locked)) {
+                        throw SupervisionException.invalid("表演谱已变更，请重新核验");
+                    }
                     locked.setMeasuredRmsDb(r.measuredRmsDb() == null ? null : dec(r.measuredRmsDb(), 2));
                     locked.setMeasuredDynamicRangeDb(r.measuredDynamicRangeDb() == null ? null : dec(r.measuredDynamicRangeDb(), 2));
-                    locked.setEvidenceGrade("HEURISTIC_DEGRADED");
-                    locked.setMissingMandatoryChecksJson("[\"VOCAL_DYNAMICS\"]");
+                    var grade = new RecheckEvidence.Grade(r.measuredRmsDb() == null ? List.of("VOCAL_DYNAMICS")
+                            : List.of(), true);
+                    locked.setEvidenceGrade(grade.name());
+                    locked.setMissingMandatoryChecksJson(json.write(grade.missing()));
+                    history.append(projectId, "shot", r.shotId(), locked.getSourceAudioMediaId(), r.lineIndex(),
+                            "VOCAL_DYNAMICS", "AUDIO", "L1_DETERMINISTIC", null, grade, r.passed(), r);
                     locked.setProsodyGatePassed(r.passed() ? 1 : 0);
                     locked.setMismatchDiagnosis(r.diagnosis());
                     locked.setUpdatedAt(LocalDateTime.now());
@@ -562,7 +575,9 @@ public class VocalProsodyAndAcousticService {
             return null;
         });
 
-        return new ProsodyGateReport("HEURISTIC_DEGRADED", List.of("VOCAL_DYNAMICS"), projectId, episodeId, results.size(), mismatches, mismatches == 0, results);
+        var grade = new RecheckEvidence.Grade(results.stream().anyMatch(r -> r.measuredRmsDb() == null)
+                ? List.of("VOCAL_DYNAMICS") : List.of(), true);
+        return new ProsodyGateReport(grade.name(), grade.missing(), projectId, episodeId, results.size(), mismatches, mismatches == 0, results);
     }
 
     public TableReadSessionView renderTableRead(Long projectId, TableReadRenderRequest req,

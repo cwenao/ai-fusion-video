@@ -104,7 +104,7 @@ enum McpProjectTool {
     SHOT_PLAN_VALIDATE(false, "校验分镜时长物理遵循窗口、单节拍过载、冲突运镜、台词时长溢出与连续短镜碎切割裂风险，并输出原子拆镜接力提案"),
     VIDEO_PROMPT_COMPILE(true, "将 8 维结构化提示词槽位与剧集圣经/上镜尾帧确定性编译为 H3 视频提示词与参考媒体绑定清单"),
     VIDEO_PROMPT_COMPLETENESS_GATE(false, "对 8 维结构化提示词或自由文本提示词执行 0-100 完整度与连续性确定性门禁审查并输出补齐处方"),
-    VLM_CRITIC_EVALUATE(true, "对托管成片执行真实 FFmpeg 抽帧宫格接触表 + 尾帧提取 + 5 维视觉连续性预审与前置自愈/超限升级路由"),
+    VLM_CRITIC_EVALUATE(true, "按模态检查托管成片，核对时码联系表、分窗音画、参考素材与物理禁忌，缺项转人工复核"),
     VLM_CRITIC_GET(false, "读取指定目标最近一次多模态视觉连续性预审报告、宫格媒体 ID、尾帧锚点与自愈处方"),
     VOICE_CAST_UPSERT(true, "新增或更新角色音色锚点配置（voiceCode、语速倍率、默认情绪与样音）"),
     DIALOGUE_AUDIO_BIND(true, "绑定分镜配音音频或合成占位导轨，通过真实 FFprobe 测量时长并回写驱动分镜时长校验"),
@@ -150,7 +150,7 @@ enum McpProjectTool {
     SOUNDSCAPE_CUE_REGISTER(true, "注册同项目托管BGM/SFX声景素材，或通过FFmpeg合成标准原型声景音频"),
     SOUNDSCAPE_CUE_SEARCH(false, "按类别与情绪关键词检索项目声景库"),
     SOUNDSCAPE_MIX_PLAN_UPSERT(true, "新增或更新单集多轨声景混音编排（BGM段落、卡点SFX、人声闪避与-14 LUFS母带配置）"),
-    EPISODE_MASTER_RENDER(true, "事务外调用FFmpeg执行BGM闪避混音、卡点SFX、-14 LUFS标准化、ebur128实测与Java2D字幕成片渲染"),
+    EPISODE_MASTER_RENDER(true, "按总导演已签快照渲染母带，含配乐闪避、音效、响度核验与字幕"),
     // === END PHASE 3A ===
     // === BEGIN PHASE 3B ===
     MODEL_PROFILE_UPSERT(true, "新增或覆盖项目级异构视频模型与生成模式能力画像"),

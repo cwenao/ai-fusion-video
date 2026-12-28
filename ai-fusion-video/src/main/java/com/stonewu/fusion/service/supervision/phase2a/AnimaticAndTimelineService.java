@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
@@ -69,6 +70,9 @@ import java.util.Objects;
 @Service
 public class AnimaticAndTimelineService {
     @Autowired
+    private DeliverySnapshotService delivery;
+
+    @Autowired
     private ArtifactProvenance provenance;
 
     @Autowired
@@ -134,6 +138,10 @@ public class AnimaticAndTimelineService {
         this.ownershipValidator = ownershipValidatorProvider == null ? null : ownershipValidatorProvider.getIfAvailable();
         this.transactionManager = transactionManager;
         this.json = json;
+    }
+
+    public DeliverySnapshotService.Ticket freezeDelivery(long project, long episode, Long run) {
+        return delivery.freeze(project, episode, run, null);
     }
 
     public record VoiceCastUpsertRequest(

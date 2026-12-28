@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import java.util.Set;
 import com.stonewu.fusion.mapper.generation.ImageItemMapper;
 import com.stonewu.fusion.mapper.generation.AudioTaskMapper;
@@ -62,6 +63,9 @@ import static com.stonewu.fusion.service.mcp.McpProjectValues.ids;
 @Component
 @ConditionalOnProperty(name = "app.project-mcp.enabled", havingValue = "true")
 class McpProjectGeneration {
+    @Autowired
+    private ShotExecutionCompiler executionCompiler;
+
     @Autowired
     private DispatchGuard dispatchGuard;
     @Autowired
@@ -235,7 +239,8 @@ class McpProjectGeneration {
         if (text == null || text.isBlank() || text.length() > 16000) {
             throw SupervisionException.invalid("请先填写镜头对白");
         }
-        var input = new AudioTaskData.Input(text, List.of(), args.path("voice").asText(null));
+        var compiled = executionCompiler.compile(grant.projectId(), shotId, false);
+        var input = executionCompiler.voice(compiled, text, args.path("voice").asText(null));
         var create = new AudioTaskData.Create(id(args, "audioModelId"), request, input, grant.projectId(), run, epoch);
         return audio.prepareDialogue(create, grant.actor(), shotId, shot.getVersion(), purpose);
     }

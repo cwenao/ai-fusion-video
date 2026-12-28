@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -51,6 +52,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class BoundedSelfHealService {
+    @Autowired
+    private ShotExecutionCompiler executionCompiler;
+
     private final SelfHealCandidateMapper candidates;
     private final StoryboardEpisodeMapper episodes;
     private final Phase4aOwnershipHelper ownership;
@@ -97,7 +101,10 @@ public class BoundedSelfHealService {
     private <T> T transaction(Supplier<T> action) {
         var tx = new TransactionTemplate(transactions);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-        return tx.execute(status -> action.get());
+        return tx.execute(status -> {
+            charges.lockDispatch();
+            return action.get();
+        });
     }
 
     public SelfHealCandidate repair(long project, Request request, CanvasActor actor) {
@@ -105,7 +112,7 @@ public class BoundedSelfHealService {
         if (request.requestId() == null || !request.requestId().matches("[A-Za-z0-9._:-]{1,128}")
                 || request.faultCode() == null || request.region() == null || !request.region().valid()
                 || request.timecodeStartMs() < 0 || request.timecodeEndMs() <= request.timecodeStartMs()
-                || request.timecodeEndMs() > 90000) {
+                || request.timecodeEndMs() - request.timecodeStartMs() > 90000) {
             throw SupervisionException.invalid("请核对请求编号、缺陷区域和时间码");
         }
         var work = transaction(() -> prepare(project, request, actor));
@@ -238,6 +245,7 @@ public class BoundedSelfHealService {
 
     private String dependencies(long project, List<StoryboardItem> window) {
         return json.write(window.stream().map(item -> Map.of("shotId", item.getId(), "version", item.getVersion(),
+                "compiledDigest", executionCompiler.compile(project, item.getId(), false).compiledDigest(),
                 "digest", evidence.evaluationInput(project, TargetKinds.SHOT, item.getId()).dependencyDigest())).toList());
     }
 
@@ -273,6 +281,8 @@ public class BoundedSelfHealService {
             }
             var output = Files.createTempFile("candidate-", ".mp4");
             files.add(output);
+            var compiled = executionCompiler.compile(project, req.shotId(), false);
+            executionCompiler.record(compiled, "SELF_HEAL", List.of(req, work.source()));
             renderer.render(source, output, req, work.locked());
             var candidate = media.ingestGuide(project, output, "candidate.mp4", "video/mp4", "candidate", actor,
                     ArtifactPurpose.SELF_HEAL_CANDIDATE, MediaKind.VIDEO);
@@ -288,22 +298,18 @@ public class BoundedSelfHealService {
             });
             guard.requireOpen();
             var before = critic.inspectCandidate(project, req.shotId(), source, previous, next, req.faultCode(),
-                    req.timecodeStartMs(), req.timecodeEndMs(), work.row().getRegionJson());
+                    req.timecodeStartMs(), req.timecodeEndMs(), work.row().getRegionJson(), actor);
             guard.requireOpen();
             var after = critic.inspectCandidate(project, req.shotId(), output, previous, next, req.faultCode(),
-                    req.timecodeStartMs(), req.timecodeEndMs(), work.row().getRegionJson());
+                    req.timecodeStartMs(), req.timecodeEndMs(), work.row().getRegionJson(), actor);
             boolean matched = true;
             if ("SUBTITLE_TYPO".equals(req.faultCode())) {
-                var verifier = ocr.getIfAvailable();
-                if (verifier == null) {
-                    matched = after.signalMetrics().get("ocrConfidence") instanceof Number confidence
-                            && confidence.doubleValue() >= 0.98 && confidence.doubleValue() <= 1
-                            && work.locked().equals(after.signalMetrics().get("ocr")) && !work.locked().isBlank();
-                } else {
-                    var reading = verifier.read(output, (req.timecodeStartMs() + req.timecodeEndMs()) / 2, req.region());
-                    matched = reading.confidence() >= 0.98 && reading.confidence() <= 1
-                            && work.locked().equals(reading.text());
-                }
+                var verdict = ocr.getObject().verifyBurned(output, (req.timecodeStartMs() + req.timecodeEndMs()) / 2,
+                        req.region(), work.locked());
+                matched = verdict == SubtitleOcrVerifier.Verdict.PASS
+                        && after.signalMetrics().get("ocrConfidence") instanceof Number confidence
+                        && confidence.doubleValue() >= 0.98 && confidence.doubleValue() <= 1
+                        && work.locked().equals(after.signalMetrics().get("ocr"));
             }
             return new Review(candidate.id(), before, after, matched);
         } finally {

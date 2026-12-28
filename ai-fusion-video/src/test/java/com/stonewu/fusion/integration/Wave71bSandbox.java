@@ -245,12 +245,21 @@ abstract class Wave71bSandbox extends SupervisionPhase5IntegrationSupport {
         apis.insert(api);
         String config = type == 3 ? """
                 {"supportFirstFrame":true,"referenceImageInputFormats":["data_uri"],"asyncTaskPollIntervalSeconds":1}
+                """ : type == 2 ? """
+                {"supportReferenceImages":true,"referenceImageInputFormats":["data_uri"]}
                 """ : "{}";
         var model = AiModel.builder().name(code).code(code).status(1).modelType(type)
                 .apiConfigId(api.getId()).supportVision(type == 1)
                 .modelProtocol(type == 4 ? "gemini" : "openai").config(config).build();
         models.insert(model);
         return model.getId().toString();
+    }
+
+    void reviewDelivery(String project, String episode, String run) throws Exception {
+        String path = "/api/supervision/projects/" + project + "/delivery/" + episode;
+        var snapshot = restPost(administrator, path + "/freeze?runId=" + run, Map.of()).required("data");
+        assertThat(snapshot.required("snapshotDigest").asText()).hasSize(64);
+        assertThat(restPost(administrator, path + "/sign", snapshot).required("data")).isEqualTo(snapshot);
     }
 
     void sign(String project, JsonNode ticket) throws Exception {

@@ -1,5 +1,12 @@
 package com.stonewu.fusion.controller.supervision;
 
+import com.stonewu.fusion.service.supervision.RecheckEvidence;
+import com.stonewu.fusion.entity.supervision.DeliverySnapshot;
+import com.stonewu.fusion.entity.supervision.MultimodalRecheckHistory;
+
+import org.springframework.beans.factory.annotation.Autowired;
+
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.DirectorDeskService;
 import com.stonewu.fusion.service.supervision.OrcaApprovalBridge;
@@ -61,6 +68,12 @@ import java.util.Map;
 @RequestMapping("/api/supervision/projects/{projectId}")
 @RequiredArgsConstructor
 public class SupervisionController {
+    @Autowired
+    private DeliverySnapshotService delivery;
+
+    @Autowired
+    private RecheckEvidence rechecks;
+
 
     private final SupervisionExceptionHandler errors;
 
@@ -541,6 +554,33 @@ public class SupervisionController {
     public CommonResult<DirectorDeskService.Review> review(@PathVariable long projectId, @RequestParam long episodeId) {
         access.requireProject(projectId, actors.current());
         return CommonResult.success(desk.review(projectId, episodeId));
+    }
+
+    @GetMapping("/delivery/{episodeId}/snapshots/{snapshotId}")
+    public CommonResult<DeliverySnapshot> inspectDelivery(@PathVariable long projectId,
+            @PathVariable long episodeId, @PathVariable long snapshotId) {
+        manager(projectId);
+        return CommonResult.success(delivery.inspect(projectId, episodeId, snapshotId));
+    }
+
+    @GetMapping("/shots/{shotId}/rechecks")
+    public CommonResult<List<MultimodalRecheckHistory>> rechecks(@PathVariable long projectId, @PathVariable long shotId,
+            @RequestParam(defaultValue = "0") long cursor, @RequestParam(defaultValue = "30") int limit) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(rechecks.list(projectId, shotId, cursor, limit));
+    }
+
+    @PostMapping("/delivery/{episodeId}/freeze")
+    public CommonResult<DeliverySnapshotService.Ticket> freezeDelivery(@PathVariable long projectId,
+            @PathVariable long episodeId, @RequestParam(required = false) Long runId) {
+        manager(projectId);
+        return CommonResult.success(decisionService.submitDelivery(projectId, episodeId, runId));
+    }
+
+    @PostMapping("/delivery/{episodeId}/sign")
+    public CommonResult<DeliverySnapshotService.Ticket> signDelivery(@PathVariable long projectId,
+            @PathVariable long episodeId, @RequestBody DeliverySnapshotService.Ticket ticket) {
+        return CommonResult.success(groups.signDelivery(projectId, episodeId, ticket, manager(projectId).userId()));
     }
 
     @GetMapping("/signoff/groups")

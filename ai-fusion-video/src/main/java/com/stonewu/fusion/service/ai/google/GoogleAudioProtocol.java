@@ -37,7 +37,7 @@ public final class GoogleAudioProtocol {
                                   List<String> media, JSONObject config, boolean developer) {
         boolean modernSpeech = model.getCode().startsWith("gemini-3.8-");
         if (model.getCode().startsWith("lyria-3") || developer && modernSpeech) {
-            var content = new JSONArray().put(new JSONObject().set("type", "text").set("text", input.text()));
+            var content = new JSONArray().put(new JSONObject().set("type", "text").set("text", speech(input)));
             for (String source : media) {
                 content.add(GoogleVideoProtocol.interactionMedia(source, "image"));
             }
@@ -53,7 +53,7 @@ public final class GoogleAudioProtocol {
         }
         if ("lyria-002".equals(model.getCode())) {
             return new Request("predict", new JSONObject().set("instances",
-                    new JSONArray().put(new JSONObject().set("prompt", input.text())))
+                    new JSONArray().put(new JSONObject().set("prompt", speech(input))))
                     .set("parameters", new JSONObject().set("sample_count", 1)));
         }
         var voiceConfig = modernSpeech ? new JSONObject().set("voice", voice(input, config))
@@ -61,9 +61,16 @@ public final class GoogleAudioProtocol {
         var generation = new JSONObject().set("responseModalities", List.of("AUDIO"))
                 .set("speechConfig", new JSONObject().set("voiceConfig", voiceConfig));
         var content = new JSONObject().set("role", "user").set("parts",
-                new JSONArray().put(new JSONObject().set("text", input.text())));
+                new JSONArray().put(new JSONObject().set("text", speech(input))));
         return new Request("generateContent", new JSONObject().set("contents", new JSONArray().put(content))
                 .set("generationConfig", generation));
+    }
+
+    private static String speech(AudioTaskData.Input input) {
+        if (input.speechRate() == null && input.emotion() == null) {
+            return input.text();
+        }
+        return "仅朗读下列原文。语速倍率 " + input.speechRate() + "，情绪 " + input.emotion() + "。\n" + input.text();
     }
 
     private static String voice(AudioTaskData.Input input, JSONObject config) {

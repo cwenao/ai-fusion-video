@@ -10,6 +10,8 @@ import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
+import org.springframework.beans.factory.ObjectProvider;
 import com.stonewu.fusion.entity.supervision.director.RepresentativeTrial;
 import com.stonewu.fusion.mapper.supervision.director.RepresentativeTrialMapper;
 import com.stonewu.fusion.service.supervision.phase2b.VariantTournamentService;
@@ -26,7 +28,6 @@ import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.transaction.annotation.Isolation;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,6 +43,9 @@ import java.util.Set;
  */
 @Service
 public class DecisionInboxService {
+    @Autowired
+    private ObjectProvider<AnimaticAndTimelineService> timelineDelivery;
+
     @Autowired
     private ApprovalDependencyDigestService dependencies;
     @Autowired
@@ -105,6 +109,10 @@ public class DecisionInboxService {
         this.json = json;
         this.eventOutboxService = eventOutboxProvider == null ? null : eventOutboxProvider.getIfAvailable();
         this.budgetPoolMapper = budgetPoolMapperProvider == null ? null : budgetPoolMapperProvider.getIfAvailable();
+    }
+
+    public DeliverySnapshotService.Ticket submitDelivery(long project, long episode, Long run) {
+        return timelineDelivery.getObject().freezeDelivery(project, episode, run);
     }
 
     public record SubmitDecisionRequest(

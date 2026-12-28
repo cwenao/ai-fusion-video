@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.storyboard;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
@@ -48,6 +50,12 @@ import static com.stonewu.fusion.service.canvas.model.CanvasValueType.STORYBOARD
 @RequiredArgsConstructor
 public class VideoComposeService {
     @Autowired
+    private ChargeLedgerService charges;
+
+    @Autowired
+    private DeliverySnapshotService delivery;
+
+    @Autowired
     private ArtifactProvenance provenance;
 
     @Autowired
@@ -70,10 +78,11 @@ public class VideoComposeService {
     private final EpisodeComposeGuard activeJobs;
     private final VideoEditGuard guard;
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = DeliverySnapshotService.Stale.class)
     @CacheEvict(value = {"storyboard", "storyboardEpisode", "resourceDocument"}, allEntries = true)
     public String submitCompose(long episodeId, int expectedVersion, String requestId, ResourceCommandContext context,
                                 boolean includeBgm) {
+        charges.lockDispatch();
         if (requestId == null || !requestId.matches("[A-Za-z0-9._:-]{1,128}") || expectedVersion < 0) {
             throw MediaException.invalid("合成请求标识或版本无效");
         }
@@ -107,9 +116,10 @@ public class VideoComposeService {
                     properties.getMusicVolume(),
                     properties.isSfxEnabled(), properties.getTimeoutSeconds(), properties.getPollIntervalSeconds());
         }
+        var ticket = delivery.require(episode.projectId(), episodeId, null, null);
         String id = UUID.randomUUID().toString();
         mediaJobs.insertCompose(id, episode.projectId(), episodeId, expectedVersion + 1, context.actor().userId(),
-                requestId, hash, json.write(context), json.write(new ComposeSnapshot(clips, settings)));
+                requestId, hash, json.write(context), json.write(new ComposeSnapshot(clips, settings, ticket)));
         if (settings != null) {
             audioJobs.insert(EpisodeAudioJobEntity.builder().jobId(id).apiConfigId(settings.apiConfigId())
                     .apiConfigHash(settings.configHash()).sfxEnabled(settings.sfx()).build());

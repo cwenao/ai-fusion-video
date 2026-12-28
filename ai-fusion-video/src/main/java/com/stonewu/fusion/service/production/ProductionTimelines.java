@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.service.media.MediaIntakeService;
@@ -24,6 +26,12 @@ import static com.stonewu.fusion.service.production.ProductionStore.*;
 @Component
 @RequiredArgsConstructor
 public class ProductionTimelines {
+    @Autowired
+    private ChargeLedgerService charges;
+
+    @Autowired
+    private DeliverySnapshotService snapshots;
+
     @Autowired
     private ArtifactProvenance provenance;
 
@@ -80,7 +88,10 @@ public class ProductionTimelines {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record Delivery(Export request, Manifest manifest, PictureEdl.Listing listing) {
+    record Delivery(Export request, Manifest manifest, PictureEdl.Listing listing, DeliverySnapshotService.Ticket ticket) {
+        Delivery(Export request, Manifest manifest, PictureEdl.Listing listing) {
+            this(request, manifest, listing, null);
+        }
     }
 
     record Assembly(Manifest manifest, List<Span> edits) {
@@ -333,7 +344,11 @@ public class ProductionTimelines {
                 db.access.installed(db.access.project(s, true), "fusion.sound", "proposal.create");
             }
             var manifest = build(s, input, captions).manifest();
-            var row = db.insert(db.draft(s, "TIMELINE", subject, "PENDING", manifest));
+            var row = db.draft(s, "TIMELINE", subject, "PENDING", manifest);
+            var ticket = snapshots.freeze(s.project(), input.storyboardEpisode().number(), null, manifest);
+            row.setDeliverySnapshotId(ticket.deliverySnapshotId());
+            row.setSnapshotDigest(ticket.snapshotDigest());
+            db.insert(row);
             stages.submitEdition(s, row, "EDIT", manifest.boardApproval());
             int slot = 0;
             for (var audio : input.audioTracks()) {
@@ -343,7 +358,8 @@ public class ProductionTimelines {
                 db.pin(row, sub, ++slot);
             }
             return Map.of("timeline", new Version(row.getId(), row.getSequenceNo()), "manifestDigest", row.getDigest(),
-                    "blockingReasons", List.of());
+                    "deliverySnapshot", Map.of("deliverySnapshotId", Long.toString(ticket.deliverySnapshotId()),
+                            "snapshotDigest", ticket.snapshotDigest()), "blockingReasons", List.of());
         });
     }
 
@@ -367,8 +383,20 @@ public class ProductionTimelines {
         return new Verified(row, assembly);
     }
 
+    private DeliverySnapshotService.Ticket ticket(ProductionEntry row) {
+        if (row.getDeliverySnapshotId() == null || row.getSnapshotDigest() == null) {
+            throw new DeliverySnapshotService.Stale();
+        }
+        return new DeliverySnapshotService.Ticket(row.getDeliverySnapshotId(), row.getSnapshotDigest());
+    }
+
     public Object sign(Scope s, Signoff input) {
         return db.commands.write(s, "timeline.sign", input, () -> db.access.manager(s), () -> {
+            var prior = db.get(s, "TIMELINE", input.timeline().id());
+            if ("APPROVE".equals(input.decision()) && "PENDING".equals(prior.getStateCode())) {
+                snapshots.sign(s.project(), Long.parseLong(prior.getSubjectId()), ticket(prior),
+                        input.manifestDigest(), s.user());
+            }
             var row = verified(s, input.timeline(), input.manifestDigest(), "PENDING").row();
             stages.reviewEdition(s, row, "EDIT", input.decision(), input.reason());
             db.move(row, input.decision().equals("APPROVE") ? "SIGNED" : "RETURNED");
@@ -378,12 +406,14 @@ public class ProductionTimelines {
 
     public Object export(Scope s, Export input) {
         return db.commands.write(s, "timeline.export", input, () -> db.access.manager(s), () -> {
+            var prior = db.get(s, "TIMELINE", input.timeline().id());
+            var ticket = snapshots.require(s.project(), Long.parseLong(prior.getSubjectId()), ticket(prior), input.manifestDigest());
             var checked = verified(s, input.timeline(), input.manifestDigest(), "SIGNED");
             var row = checked.row();
             var signed = stages.signed(s, row);
             var listing = listing(s, checked.assembly(), input);
             var delivery = db.draft(s, "EXPORT", row.getSubjectId(), "QUEUED",
-                    new Delivery(input, checked.assembly().manifest(), listing));
+                    new Delivery(input, checked.assembly().manifest(), listing, ticket));
             if (input.format().equals("MASTER")) {
                 stages.submitEdition(s, delivery, "DELIVERY", signed);
             }
@@ -425,10 +455,12 @@ public class ProductionTimelines {
         return PictureEdl.prepare(assembly, master);
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = DeliverySnapshotService.Stale.class)
     public Delivery check(Scope s, ProductionEntry job) {
+        charges.lockDispatch();
         db.access.manager(s);
         var data = db.read(job, Delivery.class);
+        snapshots.require(s.project(), Long.parseLong(job.getSubjectId()), data.ticket(), data.request().manifestDigest());
         var timeline = verified(s, data.request().timeline(), data.request().manifestDigest(), "SIGNED");
         if (!data.manifest().equals(timeline.assembly().manifest())
                 || !Objects.equals(listing(s, timeline.assembly(), data.request()), data.listing())) {
@@ -457,9 +489,11 @@ public class ProductionTimelines {
             if (!media.sha256().equals(input.outputHash()) || !request.manifestDigest().equals(input.manifestDigest())) {
                 throw conflict("请核对交付文件和清单摘要");
             }
-            stages.reviewEdition(s, row, "DELIVERY", input.decision(), input.reason());
             if (input.decision().equals("ACCEPT")) {
                 check(s, row);
+            }
+            stages.reviewEdition(s, row, "DELIVERY", input.decision(), input.reason());
+            if (input.decision().equals("ACCEPT")) {
                 db.verify(s, media, "VIDEO");
                 var previous = db.latest(s, "EXPORT", row.getSubjectId(), "ACCEPTED");
                 if (previous != null) {

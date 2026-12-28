@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.FormalAdmissionService;
 import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
@@ -73,6 +75,9 @@ import java.util.function.Supplier;
  */
 @Service
 public class ModelTierCapabilityRouterService {
+    @Autowired
+    private ShotExecutionCompiler executionCompiler;
+
     @Autowired
     private CritiqueRulePromotionService critiqueRules;
     @Autowired
@@ -1314,6 +1319,17 @@ public class ModelTierCapabilityRouterService {
         quote.put("unitPrice", model.getCostUnitsPerSec());
         quote.put("estimatedUnits", plan.getEstimatedComputeUnits());
         quote.put("branches", plan.getTournamentBranchCount());
+        if ("ROUTED_FALLBACK".equals(plan.getStatus())) {
+            // 切换供应商只允许重编方言，原参考包和约束仍须通过实发前的摘要检查。
+            var prior = json.read(plan.getFrozenQuoteJson(), JsonNode.class);
+            quote.put("compiledDigest", prior.required("compiledDigest").asText());
+        } else {
+            var compiled = executionCompiler.compile(plan.getProjectId(), shot.getId(), false);
+            quote.put("compiledDigest", compiled.compiledDigest());
+            var bound = json.object(json.read(plan.getReferenceBindingsJson(), JsonNode.class));
+            bound.set("approvedMediaIds", json.object(Map.of("images", compiled.images())).get("images"));
+            plan.setReferenceBindingsJson(json.write(bound));
+        }
         var constraints = critiqueRules.constraints(plan.getProjectId(), shot.getId());
         if (!constraints.isEmpty()) {
             quote.put("critiqueDigest", json.hash(constraints));

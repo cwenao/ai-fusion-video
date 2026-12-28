@@ -80,6 +80,8 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - **总导演 10 秒简报舱与闭环 J（`OPTION_A_SALVAGE` → L1.5 亚镜头手术 → 时间线热替换）**：异常升级单提交决策台后，总导演调用 `fusion_executive_brief_generate_or_get` 查看量化冲突摘要与 3 张方案卡；`fusion_executive_brief_choose_option` 与涉及破锁的 `fusion_director_directive_execute` 仅限人类项目管理员在 REST 控制台审批裁定（MCP 或非管理员编辑调用将返回 `403 HUMAN_APPROVAL_REQUIRED`）。总导演选定 `OPTION_A_SALVAGE`（零/低算力抢救）时，同事务自动创建/关联 `L1.5` 亚镜头手术计划并返回 `surgeryPlanId`（发布 `EXECUTIVE_BRIEF_RESOLVED` 事件）。执行 worker 随后调用 `fusion_subshot_surgery_plan_create` 提取黄金保留段末帧锚点，再通过 `fusion_subshot_surgery_splice_execute`（`applyToTimeline: true`）完成断点续接/黑白打击闪帧遮罩/变速裁切并原子热替换粗剪时间线（发布 `SUBSHOT_SURGERY_SPLICED` 事件），免去整镜重生成。
 - **零视频算力 `Manga-FX` 漫剧原生分格动效层**：通过 `fusion_manga_fx_spec_upsert` 声明斜切双人/三格推进/画中画布局、放射/斜向速度线、冲击黑白闪帧、震屏曲线、拟声花字与情绪调色预设（`MEMORY_DESAT_COOL` / `AWAKEN_CRIMSON_CONTRAST` / `DREAM_SOFT_BLOOM`），调用 `fusion_manga_fx_render`（`applyToTimeline: true`）在事务外渲染成片并同步热替换时间线（发布 `SUBSHOT_SURGERY_SPLICED`），查询使用 `fusion_manga_fx_spec_get`。
 - **全局导演手令与闭环 K（Dry-Run → 统一破锁批量联动漫剧 LUT/动效 + 声学预设）**：跨集批量修订必须先调用 `fusion_director_directive_dry_run` 做零副作用预演，核对命中目标数、撞锁数量与预估积分/时长 delta；经确认后由人类项目管理员触发 `fusion_director_directive_execute`（Phase 4B 写工具均支持可选 `holderId` / `dispatchId` / `overrideToken`；服务端事务内实时重算锁稿数，撞锁时须人类审批且显式传 `confirmBreakLocks: true`），按全局锁序（最先锁全可达 `afv_target_governance` 闭包）在统一 `batchOverrideToken` 下同步更新分镜、批量 upsert `afv_manga_fx_layer_spec`（标脏待重渲染）并按场次联动 `afv_scene_acoustic_rig`，单事务仅发布 1 条 `DIRECTOR_DIRECTIVE_EXECUTED` 聚合事件，台账使用 `fusion_director_directive_list` 查询。
+- 复检先看最新报告的证据等级、必检缺项、窗口时间码和逐项禁忌。出现降级、缺项、禁忌失败或未知时交人工处理。真实复检通过后仍须满足本项目、本评测版本的盲标和留出集门槛。
+- 正式渲染前由项目管理者冻结分集交付快照，总导演核对镜头、台词和媒资后签署同一快照编号与摘要。收到 `DELIVERY_SNAPSHOT_STALE` 或 `SIGN_OFF_INVALIDATED` 时停止提交，重新送审。MCP 凭证不能代签。
 - **三级微创返修与声景 `-14 LUFS` 母带**：问题镜提交 `fusion_repair_annotate_and_compile`（查询/确认使用 `fusion_repair_prescription_list` / `fusion_repair_prescription_ack`）：L1 零算力裁剪走 `fusion_timeline_hot_swap_shot` / `fusion_timeline_render_rough_cut` / `fusion_timeline_resolve_timecode`；L2 锁 seed 锁锚点微创重修；L3 沿血缘标脏触发跨集熔断并消费 `fusion_lineage_manifest_get`。母带渲染使用 `fusion_soundscape_cue_register`、`fusion_soundscape_cue_search`、`fusion_soundscape_mix_plan_upsert`、`fusion_episode_master_render`（发布 `EPISODE_MASTER_RENDERED`），直通 `fusion_screening_workspace_get` 沉浸看片室。
 - 每次产出与返修通过 `fusion_trajectory_record` / `fusion_trajectory_diff_get` 记录演化轨迹；一次过审标杆或赛马胜出镜头调用 `fusion_shot_recipe_distill` 沉淀 8 维配方，复用后通过 `fusion_shot_recipe_feedback` 升降权，并通过 `fusion_flywheel_metrics_get` 追踪跨集一次过审率与单镜成本改善。
 
@@ -271,7 +273,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | `fusion_shot_plan_validate` | 读 | 校验分镜时长物理遵循窗口、单节拍过载、冲突运镜、台词时长溢出与连续短镜碎切割裂风险，并输出原子拆镜接力提案 |
 | `fusion_video_prompt_compile` | 写 | 将 8 维结构化提示词槽位与剧集圣经/上镜尾帧确定性编译为 H3 视频提示词与参考媒体绑定清单 |
 | `fusion_video_prompt_completeness_gate` | 读 | 对 8 维结构化提示词或自由文本提示词执行 0-100 完整度与连续性确定性门禁审查并输出补齐处方 |
-| `fusion_vlm_critic_evaluate` | 写 | 对托管成片执行真实 FFmpeg 抽帧宫格接触表 + 尾帧提取 + 5 维视觉连续性预审与前置自愈/超限升级路由 |
+| `fusion_vlm_critic_evaluate` | 写 | 按模态检查托管成片，核对时码联系表、分窗音画、参考素材与物理禁忌，缺项转人工复核 |
 | `fusion_vlm_critic_get` | 读 | 读取指定目标最近一次多模态视觉连续性预审报告、宫格媒体 ID、尾帧锚点与自愈处方 |
 | `fusion_voice_cast_upsert` | 写 | 新增或更新角色音色锚点配置（voiceCode、语速倍率、默认情绪与样音） |
 | `fusion_dialogue_audio_bind` | 写 | 绑定分镜配音音频或合成占位导轨，通过真实 FFprobe 测量时长并回写驱动分镜时长校验 |
@@ -313,7 +315,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | `fusion_soundscape_cue_register` | 写 | 注册同项目托管BGM/SFX声景素材，或通过FFmpeg合成标准原型声景音频 |
 | `fusion_soundscape_cue_search` | 读 | 按类别与情绪关键词检索项目声景库 |
 | `fusion_soundscape_mix_plan_upsert` | 写 | 新增或更新单集多轨声景混音编排（BGM段落、卡点SFX、人声闪避与-14 LUFS母带配置） |
-| `fusion_episode_master_render` | 写 | 事务外调用FFmpeg执行BGM闪避混音、卡点SFX、-14 LUFS标准化、ebur128实测与Java2D字幕成片渲染 |
+| `fusion_episode_master_render` | 写 | 按总导演已签快照渲染母带，含配乐闪避、音效、响度核验与字幕 |
 | `fusion_model_profile_upsert` | 写 | 新增或覆盖项目级异构视频模型与生成模式能力画像 |
 | `fusion_model_profile_list` | 读 | 查询项目生效的异构视频模型能力画像与拉普拉斯平滑胜率 |
 | `fusion_shot_tier_classify_and_route` | 写 | 对分镜执行 S/A/B 算力分级、异构多模型路由并确定性编译目标模型提示词方言 |

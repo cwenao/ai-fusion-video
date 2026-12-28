@@ -51,8 +51,18 @@ import java.util.regex.Pattern;
 @Service
 public class MediaPrecheckService {
     @Autowired
+    private ObjectProvider<L1ComplianceCheck> compliance;
+
+    @Autowired
+    private SubtitleOcrVerifier ocr;
+
+    @Autowired
+    private RecheckEvidence history;
+
+    @Autowired
     private ApprovalDependencyDigestService dependencies;
 
+    private static final Pattern VOLUME = Pattern.compile("mean_volume: *(-?[0-9.]+) dB");
     private static final Pattern BLACK_DETECT = Pattern.compile(
             "black_start:([0-9.]+)\\s+black_end:([0-9.]+)\\s+black_duration:([0-9.]+)");
     private static final Pattern SILENCE_START = Pattern.compile("silence_start:\\s*([0-9.]+)");
@@ -332,7 +342,22 @@ public class MediaPrecheckService {
             List<Segment> silenceSegments,
             List<Double> keyframesSec,
             Map<String, Object> subtitleAlignment,
-            List<String> defectCodes) {
+            List<String> defectCodes, Double meanVolumeDb) {
+    }
+
+    public List<String> screen(Path file, long project, ModalityCheckPlan plan, boolean video) throws IOException {
+        MediaIoBoundary.requireOutsideTransaction();
+        var defects = new ArrayList<String>();
+        if (video) {
+            defects.addAll(analyzeMediaFile(file, new PrecheckRequest(project, null, null, null, null, null,
+                    null, null, plan.required().contains("AUDIO"), null)).defectCodes());
+        } else if (plan.required().contains("AUDIO")) {
+            defects.add("MISSING_AUDIO_TRACK");
+        }
+        for (var check : compliance) {
+            defects.addAll(check.violations(project, plan.dialogue()));
+        }
+        return defects;
     }
 
     private AnalysisOutcome analyzeMediaFile(Path file, PrecheckRequest req) throws IOException {
@@ -377,6 +402,7 @@ public class MediaPrecheckService {
             defects.add("INVALID_FPS");
         }
 
+        Double meanVolumeDb = null;
         List<Segment> blackSegments = List.of();
         List<Segment> silenceSegments = List.of();
         if (hasVideo && durationMs > 0) {
@@ -384,6 +410,12 @@ public class MediaPrecheckService {
             blackSegments = parseBlackSegments(filterLog);
             if (hasAudio) {
                 silenceSegments = parseSilenceSegments(filterLog, durationSec);
+                var level = VOLUME.matcher(filterLog);
+                if (level.find()) {
+                    meanVolumeDb = Double.parseDouble(level.group(1));
+                } else {
+                    defects.add("LOUDNESS_UNAVAILABLE");
+                }
             }
         }
 
@@ -406,9 +438,20 @@ public class MediaPrecheckService {
         Map<String, Object> subtitleAlignment = evaluateDurationAndSubtitles(
                 durationSec, req.expectedDurationSec(), req.expectedDialogue(), req.recognizedSubtitleText(), defects);
 
+        if (transactionManager != null && req.expectedDialogue() != null && !req.expectedDialogue().isBlank()) {
+            for (var check : compliance) {
+                defects.addAll(check.violations(req.projectId(), req.expectedDialogue()));
+            }
+            var reading = ocr.read(file, durationMs / 2, new BoundedSelfHealService.Region(0.05, 0.65, 0.9, 0.3));
+            subtitleAlignment.put("ocrConfidence", reading.confidence());
+            subtitleAlignment.put("ocrText", reading.text());
+            if (reading.confidence() >= 0.85 && !normalizeText(req.expectedDialogue()).equals(normalizeText(reading.text()))) {
+                defects.add("SUBTITLE_OCR_MISMATCH");
+            }
+        }
         boolean passed = defects.isEmpty();
         return new AnalysisOutcome(passed, durationMs, width, height, fps, hasVideo, hasAudio,
-                blackSegments, silenceSegments, keyframes, subtitleAlignment, defects);
+                blackSegments, silenceSegments, keyframes, subtitleAlignment, defects, meanVolumeDb);
     }
 
     private PrecheckReport persistOutcome(PrecheckRequest req, String normalizedKind, AnalysisOutcome analysis) {
@@ -432,15 +475,25 @@ public class MediaPrecheckService {
         summary.put("fps", analysis.fps());
         summary.put("hasVideo", analysis.hasVideo());
         summary.put("hasAudio", analysis.hasAudio());
+        summary.put("meanVolumeDb", analysis.meanVolumeDb());
         summary.put("blackSegmentCount", analysis.blackSegments().size());
         summary.put("silenceSegmentCount", analysis.silenceSegments().size());
         summary.put("keyframesSec", analysis.keyframesSec());
         summary.put("subtitleAlignment", analysis.subtitleAlignment());
         summary.put("defectCodes", analysis.defectCodes());
 
+        var missing = new ArrayList<String>();
+        if (analysis.hasAudio() || req.expectAudio()) {
+            missing.add("TRANSCRIPTION");
+        }
+        if (req.expectedDialogue() != null && !req.expectedDialogue().isBlank()
+                && (!(analysis.subtitleAlignment().get("ocrConfidence") instanceof Number c) || c.doubleValue() < 0.85)) {
+            missing.add("SUBTITLE_OCR");
+        }
+        var grade = new RecheckEvidence.Grade(missing, true);
         MediaPrecheckEntity entity = MediaPrecheckEntity.builder()
-                .evidenceGrade("HEURISTIC_DEGRADED")
-                .missingMandatoryChecksJson("[\"SUBTITLE_OCR\",\"TRANSCRIPTION\"]")
+                .evidenceGrade(grade.name())
+                .missingMandatoryChecksJson(json.write(missing))
                 .projectId(req.projectId())
                 .targetKind(normalizedKind)
                 .targetId(req.targetId())
@@ -463,6 +516,10 @@ public class MediaPrecheckService {
                 .createTime(now)
                 .build();
         precheckMapper.insert(entity);
+        if (transactionManager != null) {
+            history.append(req.projectId(), normalizedKind, req.targetId(), req.mediaResourceId(), -1, "PRECHECK",
+                    "VIDEO_AUDIO", "L1_DETERMINISTIC", null, grade, analysis.passed(), summary);
+        }
 
         String note = analysis.passed()
                 ? "技术预检通过，已自动进入待人工审片队列"
@@ -618,7 +675,7 @@ public class MediaPrecheckService {
             cmd.add("blackdetect=d=0.4:pix_th=0.10");
             if (hasAudio) {
                 cmd.add("-af");
-                cmd.add("silencedetect=n=-50dB:d=0.6");
+                cmd.add("silencedetect=n=-50dB:d=0.6,volumedetect");
             }
             cmd.add("-f");
             cmd.add("null");
@@ -630,6 +687,9 @@ public class MediaPrecheckService {
             process.getOutputStream().close();
             if (!process.waitFor(45, TimeUnit.SECONDS)) {
                 throw new IOException("ffmpeg 画面/音频异常预检超时");
+            }
+            if (process.exitValue() != 0) {
+                throw new IOException("音画流解码异常");
             }
             return Files.readString(errLog);
         } catch (InterruptedException interrupted) {

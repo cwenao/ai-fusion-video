@@ -2,6 +2,7 @@ package com.stonewu.fusion.service.media.job;
 
 import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
 import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.media.model.MediaException;
 import com.stonewu.fusion.service.storyboard.retake.RetakeProcessor;
@@ -135,7 +136,8 @@ public class MediaJobWorker {
                 // 撤权可发生在供应商已响应、下一次业务权限检查之前。结果已确定时结束本地处理。
                 status = "CANCELLED";
                 message = "原音频请求已结束，后续处理已停止";
-            } else if (failure instanceof CanvasException canvas && canvas.getErrorCode() == CanvasErrorCode.VERSION_CONFLICT) {
+            } else if (failure instanceof DeliverySnapshotService.Stale
+                    || failure instanceof CanvasException canvas && canvas.getErrorCode() == CanvasErrorCode.VERSION_CONFLICT) {
                 status = "CONFLICT";
                 message = "合成期间分镜已修改，成片已保留，没有覆盖当前版本";
             } else if (audio.hasSuccessfulResult(

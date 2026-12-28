@@ -207,7 +207,7 @@ class Phase3bSupervisionServicesTests {
         plan.setPurpose("FORMAL_PRINCIPAL_SHOOT");
         plan.setTargetVersion(7);
         plan.setPlanVersion(1L);
-        plan.setFrozenQuoteJson(json.write(Map.of("duration", 4)));
+        plan.setFrozenQuoteJson(json.write(Map.of("duration", 4, "compiledDigest", json.hash(refs))));
         plan.setRoutingDigest(ApprovalDependencyDigestService.routingDigest(json, plan));
         when(planMapper.selectByProjectAndShotForUpdate(10L, 55L)).thenReturn(plan);
 
@@ -217,7 +217,7 @@ class Phase3bSupervisionServicesTests {
         assertThat(step1.exhaustedEscalated()).isFalse();
         assertThat(step1.plan().selectedModelCode()).isEqualTo("H3_STANDARD");
         assertThat(step1.plan().compiledDialectPrompt()).contains("保持轴线方向");
-        assertThat(step1.plan().frozenQuote()).containsKey("critiqueDigest");
+        assertThat(step1.plan().frozenQuote()).containsKey("critiqueDigest").containsEntry("compiledDigest", json.hash(refs));
         assertThat(step1.updatedProfile().smoothedWinRate()).isEqualByComparingTo(BigDecimal.valueOf(0.6000));
 
         // 第二次再失败 -> 降级链耗尽升级人类决策台

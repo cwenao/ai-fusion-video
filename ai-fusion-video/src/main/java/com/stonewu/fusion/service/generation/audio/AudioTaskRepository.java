@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.FormalAdmissionService;
 import com.stonewu.fusion.service.generation.job.GenerationSnapshots;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
@@ -35,6 +37,9 @@ import java.util.stream.Collectors;
 @Repository
 @RequiredArgsConstructor
 public class AudioTaskRepository {
+    @Autowired
+    private ShotExecutionCompiler executionCompiler;
+
     private final GenerationSnapshots snapshots;
     private final FormalAdmissionService admission;
     private final DispatchGuard guard;
@@ -161,6 +166,11 @@ public class AudioTaskRepository {
         if (!shot.getVersion().equals(task.getShotVersion()) || !input.text().equals(shot.getDialogue())) {
             throw new BusinessException("镜头台词已变更，请重新提交");
         }
+        var compiled = executionCompiler.compile(task.getProjectId(), task.getShotId(), false);
+        if (!compiled.compiledDigest().equals(input.compiledDigest())) {
+            throw new IllegalStateException("声线已变更，请重新提交配音");
+        }
+        executionCompiler.record(compiled, "TTS", List.of(task.getModelId(), input));
         charges.begin(task.getId());
         snapshots.audio(task, "SUBMITTING", null);
         var current = tasks.selectOne(new LambdaQueryWrapper<AudioTask>().eq(AudioTask::getId, task.getId())

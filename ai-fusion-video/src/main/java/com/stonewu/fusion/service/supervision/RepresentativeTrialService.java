@@ -200,6 +200,7 @@ public class RepresentativeTrialService {
                 CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new)).join();
             }
             tx().executeWithoutResult(status -> {
+                ledger.lockDispatch();
                 epochs.requireOpen(epochs.lock(project, trial.getRunId(), trial.getRunEpoch()));
                 evidence.target(project, TargetKinds.SHOT, id).require(input.targetVersion(), input.dependencyDigest());
                 tournaments.finishTrial(project, trial.getSessionId(), true);
@@ -230,6 +231,7 @@ public class RepresentativeTrialService {
     private RepresentativeTrial register(long project, Request input, CanvasActor actor, List<Variant> variants,
                                          long id, String hash, ReshootPlanService.Impact impact) {
         return tx().execute(status -> {
+            ledger.lockDispatch();
             epochs.requireOpen(epochs.lock(project, input.source().runId(), input.source().runEpoch()));
             var row = new RepresentativeTrial();
             row.setProjectId(project);
@@ -292,6 +294,7 @@ public class RepresentativeTrialService {
             ledger.settle(project, key, new ChargeLedgerService.Bill(key, quote, "CHARGED"));
             started = false;
             boolean accepted = tx().execute(status -> {
+                ledger.lockDispatch();
                 if (ledger.isolate(key, video.id())) {
                     return false;
                 }

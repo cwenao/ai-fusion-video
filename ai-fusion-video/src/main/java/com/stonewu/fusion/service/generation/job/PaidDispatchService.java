@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.ai.model.AiModelMetadataResolver;
+import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
@@ -17,6 +20,7 @@ import java.util.Map;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -48,6 +52,12 @@ import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
 @Service
 @RequiredArgsConstructor
 public class PaidDispatchService {
+    @Autowired
+    private AiModelMetadataResolver metadata;
+
+    @Autowired
+    private ShotExecutionCompiler executionCompiler;
+
     private final ObjectProvider<McpProjectCredentials> credentials;
     private final ProjectBudgetMapper budgets;
     private final GenerationAttemptRepository attempts;
@@ -65,6 +75,10 @@ public class PaidDispatchService {
     private final ResourceReadRepository resources;
     private final ProjectMediaVersions versions;
     private final CanvasJson json;
+
+    public void lockDispatch() {
+        charges.lockDispatch();
+    }
 
     public record Route(ShotTierRoutingPlanEntity plan, AiModel model) {
     }
@@ -120,6 +134,13 @@ public class PaidDispatchService {
         }
         var selected = model.orElseThrow(this::exhausted);
         var quote = json.read(plan.getFrozenQuoteJson(), JsonNode.class);
+        var compiled = executionCompiler.compile(project, shot, true);
+        if (!compiled.compiledDigest().equals(quote.path("compiledDigest").asText())) {
+            throw stale();
+        }
+        if (!compiled.constraints().isEmpty()) {
+            ShotExecutionCompiler.requireTransport(metadata.resolve(selected).modelProtocol());
+        }
         var rules = critiqueRules.constraints(project, shot);
         if (rules.isEmpty() ? quote.has("critiqueDigest") : !json.hash(rules).equals(quote.path("critiqueDigest").asText())) {
             throw stale();
@@ -191,7 +212,17 @@ public class PaidDispatchService {
                 throw stale();
             }
         }
+        ShotExecutionCompiler.Compilation compiled = null;
+        if (task.getGuideShotId() != null) {
+            compiled = executionCompiler.compile(project, target, Boolean.TRUE.equals(task.getFormalFrame()));
+            task.setRefImageUrls(executionCompiler.references(task.getRefImageUrls(), List.of(compiled)));
+            task.setPrompt(task.getPrompt() + compiled.negative());
+            executionCompiler.record(compiled, "FRAME", task);
+        }
         var snapshot = json.object(task);
+        if (compiled != null) {
+            snapshot.put("compiledDigest", compiled.compiledDigest());
+        }
         if (project != null) {
             var budget = budgets.ensurePool(project);
             snapshot.putObject("frozenQuote").put("unitPrice", budget.getImageUnitCost()).put("quantity", task.getCount());
@@ -302,7 +333,27 @@ public class PaidDispatchService {
                 task.setReferenceImageUrls(json.write(images));
             }
         }
+        var compiled = ids.stream().map(id -> executionCompiler.compile(task.getProjectId(), id, true)).toList();
+        for (var c : compiled) {
+            task.setPrompt(task.getPrompt() + c.negative());
+        }
+        String references = executionCompiler.references(task.getReferenceImageUrls(), compiled);
+        if (references != null) {
+            var idsInFrames = new HashSet<String>();
+            idsInFrames.add(task.getFirstFrameImageUrl());
+            idsInFrames.add(task.getLastFrameImageUrl());
+            var remaining = new LinkedHashSet<String>();
+            for (var image : json.read(references, JsonNode.class)) {
+                if (!idsInFrames.contains(image.asText())) {
+                    remaining.add(image.asText());
+                }
+            }
+            task.setReferenceImageUrls(remaining.isEmpty() ? null : json.write(remaining));
+        }
         task.setDialect(plan.getDialectFamily());
+        for (var c : compiled) {
+            executionCompiler.record(c, "VIDEO", task);
+        }
         var binding = json.object(task);
         binding.set("plans", json.object(Map.of("plans", plans)).get("plans"));
         return new Binding(ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, binding);
@@ -323,6 +374,7 @@ public class PaidDispatchService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public JsonNode beforeSend(GenerationSubmission submission, RemoteGenerationJob job) {
+        charges.lockDispatch();
         guard.requireOpen();
         var row = submissions.selectById(submission.id());
         if (row.getPurpose() == null || row.getRoutingSnapshotJson() == null) {
@@ -356,6 +408,10 @@ public class PaidDispatchService {
                 if (shot.getVersion() != binding.required("targetVersion").asInt()) {
                     throw stale();
                 }
+            }
+            if (guide && !executionCompiler.compile(row.getProjectId(), binding.get("guideShotId").asLong(),
+                    binding.path("formalFrame").asBoolean()).compiledDigest().equals(binding.path("compiledDigest").asText())) {
+                throw stale();
             }
             if (guide || binding.hasNonNull("assetItemId")) {
                 var header = resources.require(guide ? CanvasValueType.SHOT : CanvasValueType.ASSET_ITEM,
@@ -401,6 +457,7 @@ public class PaidDispatchService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void verifyRun(long project, Long runId, Long epoch) {
+        charges.lockDispatch();
         if ((runId == null) != (epoch == null)) {
             throw RunEpochService.stale();
         }

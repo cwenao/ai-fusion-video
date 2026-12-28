@@ -69,6 +69,7 @@ class SupervisionWave71bExternalClientsE2EIT extends Wave71bSandbox {
             var reviewed = journey.event("GENERATION_COMPLETED");
             assertThat(reviewed.required("stage").asText()).isEqualTo("VLM_CRITIC_PASSED");
             assertThat(reviewed.required("reportId").asText()).isEqualTo(qc.required("id").asText());
+            reviewDelivery(journey.project, journey.episode, journey.run);
             var master = journey.write("episode_master_render", Map.of("episodeId", journey.episode,
                     "width", 640, "height", 360, "fps", 24)).required("job");
             assertThat(master.required("qcPassed").asBoolean()).isTrue();

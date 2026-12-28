@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.security.TokenService;
 import com.stonewu.fusion.config.ArtStylePresets;
@@ -65,6 +66,7 @@ class BusinessMediaWiringIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired MediaIntakeService intake;
     @Autowired VideoComposeService compose;
+    @Autowired DeliverySnapshotService delivery;
     @Autowired MediaJobQueries mediaJobs;
     @Autowired PlatformTransactionManager transactions;
 
@@ -141,6 +143,8 @@ class BusinessMediaWiringIT {
         jdbc.update("INSERT INTO afv_storyboard_episode(id, storyboard_id, episode_number, title) VALUES (771, 771, 1, '自动领取')");
         jdbc.update("INSERT INTO afv_storyboard_scene(id, storyboard_id, episode_id) VALUES (771, 771, 771)");
         jdbc.update("INSERT INTO afv_storyboard_item(id, storyboard_id, storyboard_episode_id, storyboard_scene_id, video_url) VALUES (771, 771, 771, 771, ?)", MediaReference.of(input));
+        var ticket = delivery.freeze(771, 771, null, null);
+        delivery.sign(771, 771, ticket, null, 771);
         var submitted = http.postForEntity("/api/storyboard/episode/771/compose-video", new HttpEntity<>(Map.of("version", 0,
                 "requestId", UUID.randomUUID().toString(), "includeBgm", false), headers), JsonNode.class);
         assertThat(submitted.getBody().path("code").asInt()).as(submitted.toString()).isZero();

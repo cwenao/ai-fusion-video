@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.media.job;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -31,6 +32,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ComposeVideoProcessor {
     @Autowired
+    private DeliverySnapshotService delivery;
+
+    @Autowired
     private ArtifactProvenance provenance;
 
     private final CanvasJson json;
@@ -50,6 +54,16 @@ public class ComposeVideoProcessor {
         var checkpoint = job.checkpoint().deepCopy();
         var input = json.read(json.write(job.input()), ComposeSnapshot.class);
         guard.requireEditableShots(input.clips().stream().map(MediaSourceReference::id).toList());
+        try {
+            delivery.require(job.projectId(), job.targetId(), input.delivery(), null);
+        } catch (DeliverySnapshotService.Stale stale) {
+            if (checkpoint.hasNonNull("baseVideo")) {
+                checkpoint.put("video", checkpoint.required("baseVideo").asText());
+                jobs.checkpoint(claim, checkpoint, "交付内容已变化");
+                delivery.publish(job.projectId(), job.targetId(), input.delivery(), null, json.write(checkpoint));
+            }
+            throw stale;
+        }
         ArrayNode ids = checkpoint.has("inputs") ? (ArrayNode) checkpoint.get("inputs") : checkpoint.putArray("inputs");
         for (int index = ids.size(); index < input.clips().size(); index++) {
             jobs.check(claim);

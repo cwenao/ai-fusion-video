@@ -75,6 +75,10 @@ public class OpenAiCompatibleVideoProtocolSupport {
             builder.addFormDataPart("size", size);
         }
 
+        if ((context.task().getShotId() != null || context.task().getProductionShots() != null)
+                && resolveAgnesImageInputs(context.task()).size() > 1) {
+            throw new BusinessException("当前视频协议只能传入一张参考图，请更换多图参考模型");
+        }
         String referenceImageUrl = resolveSingleReferenceImageUrl(context.task());
         if (StrUtil.isNotBlank(referenceImageUrl)) {
             BinaryResource resource;
@@ -120,8 +124,12 @@ public class OpenAiCompatibleVideoProtocolSupport {
 
         appendOptionalInteger(body, "num_inference_steps",
                 getPositiveInteger(context.modelConfig(), "numInferenceSteps", "num_inference_steps"));
-        appendOptionalString(body, "negative_prompt",
-                getString(context.modelConfig(), "negativePrompt", "negative_prompt"));
+        String negatives = getString(context.modelConfig(), "negativePrompt", "negative_prompt");
+        int mandatory = prompt.indexOf("【强制禁止画面】");
+        if (mandatory >= 0) {
+            negatives = StrUtil.blankToDefault(negatives, "") + "\n" + prompt.substring(mandatory);
+        }
+        appendOptionalString(body, "negative_prompt", negatives);
 
         if (context.task().getSeed() != null) {
             body.set("seed", context.task().getSeed());

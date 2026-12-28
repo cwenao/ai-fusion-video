@@ -127,6 +127,7 @@ public class GenerationSubmissionService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GenerationSubmission image(ImageTask task, String requestId, ResourceCommandContext context,
                                       String nodeRunId) {
+        dispatch.lockDispatch();
         return submitImage(task, requestId, context, nodeRunId, null, null, null);
     }
 
@@ -134,6 +135,7 @@ public class GenerationSubmissionService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GenerationSubmission image(ImageTask task, String requestId, ResourceCommandContext context,
                                       String nodeRunId, Selection review) {
+        dispatch.lockDispatch();
         return submitImage(task, requestId, context, nodeRunId, null, null, review);
     }
 
@@ -141,6 +143,7 @@ public class GenerationSubmissionService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GenerationSubmission imageFrozen(ImageTask task, String requestId, ResourceCommandContext context,
                                             String nodeRunId, AiModel model, String apiHash) {
+        dispatch.lockDispatch();
         return submitImage(task, requestId, context, nodeRunId, model, apiHash, null);
     }
 
@@ -217,6 +220,7 @@ public class GenerationSubmissionService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GenerationSubmission video(VideoTask task, String requestId, ResourceCommandContext context,
                                       String nodeRunId) {
+        dispatch.lockDispatch();
         return submitVideo(task, requestId, context, nodeRunId, null, null, null);
     }
 
@@ -224,6 +228,7 @@ public class GenerationSubmissionService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GenerationSubmission video(VideoTask task, String requestId, ResourceCommandContext context,
                                       String nodeRunId, Selection review) {
+        dispatch.lockDispatch();
         return submitVideo(task, requestId, context, nodeRunId, null, null, review);
     }
 
@@ -231,6 +236,7 @@ public class GenerationSubmissionService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GenerationSubmission videoFrozen(VideoTask task, String requestId, ResourceCommandContext context,
                                             String nodeRunId, AiModel model, String apiHash) {
+        dispatch.lockDispatch();
         return submitVideo(task, requestId, context, nodeRunId, model, apiHash, null);
     }
 
@@ -238,6 +244,7 @@ public class GenerationSubmissionService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GenerationSubmission videoFrozen(VideoTask task, String requestId, ResourceCommandContext context,
                                             String nodeRunId, AiModel model, String apiHash, Selection review) {
+        dispatch.lockDispatch();
         return submitVideo(task, requestId, context, nodeRunId, model, apiHash, review);
     }
 

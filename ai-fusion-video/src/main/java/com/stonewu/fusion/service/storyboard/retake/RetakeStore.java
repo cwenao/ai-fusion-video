@@ -142,9 +142,7 @@ class RetakeStore {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RetakeDraft save(Request request, RetakeDraft prepared, Consumer<RetakeDraft> mutation) {
-        if (request.operation == RetakeOperation.CANCEL) {
-            charges.lockDispatch();
-        }
+        charges.lockDispatch();
         var scope = request.scope;
         if (users.lockEnabled(scope.actor().userId()) == null) {
             throw new BusinessException(403, "当前账号不可用");

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +38,9 @@ import java.util.UUID;
 @Transactional(propagation = Propagation.NEVER)
 public class AudioTaskService {
     @Autowired
+    private ShotExecutionCompiler executionCompiler;
+
+    @Autowired
     private DispatchGuard dispatchGuard;
 
     private final PaidDispatchService paid;
@@ -55,7 +59,11 @@ public class AudioTaskService {
 
     public AudioTask prepareDialogue(AudioTaskData.Create request, CanvasActor actor,
                                               long shot, int version, ArtifactPurpose purpose) {
-        return prepare(request, actor, shot, version, purpose);
+        var compiled = executionCompiler.compile(request.projectId(), shot, false);
+        var input = executionCompiler.voice(compiled, request.input().text(), request.input().voice());
+        var task = prepare(new AudioTaskData.Create(request.modelId(), request.requestId(), input, request.projectId(),
+                request.productionRunId(), request.runEpoch()), actor, shot, version, purpose);
+        return task;
     }
 
     private AudioTask prepare(AudioTaskData.Create request, CanvasActor actor,

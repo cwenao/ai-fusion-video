@@ -4,6 +4,8 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import com.stonewu.fusion.service.supervision.ModalityCheckPlan;
+import com.stonewu.fusion.service.supervision.ShotExecutionCompiler.Constraint;
 
 /**
  * 模块 2A-2：多模态视觉连续性评审提供方 SPI。
@@ -48,7 +50,20 @@ public interface MultimodalVisionProvider {
             List<BufferedImage> referenceAnchorImages,
             VideoPromptCompilerService.PromptShotSpecView promptSpec,
             List<String> aestheticAvoidanceRules,
-            Path audio) {
+            Path audio,
+            List<Path> samples,
+            List<Constraint> taboos,
+            ModalityCheckPlan plan,
+            double offset) {
+        public VisionEvaluationInput(Long projectId, String targetKind, Long targetId, boolean isVideo,
+                                     double durationSec, Integer width, Integer height, Path contactSheetFile,
+                                     List<SampledFrame> frames, List<BufferedImage> referenceAnchorImages,
+                                     VideoPromptCompilerService.PromptShotSpecView promptSpec, List<String> rules, Path audio) {
+            this(projectId, targetKind, targetId, isVideo, durationSec, width, height, contactSheetFile,
+                    frames, referenceAnchorImages, promptSpec, rules, audio, List.of(), List.of(),
+                    ModalityCheckPlan.plan(isVideo, audio != null, null), 0);
+        }
+
         public VisionEvaluationInput(Long projectId, String targetKind, Long targetId, boolean isVideo,
                                      double durationSec, Integer width, Integer height, Path contactSheetFile,
                                      List<SampledFrame> frames, List<BufferedImage> referenceAnchorImages,
