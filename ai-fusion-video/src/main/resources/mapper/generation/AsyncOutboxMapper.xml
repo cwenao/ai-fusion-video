@@ -7,7 +7,7 @@
     </insert>
     <select id="nextPending" resultType="com.stonewu.fusion.entity.generation.AsyncOutboxEntity">
         SELECT o.id, o.event_type, o.aggregate_id, o.payload_json FROM afv_async_outbox o
-        WHERE o.state = 'PENDING' AND o.event_type IN ('GENERATION_ACCEPTED', 'GENERATION_CHANGED',
+        WHERE o.state = 'PENDING' AND o.event_type IN ('GENERATION_ACCEPTED', 'GENERATION_CHANGED', 'AUDIO_GENERATION_CHANGED',
             'COMFY_TEST_ACCEPTED', 'COMFY_TEST_CHANGED', 'COMFY_TEST_REVIEW', 'COMFY_TEST_RECEIPT',
             'CANVAS_RUN_ACCEPTED', 'CANVAS_RUN_CHANGED', 'CANVAS_RUN_SELECTION', 'CANVAS_RUN_CANCELLED', 'CANVAS_RUN_BATCH_REVIEW', 'CANVAS_RUN_WRITEBACK',
             'CANVAS_MEDIA_ACCEPTED', 'CANVAS_MEDIA_CHANGED', 'CANVAS_MEDIA_REVIEW', 'EPISODE_AUDIO_REVIEW',

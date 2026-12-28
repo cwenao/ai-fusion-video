@@ -153,12 +153,18 @@ final class McpProjectPhase3bSchemas {
                 params.put("estimatedUnitsPerVideoStage", integer(0, 100_000));
             }
             case SEASON_DAG_CLAIM_NEXT -> {
+                params.put("roleQueue", choice("SCRIPT", "ART", "STORYBOARD", "QC", "EDIT"));
+                params.put("action", choice("CLAIM", "RENEW"));
+                params.put("nodeId", ID);
+                params.put("attempt", integer(1, Integer.MAX_VALUE));
+                params.put("leaseEpoch", integer(1, Integer.MAX_VALUE));
                 required(params, required, "batchId", ID);
                 required(params, required, "workerId", SHORT_TOKEN);
                 params.put("linkedRunId", ID);
                 params.put("runEpoch", Map.of("type", "integer", "minimum", 1));
             }
             case SEASON_DAG_NODE_COMPLETE -> {
+                params.put("leaseEpoch", integer(1, Integer.MAX_VALUE));
                 required(params, required, "batchId", ID);
                 required(params, required, "nodeId", ID);
                 params.put("status", choice("SUCCEEDED", "FAILED", "WAITING_HUMAN"));

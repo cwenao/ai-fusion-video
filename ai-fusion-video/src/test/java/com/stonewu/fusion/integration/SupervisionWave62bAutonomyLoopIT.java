@@ -416,7 +416,7 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
     @Test
     void resourcePagesPermissionChecksAndCompactPrompts() throws Exception {
         assertThat(callMcpRpc(token, "resources/list", Map.of()).path("resources").size()).isEqualTo(5);
-        assertThat(callMcpRpc(token, "resources/templates/list", Map.of()).path("resourceTemplates").size()).isEqualTo(5);
+        assertThat(callMcpRpc(token, "resources/templates/list", Map.of()).path("resourceTemplates").size()).isEqualTo(6);
         var prompts = callMcpRpc(token, "prompts/list", Map.of()).path("prompts");
         assertThat(prompts.size()).isEqualTo(3);
         for (var prompt : prompts) {

@@ -143,7 +143,7 @@ public class DispatchQueue {
             if (result == null && "MCP_GENERATION".equals(plan.getKind())) {
                 charges.releaseUnallocated(plan.getProjectId(), plan.getJobId());
             }
-            events.publishEvent(plan.getProjectId(), null, Phase2bEventTypes.DISPATCH_PLAN_SETTLED,
+            events.publishEvent(plan.getProjectId(), plan.getProductionRunId(), Phase2bEventTypes.DISPATCH_PLAN_SETTLED,
                     "dispatchPlan", plan.getId(), Map.of("jobId", plan.getJobId(), "status", status,
                             "resultId", result == null ? "" : result));
         }

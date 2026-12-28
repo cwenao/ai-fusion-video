@@ -1,6 +1,8 @@
 package com.stonewu.fusion.integration;
 
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.generation.job.GenerationSnapshots;
+import static org.mockito.Mockito.mock;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.stonewu.fusion.service.supervision.kernel.EpisodeScheduleCircuitBreakerService;
@@ -129,6 +131,8 @@ class GenerationJobPersistenceIT {
         context.registerBean(ObjectMapper.class, () -> new ObjectMapper().findAndRegisterModules());
         context.register(DispatchGuard.class, ChargeLedgerService.class, RunEpochService.class,
                 EpisodeScheduleCircuitBreakerService.class);
+        // 本套件独立注入无项目的发件箱故障，真实项目双写由 Wave71b 容器测试覆盖。
+        context.registerBean(GenerationSnapshots.class, () -> mock(GenerationSnapshots.class));
         context.register(Transactions.class, CanvasJson.class, DeviceGroups.class, GenerationJobRepository.class,
                 GenerationAttemptRepository.class, GenerationOutbox.class);
         context.refresh();

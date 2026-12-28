@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.BlindLabelCalibrationService;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import com.stonewu.fusion.service.supervision.LayeredModelDefaultPolicyService;
@@ -389,6 +390,7 @@ class Phase3bSupervisionServicesTests {
                 batchMapper, nodeMapper, circuitMapper, dryRunMapper,
                 routerService, autonomyService, budgetService, providerOf(null),
                 govService, outboxService, ownershipHelper, json);
+        ReflectionTestUtils.setField(service, "charges", mock(ChargeLedgerService.class));
 
         when(ownershipHelper.findProjectStoryboardEpisodes(1L)).thenReturn(List.of());
         when(autonomyService.getPolicy(1L)).thenReturn(new AutonomyPolicyAndScreeningService.PolicyView(

@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.generation.audio;
 
 import com.stonewu.fusion.service.supervision.FormalAdmissionService;
+import com.stonewu.fusion.service.generation.job.GenerationSnapshots;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials;
@@ -34,6 +35,7 @@ import java.util.stream.Collectors;
 @Repository
 @RequiredArgsConstructor
 public class AudioTaskRepository {
+    private final GenerationSnapshots snapshots;
     private final FormalAdmissionService admission;
     private final DispatchGuard guard;
     private final ObjectProvider<McpProjectCredentials> credentials;
@@ -52,6 +54,7 @@ public class AudioTaskRepository {
         task.setNextPollAt(now);
         task.setDeadlineAt(now.plusMinutes(15));
         tasks.insert(task);
+        snapshots.audio(task, task.getState(), null);
     }
 
     public AudioTask findRequest(long userId, String requestId) {
@@ -84,12 +87,13 @@ public class AudioTaskRepository {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
     public Optional<AudioTask> claim(String owner) {
-        coordination.lockGenerationDispatch();
+        charges.lockDispatch();
         LocalDateTime now = coordination.now();
-        tasks.selectList(new LambdaQueryWrapper<AudioTask>().select(AudioTask::getId)
+        tasks.selectList(new LambdaQueryWrapper<AudioTask>()
                 .eq(AudioTask::getState, "RUNNING").lt(AudioTask::getLeaseUntil, now)
                 .isNull(AudioTask::getOutputJson).isNotNull(AudioTask::getProjectId).last("FOR UPDATE"))
                 .forEach(task -> {
+                    snapshots.audio(task, "UNKNOWN", null);
                     charges.freezeUnknown(task.getId());
                     charges.releaseUnsent(task.getId());
                 });
@@ -110,6 +114,7 @@ public class AudioTaskRepository {
             var task = tasks.selectById(candidate.getId());
             if (task.getDeadlineAt().isBefore(now)) {
                 charges.releaseUnsent(task.getId());
+                snapshots.audio(task, "FAILED", null);
                 tasks.update(null, new LambdaUpdateWrapper<AudioTask>().eq(AudioTask::getId, task.getId())
                         .set(AudioTask::getState, "FAILED")
                         .set(AudioTask::getErrorMessage, "任务超过等待时限，请到 Google 查看结果"));
@@ -118,6 +123,7 @@ public class AudioTaskRepository {
             AiModel model = models.selectById(task.getModelId());
             if ("QUEUED".equals(task.getState()) && (model == null || !Integer.valueOf(1).equals(model.getStatus()))) {
                 charges.releaseUnsent(task.getId());
+                snapshots.audio(task, "FAILED", null);
                 tasks.update(null, new LambdaUpdateWrapper<AudioTask>().eq(AudioTask::getId, task.getId())
                         .set(AudioTask::getState, "FAILED").set(AudioTask::getErrorMessage, "模型已停用，请选择其他模型"));
                 continue;
@@ -137,6 +143,7 @@ public class AudioTaskRepository {
                     .set(AudioTask::getLeaseUntil, now.plusMinutes(2)).set(AudioTask::getUpdateTime, now));
             task.setLeaseOwner(owner);
             task.setState("RUNNING");
+            snapshots.audio(task, "RUNNING", null);
             return Optional.of(task);
         }
         return Optional.empty();
@@ -155,6 +162,7 @@ public class AudioTaskRepository {
             throw new BusinessException("镜头台词已变更，请重新提交");
         }
         charges.begin(task.getId());
+        snapshots.audio(task, "SUBMITTING", null);
         var current = tasks.selectOne(new LambdaQueryWrapper<AudioTask>().eq(AudioTask::getId, task.getId())
                 .eq(AudioTask::getState, "RUNNING").eq(AudioTask::getLeaseOwner, task.getLeaseOwner())
                 .ge(AudioTask::getLeaseUntil, coordination.now()).last("FOR UPDATE"));
@@ -179,9 +187,11 @@ public class AudioTaskRepository {
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void received(AudioTask task, AudioTaskData.Received output) {
+        charges.lockDispatch();
         if (task.getProjectId() != null) {
             charges.accepted(task.getId());
         }
+        snapshots.audio(task, "INGESTING", null);
         var now = coordination.now();
         if (tasks.update(null, active(task).set(AudioTask::getState, "INGESTING")
                 .set(AudioTask::getOutputJson, json.write(output)).set(AudioTask::getNextPollAt, now)
@@ -192,8 +202,10 @@ public class AudioTaskRepository {
     }
 
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
+    @Transactional
     public void retrySave(String id, CanvasActor actor) {
-        owned(id, actor);
+        charges.lockDispatch();
+        var task = owned(id, actor);
         int changed = tasks.update(null, new LambdaUpdateWrapper<AudioTask>()
                 .eq(AudioTask::getId, id).eq(AudioTask::getState, "FAILED")
                 .isNotNull(AudioTask::getOutputJson).set(AudioTask::getState, "INGESTING")
@@ -203,6 +215,7 @@ public class AudioTaskRepository {
         if (changed != 1) {
             throw new BusinessException("当前任务没有待保存的输出，请刷新后重试");
         }
+        snapshots.audio(task, "INGESTING", null);
     }
 
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
@@ -222,11 +235,14 @@ public class AudioTaskRepository {
             charges.freezeUnknown(task.getId());
             charges.releaseUnsent(task.getId());
         }
-        tasks.update(null, active(task).set(AudioTask::getState, state)
+        if (tasks.update(null, active(task).set(AudioTask::getState, state)
                 .set(isolated || "COMPLETED".equals(state), AudioTask::getOutputJson, null)
                 .set(AudioTask::getResultJson, result == null ? null : json.write(result))
                 .set(AudioTask::getErrorMessage, error).set(AudioTask::getLeaseOwner, null)
-                .set(AudioTask::getLeaseUntil, null).set(AudioTask::getUpdateTime, coordination.now()));
+                .set(AudioTask::getLeaseUntil, null).set(AudioTask::getUpdateTime, coordination.now())) != 1) {
+            throw new BusinessException(409, "音频任务租约已失效");
+        }
+        snapshots.audio(task, state, result);
     }
 
     private LambdaUpdateWrapper<AudioTask> active(AudioTask task) {

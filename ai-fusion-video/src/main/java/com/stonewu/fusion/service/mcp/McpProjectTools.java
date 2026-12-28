@@ -53,6 +53,10 @@ class McpProjectTools {
     @Autowired
     private ProjectReadModel readModel;
     @Autowired
+    private McpMediaTransferService transfers;
+    private static final Pattern CHUNK = Pattern.compile(
+            "fusion://projects/([1-9][0-9]{0,18})/media/([0-9a-f-]{36})/chunks/([0-9]{1,3})");
+    @Autowired
     private McpWorkCommands work;
     @Autowired
     private BusinessIntentLedger intents;
@@ -66,6 +70,12 @@ class McpProjectTools {
     }
 
     ReadResourceResult read(Grant grant, String uri) {
+        var block = CHUNK.matcher(uri);
+        if (block.matches()) {
+            var target = credentials.recheckRead(grant, resourceNumber(block.group(1)));
+            var data = transfers.download(target, block.group(2), Integer.parseInt(block.group(3)));
+            return new ReadResourceResult(List.of(new TextResourceContents(uri, "application/json", json.write(data))));
+        }
         var match = RESOURCE.matcher(uri);
         if (!match.matches()) {
             throw McpProjectFailure.invalid("uri", "资源地址无效");
@@ -376,6 +386,9 @@ class McpProjectTools {
                         }
                         return output(execute(tool, target, args, key));
                     }));
+            if (tool == McpProjectTool.EVENT_OUTBOX_PULL && args.path("waitMs").asInt() > 0) {
+                credentials.recheckRead(grant, projectId);
+            }
             if (tool.write) {
                 output.put("requestId", requestId);
             }
@@ -479,7 +492,10 @@ class McpProjectTools {
             case ASSET_UPDATE -> update(grant, CanvasValueType.fromCode(kind), args, key);
             case ASSET_BATCH_UPDATE -> batchUpdate(grant, CanvasValueType.fromCode(kind), args, key);
             case ASSET_BATCH_DELETE -> batchDelete(grant, CanvasValueType.fromCode(kind), args, key);
-            case MEDIA_GET -> Outcome.read(media.get(grant, args.path("mediaResourceId").asText()));
+            case MEDIA_TRANSFER -> Outcome.read(transfers.upload(grant, args));
+            case MEDIA_GET -> Outcome.read(args.hasNonNull("chunkIndex")
+                    ? transfers.download(grant, args.path("mediaResourceId").asText(), args.get("chunkIndex").asInt())
+                    : media.get(grant, args.path("mediaResourceId").asText()));
             case MEDIA_BATCH_GET -> Outcome.read(media.batchGet(grant, args.path("mediaResourceIds")));
             case MEDIA_BIND -> bindMedia(grant, args, key);
             case MEDIA_BATCH_BIND -> batchBindMedia(grant, args, key);

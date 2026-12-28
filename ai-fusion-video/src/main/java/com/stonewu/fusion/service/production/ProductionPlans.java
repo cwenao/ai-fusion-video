@@ -2,6 +2,9 @@ package com.stonewu.fusion.service.production;
 
 import com.stonewu.fusion.entity.generation.VideoTask;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.entity.production.ProductionEntry;
@@ -34,6 +37,8 @@ import static com.stonewu.fusion.service.production.ProductionStore.*;
 public class ProductionPlans {
     @Autowired
     private ArtifactProvenance provenance;
+    @Autowired
+    private ChargeLedgerService charges;
 
     private final ProductionStore db;
     private final ProductionScenes scenes;
@@ -486,7 +491,9 @@ public class ProductionPlans {
         });
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Object recover(Scope s, RecoverTake input) {
+        charges.lockDispatch();
         return db.commands.write(s, "take.recover", input, () -> db.access.project(s, true), () -> {
             var row = db.checkVersion(db.candidate(s, input.take().id()), input.take());
             if (row.getActorId() != s.user() || !Objects.equals(row.getTeamId(), s.actor().teamId())) {

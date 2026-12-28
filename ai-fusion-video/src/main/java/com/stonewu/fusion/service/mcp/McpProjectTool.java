@@ -76,7 +76,8 @@ enum McpProjectTool {
     ASSET_IMAGE_GENERATE(true, "使用子资产已保存的生图提示词提交单张图片生成，完成后自动回填。返回 runId"),
     ASSET_IMAGE_BATCH_GENERATE(true, "为同一项目中指定的多个子资产提交一次生图流水线，完成后自动回填。返回 runId"),
     GENERATION_GET(false, "按 runId 查询资产生图或分镜视频，按 jobId 查询分镜帧或配音作业"),
-    MEDIA_GET(false, "读取项目媒体原件元数据和下载路径"),
+    MEDIA_TRANSFER(true, "按会话初始化、分块上传、核验 SHA-256 并登记原件"),
+    MEDIA_GET(false, "读取媒体摘要和分块数，指定 chunkIndex 取回 Base64 分块"),
     MEDIA_BATCH_GET(false, "按媒体 ID 批量读取项目原件的元数据和下载路径"),
     MEDIA_BIND(true, "按版本绑定已上传的原件、替换或清空指定槽位"),
     MEDIA_BATCH_BIND(true, "按版本批量绑定、替换或清空同类对象的媒体槽位，整批提交"),
@@ -225,10 +226,10 @@ enum McpProjectTool {
     TABLE_READ_REQUEST(true, "提交本集听审待签，等待真人回签"),
     ANIMATIC_REQUEST(true, "提交预演清单待签，等待真人锁稿"),
     SELF_HEAL(true, "按镜头执行受限自愈并提交复审"),
-    WORK_CLAIM(true, "领取目标租约或检出工作台"),
+    WORK_CLAIM(true, "领取或续租目标与排产节点，检出工作台"),
     WORK_SUBMIT(true, "按原工具名和参数提交生产意图"),
     WORK_SUBSCRIBE(true, "注册事件订阅、拉取或确认游标"),
-    WORK_HANDOVER(true, "校验交接摘要和批次代次"),
+    WORK_HANDOVER(true, "按角色创建、接受、查询或撤销限时交接"),
     TOOL_CATALOG(false, "按角色、工序与关键词查询可用工具");
     // END PHASE 5B
 

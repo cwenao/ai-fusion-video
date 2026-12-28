@@ -5,6 +5,7 @@ import com.stonewu.fusion.entity.supervision.phase2b.ProductionRunEntity;
 import com.stonewu.fusion.mapper.supervision.phase2b.EventConsumerCursorMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.generation.job.GenerationSnapshots;
 import com.stonewu.fusion.service.supervision.FormalAdmissionService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.kernel.EpisodeScheduleCircuitBreakerService.Plan;
@@ -28,6 +29,7 @@ public class ProjectReadModel {
     private final ProductionRunMapper runs;
     private final RunEpochService epochs;
     private final FormalAdmissionService admission;
+    private final GenerationSnapshots snapshots;
     private final CanvasJson json;
 
     public Map<String, Object> read(long project, String kind, Long run, long cursor, int limit) {
@@ -60,6 +62,10 @@ public class ProjectReadModel {
         result.put("items", through(rows, end));
         if (end != Long.MAX_VALUE) {
             result.put("nextCursor", Long.toString(end));
+        }
+        if (kind.equals("runs/snapshots")) {
+            result.put("watermarkEventId", queries.latest(project));
+            result.put("generations", snapshots.list(project, run));
         }
         if (kind.equals("events/cursors")) {
             result.put("retentionMinEventId", queries.oldest(project));
@@ -95,7 +101,8 @@ public class ProjectReadModel {
 
     public Map<String, Object> rebuild(long project) {
         long high = queries.latest(project);
-        return Map.of("rebuiltCursorId", high, "runs", queries.page(project, "current", null, 0, Integer.MAX_VALUE),
+        return Map.of("rebuiltCursorId", high, "watermarkEventId", high,
+                "generations", snapshots.list(project, null), "runs", queries.page(project, "current", null, 0, Integer.MAX_VALUE),
                 "admission", queries.shots(project, 0, Integer.MAX_VALUE).stream()
                         .map(id -> admission.check(project, id)).toList(),
                 "ledger", queries.page(project, "budget-schedule/ledger", null, 0, Integer.MAX_VALUE),

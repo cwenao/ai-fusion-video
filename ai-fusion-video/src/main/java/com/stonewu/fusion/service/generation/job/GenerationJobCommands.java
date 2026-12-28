@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.stonewu.fusion.entity.generation.GenerationSubmissionEntity;
 import com.stonewu.fusion.entity.generation.RemoteGenerationJobEntity;
@@ -24,6 +25,7 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class GenerationJobCommands {
+    private final ChargeLedgerService charges;
     private final GenerationTasks tasks;
     private final GenerationItemStateMapper itemStates;
     private final GenerationSubmissionMapper submissions;
@@ -103,6 +105,7 @@ public class GenerationJobCommands {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void recoverVideo(String submissionId, long project, CanvasActor actor, long expectedRevision,
                              Recovery action) {
+        charges.lockDispatch();
         var submission = jobs.submission(submissionId);
         if (submission.kind() != GenerationKind.VIDEO || !Objects.equals(submission.projectId(), project)
                 || !Objects.equals(submission.teamId(), actor.teamId())) {

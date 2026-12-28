@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.kernel.GenerationSnapshotProjectionMapper">
+    <!-- .25 增量迁移不改历史数据。在同一读视图下补齐升级前已提交且尚未触发新事务的任务。 -->
+    <select id="unprojectedSubmissions" resultType="string">
+        SELECT DISTINCT j.submission_id FROM afv_remote_generation_job j
+        WHERE j.project_id = #{project} AND NOT EXISTS (
+            SELECT 1 FROM afv_generation_snapshot_projection p
+            WHERE p.project_id = j.project_id AND p.source = 'REMOTE' AND p.job_id = j.id
+        )
+        ORDER BY j.submission_id
+    </select>
+    <select id="unprojectedAudio" resultType="com.stonewu.fusion.entity.generation.AudioTask">
+        SELECT a.id, a.request_id, a.project_id, a.shot_id, a.production_run_id, a.run_epoch, a.state, a.result_json
+        FROM afv_audio_generation_task a
+        WHERE a.project_id = #{project} AND NOT EXISTS (
+            SELECT 1 FROM afv_generation_snapshot_projection p
+            WHERE p.project_id = a.project_id AND p.source = 'AUDIO' AND p.job_id = a.id
+        )
+        ORDER BY a.id
+    </select>
+</mapper>

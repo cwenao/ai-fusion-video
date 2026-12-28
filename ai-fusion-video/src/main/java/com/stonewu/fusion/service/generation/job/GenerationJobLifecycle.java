@@ -56,6 +56,7 @@ public class GenerationJobLifecycle {
     @CacheEvict(value = {"imageTask", "videoTask"}, allEntries = true)
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GenerationSubmission start(RemoteGenerationJob.Claim claim) {
+        charges.lockDispatch();
         var submission = jobs.submission(jobs.get(claim.id()).submissionId());
         lockTask(submission);
         jobs.leased(claim, true);
@@ -132,10 +133,10 @@ public class GenerationJobLifecycle {
     @CacheEvict(value = {"imageTask", "videoTask", "imageItems", "videoItems"}, allEntries = true)
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void fail(RemoteGenerationJob.Claim claim, String state, String code, String message) {
+        charges.lockDispatch();
         if (!List.of("FAILED", "CANCELLED", "UNKNOWN_SUBMISSION", "NEEDS_REVIEW").contains(state)) {
             throw GenerationJobException.invalid("无效的任务结束状态");
         }
-        charges.lockDispatch();
         var submission = jobs.submission(jobs.get(claim.id()).submissionId());
         // 清理已失去业务权限的运行只写自身任务，不发布业务内容。
         lockTask(submission);
@@ -159,6 +160,8 @@ public class GenerationJobLifecycle {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void cancellationSent(RemoteGenerationJob.Claim claim) {
+        charges.lockDispatch();
+        lockTask(jobs.submission(jobs.get(claim.id()).submissionId()));
         var job = jobs.leased(claim, true);
         remoteJobs.update(new LambdaUpdateWrapper<RemoteGenerationJobEntity>()
                 .eq(RemoteGenerationJobEntity::getId, job.id())
@@ -213,6 +216,7 @@ public class GenerationJobLifecycle {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void requestStop(RemoteGenerationJob.Claim claim) {
+        charges.lockDispatch();
         var submission = jobs.submission(jobs.get(claim.id()).submissionId());
         lockTask(submission);
         jobs.leased(claim, true);

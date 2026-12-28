@@ -25,6 +25,7 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 public class GenerationAttemptRepository {
     private final ChargeLedgerService charges;
+    private final GenerationSnapshots snapshots;
     private final GenerationAttemptMapper attempts;
     private final RemoteGenerationJobMapper remoteJobs;
     private final CanvasJson json;
@@ -56,6 +57,7 @@ public class GenerationAttemptRepository {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Attempt begin(RemoteGenerationJob.Claim claim, GenerationPreparedRequest prepared) {
+        charges.lockDispatch();
         var job = jobs.leased(claim, false);
         if (job.phase().equals("NEW")) {
             prepare(claim);
@@ -72,6 +74,7 @@ public class GenerationAttemptRepository {
             throw GenerationJobException.fenced();
         }
         remoteJobs.beginSubmission(prepared.providerTaskId(), job.id());
+        snapshots.project(job.submissionId());
         return get(job.activeAttemptId());
     }
 
@@ -139,6 +142,7 @@ public class GenerationAttemptRepository {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RemoteGenerationJob applyReceipt(RemoteGenerationJob.Claim claim) {
+        charges.lockDispatch();
         var job = jobs.leased(claim, true);
         var attempt = get(job.activeAttemptId());
         if (!attempt.acknowledged()) {
@@ -147,6 +151,7 @@ public class GenerationAttemptRepository {
         remoteJobs.applyReceipt(attempt.providerTaskId(),
                 attempt.result() == null ? null : json.write(attempt.result()),
                 attempt.result() == null ? "POLLING" : "INGESTING", attempt.result() == null, job.id());
+        snapshots.project(job.submissionId());
         return jobs.get(job.id());
     }
 

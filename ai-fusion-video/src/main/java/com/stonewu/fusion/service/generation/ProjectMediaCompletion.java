@@ -19,6 +19,7 @@ import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.ai.run.kernel.AgentKernelSnapshotPayload;
 import com.stonewu.fusion.service.generation.image.ImageGenerationService;
 import com.stonewu.fusion.service.generation.job.GenerationJobRepository;
+import com.stonewu.fusion.service.generation.job.GenerationSnapshots;
 import com.stonewu.fusion.service.generation.job.GenerationRequestRepository;
 import com.stonewu.fusion.service.generation.video.VideoGenerationService;
 import com.stonewu.fusion.service.generation.review.GenerationContentReview.Target;
@@ -49,6 +50,7 @@ public class ProjectMediaCompletion {
             "NEEDS_REVIEW", "UNKNOWN_SUBMISSION");
 
     private final ChargeLedgerService charges;
+    private final GenerationSnapshots snapshots;
     private final AgentRunMapper runs;
     private final GenerationSubmissionMapper submissions;
     private final GenerationRequestRepository requests;
@@ -119,6 +121,7 @@ public class ProjectMediaCompletion {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Object poll(AgentRun waiting, String toolCallId, ObjectNode input) {
         charges.lockDispatch();
+        projects.lock(waiting.getProjectId());
         if (waiting.getParentRunId() != null) {
             var parent = runs.selectByRunIdForUpdate(waiting.getParentRunId());
             if (parent == null || parent.getCancelRequestedAt() != null
@@ -181,7 +184,6 @@ public class ProjectMediaCompletion {
                 return Map.of("status", "error", "errorCode", stale.getErrorCode(), "details", stale.getDetails());
             }
         }
-        projects.lock(run.getProjectId());
         var resource = requireResource(run, binding, actor);
         String requestId = (video ? VIDEO_WRITEBACK_PREFIX : "project-image:") + submission.id();
         var fields = json.object(Map.of(binding.mediaField(), media));
@@ -192,6 +194,7 @@ public class ProjectMediaCompletion {
         var command = versions.patch(run, requestId, binding, resource, fields);
         var receipt = SupervisionRequestContext.runAsTrustedSystemWriteback(() -> commands.patch(command,
                 new ResourceCommandContext(actor, "system", null, run.getRunId(), toolCallId, null, null)));
+        snapshots.writtenBack(submission, binding.id(), binding.target() == Target.ASSET ? "ASSET_ITEM" : "SHOT", media);
         var result = json.object(Map.of("status", "success", "state", "SUCCEEDED", "taskId", submission.publicTaskId(),
                 binding.target() == Target.ASSET ? "assetItemId" : "storyboardItemId", binding.id(),
                 video ? "videoUrl" : "imageUrl", media, "commandId", receipt.commandId()));

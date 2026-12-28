@@ -16,7 +16,7 @@ record McpFacet(String profile, String role, String stage, List<String> active) 
     private static final Set<McpProjectTool> COMMON = Set.of(GOVERNANCE_LEASE_RENEW,
             GOVERNANCE_LEASE_RELEASE, WORKBENCH_COMMIT_STAGE, WORKBENCH_CHECKOUT);
     private static final Set<McpProjectTool> DELEGATES = Set.of(GOVERNANCE_LEASE_ACQUIRE, WORKBENCH_CHECKOUT,
-            EVENT_OUTBOX_PULL, EVENT_CURSOR_ACK, EVENT_SUBSCRIPTION_UPSERT);
+            EVENT_OUTBOX_PULL, EVENT_CURSOR_ACK, EVENT_SUBSCRIPTION_UPSERT, SEASON_DAG_CLAIM_NEXT, GOVERNANCE_LEASE_RENEW);
     private static final Map<String, String> ROLES = Map.of("WRITER", "SCRIPT", "ARTIST", "ASSET_ANCHOR",
             "STORYBOARD", "SHOT_PLAN", "PROMPTER", "VIDEO_PROMPT", "PRODUCER", "VIDEO_SUBMIT",
             "REPAIR", "SURGICAL_REPAIR", "EDITOR", "MASTER_RELEASE");
@@ -47,6 +47,7 @@ record McpFacet(String profile, String role, String stage, List<String> active) 
         boolean visible = switch (profile) {
             case "" -> true;
             case "BOOTSTRAP", "ORCHESTRATOR" -> GUIDE.contains(tool);
+            case "MEDIA" -> tool == MEDIA_GET || tool == MEDIA_TRANSFER || tool == MEDIA_BATCH_GET;
             default -> stageAllows(profile, tool);
         };
         boolean permitted = switch (role) {
@@ -70,8 +71,13 @@ record McpFacet(String profile, String role, String stage, List<String> active) 
     void require(Grant grant, McpProjectTool tool, String checkout, boolean routed) {
         boolean permitted = allows(grant, tool);
         if (routed && DELEGATES.contains(tool)) {
-            var entry = tool == WORKBENCH_CHECKOUT || tool == GOVERNANCE_LEASE_ACQUIRE ? WORK_CLAIM : WORK_SUBSCRIBE;
+            var entry = tool == WORKBENCH_CHECKOUT || tool == GOVERNANCE_LEASE_ACQUIRE
+                    || tool == SEASON_DAG_CLAIM_NEXT || tool == GOVERNANCE_LEASE_RENEW ? WORK_CLAIM : WORK_SUBSCRIBE;
             permitted = allows(grant, entry);
+        }
+        if ((tool == WORK_HANDOVER || tool == GENERATION_GET) && !active.isEmpty()
+                && active.stream().anyMatch(code -> !canCheckout(code))) {
+            throw McpProjectFailure.denied();
         }
         if (!permitted || tool == WORKBENCH_CHECKOUT && !canCheckout(checkout)) {
             throw McpProjectFailure.denied();

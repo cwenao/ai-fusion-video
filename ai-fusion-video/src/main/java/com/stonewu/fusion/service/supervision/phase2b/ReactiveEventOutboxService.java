@@ -3,6 +3,9 @@ package com.stonewu.fusion.service.supervision.phase2b;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CountDownLatch;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.transaction.annotation.Isolation;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -82,6 +85,7 @@ public class ReactiveEventOutboxService {
     @Autowired
     @Lazy
     private ProjectReadModel readModel;
+    private final Map<CountDownLatch, Long> waiting = new ConcurrentHashMap<>();
     private final Map<SseEmitter, Stream> streams = new ConcurrentHashMap<>();
 
     @Autowired
@@ -208,8 +212,19 @@ public class ReactiveEventOutboxService {
         cursorMapper.fence(projectId);
         outboxMapper.insert(entity);
         cursorMapper.published(projectId, entity.getId());
-        OutboxEventView view = toEventView(entity);
-        return view;
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    waiting.forEach((signal, project) -> {
+                        if (project.equals(projectId)) {
+                            signal.countDown();
+                        }
+                    });
+                }
+            });
+        }
+        return toEventView(entity);
     }
 
     public SubscriptionView upsertSubscription(Long projectId, UpsertSubscriptionRequest req, Long actorId) {
@@ -293,6 +308,33 @@ public class ReactiveEventOutboxService {
         query.orderByDesc(EventDeliveryLogEntity::getId)
                 .last("LIMIT " + Math.min(Math.max(limit, 1), 100));
         return deliveryLogMapper.selectList(query);
+    }
+
+    // 先登记再读，覆盖查询与进入等待之间的提交。其他实例的提交由定期重读补齐。
+    public PullEventsResult awaitEvents(Long project, Long after, List<String> types, Long run,
+                                        String consumer, Integer limit, int waitMs) {
+        MediaIoBoundary.requireOutsideTransaction();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs);
+        var tx = new TransactionTemplate(transactionManager);
+        tx.setReadOnly(true);
+        tx.setIsolationLevel(Isolation.REPEATABLE_READ.value());
+        while (true) {
+            var signal = new CountDownLatch(1);
+            waiting.put(signal, project);
+            try {
+                var page = tx.execute(ignored -> pullEvents(project, after, types, run, consumer, limit));
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0 || page.snapshot() != null || !page.events().isEmpty()) {
+                    return page;
+                }
+                signal.await(Math.min(remaining, TimeUnit.SECONDS.toNanos(2)), TimeUnit.NANOSECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new SupervisionException(503, "WAIT_INTERRUPTED", "订阅中断，请从原游标续读", Map.of());
+            } finally {
+                waiting.remove(signal);
+            }
+        }
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
