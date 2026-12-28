@@ -25,7 +25,8 @@ final class McpWorkRoutes {
         var target = Arrays.stream(values()).filter(t -> t.toolName().equals(args.path("tool").asText()))
                 .findFirst().orElseThrow(McpProjectFailure::denied);
         boolean allowed = switch (entry) {
-            case WORK_CLAIM -> target == GOVERNANCE_LEASE_ACQUIRE || target == WORKBENCH_CHECKOUT;
+            case WORK_CLAIM -> target == GOVERNANCE_LEASE_ACQUIRE || target == WORKBENCH_CHECKOUT
+                    || target == SEASON_DAG_CLAIM_NEXT || target == GOVERNANCE_LEASE_RENEW;
             case WORK_SUBMIT -> submittable(target);
             case WORK_SUBSCRIBE -> target == EVENT_SUBSCRIPTION_UPSERT || target == EVENT_OUTBOX_PULL
                     || target == EVENT_CURSOR_ACK;

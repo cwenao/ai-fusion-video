@@ -23,6 +23,9 @@ public class SeasonEpisodeDagNodeEntity {
     private Integer episodeNumber;
     private Long episodeId;
     private String stageCode;
+    private String roleQueue;
+    private Long leaseEpoch;
+    private LocalDateTime heartbeatAt;
     private String dependsOnNodeIdsJson;
     private String sharedAssetIdsJson;
     private String claimedByWorker;

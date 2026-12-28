@@ -27,9 +27,13 @@ class McpWorkCommands {
     private final BoundedSelfHealService repairs;
     private final PaidDispatchService paid;
     private final CanvasJson json;
+    private final McpHandoverService handovers;
 
     ObjectNode execute(McpProjectTool tool, ProjectGrant grant, ObjectNode args) {
         long project = grant.projectId();
+        if (tool == McpProjectTool.WORK_HANDOVER && "GET".equals(args.path("action").asText())) {
+            return handovers.execute(grant, args);
+        }
         int version = args.path("expectedVersion").asInt();
         return McpSupervisionArguments.write(requests, grant, tool, args, () -> switch (tool) {
             case NARRATIVE_GATE_COMMIT -> json.object(narrative.commitGate(project, id(args, "episodeId"),
@@ -63,6 +67,9 @@ class McpWorkCommands {
                 yield result;
             }
             case WORK_HANDOVER -> {
+                if (args.hasNonNull("action")) {
+                    yield handovers.execute(grant, args);
+                }
                 String digest = McpProjectCredentials.digest(args.path("summary").asText());
                 if (!digest.equals(args.path("summaryDigest").asText())) {
                     throw McpProjectFailure.invalid("summaryDigest", "请核对交接摘要");

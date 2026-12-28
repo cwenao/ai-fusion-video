@@ -88,7 +88,8 @@ class McpProjectEndpointTests {
         var body = mapper.readTree(response.getContentAsByteArray());
         assertThat(body.path("jsonrpc").asText()).isEqualTo("2.0");
         assertThat(body.path("id").asText()).isEqualTo("resource-probe");
-        assertThat(body.path("result").path(method.contains("templates") ? "resourceTemplates" : "resources").size()).isEqualTo(5);
+        assertThat(body.path("result").path(method.contains("templates") ? "resourceTemplates" : "resources").size())
+                    .isEqualTo(method.contains("templates") ? 6 : 5);
     }
 
     private MockHttpServletRequest request(String body) {

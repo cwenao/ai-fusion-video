@@ -168,10 +168,20 @@ class McpProjectPhase3bSupervision {
                 return json.object(Map.of("batch", seasonDagService.createAndStartBatch(projectId, req)));
             });
             case SEASON_DAG_CLAIM_NEXT -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
+                String role = args.path("roleQueue").asText(null);
+                if ("RENEW".equals(args.path("action").asText())) {
+                    var proof = new SeasonBatchDagAndCircuitBreakerService.CompleteNodeRequest(null, null,
+                            args.hasNonNull("linkedRunId") ? id(args, "linkedRunId") : null,
+                            args.path("workerId").asText(), args.path("attempt").asLong(),
+                            args.path("leaseToken").asText(null), args.path("runEpoch").asLong(),
+                            args.path("leaseEpoch").asLong());
+                    return json.object(seasonDagService.renew(projectId, id(args, "batchId"), id(args, "nodeId"),
+                            grant.principal(), proof, role));
+                }
                 var result = seasonDagService.claimNextReadyNode(
                         projectId, id(args, "batchId"), args.path("workerId").asText(), grant.principal(),
                         args.hasNonNull("linkedRunId") ? id(args, "linkedRunId") : null,
-                        args.hasNonNull("runEpoch") ? args.path("runEpoch").asLong() : null);
+                        args.hasNonNull("runEpoch") ? args.path("runEpoch").asLong() : null, role);
                 return json.object(result);
             });
             case SEASON_DAG_NODE_COMPLETE -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
@@ -180,7 +190,8 @@ class McpProjectPhase3bSupervision {
                         args.hasNonNull("actualUnits") ? args.path("actualUnits").intValue() : 0,
                         args.hasNonNull("linkedRunId") ? id(args, "linkedRunId") : null,
                         args.path("workerId").asText(null), args.path("attempt").asLong(),
-                        args.path("leaseToken").asText(null), args.path("runEpoch").asLong());
+                        args.path("leaseToken").asText(null), args.path("runEpoch").asLong(),
+                        args.hasNonNull("leaseEpoch") ? args.path("leaseEpoch").asLong() : null);
                 var batch = seasonDagService.completeDagNode(
                         projectId, id(args, "batchId"), id(args, "nodeId"), req, grant.principal());
                 return json.object(Map.of("batch", batch));

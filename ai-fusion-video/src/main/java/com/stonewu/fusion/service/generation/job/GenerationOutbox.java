@@ -17,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
@@ -30,6 +31,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Slf4j
 public class GenerationOutbox {
+    private final ObjectProvider<GenerationSnapshots> snapshots;
     private final AsyncOutboxMapper entries;
     private final ExecutionCoordinationMapper coordination;
     private final RemoteGenerationJobMapper remoteJobs;
@@ -42,6 +44,9 @@ public class GenerationOutbox {
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(String key, String type, String aggregate, Object payload) {
         entries.enqueue(key, type, aggregate, json.write(payload));
+        if ("GENERATION_ACCEPTED".equals(type) || "GENERATION_CHANGED".equals(type)) {
+            snapshots.getObject().project(aggregate);
+        }
     }
 
     @Scheduled(fixedDelay = 500)
@@ -116,7 +121,8 @@ public class GenerationOutbox {
             mediaJobs.update(new LambdaUpdateWrapper<MediaJobEntity>()
                     .eq(MediaJobEntity::getId, entry.aggregate()).eq(MediaJobEntity::getStatus, "QUEUED")
                     .eq(MediaJobEntity::getKind, "MEDIA_PREVIEW").set(MediaJobEntity::getStatus, "WAITING"));
-        } else if (!entry.type().equals("GENERATION_CHANGED") && !entry.type().startsWith("COMFY_TEST_")
+        } else if (!entry.type().equals("GENERATION_CHANGED") && !entry.type().equals("AUDIO_GENERATION_CHANGED")
+                && !entry.type().startsWith("COMFY_TEST_")
                 && !entry.type().startsWith("CANVAS_RUN_") && !entry.type().startsWith("CANVAS_MEDIA_") && !entry.type()
                 .startsWith("CANVAS_TEXT_")
                 && !entry.type().equals("EPISODE_AUDIO_REVIEW") && !entry.type()

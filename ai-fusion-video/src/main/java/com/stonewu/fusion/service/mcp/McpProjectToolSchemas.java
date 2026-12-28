@@ -438,10 +438,21 @@ class McpProjectToolSchemas {
                 }
             }
             case WORK_HANDOVER -> {
-                required(params, required, "runId", ID);
-                required(params, required, "runEpoch", integer(1, Integer.MAX_VALUE));
-                required(params, required, "summary", Map.of("type", "string", "maxLength", 2048, "pattern", "\\S"));
-                required(params, required, "summaryDigest", pattern("^[0-9a-f]{64}$"));
+                params.put("action", choice("CREATE", "ACCEPT", "GET", "CANCEL"));
+                params.put("runId", ID);
+                params.put("runEpoch", integer(1, Integer.MAX_VALUE));
+                params.put("summary", Map.of("type", "string", "maxLength", 2048, "pattern", "\\S"));
+                params.put("summaryDigest", pattern("^[0-9a-f]{64}$"));
+                params.put("taskRef", SHORT_TOKEN);
+                params.put("handoverCode", MEDIA_ID);
+                params.put("fromRole", SHORT_TOKEN);
+                params.put("toPrincipalKey", SHORT_TOKEN);
+                params.put("toRole", choice("SCRIPT", "ART", "STORYBOARD", "QC", "EDIT", "PRODUCER", "PROMPTER"));
+                params.put("dagNodeId", ID);
+                params.put("attempt", integer(1, Integer.MAX_VALUE));
+                params.put("leaseEpoch", integer(1, Integer.MAX_VALUE));
+                params.put("evidenceVersion", VERSION);
+                params.put("ttlSeconds", integer(1, 86400));
             }
             case NARRATIVE_GATE_COMMIT -> {
                 required(params, required, "episodeNumber", integer(1, Integer.MAX_VALUE));
@@ -519,7 +530,20 @@ class McpProjectToolSchemas {
                 read.put("oneOf", List.of(Map.of("required", List.of("runId")), Map.of("required", List.of("jobId"))));
                 return read;
             }
-            case MEDIA_GET -> required(params, required, "mediaResourceId", MEDIA_ID);
+            case MEDIA_TRANSFER -> {
+                required(params, required, "action", choice("UPLOAD_INIT", "UPLOAD_CHUNK", "UPLOAD_COMPLETE"));
+                params.put("totalBytes", integer(1, McpMediaTransferService.LIMIT));
+                params.put("sha256", pattern("^[0-9a-f]{64}$"));
+                params.put("fileName", Map.of("type", "string", "maxLength", 255));
+                params.put("mimeType", Map.of("type", "string", "maxLength", 128));
+                params.put("transferId", MEDIA_ID);
+                params.put("chunkIndex", integer(0, 506));
+                params.put("data", Map.of("type", "string", "maxLength", 262144));
+            }
+            case MEDIA_GET -> {
+                required(params, required, "mediaResourceId", MEDIA_ID);
+                params.put("chunkIndex", integer(0, 506));
+            }
             case MEDIA_BATCH_GET -> required(params, required, "mediaResourceIds", batchIds(MEDIA_ID));
             case MEDIA_BIND -> {
                 target(params, required);

@@ -185,6 +185,10 @@ class McpProjectPhase2bSupervision {
                 Long runId = args.hasNonNull("runId") ? id(args, "runId") : null;
                 String consumerId = args.path("consumerId").asText(null);
                 Integer limit = args.hasNonNull("limit") ? args.path("limit").intValue() : null;
+                if (args.path("waitMs").asInt() > 0) {
+                    yield json.object(eventOutboxService.awaitEvents(projectId, afterEventId, eventTypes, runId,
+                            consumerId, limit, args.path("waitMs").asInt()));
+                }
                 yield json.object(eventOutboxService.pullEvents(
                         projectId, afterEventId, eventTypes, runId, consumerId, limit));
             }

@@ -10,6 +10,7 @@ import com.stonewu.fusion.service.supervision.FormalAdmissionService;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.service.generation.job.GenerationSubmissionService;
 import com.stonewu.fusion.service.generation.job.GenerationJobRepository;
+import com.stonewu.fusion.service.generation.job.GenerationSnapshots;
 import com.stonewu.fusion.service.generation.audio.AudioTaskService;
 import com.stonewu.fusion.service.generation.audio.AudioTaskData;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
@@ -74,6 +75,10 @@ class McpProjectGeneration {
 
     @Autowired
     private ChargeLedgerService charges;
+    @Autowired
+    private McpHandoverService handovers;
+    @Autowired
+    private GenerationSnapshots snapshots;
 
 
     @Autowired
@@ -355,12 +360,13 @@ class McpProjectGeneration {
     ObjectNode shotStatus(ProjectGrant grant, String id) {
         var reservation = charges.find(id);
         if (reservation == null || reservation.getProjectId() != grant.projectId()) {
-            throw McpProjectFailure.missing();
+            throw McpProjectFailure.denied();
         }
         var data = json.object(Map.of("jobId", id, "chargeStatus", reservation.getStatus()));
         if ("AUDIO".equals(reservation.getModality())) {
             var task = voices.selectById(id);
-            if (task == null || !grant.credentialId().equals(task.getMcpCredentialId())) {
+            if (task == null || !grant.credentialId().equals(task.getMcpCredentialId())
+                    && !handovers.delegated(grant, id, reservation.getRunId(), reservation.getRunEpoch())) {
                 throw McpProjectFailure.denied();
             }
             data.put("purpose", task.getPurpose()).put("status", task.getState())
@@ -372,7 +378,8 @@ class McpProjectGeneration {
             }
         } else {
             var job = jobs.get(id);
-            if (!grant.credentialId().equals(job.input().path("mcpCredentialId").asText())) {
+            if (!grant.credentialId().equals(job.input().path("mcpCredentialId").asText())
+                    && !handovers.delegated(grant, id, reservation.getRunId(), reservation.getRunEpoch())) {
                 throw McpProjectFailure.denied();
             }
             data.put("purpose", job.input().path("formalFrame").asBoolean()
@@ -394,7 +401,20 @@ class McpProjectGeneration {
             }
             return json.object(Map.of("runId", runId, "status", state, "terminal", "FAILED".equals(state)));
         }
-        return describe(run, scope(grant, run));
+        if (!Objects.equals(run.getProjectId(), grant.projectId()) || run.getParentRunId() != null) {
+            throw McpProjectFailure.denied();
+        }
+        var scope = ProjectGenerationScope.fromRun(run, json);
+        if (scope == null || scope.projectId() != grant.projectId()) {
+            throw McpProjectFailure.denied();
+        }
+        if (grant.principal().key().equals(scope.principalKey())) {
+            return describe(run, scope(grant, run));
+        }
+        if (scope.productionRunId() == null || !handovers.delegated(grant, runId, scope.productionRunId(), scope.runEpoch())) {
+            throw McpProjectFailure.denied();
+        }
+        return describe(run, scope);
     }
 
     private AiChatReqVO request(ProjectGrant grant, ProjectGenerationScope scope, ObjectNode args) {
@@ -455,6 +475,10 @@ class McpProjectGeneration {
         var output = json.object(Map.of("runId", run.getRunId(), "status", status.name(), "terminal", status.isTerminal(),
                 "targetKind", scope.pipeline() == ProjectMediaPipeline.ASSET ? "assetItem" : "shot",
                 "targetIds", scope.targetIds().stream().map(String::valueOf).toList()));
+        if (status.isTerminal()) {
+            output.set("mediaResourceIds", json.object(Map.of("ids",
+                    snapshots.artifacts(scope.projectId(), run.getRunId()))).required("ids"));
+        }
         if (scope.sceneId() != null) {
             output.put("sceneId", scope.sceneId().toString());
         }

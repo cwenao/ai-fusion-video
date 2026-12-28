@@ -103,6 +103,9 @@ class McpProjectEndpoint {
                 .uriTemplateManagerFactory(QueryTemplate::new)
                 .capabilities(ServerCapabilities.builder().tools(false).resources(false, false).prompts(false).build())
                 .requestTimeout(Duration.ofSeconds(30));
+        specification.resourceTemplates(new SyncResourceTemplateSpecification(
+                new ResourceTemplate(McpMediaTransferService.TEMPLATE, "media/chunks", "读取原件分块", "application/json", null),
+                (context, request) -> read(tools, (Grant) context.get(GRANT_KEY), request.uri())));
         for (String path : ProjectReadModel.PATHS) {
             String template = "fusion://projects/{projectId}/" + path;
             specification.resourceTemplates(new SyncResourceTemplateSpecification(

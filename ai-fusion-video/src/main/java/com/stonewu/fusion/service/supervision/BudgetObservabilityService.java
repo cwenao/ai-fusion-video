@@ -257,16 +257,17 @@ public class BudgetObservabilityService {
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public BudgetStatus checkAndConsume(Long projectId, String operationType, int targetCount,
                                         String runId, String requestId, Long actorId) {
+        charges.lockDispatch();
         return checkAndConsume(projectId, operationType, targetCount, runId, requestId, actorId, Set.of());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public BudgetStatus checkAndConsume(Long projectId, String operationType, int targetCount, String runId,
                                         String requestId, Long actorId, Set<String> targets) {
+        charges.lockDispatch();
         if (projectId == null) {
             return null;
         }
-        charges.lockDispatch();
         int safeCount = Math.max(1, targetCount);
         ProjectBudgetEntity budget = lockBudgetForUpdate(projectId);
         if (runId != null && !runId.isBlank() && isRunAlreadyCharged(projectId, runId)) {

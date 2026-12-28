@@ -3,6 +3,7 @@ package com.stonewu.fusion.service.generation.job;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -15,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class GenerationRequestCommands {
+    private final ChargeLedgerService charges;
     private final GenerationRequestRepository requests;
     private final GenerationJobRepository jobs;
     private final GenerationJobCommands commands;
@@ -23,6 +25,7 @@ public class GenerationRequestCommands {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @CacheEvict(value = {"imageTask", "videoTask", "imageItems", "videoItems"}, allEntries = true)
     public Withdrawal withdraw(String requestId, GenerationKind kind, CanvasActor actor) {
+        charges.lockDispatch();
         if (kind == null) {
             throw GenerationJobException.invalid("请选择图片或视频生成类别");
         }

@@ -234,10 +234,10 @@ class McpProjectGenerationTests {
         assertThat(call(writer, "fusion_generation_get", Map.of("projectId", "11", "runId", runId))
                 .path("data")).isEqualTo(result.path("data"));
         assertThat(call(reader, "fusion_generation_get", Map.of("projectId", "11", "runId", runId))
-                .at("/error/code").asText()).isEqualTo("RESOURCE_NOT_FOUND");
+                .at("/error/code").asText()).isEqualTo("ACCESS_DENIED");
         var otherTeam = new Grant("other", PROJECT, new CanvasActor(actor.userId(), 9L), McpProjectCredentials.READ);
         assertThat(call(otherTeam, "fusion_generation_get", Map.of("projectId", "11", "runId", runId))
-                .at("/error/code").asText()).isEqualTo("RESOURCE_NOT_FOUND");
+                .at("/error/code").asText()).isEqualTo("ACCESS_DENIED");
 
         var request = ArgumentCaptor.forClass(AiChatReqVO.class);
         verify(pipelines).startProjectGeneration(request.capture(), eq(actor), eq(runId), any());

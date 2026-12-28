@@ -39,7 +39,7 @@ final class McpProjectPhase2bSchemas {
             "SUBSHOT_SURGERY_SPLICED", "TABLE_READ_APPROVED",
             // === END PHASE 4 UNIFIED ===
             // BEGIN PHASE 5A
-            "DISPATCH_PLAN_SETTLED", "SCRIPT_IR_LOCKED_AND_DERIVED", "PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED",
+            "DISPATCH_PLAN_SETTLED", "MEDIA_GENERATION_TERMINAL", "SCRIPT_IR_LOCKED_AND_DERIVED", "PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED",
             // END PHASE 5A
             // BEGIN PHASE 5B
             "ATTENTION_TRIAGE_DECIDED", "SEASON_CANON_HANDOVER_COMPLETED");
@@ -160,6 +160,7 @@ final class McpProjectPhase2bSchemas {
                 params.put("maxRetries", integer(1, 10));
             }
             case EVENT_OUTBOX_PULL -> {
+                params.put("waitMs", integer(0, 25000));
                 params.put("afterEventId", Map.of("type", "integer", "minimum", 0, "maximum", Long.MAX_VALUE));
                 params.put("afterCursor", Map.of("type", "integer", "minimum", 0, "maximum", Long.MAX_VALUE));
                 params.put("eventTypes", array(EVENT_TYPE, 0, 32));

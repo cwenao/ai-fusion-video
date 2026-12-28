@@ -27,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -82,6 +83,16 @@ public class McpProjectMedia {
                     grant.credentialId(), grant.actor().userId(), projectId, requestId, resource.id());
             return describe(resource, projectId).put("requestId", requestId);
         }
+    }
+
+    ObjectNode register(ProjectGrant grant, InputStream stream, String name, String mime, String transfer) throws IOException {
+        var key = McpProjectValues.requestKey(json, grant.projectId(), "media_transfer", transfer);
+        var resource = intake.uploadChecked(stream, name, mime, key, grant.projectId(),
+                ResourceCommandContext.user(grant.actor(), null), KINDS);
+        if (!"READY".equals(resource.state())) {
+            throw notReady(resource);
+        }
+        return describe(resource, grant.projectId());
     }
 
     public Row download(Grant grant, long projectId, String mediaId) {
@@ -231,7 +242,7 @@ public class McpProjectMedia {
         return SLOTS.containsKey(type) || type == CanvasValueType.STORYBOARD_EPISODE;
     }
 
-    private Row scoped(ProjectGrant grant, String id, boolean ready) {
+    Row scoped(ProjectGrant grant, String id, boolean ready) {
         MediaReference.of(id);
         try {
             var row = media.get(id, false);
@@ -259,6 +270,8 @@ public class McpProjectMedia {
                 "byteSize", content.byteSize(), "sha256", content.contentHash(),
                 "state", resource.state(), "version", resource.version()));
         if ("READY".equals(resource.state())) {
+            output.put("chunkSize", McpMediaTransferService.BLOCK);
+            output.put("chunkCount", Math.ceilDiv(content.byteSize(), McpMediaTransferService.BLOCK));
             output.put("downloadUrl", contentPath(projectId, resource.id()));
         }
         return output;

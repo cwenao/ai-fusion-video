@@ -59,6 +59,18 @@ public class ChargeLedgerService {
         coordination.lockGenerationDispatch();
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockReservedForCancellation(long project, List<String> jobIds) {
+        lockDispatch();
+        ledger.selectList(Wrappers.<ChargeReservation>lambdaQuery()
+                        .select(ChargeReservation::getProjectId, ChargeReservation::getRunId)
+                        .eq(ChargeReservation::getProjectId, project)
+                        .eq(ChargeReservation::getStatus, "RESERVED")
+                        .in(ChargeReservation::getSubmissionKey, jobIds)
+                        .orderByAsc(ChargeReservation::getRunId))
+                .forEach(this::lockExisting);
+    }
+
     private void lockExisting(ChargeReservation row) {
         pools.selectByProjectIdForUpdate(row.getProjectId());
         if (row.getRunId() != null) {
@@ -116,11 +128,11 @@ public class ChargeLedgerService {
     // 全部资金写入按项目池、批次、预占顺序加锁。consumedUnits 始终包含实扣和未冲销预占。
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
     public ChargeReservation reserve(Intent intent, String prepaidRun) {
+        lockDispatch();
         return reserve(intent, prepaidRun, Set.of(intent.targetKey()));
     }
 
     private ChargeReservation reserve(Intent intent, String prepaidRun, Set<String> targets) {
-        lockDispatch();
         dispatch.requireOpen();
         long project = intent.projectId();
         pools.ensurePool(project);
@@ -303,6 +315,7 @@ public class ChargeLedgerService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ChargeReservation reconcile(long project, String key, Reconciliation audit, ExecutionPrincipal principal) {
+        lockDispatch();
         if (principal.credentialId() != null || SecurityUtils.requireCurrentUserId() != principal.userId()
                 || !users.getObject().isAdmin(principal.userId())) {
             throw new SupervisionException(403, "ACCESS_DENIED", "请联系管理员核账", Map.of());
@@ -316,6 +329,7 @@ public class ChargeLedgerService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ChargeReservation settle(long project, String key, Bill bill) {
+        lockDispatch();
         return post(project, key, bill, null, null);
     }
 
@@ -327,7 +341,6 @@ public class ChargeLedgerService {
                 : Set.of("CHARGED")).contains(bill.terminalState())) {
             throw SupervisionException.invalid("请确认账单号、终态与实扣金额");
         }
-        lockDispatch();
         var pool = pools.selectByProjectIdForUpdate(project);
         var order = find(key);
         if (order == null || order.getProjectId() != project) {
@@ -410,11 +423,13 @@ public class ChargeLedgerService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
     public void reserveAndBegin(Intent intent, String prepaidRun) {
+        lockDispatch();
         reserveAndBegin(intent, prepaidRun, Set.of());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
     public void reserveAndBegin(Intent intent, String prepaidRun, Set<String> covered) {
+        lockDispatch();
         var targets = new HashSet<>(covered);
         targets.add(intent.targetKey());
         // reserve 已持有池与批次锁，并完成工期校验。期间不能再次触发会提交事务的挂起。

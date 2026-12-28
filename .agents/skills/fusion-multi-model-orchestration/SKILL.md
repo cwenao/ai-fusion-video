@@ -1,6 +1,6 @@
 ---
 name: fusion-multi-model-orchestration
-description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、多视角定妆锚点与机位感知参考包、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、前置 Table Read 听审与 2D Animatic 预演、审美校准 VLM 预审、L1.5 亚镜头微创与漫剧原生分格动效、多轨声景 -14 LUFS 母带、跨集世界状态防漂移雷达、10 秒拍板简报与全局导演手令、多端安全区发行包到观众留存时间码归因飞轮的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（135 个监督与 AI-Native 工具，全仓 210 个 MCP 工具）协同的项目。
+description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、多视角定妆锚点与机位感知参考包、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、前置 Table Read 听审与 2D Animatic 预演、审美校准 VLM 预审、L1.5 亚镜头微创与漫剧原生分格动效、多轨声景 -14 LUFS 母带、跨集世界状态防漂移雷达、10 秒拍板简报与全局导演手令、多端安全区发行包到观众留存时间码归因飞轮的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（135 个监督与 AI-Native 工具，全仓 211 个 MCP 工具）协同的项目。
 ---
 
 ## 角色分工表
@@ -42,9 +42,16 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 
 - SCRIPT 建档并提交叙事门禁，ASSET_ANCHOR 建立资产，SHOT_PLAN 建分镜和首尾帧，VIDEO_PROMPT 负责配音、听审与预演待签，VIDEO_SUBMIT 提交视频，SURGICAL_REPAIR 发起自愈，MASTER_RELEASE 完成母带。
 - 无分面时列出凭证可用工具。使用 `?profile=bootstrap` 或 `X-Fusion-Profile: orchestrator` 引导，使用 `?stage=SCRIPT&role=writer` 展开。工序名也可作角色名，审阅角色 `reader`、`reviewer` 只读。已检出工序持续缩权，先提交或中止再切换工序。项目凭证不能执行管理员签收和简报拍板。
-- `fusion_tool_catalog` 可按 role、stage、keyword 查询。领取、提交、订阅分别调用 `fusion_work_claim`、`fusion_work_submit`、`fusion_work_subscribe`。顶层传 projectId、requestId、租约、tool（完整工具名）和 arguments（原工具业务字段）。领取支持租约申请与工作台检出，订阅支持注册、拉取、确认。生成和提交可显式共享 businessIntentKey，同项目同键重放原回执，改参须换键。交接 `fusion_work_handover` 传 runId、runEpoch、summary 与 UTF-8 原文 SHA-256 小写十六进制 summaryDigest，仅校验。
+- `fusion_tool_catalog` 可按 role、stage、keyword 查询。领取、提交、订阅分别调用 `fusion_work_claim`、`fusion_work_submit`、`fusion_work_subscribe`。顶层传 projectId、requestId、租约、tool（完整工具名）和 arguments（原工具业务字段）。领取支持租约申请与工作台检出，订阅支持注册、拉取、确认。生成和提交可显式共享 businessIntentKey，同项目同键重放原回执，改参须换键。交接 `fusion_work_handover` 传 runId、runEpoch、summary 与 UTF-8 原文 SHA-256 小写十六进制 summaryDigest，省略 action 时沿用摘要校验。
 - `fusion_narrative_gate_evaluate` 只读，`fusion_narrative_gate_commit` 按 episodeNumber、episodeId、契约 expectedVersion 持久化。听审和预演分别用 `fusion_table_read_request`、`fusion_animatic_request` 传 runId、episodeId 或 manifestId 以及听审 targetVersion 或清单版号 expectedVersion。释放目标租约后等待真人复核 decisionVersion、targetVersion、dependencyDigest，按 DECISION_RESOLVED 续跑。禁止代签。自愈 `fusion_self_heal` 需有效镜头租约，最多两轮，候选仍需复审。
 - `X-Fusion-Envelope: compact` 只回结构化结果，聚合详情裁剪为摘要。按 status、reason、nextAction、retryable、retryAfterMs、evidenceRefs 处理，未知扣费先核账。
+
+#### 分块媒资和异步协作
+
+- 用 `profile=MEDIA` 发现 `fusion_media_transfer`。在工作台中，资产、视频提示词、母带工序可分块上传，各工序均可读取托管媒体。UPLOAD_INIT 提交 fileName、mimeType、totalBytes、sha256，按返回的 chunkSize 对原件分块。UPLOAD_CHUNK 按 transferId、从零起的 chunkIndex、Base64 data 上传。UPLOAD_COMPLETE 按 transferId 核验并登记。每个操作使用独立 requestId，同块重传内容须相同。单文件最多 95 MiB，会话一小时有效。
+- 用 `fusion_media_get` 获取 byteSize、chunkCount、sha256。按 chunkIndex 或 `fusion://projects/{projectId}/media/{mediaResourceId}/chunks/{chunkIndex}` 取回全部字节，在上下文外拼装，复算 SHA-256 并用 ffprobe 验收。
+- `fusion_work_subscribe` 包装 `fusion_event_outbox_pull` 时可传 afterCursor、waitMs（最多 25000）。DISPATCH_PLAN_SETTLED 只表示派发结果，`MEDIA_GENERATION_TERMINAL` 记录媒体终态和产物，GENERATION_COMPLETED 是质检结论。按 agentRunId 关联派发回执，stage=GENERATION 表示生成结束，stage=WRITEBACK 表示已回填镜头或资产。游标过期后按 snapshot.generations 恢复任务，从 watermarkEventId 续读。
+- `fusion_work_claim` 包装 `fusion_season_dag_claim_next` 时可按 roleQueue 筛选。续期传 action=RENEW、nodeId、workerId、attempt、leaseEpoch、runEpoch 和顶层 leaseToken。交接使用 `fusion_work_handover` 的 CREATE、ACCEPT、GET、CANCEL，创建时带 taskRef、toRole、evidenceVersion、摘要字段与批次代次，可选 toPrincipalKey 和 ttlSeconds。其他动作传 handoverCode。接收方须在目标对应的工作台签收，签收后仅可在有效期内查询该任务。
 
 #### 租约、工作台与受理回执
 
@@ -52,7 +59,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - 只有申请、续期与工作台检出成功时才会返回租约令牌及编号。使用同一主体、持有者与令牌续期、自释或写入。REST 写入通过 `X-Fusion-Holder-Id` 和 `X-Fusion-Lease-Token` 提交，多枚令牌用逗号分隔。工作台提交或中止时回传检出的令牌列表，查询会话须指定 `holderId`。
 - 租约列表和目标治理快照只读回 `leaseId`、`targetKey`、`holderId`、用途、状态、到期时间和归属等公开摘要。工作台列表只返回当前主体及执行者的会话和 `leaseIds`。仅项目管理员可在 Web 按 `leaseId` 强制释放。私密回执仅由执行者保管，禁止写入任务书、提示词、日志或 Git。
 - 幂等键由项目、授权主体、操作与 `requestId` 组成。重试保留原编号及业务参数，`projectId`、`requestId`、`holderId`、`dispatchId`、`overrideToken` 不参与业务指纹。租约及工作台回执仍绑定原执行者。相同请求处理中返回 `REQUEST_IN_PROGRESS`，稍后原样重试。已受理时重放回执，明确拒绝后按原请求重试，资金意图结果未知时先查单。参数冲突返回 `IDEMPOTENCY_CONFLICT`，更改业务参数应换新编号。生成任务须使用提交它的凭证查询。
-- 七个工作台工序使用服务端白名单，全仓 210 个唯一工具，其中监督工具 135 个，Outbox 共 28 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
+- 七个工作台工序使用服务端白名单，全仓 211 个唯一工具，其中监督工具 135 个，Outbox 共 29 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
 
 ### 2. 跨集世界状态防漂移、多视角定妆锚点与上下文聚合
 - **跨集 `World-State` 连续性硬门禁与 `Golden Drift` 熔断雷达**：每集开工与收官必须调用 `fusion_world_state_delta_apply` 登记位置/变体/伤势/道具/关系张力变更并确定性结算 `EXIT` 快照与 SHA-256 指纹；跨集切换前强制通过 `fusion_world_state_continuity_gate` 校验 `Ep(N).EXIT` 与 `Ep(N+1).ENTRY`，硬拦截 `PROP_RESURRECTED`、`INJURY_RESET`、`LOCATION_TELEPORT` 与 `VARIANT_MISMATCH`。每集渲染完成后调用 `fusion_golden_drift_evaluate` 在事务外对比第 1 集黄金基准帧的 RGB/亮度/饱和度直方图漂移、外观特征偏离与口癖违规率，超阈时自动停用自动驾驶并发布 `GOLDEN_DRIFT_CIRCUIT_TRIPPED` 事件。
@@ -95,7 +102,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | ASSET_ANCHOR | Studio IP Vault 和续季交接要求源项目与目标项目的 `(ownerType, ownerId)` 完全一致，个人空间为 `ownerType=1`，团队空间为 `ownerType=2`。调用方须可查看来源项目并可编辑目标项目。用 `fusion_studio_ip_vault_fork` 独立深拷贝并保留来源，含动作链时按顺序填写目标连续镜头 `targetShotIds`，动效目标须对应原位置。用 `fusion_season_canon_handover` 将上季锁定终集 EXIT 原子交接为续季首集 ENTRY。跨租户一律返回 403。 |
 
 ### 7. 零轮询反应式事件唤醒与 Orca 派工纪律
-- 平台在全链路关键状态变迁时同事务写入 `Event Outbox`，覆盖以下全部 **28 类标准事件**：
+- 平台在全链路关键状态变迁时同事务写入 `Event Outbox`，覆盖以下全部 **29 类标准事件**：
   - 编排与治理：`RUN_STAGE_UPDATED`、`REVIEW_REQUESTED`、`GENERATION_COMPLETED`、`CRITIC_SELF_HEAL_REQUIRED`、`DECISION_RESOLVED`、`TOURNAMENT_RESOLVED`、`REPAIR_PRESCRIPTION_ISSUED`、`LINEAGE_DIRTY_PROPAGATED`
   - 叙事、舞台与母带：`EPISODE_MASTER_RENDERED`、`NARRATIVE_EPISTEMIC_BLOCKED`、`STAGE_AXIS_CROSS_BLOCKED`
   - 路由、自动驾驶与熔断：`MODEL_ROUTE_DEGRADED`、`AUTONOMY_AUTO_APPROVED`、`TASTE_CALIBRATION_UPDATED`、`CROSS_EPISODE_CIRCUIT_TRIPPED`、`CROSS_EPISODE_CIRCUIT_RECOVERED`
@@ -143,7 +150,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | 局部镜头缺陷 | 优先使用 `L1` 时间线微调或 `L1.5` 亚镜头微创缝合 / `Manga-FX` 遮罩挽救（免整镜重生成）；仅整体光影/动作崩溃时升级 `L2`/`L3`。 |
 | 跨集批量修订撞锁 | `fusion_director_directive_dry_run` 显示撞锁数 > 0 时禁止静默覆盖，必须人类显式传 `confirmBreakLocks: true` 签发统一 `batchOverrideToken`。 |
 | 评审限流、原会话不可复用或回执丢失 | 暂停并报告，保留原 Run 与评审会话锁，禁止自动另开评审会话。 |
-| 预算池超限或工具契约不匹配 | 启动前核实 Fusion MCP **135 个监督与 AI-Native 工具（全仓 210 个 MCP 工具）** 与目标模型可用性；超限走 `BUDGET_EXCEEDED` 决策单等待提额。 |
+| 预算池超限或工具契约不匹配 | 启动前核实 Fusion MCP **135 个监督与 AI-Native 工具（全仓 211 个 MCP 工具）** 与目标模型可用性；超限走 `BUDGET_EXCEEDED` 决策单等待提额。 |
 
 ## 护栏
 
@@ -237,7 +244,8 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | `fusion_asset_image_generate` | 写 | 使用子资产已保存的生图提示词提交单张图片生成，完成后自动回填。返回 runId |
 | `fusion_asset_image_batch_generate` | 写 | 为同一项目中指定的多个子资产提交一次生图流水线，完成后自动回填。返回 runId |
 | `fusion_generation_get` | 读 | 按 runId 查询资产生图或分镜视频，按 jobId 查询分镜帧或配音作业 |
-| `fusion_media_get` | 读 | 读取项目媒体原件元数据和下载路径 |
+| `fusion_media_transfer` | 写 | 按会话初始化、分块上传、核验 SHA-256 并登记原件 |
+| `fusion_media_get` | 读 | 读取媒体摘要和分块数，指定 chunkIndex 取回 Base64 分块 |
 | `fusion_media_batch_get` | 读 | 按媒体 ID 批量读取项目原件的元数据和下载路径 |
 | `fusion_media_bind` | 写 | 按版本绑定已上传的原件、替换或清空指定槽位 |
 | `fusion_media_batch_bind` | 写 | 按版本批量绑定、替换或清空同类对象的媒体槽位，整批提交 |
@@ -371,9 +379,9 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | `fusion_table_read_request` | 写 | 提交本集听审待签，等待真人回签 |
 | `fusion_animatic_request` | 写 | 提交预演清单待签，等待真人锁稿 |
 | `fusion_self_heal` | 写 | 按镜头执行受限自愈并提交复审 |
-| `fusion_work_claim` | 写 | 领取目标租约或检出工作台 |
+| `fusion_work_claim` | 写 | 领取或续租目标与排产节点，检出工作台 |
 | `fusion_work_submit` | 写 | 按原工具名和参数提交生产意图 |
 | `fusion_work_subscribe` | 写 | 注册事件订阅、拉取或确认游标 |
-| `fusion_work_handover` | 写 | 校验交接摘要和批次代次 |
+| `fusion_work_handover` | 写 | 按角色创建、接受、查询或撤销限时交接 |
 | `fusion_tool_catalog` | 读 | 按角色、工序与关键词查询可用工具 |
 <!-- END MCP REGISTRY -->

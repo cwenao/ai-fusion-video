@@ -38,7 +38,7 @@ class McpProjectPhase5UnifiedToolsTests {
         var json = new CanvasJson(new ObjectMapper());
         var schemas = new McpProjectToolSchemas(new CanvasMcpSchemas(), json);
         var tools = Arrays.stream(McpProjectTool.values()).map(McpProjectTool::toolName).toList();
-        assertThat(tools).hasSize(210).doesNotHaveDuplicates()
+        assertThat(tools).hasSize(211).doesNotHaveDuplicates()
                 .contains("fusion_project_create", "fusion_storyboard_frame_generate", "fusion_dialogue_tts_submit");
         var supervision = tools.subList(tools.indexOf("fusion_governance_state_get"), tools.size());
         assertThat(supervision).hasSize(135);
@@ -77,7 +77,7 @@ class McpProjectPhase5UnifiedToolsTests {
                 .results().map(match -> match.group(1)).collect(Collectors.toSet());
         assertThat(documented).containsAll(supervision);
         var events = Phase2bEventTypes.ALL;
-        assertThat(events).hasSize(28).contains("DISPATCH_PLAN_SETTLED", "SCRIPT_IR_LOCKED_AND_DERIVED",
+        assertThat(events).hasSize(29).contains("MEDIA_GENERATION_TERMINAL", "DISPATCH_PLAN_SETTLED", "SCRIPT_IR_LOCKED_AND_DERIVED",
                 "PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED", "ATTENTION_TRIAGE_DECIDED", "SEASON_CANON_HANDOVER_COMPLETED");
         assertThat(documented).containsAll(events);
         for (var tool : Set.of(McpProjectTool.EVENT_SUBSCRIPTION_UPSERT, McpProjectTool.EVENT_OUTBOX_PULL)) {
