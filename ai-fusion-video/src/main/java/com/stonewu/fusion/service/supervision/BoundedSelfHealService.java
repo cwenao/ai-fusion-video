@@ -101,7 +101,7 @@ public class BoundedSelfHealService {
     private <T> T transaction(Supplier<T> action) {
         var tx = new TransactionTemplate(transactions);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-        return tx.execute(status -> {
+        return EpochTransaction.commit(tx, () -> {
             charges.lockDispatch();
             return action.get();
         });
@@ -122,6 +122,8 @@ public class BoundedSelfHealService {
         try {
             var review = execute(work, request, actor);
             return transaction(() -> finish(work, request, review, actor));
+        } catch (RunEpochService.Held held) {
+            throw held;
         } catch (IOException | RuntimeException failure) {
             log.warn("候选复验中止 id={} type={}", work.row().getId(), failure.getClass().getSimpleName());
             return transaction(() -> {

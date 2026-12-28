@@ -199,7 +199,7 @@ public class RepresentativeTrialService {
                 }
                 CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new)).join();
             }
-            tx().executeWithoutResult(status -> {
+            EpochTransaction.commit(tx(), () -> {
                 ledger.lockDispatch();
                 epochs.requireOpen(epochs.lock(project, trial.getRunId(), trial.getRunEpoch()));
                 evidence.target(project, TargetKinds.SHOT, id).require(input.targetVersion(), input.dependencyDigest());
@@ -208,16 +208,22 @@ public class RepresentativeTrialService {
                         trial.getSessionId()), actor.userId()));
                 trial.setStatus("READY");
                 trials.updateById(trial);
+                return null;
             });
         } catch (IOException | RuntimeException failure) {
+            Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
+            if (cause instanceof RunEpochService.Held held) {
+                keys.forEach(ledger::releaseUnsent);
+                throw held;
+            }
             tx().executeWithoutResult(status -> {
+                ledger.lockDispatch();
                 tournaments.finishTrial(project, trial.getSessionId(), false);
                 trial.setStatus("FAILED");
                 trial.setDecisionId(null);
                 trials.updateById(trial);
             });
             keys.forEach(ledger::releaseUnsent);
-            Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
             if (cause instanceof SupervisionException error) {
                 throw error;
             }
@@ -230,7 +236,7 @@ public class RepresentativeTrialService {
 
     private RepresentativeTrial register(long project, Request input, CanvasActor actor, List<Variant> variants,
                                          long id, String hash, ReshootPlanService.Impact impact) {
-        return tx().execute(status -> {
+        return EpochTransaction.commit(tx(), () -> {
             ledger.lockDispatch();
             epochs.requireOpen(epochs.lock(project, input.source().runId(), input.source().runEpoch()));
             var row = new RepresentativeTrial();

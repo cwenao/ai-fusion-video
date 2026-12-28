@@ -346,7 +346,7 @@ public class VlmContinuityCriticService {
             String version = remoteVisionProvider.evaluationVersion();
             if (hard.isEmpty() && remoteVisionProvider.isAvailable()) {
                 try {
-                    evaluation = deep(input, tempSource, probe.hasAudio(), compiled, actor, tempCleanup);
+                    evaluation = deep(input, tempSource, probe.hasAudio(), compiled, actor, tempCleanup, false, false);
                 } catch (IllegalStateException | IllegalArgumentException unavailable) {
                     log.warn("远程预审不可用，转人工检查 project={} type={}", projectId, unavailable.getClass().getSimpleName());
                 }
@@ -784,13 +784,12 @@ public class VlmContinuityCriticService {
             var compiled = executionCompiler.compile(project, shot, false);
             var references = loadReferenceImages(project, compiled.images(), actor, files);
             String instruction = "复验故障 " + fault + "，时间 " + start + " 至 " + end + " 毫秒，区域 " + region
-                    + "。前镜末帧在首格 " + (previous != null) + "，后镜首帧在最后一格 " + (next != null)
                     + "。返回 originalCheck、previous、next，逐项填 PASS、FAIL 或 UNKNOWN，并将画面字幕逐字填入 ocr，ocrConfidence 填 0 至 1 的识别置信度。";
             return deep(new VisionEvaluationInput(project,
                     TargetKinds.SHOT, shot, true, probe.durationSec(), probe.width(), probe.height(), sheet,
                     frames, references, null, List.of(instruction), null, List.of(), List.of(),
                     ModalityCheckPlan.plan(true, true, history.dialogue(project, TargetKinds.SHOT, shot)), 0),
-                    candidate, true, compiled, actor, files);
+                    candidate, true, compiled, actor, files, previous != null, next != null);
         } finally {
             files.forEach(mediaHelper::deleteQuietly);
         }
@@ -815,8 +814,8 @@ public class VlmContinuityCriticService {
     }
 
     private VisionEvaluation deep(VisionEvaluationInput input, Path source, boolean audio,
-                                  ShotExecutionCompiler.Compilation compiled, CanvasActor actor, List<Path> files)
-            throws IOException {
+                                  ShotExecutionCompiler.Compilation compiled, CanvasActor actor, List<Path> files,
+                                  boolean hasPrevious, boolean hasNext) throws IOException {
         var samples = new ArrayList<Path>();
         if (compiled != null) {
             for (var voice : compiled.voices()) {
@@ -832,6 +831,13 @@ public class VlmContinuityCriticService {
         var ranges = new ArrayList<Map<String, Object>>();
         for (double start = 0; ; start += 52) {
             double length = Math.min(60, input.durationSec() - start);
+            boolean firstWindow = start == 0;
+            boolean lastWindow = length >= input.durationSec() - start;
+            var instructions = new ArrayList<>(input.aestheticAvoidanceRules());
+            if (hasPrevious || hasNext) {
+                instructions.add("前镜末帧在本窗首格 " + (firstWindow && hasPrevious)
+                        + "，后镜首帧在本窗末格 " + (lastWindow && hasNext) + "。没有对应邻镜时填 UNKNOWN。");
+            }
             Path sheet = input.contactSheetFile();
             var frames = input.frames();
             if (input.durationSec() > 60) {
@@ -841,23 +847,30 @@ public class VlmContinuityCriticService {
                     sample(source, start + time, frames, files);
                     frames.set(i, new SampledFrame(i, time, frames.get(i).image()));
                 }
+                if (firstWindow && hasPrevious) {
+                    frames.addFirst(input.frames().getFirst());
+                }
+                if (lastWindow && hasNext) {
+                    frames.add(input.frames().getLast());
+                }
                 sheet = Files.createTempFile("window-", ".png");
                 files.add(sheet);
-                renderTimestampedContactSheet(frames, 4, 3, sheet);
+                renderTimestampedContactSheet(frames, 4, (frames.size() + 3) / 4, sheet);
             }
             var evaluation = remoteVisionProvider.evaluate(new VisionEvaluationInput(input.projectId(),
                     input.targetKind(), input.targetId(), input.isVideo(), length, input.width(), input.height(),
-                    sheet, frames, input.referenceAnchorImages(), input.promptSpec(), input.aestheticAvoidanceRules(),
+                    sheet, frames, input.referenceAnchorImages(), input.promptSpec(), instructions,
                     audio ? wav(source, start, length, files) : null, samples,
                     compiled == null ? List.of() : compiled.constraints(), input.plan(), start));
             windows.add(evaluation);
             ranges.add(Map.of("start", start, "end", start + length, "checks", evaluation.signalMetrics()));
-            if (length >= input.durationSec() - start) {
+            if (lastWindow) {
                 break;
             }
         }
         var first = windows.getFirst();
         var metrics = new LinkedHashMap<>(first.signalMetrics());
+        metrics.put("next", windows.getLast().signalMetrics().get("next"));
         var missing = new LinkedHashSet<String>();
         var checks = new ArrayList<Object>();
         for (var window : windows) {
@@ -868,10 +881,8 @@ public class VlmContinuityCriticService {
             if (window.signalMetrics().get("tabooChecks") instanceof List<?> values) {
                 checks.addAll(values);
             }
-            for (String key : List.of("previous", "next", "originalCheck")) {
-                if (!"PASS".equals(window.signalMetrics().get(key))) {
-                    metrics.put(key, window.signalMetrics().get(key));
-                }
+            if (!"PASS".equals(window.signalMetrics().get("originalCheck"))) {
+                metrics.put("originalCheck", window.signalMetrics().get("originalCheck"));
             }
         }
         metrics.put("missing", List.copyOf(missing));

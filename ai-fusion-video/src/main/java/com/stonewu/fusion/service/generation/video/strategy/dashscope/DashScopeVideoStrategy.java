@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.video.strategy.dashscope;
 
+import com.stonewu.fusion.service.generation.transport.GenerationConstraints;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import com.alibaba.cloud.ai.dashscope.api.DashScopeVideoApi;
@@ -123,11 +124,13 @@ public class DashScopeVideoStrategy implements VideoGenerationStrategy {
         String negativePrompt = firstNonBlank(
                 DashScopeGenerationSupport.getString(config, "negativePrompt"),
                 DashScopeGenerationSupport.getString(config, "negative_prompt"));
+        negativePrompt = GenerationConstraints.negative(negativePrompt, task.getPrompt());
         if (StrUtil.isNotBlank(negativePrompt)) {
             inputBuilder.negativePrompt(negativePrompt);
         }
 
-        String firstFrame = firstNonBlank(task.getFirstFrameImageUrl(), firstUrl(task.getReferenceImageUrls()));
+        String firstFrame = GenerationConstraints.singleImage(task.getFirstFrameImageUrl(),
+                    DashScopeGenerationSupport.parseJsonUrls(task.getReferenceImageUrls()));
         if (StrUtil.isNotBlank(firstFrame)) {
             inputBuilder.firstFrameUrl(toMediaUrl(firstFrame));
         }
@@ -190,13 +193,15 @@ public class DashScopeVideoStrategy implements VideoGenerationStrategy {
         String negativePrompt = firstNonBlank(
                 DashScopeGenerationSupport.getString(config, "negativePrompt"),
                 DashScopeGenerationSupport.getString(config, "negative_prompt"));
+        negativePrompt = GenerationConstraints.negative(negativePrompt, task.getPrompt());
         if (StrUtil.isNotBlank(negativePrompt)) {
             builder.negativePrompt(negativePrompt);
         }
 
         String code = modelCode.toLowerCase(Locale.ROOT);
         if (isLegacyKeyframeModel(code)) {
-            String firstFrame = firstNonBlank(task.getFirstFrameImageUrl(), firstUrl(task.getReferenceImageUrls()));
+            String firstFrame = GenerationConstraints.singleImage(task.getFirstFrameImageUrl(),
+                    DashScopeGenerationSupport.parseJsonUrls(task.getReferenceImageUrls()));
             if (StrUtil.isNotBlank(firstFrame)) {
                 builder.firstFrameUrl(toMediaUrl(firstFrame));
             }
@@ -204,7 +209,11 @@ public class DashScopeVideoStrategy implements VideoGenerationStrategy {
                 builder.lastFrameUrl(toMediaUrl(task.getLastFrameImageUrl()));
             }
         } else if (isLegacyFirstFrameModel(code)) {
-            String firstFrame = firstNonBlank(task.getFirstFrameImageUrl(), firstUrl(task.getReferenceImageUrls()));
+            if (StrUtil.isNotBlank(task.getLastFrameImageUrl())) {
+                throw new BusinessException("当前模型不支持尾帧，请更换首尾帧模型");
+            }
+            String firstFrame = GenerationConstraints.singleImage(task.getFirstFrameImageUrl(),
+                    DashScopeGenerationSupport.parseJsonUrls(task.getReferenceImageUrls()));
             if (StrUtil.isNotBlank(firstFrame)) {
                 builder.imgUrl(toMediaUrl(firstFrame));
             }

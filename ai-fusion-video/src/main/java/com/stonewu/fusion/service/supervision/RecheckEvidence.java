@@ -118,16 +118,27 @@ public class RecheckEvidence {
             append(project, kind, shot, id, -1, item.code(), item.modality(), "L3_DEEP_WINDOWED", item.reason(),
                     item.required() ? grade : new Grade(List.of(), true), !item.required() || passed, evidence);
         }
-        if (!TargetKinds.SHOT.equals(kind) || !missing.isEmpty()) {
+        if (!TargetKinds.SHOT.equals(kind) || !passed || !missing.isEmpty()) {
             return;
         }
         var check = prechecks.selectOne(Wrappers.<MediaPrecheckEntity>query().eq("project_id", project)
                 .eq("target_kind", kind).eq("target_id", shot).eq("media_resource_id", id)
                 .orderByDesc("id").last("LIMIT 1 FOR UPDATE"));
-        if (check != null && check.getMissingMandatoryChecksJson() != null
-                && !check.getMissingMandatoryChecksJson().contains("SUBTITLE_OCR")) {
-            check.setEvidenceGrade(grade.name());
-            check.setMissingMandatoryChecksJson("[]");
+        if (check != null && Integer.valueOf(1).equals(check.getPassed()) && check.getMissingMandatoryChecksJson() != null) {
+            var remaining = new ArrayList<String>();
+            for (var item : json.read(check.getMissingMandatoryChecksJson(), JsonNode.class)) {
+                boolean verified = switch (item.asText()) {
+                    case "SUBTITLE_OCR" -> plan.required().containsAll(List.of("SUBTITLE", "TRANSCRIPTION"));
+                    case "TRANSCRIPTION" -> plan.required().contains("TRANSCRIPTION");
+                    default -> false;
+                };
+                if (!verified) {
+                    remaining.add(item.asText());
+                }
+            }
+            var projection = new Grade(remaining, false);
+            check.setEvidenceGrade(projection.name());
+            check.setMissingMandatoryChecksJson(json.write(remaining));
             prechecks.updateById(check);
         }
         var track = tracks.selectForUpdate(project, shot);

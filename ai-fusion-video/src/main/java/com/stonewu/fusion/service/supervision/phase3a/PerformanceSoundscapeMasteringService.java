@@ -1123,6 +1123,7 @@ public class PerformanceSoundscapeMasteringService {
 
             Map<String, Object> qcDetail = new LinkedHashMap<>();
             qcDetail.put("deliverySnapshot", ticket);
+            qcDetail.put("masterMediaDigest", ingested.content().contentHash());
             qcDetail.put("hasVideo", probe.hasVideo());
             qcDetail.put("hasAudio", probe.hasAudio());
             qcDetail.put("targetLufs", targetLufs);

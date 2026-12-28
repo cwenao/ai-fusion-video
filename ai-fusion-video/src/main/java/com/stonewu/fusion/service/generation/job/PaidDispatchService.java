@@ -216,7 +216,11 @@ public class PaidDispatchService {
         if (task.getGuideShotId() != null) {
             compiled = executionCompiler.compile(project, target, Boolean.TRUE.equals(task.getFormalFrame()));
             task.setRefImageUrls(executionCompiler.references(task.getRefImageUrls(), List.of(compiled)));
-            task.setPrompt(task.getPrompt() + compiled.negative());
+            if (!compiled.constraints().isEmpty()) {
+                var selected = frozen == null ? models.freeze(task.getModelId(), GenerationKind.IMAGE) : frozen;
+                ShotExecutionCompiler.requireImageTransport(selected.getModelProtocol());
+            }
+            task.setPrompt(compiled.apply(task.getPrompt()));
             executionCompiler.record(compiled, "FRAME", task);
         }
         var snapshot = json.object(task);
@@ -335,7 +339,7 @@ public class PaidDispatchService {
         }
         var compiled = ids.stream().map(id -> executionCompiler.compile(task.getProjectId(), id, true)).toList();
         for (var c : compiled) {
-            task.setPrompt(task.getPrompt() + c.negative());
+            task.setPrompt(c.apply(task.getPrompt()));
         }
         String references = executionCompiler.references(task.getReferenceImageUrls(), compiled);
         if (references != null) {

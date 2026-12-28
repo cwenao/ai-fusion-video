@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import org.springframework.context.ApplicationContext;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -165,6 +166,8 @@ class SupervisionPhase4UnifiedSynergyIT {
     StoryboardSceneMapper storyboardSceneMapper;
     @Autowired
     StoryboardItemMapper storyboardItemMapper;
+    @Autowired
+    ApplicationContext releaseContext;
     @Autowired
     BibleCharacterVariantMapper variantMapper;
     @Autowired
@@ -886,12 +889,14 @@ class SupervisionPhase4UnifiedSynergyIT {
                 portraitMp4.toAbsolutePath().toString()), 60);
         String landscapeId = intake(landscapeMp4, "land.mp4", "video/mp4", "p4h-land", projectId, ownerActor);
         String portraitId = intake(portraitMp4, "port.mp4", "video/mp4", "p4h-port", projectId, ownerActor);
+        landscapeId = SignedMasterFixture.render(releaseContext, projectId, ep1.getId(), landscapeId, ownerActor, 640, 360);
         JsonNode blockedAspect = restPost(ownerJwt,
                 "/api/projects/" + projectId + "/supervision/phase4b/release/bundle-package",
                 Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",
                         "masterVideoMediaId", landscapeId, "coverTitle", "正常标题", "coverBadgeText", "EP1"));
         assertThat(blockedAspect.path("data").path("aspectRatioMatched").asBoolean()).isFalse();
         assertThat(blockedAspect.path("data").path("bundleStatus").asText()).isEqualTo("BLOCKED");
+        portraitId = SignedMasterFixture.render(releaseContext, projectId, ep1.getId(), portraitId, ownerActor, 360, 640);
         JsonNode blockedBadge = restPost(ownerJwt,
                 "/api/projects/" + projectId + "/supervision/phase4b/release/bundle-package",
                 Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",

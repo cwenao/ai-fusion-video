@@ -1,5 +1,23 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.entity.supervision.director.RepresentativeTrial;
+import com.stonewu.fusion.mapper.supervision.director.RepresentativeTrialMapper;
+import com.stonewu.fusion.service.generation.video.strategy.dashscope.DashScopeVideoStrategy;
+import com.stonewu.fusion.entity.generation.VideoTask;
+import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.service.supervision.phase4b.ReleasePackagerAndRetentionFlywheelService;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService.*;
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
+import com.stonewu.fusion.service.supervision.kernel.EpisodeScheduleCircuitBreakerService.Plan;
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
+import java.time.LocalDateTime;
+import com.stonewu.fusion.mapper.asset.AssetItemMapper;
+import com.stonewu.fusion.entity.asset.AssetItem;
+import com.stonewu.fusion.entity.asset.Asset;
+import javax.imageio.ImageIO;
+import java.io.ByteArrayInputStream;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.common.security.crypto.CredentialCipher;
@@ -128,8 +146,11 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends Wave71aSupport {
                 for (String key : List.of("transcription", "timbre", "lipsync", "subtitle", "dynamics")) {
                     checks.put(key, "PASS");
                 }
-                result.putArray("tabooChecks").addObject().put("code", "PROP").put("label", "杯子悬浮")
-                        .put("verdict", verdict).put("evidenceTimestampSec", 1);
+                var check = result.putArray("tabooChecks").addObject().put("code", "PROP").put("label", "杯子悬浮")
+                        .put("verdict", verdict);
+                if (!"UNKNOWN".equals(verdict)) {
+                    check.put("evidenceTimestampSec", 1);
+                }
                 result.set("strata", mapper.valueToTree(BlindLabelFixture.STRATA));
                 byte[] data = mapper.writeValueAsBytes(Map.of("choices", List.of(Map.of("message",
                         Map.of("content", result.toString())))));
@@ -249,7 +270,13 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends Wave71aSupport {
         assertThat(windows.at("/1/end").asDouble()).isGreaterThanOrEqualTo(96);
         for (String failure : List.of("FAIL", "UNKNOWN")) {
             verdict = failure;
-            assertThat(review(shot, video).verdict()).isNotEqualTo("PASS");
+            var rejected = review(shot, video);
+            assertThat(rejected.verdict()).isNotEqualTo("PASS");
+            if ("UNKNOWN".equals(failure)) {
+                var checks = mapper.valueToTree(rejected.signalMetrics().get("tabooChecks"));
+                assertThat(checks).hasSize(2);
+                assertThat(checks.findValues("evidenceTimestampSec")).isEmpty();
+            }
         }
         scores.insert(VocalActingScoreEntity.builder().projectId(f.project()).episodeId(f.episode()).shotId(shot.getId())
                 .speakerCharacterId(1L).lineIndex(0).dialogueText("再见").emotionTag("NEUTRAL").sourceAudioMediaId(sample).build());
@@ -281,6 +308,10 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends Wave71aSupport {
                 "OFF_SCREEN_VO", "再见", null, Map.of(), voice, video, false, null, null, null);
         mastering.routeDialoguePerformance(f.project(), route, actor.userId(), true);
         var lips = new PerformanceSoundscapeMasteringService.LipsyncVerifyRequest(shot.getId(), voice, video);
+        var local = precheck.runPrecheck(new MediaPrecheckService.PrecheckRequest(f.project(), "shot", shot.getId(),
+                video, null, 3.0, "再见", null, true, actor.userId()), actor);
+        assertThat(local.missingMandatoryChecksJson()).contains("SUBTITLE_OCR");
+        assertThat(mapper.valueToTree(local.subtitleAlignment()).required("ocrReadings")).hasSize(3);
         var track = mastering.verifyLipsyncPerformance(f.project(), lips, actor);
         assertThat(track.evidenceGrade()).isEqualTo("HEURISTIC_DEGRADED");
         scores.insert(VocalActingScoreEntity.builder().projectId(f.project()).episodeId(f.episode()).shotId(shot.getId())
@@ -294,6 +325,9 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends Wave71aSupport {
         assertThat(mastering.getDialogueTrack(f.project(), shot.getId()).evidenceGrade()).isEqualTo("REAL_VLM_AUDIO");
         assertThat(acting.listVocalScores(f.project(), f.episode(), shot.getId()).getFirst().evidenceGrade())
                 .isEqualTo("REAL_VLM_AUDIO");
+        assertThat(precheck.getLatest(f.project(), "shot", shot.getId()).missingMandatoryChecksJson()).isEqualTo("[]");
+        assertThat(labelContext.getBean(RecheckEvidence.class).list(f.project(), shot.getId(), 0, 100)).anyMatch(r -> r.getCheckItem().equals("PRECHECK")
+                && r.getMissingChecksJson().contains("SUBTITLE_OCR") && r.getVerdict().equals("DEGRADED_BLOCKED"));
         assertThat(track.gatePassed()).isTrue();
         assertThat(labels.trusted(f.project(), shot.getId(), null)).isTrue();
         mastering.verifyLipsyncPerformance(f.project(), lips, actor);
@@ -343,6 +377,165 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends Wave71aSupport {
                 .eq("project_id", f.project()).eq("id", run).set("run_epoch", 2));
         assertThatThrownBy(this::render).isInstanceOf(DeliverySnapshotService.Stale.class);
         assertThat(frozen.selectById(second.deliverySnapshotId()).getStatus()).isEqualTo("INVALIDATED");
+    }
+
+    @Test
+    void deadlineDuringTrialDoesNotConvertCommittedPauseToRenderFailure() throws Exception {
+        var item = shot(f, 1, video(20));
+        var source = new ReshootPlanService.Source("global", f.project(), run, 1);
+        var shot = labelContext.getBean(ReshootPlanService.class).preview(f.project(), source).affectedShots().getFirst();
+        var request = new RepresentativeTrialService.Request(UUID.randomUUID().toString(), source, item.getId(),
+                shot.targetVersion(), shot.dependencyDigest(), null);
+        var runs = labelContext.getBean(ProductionRunMapper.class);
+        var trials = labelContext.getBean(RepresentativeTrialMapper.class);
+        var work = CompletableFuture.supplyAsync(() -> labelContext.getBean(RepresentativeTrialService.class)
+                .create(f.project(), request, actor));
+        // 两个分支都已通过预占并在实际转码，随后收紧工期，覆盖最后一次回写前的停机裁决。
+        await().pollInterval(Duration.ofMillis(5)).atMost(Duration.ofSeconds(20)).until(() ->
+                ProcessHandle.current().children().filter(process -> process.info().commandLine()
+                        .orElse("").contains("trial-source-")).count() >= 2);
+        var deadline = new Plan(LocalDateTime.now().minusMinutes(1), 0.9, 100, 200, List.of());
+        runs.update(null, Wrappers.<ProductionRunEntity>update().eq("id", run)
+                .set("schedule_json", mapper.writeValueAsString(deadline)));
+        assertThatThrownBy(() -> work.get(60, TimeUnit.SECONDS)).hasRootCauseInstanceOf(RunEpochService.Held.class);
+        var paused = runs.selectById(run);
+        assertThat(paused.getStatus()).isEqualTo("PAUSED");
+        assertThat(paused.getHoldDecisionId()).isPositive();
+        var trial = trials.selectOne(Wrappers.<RepresentativeTrial>query().eq("project_id", f.project())
+                .eq("request_id", request.requestId()));
+        assertThat(trial.getStatus()).isNotEqualTo("FAILED");
+    }
+
+    @Test
+    void dashScopeCannotDiscardAdditionalAnchorsOnLegacyChannels() {
+        var strategy = labelContext.getBean(DashScopeVideoStrategy.class);
+        var api = ApiConfig.builder().apiKey(UUID.randomUUID().toString()).apiUrl("http://127.0.0.1").build();
+        for (String code : List.of("wan2.1-kf2v-plus", "wan2.5-i2v-preview")) {
+            var model = AiModel.builder().code(code).config("{}").build();
+            var task = VideoTask.builder().prompt("街角").referenceImageUrls("[\"actor\",\"prop\"]").build();
+            assertThatThrownBy(() -> strategy.prepare(task, model, api)).isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("一张参考图");
+            task.setReferenceImageUrls("[\"prop\"]");
+            task.setFirstFrameImageUrl("actor");
+            assertThatThrownBy(() -> strategy.prepare(task, model, api)).isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("一张参考图");
+        }
+    }
+
+    @Test
+    void expiredSelfHealCommitsPauseAndDecisionBeforeReturningHeld() throws Exception {
+        var item = shot(f, 1, video(3));
+        var runs = labelContext.getBean(ProductionRunMapper.class);
+        var deadline = new Plan(LocalDateTime.now().minusMinutes(1), 0.9, 100, 200, List.of());
+        runs.update(null, Wrappers.<ProductionRunEntity>update().eq("id", run)
+                .set("schedule_json", mapper.writeValueAsString(deadline)));
+        var request = new BoundedSelfHealService.Request(UUID.randomUUID().toString(), run, 1, item.getId(),
+                item.getVersion(), "LIPSYNC_DRIFT", 200, 1100, new BoundedSelfHealService.Region(0.1, 0.6, 0.8, 0.2),
+                100, List.of("A_CORE"));
+        assertThatThrownBy(() -> labelContext.getBean(BoundedSelfHealService.class).repair(f.project(), request, actor))
+                .isInstanceOf(RunEpochService.Held.class);
+        var paused = runs.selectById(run);
+        assertThat(paused.getStatus()).isEqualTo("PAUSED");
+        var decision = labelContext.getBean(DecisionInboxMapper.class).selectById(paused.getHoldDecisionId());
+        assertThat(decision.getCategory()).isEqualTo("SCHEDULE_DEADLINE_BREACH");
+        assertThat(decision.getStatus()).isEqualTo("PENDING");
+    }
+
+    @Test
+    void onlyHumansCanSignAndRetriesCannotDuplicateTheSignature() throws Exception {
+        shot(f, 1, video(3));
+        var ticket = delivery.freeze(f.project(), f.episode(), run, null);
+        assertThatThrownBy(() -> delivery.sign(f.project(), f.episode(), null, null, actor.userId()))
+                .isInstanceOf(SupervisionException.class).extracting("code").isEqualTo(400);
+        var machine = new ExecutionPrincipal(actor.userId(), null, "mcp");
+        assertThatThrownBy(() -> PrincipalScope.runWith(machine, null,
+                () -> delivery.sign(f.project(), f.episode(), ticket, null, actor.userId())))
+                .isInstanceOf(SupervisionException.class).extracting("code").isEqualTo(403);
+        for (int i = 0; i < 2; i++) {
+            assertThat(delivery.sign(f.project(), f.episode(), ticket, null, actor.userId())).isEqualTo(ticket);
+        }
+        assertThat(labelContext.getBean(DeliverySignoffMapper.class).selectCount(Wrappers.<DeliverySignoff>query()
+                .eq("delivery_snapshot_id", ticket.deliverySnapshotId()))).isOne();
+        assertThatThrownBy(() -> delivery.publish(f.project(), f.episode(), null, null, "old"))
+                .isInstanceOf(DeliverySnapshotService.Stale.class);
+        assertThat(frozen.selectById(ticket.deliverySnapshotId()).getStatus()).isEqualTo("FROZEN");
+    }
+
+    @Test
+    void packagingRejectsRoughCutAnotherMediaAndStaleMaster() throws Exception {
+        String video = video(3);
+        var item = shot(f, 1, video);
+        var timeline = labelContext.getBean(AnimaticAndTimelineService.class);
+        var clip = new VideoClip(item.getId(), "1", f.scene(), video, "VIDEO", 0, 2, 1, "STATIC", "CUT", null);
+        var cut = timeline.upsertTimelineManifest(f.project(), new TimelineManifestUpsertRequest(f.episode(),
+                null, "预览", 24, 320, 180, List.of(clip), List.of(), List.of(), List.of(), null), actor.userId());
+        var rough = timeline.renderRoughCut(f.project(), new RoughCutRenderRequest(cut.id(), f.episode(), null), actor);
+        assertThatThrownBy(() -> packageVideo(rough.roughCutMediaId())).isInstanceOf(SupervisionException.class)
+                .extracting("errorCode").isEqualTo("ARTIFACT_PURPOSE_MISMATCH");
+        var ticket = sign();
+        var master = render();
+        assertThatThrownBy(() -> packageVideo(video)).isInstanceOf(DeliverySnapshotService.Stale.class);
+        packageVideo(master.masteredVideoMediaId());
+        item.setDialogue("签后修改");
+        storyboardItemMapper.updateById(item);
+        assertThatThrownBy(() -> packageVideo(master.masteredVideoMediaId())).isInstanceOf(DeliverySnapshotService.Stale.class);
+        assertThat(frozen.selectById(ticket.deliverySnapshotId()).getStatus()).isEqualTo("INVALIDATED");
+    }
+
+    private void packageVideo(String media) {
+        var request = new ReleasePackagerAndRetentionFlywheelService.BundlePackageRequest(
+                f.episode(), "DOUYIN_9X16", media, "片名", "首集", 1.0, null);
+        labelContext.getBean(ReleasePackagerAndRetentionFlywheelService.class)
+                .packageReleaseBundle(f.project(), request, actor, true);
+    }
+
+    @Test
+    void shotCastSelectsOneVoiceAndFamilyIgnoresReorderedCharacters() throws Exception {
+        var shot = shot(f, 1, video(3));
+        var ids = new ArrayList<Long>();
+        for (String code : List.of("Kore", "Puck")) {
+            var character = Asset.builder().name(code).projectId(f.project()).userId(actor.userId())
+                    .ownerType(1).ownerId(actor.userId()).type("character").build();
+            assetMapper.insert(character);
+            var part = AssetItem.builder().assetId(character.getId()).name(code).itemType("front").build();
+            labelContext.getBean(AssetItemMapper.class).insert(part);
+            ids.add(part.getId());
+            casts.insert(VoiceCastBindingEntity.builder().projectId(f.project()).characterAssetId(character.getId())
+                    .voiceName(code).voiceCode(code).updatedBy(actor.userId()).build());
+        }
+        shot.setCharacterIds(mapper.writeValueAsString(List.of(ids.getLast())));
+        storyboardItemMapper.updateById(shot);
+        assertThat(compiler.voice(compiler.compile(f.project(), shot.getId(), false), "对白", null).voice()).isEqualTo("Puck");
+        shot.setCharacterIds(mapper.writeValueAsString(ids));
+        storyboardItemMapper.updateById(shot);
+        var cast = compiler.compile(f.project(), shot.getId(), false);
+        assertThatThrownBy(() -> compiler.voice(cast, "对白", null)).isInstanceOf(SupervisionException.class);
+        assertThat(compiler.voice(cast, "对白", "Kore").voice()).isEqualTo("Kore");
+        var family = compiler.family(shot.getId());
+        shot.setCharacterIds(mapper.writeValueAsString(ids.reversed()));
+        storyboardItemMapper.updateById(shot);
+        assertThat(compiler.family(shot.getId())).isEqualTo(family);
+    }
+
+    @Test
+    void longCandidateRetainsBothBoundaryFramesInActualWindowImages() throws Exception {
+        channel();
+        var shot = shot(f, 1, video(3));
+        var source = Files.createTempFile(tempDir, "window-", ".mp4");
+        mediaHelper.runFfmpeg(List.of("-f", "lavfi", "-i", "color=blue:s=320x180:r=12:d=65",
+                "-f", "lavfi", "-i", "sine=duration=65", "-c:v", "libx264", source.toString()), 60);
+        var adjacent = Files.createTempFile(tempDir, "adjacent-", ".mp4");
+        mediaHelper.runFfmpeg(List.of("-f", "lavfi", "-i", "color=red:s=320x180:r=12:d=2",
+                "-c:v", "libx264", adjacent.toString()), 30);
+        critic.inspectCandidate(f.project(), shot.getId(), source, adjacent, adjacent,
+                "LIPSYNC_DRIFT", 500, 1200, "{}", actor);
+        assertThat(requestsSeen).hasSize(2);
+        for (int i = 0; i < 2; i++) {
+            var data = requestsSeen.get(i).at("/1/image_url/url").asText().split(",", 2)[1];
+            var sheet = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(data)));
+            assertThat(new Color(sheet.getRGB(160, i == 0 ? 90 : 630)).getRed()).isGreaterThan(220);
+            assertThat(new Color(sheet.getRGB(480, 90)).getBlue()).isGreaterThan(220);
+        }
     }
 
     private DeliverySnapshotService.Ticket sign() {

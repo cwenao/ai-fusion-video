@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import java.util.List;
 import com.stonewu.fusion.service.supervision.BoundedSelfHealService.Region;
 import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier.Verdict;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,17 @@ import java.nio.file.Path;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class SubtitleOcrVerifierTests {
+    @Test
+    void tsvWithoutRecognizedWordsHasNoConfidence() {
+        var blank = FrameSubtitleOcrVerifier.words(List.of("1\t1\t0\t0\t0\t0\t0\t0\t320\t180\t-1\t",
+                "5\t1\t1\t1\t1\t1\t0\t0\t20\t20\t99\t "));
+        assertThat(blank.text()).isEmpty();
+        assertThat(blank.confidence()).isZero();
+        var caption = FrameSubtitleOcrVerifier.words(List.of("5\t1\t1\t1\t1\t1\t0\t0\t20\t20\t90\t再见"));
+        assertThat(caption.text()).isEqualTo("再见");
+        assertThat(caption.confidence()).isEqualTo(0.9);
+    }
+
     @Test
     void decodedFrameMustContainTheApprovedGlyphsInsideSafeArea(@TempDir Path temp) throws Exception {
         String ffmpeg = System.getProperty("test.ffmpeg.path", "ffmpeg");

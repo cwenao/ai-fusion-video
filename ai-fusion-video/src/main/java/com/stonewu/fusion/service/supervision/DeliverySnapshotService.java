@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
+import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -40,6 +42,8 @@ public class DeliverySnapshotService {
     private final ResourceReadRepository resources;
     private final ProductionRunMapper runs;
     private final StoryboardItemMapper shots;
+    private final StoryboardEpisodeMapper episodes;
+    private final MasteredEpisodeJobMapper masters;
     private final DeliverySnapshotMapper snapshots;
     private final DeliverySignoffMapper signatures;
     private final OrphanArtifactMapper orphans;
@@ -225,7 +229,9 @@ public class DeliverySnapshotService {
         row.setRunEpoch(current);
         row.setSnapshotVersion(version);
         row.setProductionProfile("SERIES_EPISODE");
-        row.setShotTargetsJson(json.write(Map.of("targets", targets, "timeline", timeline, "mix", mix,
+        var ep = episodes.selectById(episode);
+        var caption = new EpisodeCopy(ep.getTitle(), ep.getSynopsis(), ep.getEpisodeNumber());
+        row.setShotTargetsJson(json.write(Map.of("episode", caption, "targets", targets, "timeline", timeline, "mix", mix,
                 "soundtrack", soundtrack, "speakers", names, "manifest", manifest)));
         row.setManifestDigest(manifest.isNull() ? null : json.hash(manifest));
         row.setInputMediaDigestsJson(json.write(digests));
@@ -288,6 +294,41 @@ public class DeliverySnapshotService {
         return row;
     }
 
+    public record EpisodeCopy(String title, String synopsis, Integer episodeNumber) {
+    }
+
+    public record Release(Ticket ticket, EpisodeCopy episode, List<String> dialogue) {
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
+    public Release release(long project, long episode, String mediaId, Ticket expected) {
+        charges.lockDispatch();
+        var row = verified(project, episode, expected, null, true);
+        var job = masters.selectOne(Wrappers.<MasteredEpisodeJobEntity>query()
+                .eq("project_id", project).eq("episode_id", episode).eq("mastered_video_media_id", mediaId)
+                .orderByDesc("id").last("LIMIT 1 FOR UPDATE"));
+        if (!"DELIVERED".equals(row.getStatus()) || job == null || job.getQcDetailJson() == null) {
+            throw new Stale();
+        }
+        var details = json.read(job.getQcDetailJson(), JsonNode.class);
+        var file = media.lock(mediaId);
+        if (file == null || !Objects.equals(file.getProjectId(), project) || !"READY".equals(file.getState())
+                || !details.path("deliverySnapshot").equals(json.read(json.write(ticket(row)), JsonNode.class))
+                || !details.path("masterMediaDigest").asText().equals(file.getContentHash())) {
+            throw new Stale();
+        }
+        var copy = json.read(row.getShotTargetsJson(), JsonNode.class).required("episode");
+        var lines = json.read(row.getDialogueVerbatimJson(), JsonNode.class);
+        var text = new ArrayList<String>();
+        lines.required("verbatim").forEach(line -> {
+            if (line.isTextual()) {
+                text.add(line.textValue());
+            }
+        });
+        lines.findValues("dialogueText").stream().filter(JsonNode::isTextual).map(JsonNode::textValue).forEach(text::add);
+        return new Release(ticket(row), json.read(copy.toString(), EpisodeCopy.class), List.copyOf(text));
+    }
+
     private Ticket ticket(DeliverySnapshot row) {
         return new Ticket(row.getId(), row.getSnapshotDigest());
     }
@@ -343,8 +384,17 @@ public class DeliverySnapshotService {
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
     public Ticket sign(long project, long episode, Ticket expected, String manifest, long actor) {
         charges.lockDispatch();
-        Objects.requireNonNull(expected);
+        SupervisionApproval.requireManager(PrincipalScope.current() == null);
+        if (expected == null || expected.deliverySnapshotId() <= 0 || expected.snapshotDigest() == null
+                || !expected.snapshotDigest().matches("[0-9a-f]{64}")) {
+            throw SupervisionException.invalid("请提供有效的送审快照编号与摘要");
+        }
         var row = verified(project, episode, expected, manifest, false);
+        // 全局协调锁和项目锁串行化同一角色重试，保留首位签署人。
+        if (signatures.exists(Wrappers.<DeliverySignoff>query().eq("delivery_snapshot_id", row.getId())
+                .eq("snapshot_digest", row.getSnapshotDigest()).eq("role_code", "SHOWRUNNER"))) {
+            return ticket(row);
+        }
         var signature = new DeliverySignoff();
         signature.setDeliverySnapshotId(row.getId());
         signature.setSnapshotDigest(row.getSnapshotDigest());
@@ -363,6 +413,9 @@ public class DeliverySnapshotService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean publish(long project, long episode, Ticket expected, String manifest, String mediaId) {
         charges.lockDispatch();
+        if (expected == null) {
+            throw new Stale();
+        }
         try {
             var row = verified(project, episode, expected, manifest, true);
             transition(row, "DELIVERED", null);

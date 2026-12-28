@@ -33,13 +33,25 @@ public final class GoogleAudioProtocol {
         return code.startsWith("lyria-");
     }
 
+    public static void requireVoiceReference(AiModel model, AudioTaskData.Input input, JSONObject config) {
+        if (input.sampleMediaId() != null && (!model.getCode().contains("tts")
+                || !Boolean.TRUE.equals(config.get("supportReferenceAudios")))) {
+            throw new BusinessException("当前配音模型不支持参考样音，请更换模型");
+        }
+    }
+
     public static Request request(AiModel model, AudioTaskData.Input input,
                                   List<String> media, JSONObject config, boolean developer) {
+        requireVoiceReference(model, input, config);
+        boolean reference = input.sampleMediaId() != null;
+        if (reference && (media.size() != 1 || !media.getFirst().startsWith("data:audio/"))) {
+            throw new BusinessException("请核对绑定的参考样音");
+        }
         boolean modernSpeech = model.getCode().startsWith("gemini-3.8-");
         if (model.getCode().startsWith("lyria-3") || developer && modernSpeech) {
             var content = new JSONArray().put(new JSONObject().set("type", "text").set("text", speech(input)));
             for (String source : media) {
-                content.add(GoogleVideoProtocol.interactionMedia(source, "image"));
+                content.add(GoogleVideoProtocol.interactionMedia(source, reference ? "audio" : "image"));
             }
             var body = new JSONObject().set("model", model.getCode())
                     .set("input", GoogleInteractionsProtocol.input(content))
@@ -60,17 +72,28 @@ public final class GoogleAudioProtocol {
                 : new JSONObject().set("prebuiltVoiceConfig", new JSONObject().set("voiceName", voice(input, config)));
         var generation = new JSONObject().set("responseModalities", List.of("AUDIO"))
                 .set("speechConfig", new JSONObject().set("voiceConfig", voiceConfig));
-        var content = new JSONObject().set("role", "user").set("parts",
-                new JSONArray().put(new JSONObject().set("text", speech(input))));
+        var parts = new JSONArray().put(new JSONObject().set("text", speech(input)));
+        if (reference) {
+            parts.add(new JSONObject().set("inlineData", GoogleVideoProtocol.inlineData(media.getFirst())));
+        }
+        var content = new JSONObject().set("role", "user").set("parts", parts);
         return new Request("generateContent", new JSONObject().set("contents", new JSONArray().put(content))
                 .set("generationConfig", generation));
     }
 
     private static String speech(AudioTaskData.Input input) {
-        if (input.speechRate() == null && input.emotion() == null) {
-            return input.text();
+        var instructions = new ArrayList<String>();
+        if (input.speechRate() != null) {
+            instructions.add("语速倍率 " + input.speechRate());
         }
-        return "仅朗读下列原文。语速倍率 " + input.speechRate() + "，情绪 " + input.emotion() + "。\n" + input.text();
+        if (StrUtil.isNotBlank(input.emotion())) {
+            instructions.add("情绪 " + input.emotion());
+        }
+        if (input.sampleMediaId() != null) {
+            instructions.add("使用所附样音作为声线参考");
+        }
+        return instructions.isEmpty() ? input.text()
+                : "仅朗读下列原文。" + String.join("，", instructions) + "。\n" + input.text();
     }
 
     private static String voice(AudioTaskData.Input input, JSONObject config) {

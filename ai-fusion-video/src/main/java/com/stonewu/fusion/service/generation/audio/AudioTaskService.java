@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.ai.google.GoogleAudioProtocol;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
@@ -54,6 +55,9 @@ public class AudioTaskService {
 
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
     public AudioTaskData.View create(AudioTaskData.Create request, CanvasActor actor) {
+        if (request.input().sampleMediaId() != null) {
+            throw new BusinessException("请通过镜头角色绑定参考样音");
+        }
         return enqueue(prepare(request, actor, null, null, ArtifactPurpose.TABLE_READ_VOICE_SAMPLE), actor);
     }
 
@@ -107,7 +111,9 @@ public class AudioTaskService {
         task.setModelId(model.getId());
         task.setModelName(model.getName());
         var snapshot = BeanUtil.copyProperties(model, AiModel.class);
-        snapshot.setConfig(capabilities.getMergedModelConfig(model).toString());
+        var config = capabilities.getMergedModelConfig(model);
+        GoogleAudioProtocol.requireVoiceReference(model, request.input(), config);
+        snapshot.setConfig(config.toString());
         snapshot.setCapabilityPresetCode(null);
         task.setModelSnapshotJson(json.write(snapshot));
         task.setApiConfigId(model.getApiConfigId());

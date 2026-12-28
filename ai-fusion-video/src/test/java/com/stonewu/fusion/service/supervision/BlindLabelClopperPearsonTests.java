@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision;
 
+import java.util.List;
+import com.stonewu.fusion.mapper.supervision.BlindLabelMapper.Families;
 import com.stonewu.fusion.mapper.supervision.BlindLabelMapper.Counts;
 import org.junit.jupiter.api.Test;
 
@@ -18,13 +20,24 @@ class BlindLabelClopperPearsonTests {
 
     @Test
     void perfectPointEstimateCannotUnlockSparseOrOneFamilyStrata() {
-        var sparse = measure(new Counts("写实", 20, 10, 0, 0, "UNTRUSTED_LOCKED", 3, 1, 0, 0), "v2");
+        var sparse = measure(new Counts("写实", 20, 10, 0, 0, "UNTRUSTED_LOCKED", 3, 1, 0, 0), "v2", new Families(2, 2));
         assertThat(sparse.reviewMode()).isEqualTo("HUMAN_REQUIRED");
-        var identical = measure(new Counts("写实", 20, 10, 0, 0, "UNTRUSTED_LOCKED", 20, 10, 0, 0), "v2");
+        var identical = measure(new Counts("写实", 20, 10, 0, 0, "UNTRUSTED_LOCKED", 20, 10, 0, 0), "v2", new Families(2, 2));
         assertThat(identical.reviewMode()).isEqualTo("HUMAN_REQUIRED");
-        var covered = measure(new Counts("写实", 20, 10, 0, 0, "UNTRUSTED_LOCKED", 4, 2, 0, 0), "v2");
+        var two = measure(new Counts("写实", 20, 10, 0, 0, "UNTRUSTED_LOCKED", 4, 2, 0, 0), "v2", new Families(2, 2));
+        assertThat(two.holdoutFpUpper95()).isGreaterThan(0.77);
+        assertThat(two.reviewMode()).isEqualTo("HUMAN_REQUIRED");
+        var empty = measure(new Counts("写实", 0, 0, 0, 0, "UNTRUSTED_LOCKED", 0, 0, 0, 0), "v2", new Families(0, 0));
+        assertThat(empty.holdoutCoverage()).isZero();
+        var marginal = new Counts("写实", 24, 12, 0, 0, "UNTRUSTED_LOCKED", 16, 8, 0, 0);
+        assertThat(measure(marginal, "v2", new Families(4, 4)).reviewMode()).isEqualTo("HUMAN_REQUIRED");
+        var good = new Counts("写实", 24, 12, 0, 0, "UNTRUSTED_LOCKED", 18, 9, 0, 0);
+        for (var families : List.of(new Families(1, 9), new Families(9, 1))) {
+            assertThat(measure(good, "v2", families).reviewMode()).isEqualTo("HUMAN_REQUIRED");
+        }
+        var covered = measure(good, "v2", new Families(6, 18));
         assertThat(covered.reviewMode()).isEqualTo("AUTO_ELIGIBLE");
-        assertThat(covered.holdoutCoverage()).isEqualTo(0.2);
+        assertThat(covered.holdoutCoverage()).isEqualTo(0.75);
         assertThat(covered.holdoutFpUpper95()).isGreaterThan(covered.fpUpper95());
         assertThat(holdout("00000005abcdef")).isTrue();
         assertThat(holdout("00000006abcdef")).isFalse();

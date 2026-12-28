@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.video.strategy.support;
 
+import com.stonewu.fusion.service.generation.transport.GenerationConstraints;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
@@ -75,10 +76,6 @@ public class OpenAiCompatibleVideoProtocolSupport {
             builder.addFormDataPart("size", size);
         }
 
-        if ((context.task().getShotId() != null || context.task().getProductionShots() != null)
-                && resolveAgnesImageInputs(context.task()).size() > 1) {
-            throw new BusinessException("当前视频协议只能传入一张参考图，请更换多图参考模型");
-        }
         String referenceImageUrl = resolveSingleReferenceImageUrl(context.task());
         if (StrUtil.isNotBlank(referenceImageUrl)) {
             BinaryResource resource;
@@ -125,10 +122,7 @@ public class OpenAiCompatibleVideoProtocolSupport {
         appendOptionalInteger(body, "num_inference_steps",
                 getPositiveInteger(context.modelConfig(), "numInferenceSteps", "num_inference_steps"));
         String negatives = getString(context.modelConfig(), "negativePrompt", "negative_prompt");
-        int mandatory = prompt.indexOf("【强制禁止画面】");
-        if (mandatory >= 0) {
-            negatives = StrUtil.blankToDefault(negatives, "") + "\n" + prompt.substring(mandatory);
-        }
+        negatives = GenerationConstraints.negative(negatives, prompt);
         appendOptionalString(body, "negative_prompt", negatives);
 
         if (context.task().getSeed() != null) {
@@ -366,11 +360,10 @@ public class OpenAiCompatibleVideoProtocolSupport {
     }
 
     public String resolveSingleReferenceImageUrl(VideoTask task) {
-        if (StrUtil.isNotBlank(task.getFirstFrameImageUrl())) {
-            return task.getFirstFrameImageUrl();
+        if (StrUtil.isNotBlank(task.getLastFrameImageUrl())) {
+            throw new BusinessException("当前视频协议不支持尾帧，请更换首尾帧模型");
         }
-        List<String> referenceImages = parseJsonUrls(task.getReferenceImageUrls());
-        return referenceImages.isEmpty() ? null : referenceImages.get(0);
+        return GenerationConstraints.singleImage(task.getFirstFrameImageUrl(), parseJsonUrls(task.getReferenceImageUrls()));
     }
 
     public List<String> parseJsonUrls(String jsonUrls) {

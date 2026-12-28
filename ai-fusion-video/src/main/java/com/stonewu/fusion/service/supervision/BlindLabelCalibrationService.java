@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.mapper.supervision.BlindLabelMapper.Families;
 import com.stonewu.fusion.entity.supervision.MediaPrecheckEntity;
 import com.stonewu.fusion.entity.supervision.phase3a.PerformanceDialogueTrackEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.VocalActingScoreEntity;
@@ -58,7 +59,7 @@ public class BlindLabelCalibrationService {
     public record Result(String stratum, int sampleCount, Double falsePassRate, Double falseRejectRate, String state,
                          int positives, int negatives, Double fpUpper95, Double fnUpper95, int holdoutCount,
                          double holdoutCoverage, Double holdoutFp, Double holdoutFn, Double holdoutFpUpper95,
-                         Double holdoutFnUpper95, String evalVersion, String reviewMode) {
+                         Double holdoutFnUpper95, String evalVersion, String reviewMode, Families families) {
     }
 
     private void manager(long project, CanvasActor actor) {
@@ -78,7 +79,7 @@ public class BlindLabelCalibrationService {
     public List<Result> list(long project, CanvasActor actor) {
         manager(project, actor);
         String version = provider.evaluationVersion();
-        return labels.list(project, version).stream().map(c -> measure(c, version)).toList();
+        return labels.list(project, version).stream().map(c -> measure(project, c, version)).toList();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -110,7 +111,7 @@ public class BlindLabelCalibrationService {
         List<Result> results = new ArrayList<>();
         for (String key : keys) {
             labels.accumulate(project, key, label.truth(), predicted, version, held);
-            var result = measure(labels.lock(project, key, version), version);
+            var result = measure(project, labels.lock(project, key, version), version);
             labels.state(project, key, result.state());
             results.add(result);
         }
@@ -148,7 +149,16 @@ public class BlindLabelCalibrationService {
         return high;
     }
 
-    static Result measure(Counts c, String version) {
+    private Result measure(long project, Counts c, String version) {
+        var subset = new TreeMap<String, String>();
+        for (String axis : c.stratum().split("\\|")) {
+            int separator = axis.indexOf('=');
+            subset.put(axis.substring(0, separator), axis.substring(separator + 1));
+        }
+        return measure(c, version, labels.families(project, version, json.write(subset)));
+    }
+
+    static Result measure(Counts c, String version, Families families) {
         int negatives = c.samples() - c.positives();
         Double fp = negatives == 0 ? null : (double) c.falsePass() / negatives;
         Double fn = c.positives() == 0 ? null : (double) c.falseReject() / c.positives();
@@ -156,13 +166,19 @@ public class BlindLabelCalibrationService {
         int hn = c.heldSamples() - c.heldPositives();
         Double hfp = hn == 0 ? null : (double) c.heldFp() / hn;
         Double hfn = c.heldPositives() == 0 ? null : (double) c.heldFn() / c.heldPositives();
-        double coverage = (double) c.heldSamples() / c.samples();
-        qualified &= hn >= 2 && c.heldPositives() >= 2 && coverage >= 0.2
-                && negatives > hn && c.positives() > c.heldPositives() && hfp <= 0.05 && hfn <= 0.10;
+        double coverage = c.samples() == 0 ? 0.0 : (double) c.heldSamples() / c.samples();
+        Double fpUpper = upper95(c.falsePass(), negatives);
+        Double fnUpper = upper95(c.falseReject(), c.positives());
+        Double heldFpUpper = upper95(c.heldFp(), hn);
+        Double heldFnUpper = upper95(c.heldFn(), c.heldPositives());
+        qualified = qualified && hn >= 5 && c.heldPositives() >= 5 && coverage >= 0.2
+                && negatives > hn && c.positives() > c.heldPositives() && hfp <= 0.05 && hfn <= 0.10
+                && fpUpper <= 0.30 && fnUpper <= 0.35 && heldFpUpper <= 0.30 && heldFnUpper <= 0.35
+                && families.training() >= 2 && families.held() >= 2;
         return new Result(c.stratum(), c.samples(), fp, fn, qualified ? OPEN : LOCKED.equals(c.state()) ? LOCKED : DRIFT,
-                c.positives(), negatives, upper95(c.falsePass(), negatives), upper95(c.falseReject(), c.positives()),
-                c.heldSamples(), coverage, hfp, hfn, upper95(c.heldFp(), hn), upper95(c.heldFn(), c.heldPositives()),
-                version, qualified ? "AUTO_ELIGIBLE" : "HUMAN_REQUIRED");
+                c.positives(), negatives, fpUpper, fnUpper,
+                c.heldSamples(), coverage, hfp, hfn, heldFpUpper, heldFnUpper,
+                version, qualified ? "AUTO_ELIGIBLE" : "HUMAN_REQUIRED", families);
     }
 
     public boolean trusted(long project, long shot, Integer score) {
@@ -235,7 +251,7 @@ public class BlindLabelCalibrationService {
         var version = provider.evaluationVersion();
         for (String key : keys(strata)) {
             var current = labels.lock(project, key, version);
-            if (current == null || !OPEN.equals(current.state()) || !OPEN.equals(measure(current, version).state())) {
+            if (current == null || !OPEN.equals(current.state()) || !OPEN.equals(measure(project, current, version).state())) {
                 return false;
             }
         }

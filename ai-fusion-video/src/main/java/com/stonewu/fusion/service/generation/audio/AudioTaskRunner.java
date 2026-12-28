@@ -59,6 +59,16 @@ public class AudioTaskRunner {
         var input = json.read(task.getInputJson(), AudioTaskData.Input.class);
         var actor = new CanvasActor(task.getUserId(), task.getTeamId());
         var sources = new ArrayList<String>();
+        if (input.sampleMediaId() != null) {
+            GoogleAudioProtocol.requireVoiceReference(model, input, config);
+            var sample = resources.get(input.sampleMediaId(), actor);
+            if (task.getShotId() == null || !task.getProjectId().equals(sample.projectId())
+                    || sample.content().kind() != MediaKind.AUDIO || !"READY".equals(sample.state())) {
+                throw new BusinessException("当前项目的参考样音不可用");
+            }
+            sources.add(inputs.dataUri(MediaReference.of(sample.id()), actor, MediaKind.AUDIO,
+                    MediaIntakeService.MAX_UPLOAD_BYTES));
+        }
         for (String reference : input.media()) {
             var resource = resources.get(MediaReference.id(reference), actor);
             sources.add(inputs.dataUri(reference, actor, resource.content().kind(), MediaIntakeService.MAX_UPLOAD_BYTES));

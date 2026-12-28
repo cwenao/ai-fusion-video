@@ -379,6 +379,7 @@ class SupervisionPhase4bCapabilitiesIT {
         assertThat(dirEventCount).isEqualTo(1);
 
         // 7. 商业投放安全区预检 + 完整发行包（HUD 图 + 3 封面 + 3s 钩子导流片 MP4）
+        masterVideoId = SignedMasterFixture.render(context, projectId, ep1.getId(), masterVideoId, actor, 360, 640);
         JsonNode pkg = restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4b/release/bundle-package",
                 Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",
                         "masterVideoMediaId", masterVideoId, "coverTitle", "雨夜反击",

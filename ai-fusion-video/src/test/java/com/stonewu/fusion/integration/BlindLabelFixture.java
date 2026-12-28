@@ -55,15 +55,15 @@ class BlindLabelFixture {
     static void calibrate(ApplicationContext context, long project, long shot, String media, CanvasActor actor) {
         var labels = context.getBean(BlindLabelCalibrationService.class);
         var reports = context.getBean(VlmCriticReportMapper.class);
-        for (int i = 0; i < 20; i++) {
-            boolean pass = i >= 10;
+        for (int i = 0; i < 24; i++) {
+            boolean pass = i >= 12;
             var row = report(context, project, shot, media, pass);
-            // 独立历史族，正负各三族留出，最后一份仍指向待验镜头。
+            // 独立历史族，正负各九族留出，最后一份仍指向待验镜头。
             int family = i;
             do {
                 row.setAssetFamilyKey(context.getBean(CanvasJson.class).hash("历史素材族-" + family));
-                family += 20;
-            } while (BlindLabelCalibrationService.holdout(row.getAssetFamilyKey()) != (i % 10 < 3));
+                family += 24;
+            } while (BlindLabelCalibrationService.holdout(row.getAssetFamilyKey()) != (i % 12 < 9));
             reports.insert(row);
             labels.record(project, new BlindLabelCalibrationService.Label(row.getId(), pass, STRATA), actor);
         }

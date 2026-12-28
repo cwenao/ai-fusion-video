@@ -93,7 +93,7 @@ public class FrameSubtitleOcrVerifier implements SubtitleOcrVerifier {
     @Override
     public Reading read(Path video, long atMs, Region region) {
         if (!safe(region)) {
-            return new Reading("", 1);
+            return new Reading("", 0);
         }
         try {
             Path frame = Files.createTempFile("subtitle-", ".png");
@@ -101,16 +101,7 @@ public class FrameSubtitleOcrVerifier implements SubtitleOcrVerifier {
             try {
                 crop(video, atMs, region, frame);
                 run(List.of(engine, frame.toString(), frame.toString(), "-l", language, "--psm", "7", "tsv"));
-                var text = new StringBuilder();
-                double confidence = 1;
-                for (String line : Files.readAllLines(result)) {
-                    String[] fields = line.split("\t", 12);
-                    if (fields.length == 12 && "5".equals(fields[0])) {
-                        confidence = Math.min(confidence, Double.parseDouble(fields[10]) / 100);
-                        text.append(fields[11]);
-                    }
-                }
-                return new Reading(text.toString(), confidence);
+                return words(Files.readAllLines(result));
             } finally {
                 Files.deleteIfExists(frame);
                 Files.deleteIfExists(result);
@@ -118,5 +109,18 @@ public class FrameSubtitleOcrVerifier implements SubtitleOcrVerifier {
         } catch (IOException | NumberFormatException unavailable) {
             return new Reading("", -1);
         }
+    }
+
+    static Reading words(List<String> lines) {
+        var text = new StringBuilder();
+        double confidence = 1;
+        for (String line : lines) {
+            String[] fields = line.split("\t", 12);
+            if (fields.length == 12 && "5".equals(fields[0]) && !fields[11].isBlank()) {
+                confidence = Math.min(confidence, Double.parseDouble(fields[10]) / 100);
+                text.append(fields[11]);
+            }
+        }
+        return new Reading(text.toString(), text.isEmpty() ? 0 : confidence);
     }
 }

@@ -50,7 +50,7 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
     public String evaluationVersion() {
         var active = channel();
         String channel = active == null ? "local" : active.config().getId() + "|" + active.url() + "|" + active.model();
-        return "w72a-p2-f3-" + new CanvasJson(objectMapper).hash(channel);
+        return "w72a-p3-f4-" + new CanvasJson(objectMapper).hash(channel);
     }
 
     private Channel channel() {
@@ -198,16 +198,22 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                 }
                 var node = matches.size() == 1 ? matches.getFirst() : objectMapper.createObjectNode();
                 var time = node.path("evidenceTimestampSec");
-                String verdict = time.isNumber() && time.asDouble() >= 0 && time.asDouble() <= input.durationSec()
-                        ? node.path("verdict").asText() : "UNKNOWN";
+                boolean validTime = time.isNumber() && time.asDouble() >= 0 && time.asDouble() <= input.durationSec();
+                String verdict = validTime ? node.path("verdict").asText() : "UNKNOWN";
                 if ("FAIL".equals(verdict)) {
                     violated.add("TABOO:" + taboo.code());
                 } else if (!"PASS".equals(verdict)) {
                     missing.add("TABOO:" + taboo.code());
                     violated.add("TABOO_UNKNOWN:" + taboo.code());
                 }
-                tabooChecks.add(Map.of("code", taboo.code(), "label", taboo.label(), "verdict", verdict,
-                        "evidenceTimestampSec", time.asDouble() + input.offset()));
+                var result = new LinkedHashMap<String, Object>();
+                result.put("code", taboo.code());
+                result.put("label", taboo.label());
+                result.put("verdict", verdict);
+                if (validTime) {
+                    result.put("evidenceTimestampSec", time.asDouble() + input.offset());
+                }
+                tabooChecks.add(result);
             }
             if (!parsed.path("defectFrames").isArray()) {
                 missing.add("DEFECT_FRAMES");

@@ -1230,7 +1230,7 @@ public class AnimaticAndTimelineService {
                     projectId, finalMp4,
                     "rough-cut-manifest-" + manifest.id() + ".mp4",
                     "video/mp4", "p2a-roughcut", actor,
-                        ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO);
+                        ArtifactPurpose.PRE_PRODUCTION_GUIDE, MediaKind.VIDEO);
 
             return recordRoughCutRenderTx(projectId, manifest.id(), rcMedia.id(),
                     measuredTotal, manifest.videoClips().size(), timecodeMap, actor.userId());

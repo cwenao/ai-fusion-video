@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision;
 
+import cn.hutool.json.JSONUtil;
+import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -31,6 +33,7 @@ public class ShotExecutionCompiler {
     private final VocalActingScoreMapper scores;
     private final MediaResourceMapper resources;
     private final StoryboardItemMapper shots;
+    private final AssetItemMapper assetItems;
     private final PhysicalTabooMapper taboos;
     private final ShotExecutionCompileMapper records;
     private final CritiqueRulePromotionService rules;
@@ -42,6 +45,16 @@ public class ShotExecutionCompiler {
     public record Compilation(long project, long shot, List<String> images, List<VoiceCastBindingEntity> voices,
                               List<Constraint> constraints, String refPackDigest, String voiceBindingDigest,
                               String tabooConstraintDigest, String compiledDigest) {
+        public String apply(String prompt) {
+            if (constraints.isEmpty()) {
+                return prompt;
+            }
+            if (prompt == null || prompt.isBlank()) {
+                throw SupervisionException.invalid("请填写生成提示词");
+            }
+            return prompt + negative();
+        }
+
         public String negative() {
             return constraints.isEmpty() ? "" : "\n【强制禁止画面】\n" + String.join("\n", constraints.stream()
                     .map(c -> c.code() + " " + c.label()).toList());
@@ -54,8 +67,8 @@ public class ShotExecutionCompiler {
 
     public static Transport requireTransport(String protocol) {
         var transport = switch (protocol) {
-            case "agnes" -> Transport.NATIVE_AND_TEXT;
-            case "openai", "newapi", "agnes_25", "kling", "jimeng", "sora", "gemini", "vertex_ai", "volcengine", "dashscope", "dashscope_wan3",
+            case "agnes", "dashscope", "dashscope_wan3", "newapi", "sora", "kling", "jimeng" -> Transport.NATIVE_AND_TEXT;
+            case "openai", "agnes_25", "gemini", "vertex_ai", "volcengine",
                     "minimax_h3", "youkou", "apixo", "infistar_video", "metaso_video", "google_flow" -> Transport.STRUCTURED_TEXT;
             case null, default -> Transport.UNSUPPORTED;
         };
@@ -64,6 +77,16 @@ public class ShotExecutionCompiler {
                     "当前渠道无法承载强制禁忌，请更换模型", Map.of());
         }
         return transport;
+    }
+
+    public static Transport requireImageTransport(String protocol) {
+        return switch (protocol) {
+            case "dashscope" -> Transport.NATIVE_AND_TEXT;
+            case "openai", "agnes", "gemini", "vertex_ai", "volcengine", "google_flow", "minimax_h3_image",
+                    "apixo", "youkou" -> Transport.STRUCTURED_TEXT;
+            case null, default -> throw new SupervisionException(409, "MANDATORY_CONSTRAINT_UNSUPPORTED",
+                    "当前图片渠道无法承载强制禁忌，请更换模型", Map.of());
+        };
     }
 
     private String content(long project, String id, String kind) {
@@ -116,6 +139,16 @@ public class ShotExecutionCompiler {
                 speakers.add(line.getSpeakerCharacterId());
             }
         }
+        if (speakers.isEmpty()) {
+            var item = shots.selectById(shot);
+            for (long character : assetIds(item.getCharacterIds())) {
+                var part = assetItems.selectById(character);
+                if (part == null) {
+                    throw SupervisionException.invalid("出场角色已变化，请重新绑定");
+                }
+                speakers.add(part.getAssetId());
+            }
+        }
         var voices = casts.selectList(Wrappers.<VoiceCastBindingEntity>query().eq("project_id", project)
                 .orderByAsc("character_asset_id")).stream()
                 .filter(v -> speakers.isEmpty() || speakers.contains(v.getCharacterAssetId())).toList();
@@ -140,13 +173,25 @@ public class ShotExecutionCompiler {
                 ref, voice, taboo, json.hash(List.of(project, shot, ref, voice, taboo)));
     }
 
+    static SortedSet<Long> assetIds(String raw) {
+        var values = new TreeSet<Long>();
+        if (raw != null && !raw.isBlank()) {
+            for (var id : JSONUtil.parseArray(raw)) {
+                values.add(Long.parseLong(id.toString()));
+            }
+        }
+        return values;
+    }
+
     public String family(long shot) {
         StoryboardItem item = shots.selectById(shot);
-        if (item.getCharacterIds() != null && !item.getCharacterIds().isBlank()) {
-            var ids = json.read(item.getCharacterIds(), JsonNode.class);
-            if (!ids.isEmpty()) {
-                return json.hash(List.of("character", ids.get(0)));
-            }
+        var characters = assetIds(item.getCharacterIds());
+        if (!characters.isEmpty()) {
+            return json.hash(List.of("character", characters));
+        }
+        var props = assetIds(item.getPropIds());
+        if (!props.isEmpty()) {
+            return json.hash(List.of("prop", props));
         }
         return item.getStoryboardSceneId() == null ? json.hash(List.of("shot", shot))
                 : json.hash(List.of("scene", item.getStoryboardSceneId()));
@@ -179,10 +224,14 @@ public class ShotExecutionCompiler {
         if (c.voices().isEmpty()) {
             return new AudioTaskData.Input(text, List.of(), requested, null, null, null, c.compiledDigest());
         }
-        if (c.voices().size() != 1) {
+        var selected = c.voices();
+        if (selected.size() > 1) {
+            selected = selected.stream().filter(voice -> voice.getVoiceCode().equals(requested)).toList();
+        }
+        if (selected.size() != 1) {
             throw SupervisionException.invalid("请为镜头指定唯一对白角色");
         }
-        var v = c.voices().getFirst();
+        var v = selected.getFirst();
         return new AudioTaskData.Input(text, List.of(), v.getVoiceCode(), v.getSpeechRate(), v.getDefaultEmotion(),
                 v.getSampleMediaId(), c.compiledDigest());
     }

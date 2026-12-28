@@ -442,10 +442,25 @@ public class MediaPrecheckService {
             for (var check : compliance) {
                 defects.addAll(check.violations(req.projectId(), req.expectedDialogue()));
             }
-            var reading = ocr.read(file, durationMs / 2, new BoundedSelfHealService.Region(0.05, 0.65, 0.9, 0.3));
-            subtitleAlignment.put("ocrConfidence", reading.confidence());
-            subtitleAlignment.put("ocrText", reading.text());
-            if (reading.confidence() >= 0.85 && !normalizeText(req.expectedDialogue()).equals(normalizeText(reading.text()))) {
+            var region = new BoundedSelfHealService.Region(0.05, 0.65, 0.9, 0.3);
+            var readings = new ArrayList<SubtitleOcrVerifier.Reading>();
+            var text = new StringBuilder();
+            double confidence = 1;
+            String previous = "";
+            for (double ratio : List.of(0.2, 0.5, 0.8)) {
+                var reading = ocr.read(file, Math.round(durationMs * ratio), region);
+                readings.add(reading);
+                confidence = Math.min(confidence, reading.confidence());
+                String current = normalizeText(reading.text());
+                if (!current.equals(previous)) {
+                    text.append(current);
+                }
+                previous = current;
+            }
+            subtitleAlignment.put("ocrReadings", readings);
+            subtitleAlignment.put("ocrConfidence", confidence);
+            subtitleAlignment.put("ocrText", text.toString());
+            if (confidence >= 0.85 && !normalizeText(req.expectedDialogue()).equals(text.toString())) {
                 defects.add("SUBTITLE_OCR_MISMATCH");
             }
         }

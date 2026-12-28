@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.image.strategy.dashscope;
 
+import com.stonewu.fusion.service.generation.transport.GenerationConstraints;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import com.alibaba.cloud.ai.dashscope.api.DashScopeImageApi;
@@ -62,6 +63,11 @@ public class DashScopeImageStrategy implements ImageGenerationStrategy {
         JSONObject config = DashScopeGenerationSupport.parseModelConfig(model);
         int[] size = resolveDefaultSize(model, task);
         String sizeText = resolveSizeText(task, config, size[0], size[1]);
+        String negative = GenerationConstraints.negative(
+                firstNonBlank(config.getStr("negativePrompt"), config.getStr("negative_prompt")), task.getPrompt());
+        if (StrUtil.isNotBlank(negative)) {
+            config.set("negativePrompt", negative);
+        }
         var references = prepareReferenceImages(parseRefImageUrls(task.getRefImageUrls()));
         if (isLegacyPromptOnlyModel(code) && !references.isEmpty()) {
             throw new BusinessException("当前 DashScope 模型不支持参考图");
@@ -137,8 +143,8 @@ public class DashScopeImageStrategy implements ImageGenerationStrategy {
         if (StrUtil.isNotBlank(sizeText)) {
             builder.withSize(sizeText);
         }
-        if (imageUrls != null && imageUrls.size() == 1) {
-            builder.refImg(imageUrls.get(0));
+        if (imageUrls != null && !imageUrls.isEmpty()) {
+            builder.refImg(GenerationConstraints.singleImage(null, imageUrls));
         }
         String negativePrompt = firstNonBlank(
                 DashScopeGenerationSupport.getString(config, "negativePrompt"),

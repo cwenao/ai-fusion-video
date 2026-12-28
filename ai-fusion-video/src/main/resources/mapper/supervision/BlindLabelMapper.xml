@@ -31,6 +31,12 @@
             held_fn=IF(eval_version=#{version},held_fn,0)+VALUES(held_fn),
             state=IF(eval_version=#{version},state,'UNTRUSTED_LOCKED'), eval_version=#{version}
     </insert>
+    <select id="families" resultType="com.stonewu.fusion.mapper.supervision.BlindLabelMapper$Families">
+        SELECT COUNT(DISTINCT CASE WHEN holdout=0 THEN asset_family_key END) AS training,
+               COUNT(DISTINCT CASE WHEN holdout=1 THEN asset_family_key END) AS held
+        FROM afv_blind_label_sample
+        WHERE project_id=#{project} AND eval_version=#{version} AND JSON_CONTAINS(strata, #{subset})
+    </select>
     <sql id="counts">
         SELECT stratum,samples,positives,false_pass,false_reject,state,held_samples,held_positives,held_fp,held_fn
         FROM afv_blind_label_calibration WHERE project_id=#{project} AND eval_version=#{version}

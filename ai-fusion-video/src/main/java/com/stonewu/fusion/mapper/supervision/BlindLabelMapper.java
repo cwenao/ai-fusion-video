@@ -14,6 +14,11 @@ public interface BlindLabelMapper {
                   int heldSamples, int heldPositives, int heldFp, int heldFn) {
     }
 
+    record Families(int training, int held) {
+    }
+
+    Families families(long project, String version, String subset);
+
     int sample(long project, long report, String strata, boolean predicted, boolean truth, long actor,
                String version, String family, boolean held);
 
