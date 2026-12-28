@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.supervision.*;
 import com.stonewu.fusion.mapper.supervision.*;
-import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.repository.resource.ResourceReadRepository;
 import com.stonewu.fusion.service.canvas.*;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
@@ -34,7 +33,9 @@ public class CompliancePolicyService {
     private final CommercialProfileMapper profiles;
     private final DeliverySnapshotMapper snapshots;
     private final ProjectComplianceRoleMapper roles;
-    private final StoryboardItemMapper shots;
+    private final StoryboardMutationGateway gateway;
+    private final TargetLeaseService leases;
+    private final TargetGovernanceService governance;
     private final ResourceReadRepository resources;
     private final CanvasJson json;
 
@@ -231,12 +232,14 @@ public class CompliancePolicyService {
     public void register(long project, long shot, Provenance type) {
         charges.lockDispatch();
         owner(project);
-        if (!Objects.equals(resources.require(CanvasValueType.SHOT, shot, true).projectId(), project)) {
+        var current = resources.require(CanvasValueType.SHOT, shot, false);
+        if (!Objects.equals(current.projectId(), project)) {
             throw denied();
         }
-        var item = shots.selectById(shot);
-        item.setProvenanceType(type.name());
-        item.setVersion(item.getVersion() + 1);
-        shots.updateById(item);
+        gateway.lockContent(project, shot);
+        leases.requireWriteAllowed(project, TargetKinds.SHOT, shot, null);
+        governance.requireWritable(project, TargetKinds.SHOT, shot, false, false, null, false);
+        gateway.revise(project, shot, current.version(), Map.of("provenance_type", type.name()),
+                SecurityUtils.requireCurrentUserId());
     }
 }

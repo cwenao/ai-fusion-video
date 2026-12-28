@@ -20,3 +20,5 @@ profile、packCode、domainCode、roleCode、ruleGitCommitSha、effectiveDate、
 每条规则有唯一 code、type、pattern、when。EXACT 按原文匹配，REGEX、DOSAGE、COMPARISON、EFFICACY 按正则匹配。条件可选 ALWAYS、COMMERCIAL_AD、PURCHASE_LINK、AD_OR_LINK。pageContext.purchaseLink 为布尔值。mediaLicenses 按媒资编号索引，每项包含 verified、sha256、provenanceType。道具细节图须有实拍授权。
 
 含生成或混合片段须启用 GB_45438_2025，配置 contentProducer、explicitNoticeVerified、publishDeclarationVerified。直播电商 AI 人物声明另须 SAMR_ORDER_117_LIVE_AI_HUMAN 和 continuousNoticeVerified。配置与签收响应返回 legalDisclaimer 和 autoPublishEnabled。MCP 工具目录维持 211 项，未增加代理签收能力。
+
+来源登记经 StoryboardMutationGateway 写入，执行派发锁、治理闭包锁、租约和锁稿检查，统一维护版本、血缘与缓存。网关扫描和七项商业合规集成测试均已复验通过。

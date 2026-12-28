@@ -82,6 +82,7 @@ public class StoryboardMutationGateway {
 
     private Object previous(StoryboardItem shot, String column) {
         return switch (column) {
+            case "provenance_type" -> shot.getProvenanceType();
             case "video_prompt" -> shot.getVideoPrompt();
             case "duration" -> shot.getDuration();
             case "camera_movement" -> shot.getCameraMovement();
