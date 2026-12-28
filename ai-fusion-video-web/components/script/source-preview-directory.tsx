@@ -29,6 +29,9 @@ export function SourcePreviewDirectory({
   duplicateCount,
   onSelect,
 }: Props) {
+  // 虚拟列表按滚动位置读取可变实例，不能由 React Compiler 缓存。
+  "use no memo";
+
   const [query, setQuery] = useState("");
   const [onlyDuplicates, setOnlyDuplicates] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -48,6 +51,7 @@ export function SourcePreviewDirectory({
         : [];
     });
   }, [segments, query, filterDuplicates, repeated, existing]);
+  // eslint-disable-next-line react-hooks/incompatible-library -- 组件已用 use no memo 排除可变虚拟列表实例。
   const virtualizer = useVirtualizer({
     count: entries.length,
     getScrollElement: () => scrollRef.current,

@@ -13,7 +13,8 @@ const root = path.resolve(import.meta.dirname, "..");
 const shared = "components/dashboard/shared/";
 const cache = new Map();
 const mocks = new Map([
-  ["components/ui/button.tsx", { Button: ({ children, variant, size, ...props }) => React.createElement("button", props, children) }],
+  ["components/ui/button.tsx", { Button: ({ children, variant, size, ...props }) =>
+    React.createElement("button", { ...props, "data-variant": variant, "data-size": size }, children) }],
   [shared + "tool-call-json.tsx", { ToolCallJson: ({ code, label }) => React.createElement("pre", { "aria-label": label }, code) }],
   [shared + "tool-result-viewport.tsx", { ToolResultViewport: ({ children }) => children(false) }],
   [shared + "tool-approval-review.tsx", { ToolApprovalReviewContent: () => React.createElement("div", null, "审批摘要") }],

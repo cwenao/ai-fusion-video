@@ -19,7 +19,6 @@ import {
   type StoryboardEpisode,
 } from "@/lib/api/storyboard";
 import { useScriptMutations } from "./_components/use-script-mutations";
-import { useCommandRequestKey } from "@/hooks/use-command-request-key";
 import { EpisodeTree } from "./_components/episode-tree";
 import { ScriptWorkspaceActions } from "./_components/script-workspace-actions";
 import { SceneList } from "./_components/scene-list";
@@ -396,7 +395,6 @@ function ScriptWorkspace() {
     refreshScript,
     scrollToScene,
   });
-  const storyboardRebuildRequest = useCommandRequestKey();
 
   // ========== 分集 AI 解析 ==========
 
