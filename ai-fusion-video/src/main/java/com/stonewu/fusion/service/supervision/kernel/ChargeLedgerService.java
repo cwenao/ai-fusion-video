@@ -59,6 +59,18 @@ public class ChargeLedgerService {
         coordination.lockGenerationDispatch();
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockReservedForCancellation(long project, List<String> jobIds) {
+        lockDispatch();
+        ledger.selectList(Wrappers.<ChargeReservation>lambdaQuery()
+                        .select(ChargeReservation::getProjectId, ChargeReservation::getRunId)
+                        .eq(ChargeReservation::getProjectId, project)
+                        .eq(ChargeReservation::getStatus, "RESERVED")
+                        .in(ChargeReservation::getSubmissionKey, jobIds)
+                        .orderByAsc(ChargeReservation::getRunId))
+                .forEach(this::lockExisting);
+    }
+
     private void lockExisting(ChargeReservation row) {
         pools.selectByProjectIdForUpdate(row.getProjectId());
         if (row.getRunId() != null) {

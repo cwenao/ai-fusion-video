@@ -42,10 +42,11 @@ public class GenerationJobCommands {
     @CacheEvict(value = {"imageTask", "videoTask", "imageItems", "videoItems"}, allEntries = true)
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean cancel(GenerationKind kind, long taskId, CanvasActor actor) {
+        charges.lockDispatch();
         var submission = jobs.byTask(kind, taskId).orElseThrow(() ->
                 new GenerationJobException(409, "GENERATION_LEGACY_RECORD",
                         "此历史任务缺少可恢复执行记录，不能推断远端已取消"));
-        control(submission, actor);
+        control(submission, actor, true);
         submission = jobs.submission(submission.id());
         if (submission.cancelRequested() || jobs.jobs(submission.id()).stream()
                 .allMatch(RemoteGenerationJob::terminal)) {
@@ -58,6 +59,7 @@ public class GenerationJobCommands {
         for (var job : jobs.jobs(submission.id())) {
             if (job.phase().equals("NEW") && !job.state().equals("RUNNING") && !job.terminal()) {
                 remoteJobs.cancelQueued(job.id());
+                charges.releaseUnsent(job.id());
                 for (long itemId : job.itemIds()) {
                     itemStates.failPending(kind, itemId, "已取消排队");
                 }
@@ -70,9 +72,10 @@ public class GenerationJobCommands {
     @CacheEvict(value = {"imageTask", "videoTask", "imageItems", "videoItems"}, allEntries = true)
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void review(String jobId, Review decision, CanvasActor actor) {
+        charges.lockDispatch();
         var before = jobs.get(jobId);
         var submission = jobs.submission(before.submissionId());
-        control(submission, actor);
+        control(submission, actor, false);
         remoteJobs.lock(jobId);
         var job = jobs.get(jobId);
         if (decision.action() == null) {
@@ -111,7 +114,7 @@ public class GenerationJobCommands {
                 || !Objects.equals(submission.teamId(), actor.teamId())) {
             throw new GenerationJobException(403, "GENERATION_CONTROL_DENIED", "请核对候选所属项目");
         }
-        control(submission, actor);
+        control(submission, actor, false);
         var children = jobs.jobs(submissionId);
         if (children.size() != 1) {
             throw GenerationJobException.invalid("只能核对单条视频的回执");
@@ -185,13 +188,18 @@ public class GenerationJobCommands {
                         "actorUserId", actor.userId(), "note", note));
     }
 
-    private void control(GenerationSubmission submission, CanvasActor actor) {
+    private void control(GenerationSubmission submission, CanvasActor actor, boolean cancelling) {
         access.requireRead(submission.kind(), submission.taskId(), actor);
         if (submission.userId() != actor.userId()) {
             throw new GenerationJobException(403, "GENERATION_CONTROL_DENIED", "只能操作自己发起的生成任务");
         }
         if (submission.projectId() != null) {
             projects.lock(submission.projectId());
+            if (cancelling) {
+                // 全局槽已阻止新预占，先锁预算池和运行，再锁任务并按最新状态决定是否释放。
+                var ids = jobs.jobs(submission.id()).stream().map(RemoteGenerationJob::id).toList();
+                charges.lockReservedForCancellation(submission.projectId(), ids);
+            }
         }
         tasks.lock(submission.kind(), submission.taskId());
         submissions.lock(submission.id());

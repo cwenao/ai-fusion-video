@@ -515,7 +515,9 @@ public class ProductionPlans {
         });
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Object cancel(Scope s, String id, EditorProtocol.Cancel input) {
+        charges.lockDispatch();
         return db.commands.write(s, "take.cancel", List.of(id, input), () -> db.access.project(s, true), () -> {
             var row = db.checkVersion(db.candidate(s, id), new Version(id, input.expectedRevision()));
             if (row.getActorId() != s.user()) {

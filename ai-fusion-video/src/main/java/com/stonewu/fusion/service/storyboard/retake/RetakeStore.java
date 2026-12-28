@@ -22,6 +22,7 @@ import com.stonewu.fusion.service.resource.ResourceQueryService;
 import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
 import com.stonewu.fusion.service.resource.model.ResourceSnapshot;
 import com.stonewu.fusion.service.storyboard.ShotVideoState;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
@@ -37,6 +38,7 @@ import static com.stonewu.fusion.service.storyboard.retake.RetakeDraft.*;
 @Component
 @RequiredArgsConstructor
 class RetakeStore {
+    private final ChargeLedgerService charges;
     private final StoryboardRetakeMapper rows;
     private final CanvasAccessPolicy access;
     private final ResourceQueryService resources;
@@ -140,6 +142,9 @@ class RetakeStore {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RetakeDraft save(Request request, RetakeDraft prepared, Consumer<RetakeDraft> mutation) {
+        if (request.operation == RetakeOperation.CANCEL) {
+            charges.lockDispatch();
+        }
         var scope = request.scope;
         if (users.lockEnabled(scope.actor().userId()) == null) {
             throw new BusinessException(403, "当前账号不可用");

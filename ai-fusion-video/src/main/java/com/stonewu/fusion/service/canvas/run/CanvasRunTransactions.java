@@ -4,6 +4,7 @@ import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.repository.canvas.CanvasDocumentRepository;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.run.batch.CanvasBatchItems;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
@@ -26,6 +27,7 @@ import static com.stonewu.fusion.service.canvas.run.CanvasRunData.*;
 @Service
 @RequiredArgsConstructor
 public class CanvasRunTransactions {
+    private final ChargeLedgerService charges;
     private final CanvasRunRepository runs;
     private final CanvasDocumentRepository documents;
     private final CanvasAccessPolicy access;
@@ -37,6 +39,7 @@ public class CanvasRunTransactions {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @CacheEvict(value = "canvasRun", key = "#runId")
     public Claim schedule(String runId, String owner) {
+        charges.lockDispatch();
         Run run = lock(runId, true);
         if (run.status().terminal() || run.status() == State.QUEUED) {
             return null;

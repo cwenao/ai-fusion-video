@@ -111,7 +111,7 @@ class McpHandoverService {
                 .stream().anyMatch(ticket -> role(grant, ticket.getToRole(), ticket.getTaskRef(), ticket.getProductionRunId()));
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
     public ObjectNode execute(ProjectGrant grant, ObjectNode args) {
         charges.lockDispatch();
         String action = args.path("action").asText();

@@ -2,6 +2,15 @@ package com.stonewu.fusion.integration;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.stonewu.fusion.entity.ai.AiModel;
+import com.stonewu.fusion.entity.supervision.phase2b.ProductionRunEntity;
+import com.stonewu.fusion.mapper.supervision.DecisionInboxMapper;
+import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.generation.job.GenerationJobCommands;
+import com.stonewu.fusion.service.generation.job.GenerationJobRepository;
+import com.stonewu.fusion.service.supervision.kernel.EpisodeScheduleCircuitBreakerService.Plan;
 import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.entity.supervision.ChargeReconciliation;
@@ -68,6 +77,10 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
     @Autowired ChargeReconciliationMapper audits;
     @Autowired SeasonEpisodeDagNodeMapper nodes;
     @Autowired AgentHandoverMapper handovers;
+    @Autowired ProductionRunMapper runs;
+    @Autowired DecisionInboxMapper decisions;
+    @Autowired GenerationJobCommands commands;
+    @Autowired GenerationJobRepository jobs;
 
     @TestFactory
     List<DynamicTest> faults() {
@@ -78,7 +91,11 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
                 dynamicTest("05 受理断线只查单并冻结，迟到实扣人工核销", this::unknown),
                 dynamicTest("06 单条批量与统一意图并发", this::raceIntent),
                 dynamicTest("07 未签旧签与非管理员", this::signatures),
-                dynamicTest("08 活跃租约仅允许持有人删除", this::leaseDelete));
+                dynamicTest("08 活跃租约仅允许持有人删除", this::leaseDelete),
+                dynamicTest("09 创建交接遇到工期违约仍持久化停机决策", () -> deadline(false)),
+                dynamicTest("10 接受交接遇到工期违约仍持久化停机决策", () -> deadline(true)),
+                dynamicTest("11 同工序竞争、回执重放、即时撤权与定向交接", this::competeAndRevoke),
+                dynamicTest("12 排队分镜帧取消后归还预占并发布唯一终态", this::cancelQueuedFrame));
     }
 
     private static String key() {
@@ -94,7 +111,7 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
         var args = new HashMap<String, Object>(body);
         args.put("projectId", project);
         if (!List.of("generation_get", "media_get", "event_outbox_pull").contains(name)) {
-            args.put("requestId", key());
+            args.putIfAbsent("requestId", key());
         }
         return callMcpRpc(token, "tools/call", Map.of("name", "fusion_" + name, "arguments", args))
                 .required("structuredContent");
@@ -423,5 +440,167 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
         assertThat(call(second, project, "asset_batch_delete", args).at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
         data(call(credential, project, "asset_batch_delete", args));
         assertThat(assetMapper.selectById(id)).isNull();
+    }
+
+    private Map<String, Object> offer(Wave71bJourney j, String job) throws Exception {
+        String summary = "首帧已生成，请核验";
+        return Map.of("action", "CREATE", "summary", summary, "summaryDigest",
+                Wave71bJourney.sha(summary.getBytes(StandardCharsets.UTF_8)), "runId", j.run, "runEpoch", 1,
+                "taskRef", job, "toRole", "STORYBOARD", "evidenceVersion", 1);
+    }
+
+    private String checkout(Wave71bJourney j, String token, String worker) throws Exception {
+        var session = data(call(token, j.project, "work_claim", Map.of("tool", "fusion_workbench_checkout",
+                "holderId", worker, "arguments", Map.of("scopeTargetKey", "SHOT:" + j.shot, "stageCode", "SHOT_PLAN"))))
+                .required("session");
+        assertThat(session.required("stageCode").asText()).isEqualTo("SHOT_PLAN");
+        return session.at("/leaseTokens/0").asText();
+    }
+
+    private void deadline(boolean accepting) throws Exception {
+        String owner = clientCredentials.get(accepting ? 1 : 0);
+        try (var client = new Wave71bClient.Jdk(port, owner)) {
+            var j = new Wave71bJourney(client);
+            j.prepare(frame, wave);
+            var create = offer(j, frame(j));
+            j.event("MEDIA_GENERATION_TERMINAL");
+            JsonNode ticket = null;
+            String receiver = clientCredentials.get(5);
+            if (accepting) {
+                ticket = j.write("work_handover", create);
+                checkout(j, receiver, "receiver");
+            }
+            // 将实际运行的截止时间推进至过去，触发下一次业务入口的工期检查。
+            long runId = Long.parseLong(j.run);
+            var plan = new Plan(LocalDateTime.now().minusMinutes(1), 0.95, 0, 0, List.of());
+            runs.update(Wrappers.<ProductionRunEntity>lambdaUpdate().eq(ProductionRunEntity::getId, runId)
+                    .set(ProductionRunEntity::getScheduleJson, mapper.writeValueAsString(plan)));
+            var response = accepting
+                    ? call(receiver, j.project, "work_handover", Map.of("action", "ACCEPT",
+                            "handoverCode", ticket.required("handoverCode").asText()))
+                    : call(owner, j.project, "work_handover", create);
+            assertThat(response.at("/error/code").asText()).as(response.toString()).isEqualTo("SCHEDULE_DEADLINE_BREACH");
+            long decisionId = response.at("/error/details/decisionId").asLong();
+            assertThat(decisionId).isPositive();
+            var row = runs.selectById(runId);
+            assertThat(row.getStatus()).isEqualTo("PAUSED");
+            assertThat(row.getRunEpoch()).isEqualTo(2L);
+            assertThat(row.getHoldDecisionId()).isEqualTo(decisionId);
+            var decision = decisions.selectById(decisionId);
+            assertThat(decision).isNotNull();
+            assertThat(decision.getProjectId()).isEqualTo(Long.valueOf(j.project));
+            assertThat(decision.getCategory()).isEqualTo("SCHEDULE_DEADLINE_BREACH");
+            assertThat(decision.getStatus()).isEqualTo("PENDING");
+            assertThat(mapper.readTree(decision.getEvidenceJson()).required("runId").asLong()).isEqualTo(runId);
+            var tickets = handovers.selectList(Wrappers.<AgentHandover>lambdaQuery()
+                    .eq(AgentHandover::getProjectId, row.getProjectId()));
+            if (accepting) {
+                assertThat(tickets).singleElement().satisfies(t -> assertThat(t.getStatus()).isEqualTo("OPEN"));
+            } else {
+                assertThat(tickets).isEmpty();
+            }
+        }
+    }
+
+    private void replay(String token, String project, Map<String, ?> args, JsonNode original) throws Exception {
+        var retry = data(call(token, project, "work_handover", args));
+        assertThat(original.required("replayed").asBoolean()).isFalse();
+        assertThat(retry.required("replayed").asBoolean()).isTrue();
+        ObjectNode expected = original.deepCopy();
+        expected.put("replayed", true);
+        assertThat(retry).isEqualTo(expected);
+    }
+
+    private void competeAndRevoke() throws Exception {
+        String owner = clientCredentials.get(2);
+        String a = clientCredentials.get(3);
+        String b = clientCredentials.get(4);
+        try (var client = new Wave71bClient.Jdk(port, owner)) {
+            var j = new Wave71bJourney(client);
+            j.prepare(frame, wave);
+            String job = frame(j);
+            j.event("MEDIA_GENERATION_TERMINAL");
+            var create = offer(j, job);
+            var open = j.write("work_handover", create);
+            // 工作台授予查单范围，写租约互斥。A 释放写租约后保留工序会话，B 再检出同一镜头。
+            String lease = checkout(j, a, "A");
+            data(call(a, j.project, "governance_lease_release", Map.of("holderId", "A", "leaseToken", lease)));
+            checkout(j, b, "B");
+            String code = open.required("handoverCode").asText();
+            for (String receiver : List.of(a, b)) {
+                assertThat(data(call(receiver, j.project, "work_handover", Map.of("action", "GET", "handoverCode", code)))
+                        .required("status").asText()).isEqualTo("OPEN");
+            }
+            var accept = Map.of("action", "ACCEPT", "handoverCode", code, "requestId", key());
+            List<JsonNode> results = race(List.of(() -> call(a, j.project, "work_handover", accept),
+                    () -> call(b, j.project, "work_handover", accept)));
+            int winner = results.getFirst().required("ok").asBoolean() ? 0 : 1;
+            String receiver = List.of(a, b).get(winner);
+            var accepted = data(results.get(winner));
+            denied(results.get(1 - winner));
+            assertThat(accepted.required("status").asText()).isEqualTo("ACCEPTED");
+            assertThat(accepted.required("receiptDigest").asText()).hasSize(64);
+            var query = Map.of("jobId", job);
+            data(call(receiver, j.project, "generation_get", query));
+            denied(call(List.of(a, b).get(1 - winner), j.project, "generation_get", query));
+            var cancel = Map.of("action", "CANCEL", "handoverCode", code, "requestId", key());
+            var cancelled = data(call(owner, j.project, "work_handover", cancel));
+            assertThat(cancelled.required("status").asText()).isEqualTo("CANCELLED");
+            denied(call(receiver, j.project, "generation_get", query));
+            replay(receiver, j.project, accept, accepted);
+            replay(owner, j.project, cancel, cancelled);
+            denied(call(receiver, j.project, "generation_get", query));
+
+            var directed = new HashMap<>(create);
+            directed.put("toPrincipalKey", accepted.required("acceptedByPrincipalKey").asText());
+            var target = j.write("work_handover", directed);
+            var directedAccept = Map.of("action", "ACCEPT", "handoverCode", target.required("handoverCode").asText());
+            denied(call(List.of(a, b).get(1 - winner), j.project, "work_handover", directedAccept));
+            data(call(receiver, j.project, "work_handover", directedAccept));
+        }
+    }
+
+    private void cancelQueuedFrame() throws Exception {
+        try (var occupying = new Wave71bClient.Jdk(port, clientCredentials.get(3));
+             var queued = new Wave71bClient.Jdk(port, clientCredentials.get(4))) {
+            var first = new Wave71bJourney(occupying);
+            var next = new Wave71bJourney(queued);
+            first.prepare(frame, wave);
+            next.prepare(frame, wave);
+            long projectId = Long.parseLong(next.project);
+            var model = models.selectById(imageModel);
+            // 让另一个项目实际占满通道，保证本项目已提交预占、尚未外发。
+            models.update(Wrappers.<AiModel>lambdaUpdate().eq(AiModel::getId, model.getId())
+                    .set(AiModel::getMaxConcurrency, 1));
+            imageEntered = new CountDownLatch(1);
+            imageGate = new CountDownLatch(1);
+            try {
+                frame(first);
+                assertThat(imageEntered.await(12, TimeUnit.SECONDS)).isTrue();
+                String id = frame(next);
+                var job = jobs.get(id);
+                assertThat(job.phase()).isEqualTo("NEW");
+                assertThat(job.state()).isIn("QUEUED", "READY");
+                var reservation = charges.find(id);
+                assertThat(reservation.getStatus()).isEqualTo("RESERVED");
+                assertThat(reservation.getQuoteUpperBound()).isPositive();
+                assertThat(budgets.getBudgetStatus(projectId).consumedUnits()).isEqualTo(reservation.getQuoteUpperBound());
+                var submission = jobs.submission(job.submissionId());
+                var actor = new CanvasActor(actorId, null);
+                assertThat(commands.cancel(submission.kind(), submission.taskId(), actor)).isTrue();
+                assertThat(charges.find(id).getStatus()).isEqualTo("RELEASED");
+                assertThat(budgets.getBudgetStatus(projectId).consumedUnits()).isZero();
+                var terminal = next.event("MEDIA_GENERATION_TERMINAL");
+                assertThat(terminal.required("jobId").asText()).isEqualTo(id);
+                assertThat(terminal.required("terminalStatus").asText()).isEqualTo("CANCELLED");
+                assertThat(commands.cancel(submission.kind(), submission.taskId(), actor)).isFalse();
+                assertThat(countEvents(projectId, "MEDIA_GENERATION_TERMINAL")).isOne();
+            } finally {
+                imageGate.countDown();
+                models.update(Wrappers.<AiModel>lambdaUpdate().eq(AiModel::getId, model.getId())
+                        .set(AiModel::getMaxConcurrency, model.getMaxConcurrency()));
+            }
+            assertThat(first.event("MEDIA_GENERATION_TERMINAL").required("terminalStatus").asText()).isEqualTo("SUCCEEDED");
+        }
     }
 }

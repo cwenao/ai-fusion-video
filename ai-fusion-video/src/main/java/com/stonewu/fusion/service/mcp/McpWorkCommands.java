@@ -31,8 +31,7 @@ class McpWorkCommands {
 
     ObjectNode execute(McpProjectTool tool, ProjectGrant grant, ObjectNode args) {
         long project = grant.projectId();
-        if (tool == McpProjectTool.WORK_HANDOVER && args.hasNonNull("action")
-                && !"CREATE".equals(args.path("action").asText())) {
+        if (tool == McpProjectTool.WORK_HANDOVER && "GET".equals(args.path("action").asText())) {
             return handovers.execute(grant, args);
         }
         int version = args.path("expectedVersion").asInt();
@@ -68,7 +67,7 @@ class McpWorkCommands {
                 yield result;
             }
             case WORK_HANDOVER -> {
-                if ("CREATE".equals(args.path("action").asText())) {
+                if (args.hasNonNull("action")) {
                     yield handovers.execute(grant, args);
                 }
                 String digest = McpProjectCredentials.digest(args.path("summary").asText());
