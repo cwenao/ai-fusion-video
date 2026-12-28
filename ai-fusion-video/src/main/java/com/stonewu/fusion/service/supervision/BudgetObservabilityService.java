@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.supervision;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.asset.Asset;
@@ -41,6 +42,7 @@ import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -58,6 +60,7 @@ public class BudgetObservabilityService {
     };
 
     private final ProjectBudgetMapper budgetMapper;
+    private final ChargeLedgerService charges;
     private final ComputeLedgerMapper ledgerMapper;
     private final DecisionInboxMapper decisionMapper;
     private final TargetGovernanceMapper governanceMapper;
@@ -254,14 +257,22 @@ public class BudgetObservabilityService {
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public BudgetStatus checkAndConsume(Long projectId, String operationType, int targetCount,
                                         String runId, String requestId, Long actorId) {
+        return checkAndConsume(projectId, operationType, targetCount, runId, requestId, actorId, Set.of());
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public BudgetStatus checkAndConsume(Long projectId, String operationType, int targetCount, String runId,
+                                        String requestId, Long actorId, Set<String> targets) {
         if (projectId == null) {
             return null;
         }
+        charges.lockDispatch();
         int safeCount = Math.max(1, targetCount);
         ProjectBudgetEntity budget = lockBudgetForUpdate(projectId);
         if (runId != null && !runId.isBlank() && isRunAlreadyCharged(projectId, runId)) {
             return getBudgetStatus(projectId);
         }
+        charges.requireAvailable(budget, targets);
         int unitCost = "STORYBOARD_VIDEO".equalsIgnoreCase(operationType)
                 ? (budget.getVideoUnitCost() == null ? 50 : budget.getVideoUnitCost())
                 : (budget.getImageUnitCost() == null ? DEFAULT_IMAGE_COST : budget.getImageUnitCost());

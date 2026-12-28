@@ -85,7 +85,8 @@ final class CanvasSelectedShotsScenario extends ChatModelBase {
                 var operations = new ArrayList<Object>();
                 for (int index = 0; index < 2; index++) {
                     operations.add(node("$generate" + index, "videoGeneration", "雨夜视频 " + index,
-                            Map.of("modelId", videoModel, "duration", 4, "count", 1, "resolution", "1280x720", "ratio", "16:9"), 440, index * 360));
+                            Map.of("modelId", videoModel, "shotId", body(details.get(index)).required("id").asLong(),
+                                    "duration", 4, "count", 1, "resolution", "1280x720", "ratio", "16:9"), 440, index * 360));
                     operations.add(node("$old" + index, "video", "修改前视频 " + index,
                             Map.of("resourceId", body(details.get(index)).path("videoUrl").asText().substring("media://".length())), 840, index * 360));
                     operations.add(edge("$prompt" + index, selected.get(index).path("id").asText(), "prompt", "$generate" + index, "prompt"));

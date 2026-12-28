@@ -306,7 +306,7 @@ public class AnimaticAndTimelineService {
             int clipCount,
             List<TimecodeEntry> timecodeMap,
             Long animaticDecisionId,
-            boolean animaticApproved) {
+            boolean animaticApproved, Integer targetVersion) {
     }
 
     public record PreVideoReadinessView(
@@ -1328,7 +1328,7 @@ public class AnimaticAndTimelineService {
             boolean approved = manifest.getAnimaticApproved() != null && manifest.getAnimaticApproved() == 1;
             return new AnimaticRenderResult(
                     manifestId, job.getId(), animaticMediaId, round3(totalDurationSec),
-                    clipCount, timecodeMap, decisionId, approved);
+                    clipCount, timecodeMap, decisionId, approved, manifest.getVersion());
         });
     }
 

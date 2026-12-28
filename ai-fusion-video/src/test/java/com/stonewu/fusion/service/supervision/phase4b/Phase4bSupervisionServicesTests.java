@@ -83,7 +83,7 @@ class Phase4bSupervisionServicesTests {
     private final CanvasJson json = new CanvasJson(new ObjectMapper());
 
     @Test
-    void everyStageMapsToDeterministicCuratedToolWhitelistOfSixToTenTools() {
+    void everyStageMapsToItsBoundedProductionWhitelist() {
         assertThat(AgentWorkbenchAndWorldContinuityService.STAGE_CURATED_TOOLS.keySet())
                 .containsExactlyInAnyOrder(
                         "SCRIPT", "ASSET_ANCHOR", "SHOT_PLAN", "VIDEO_PROMPT",
@@ -91,8 +91,9 @@ class Phase4bSupervisionServicesTests {
         for (Map.Entry<String, List<String>> entry :
                 AgentWorkbenchAndWorldContinuityService.STAGE_CURATED_TOOLS.entrySet()) {
             assertThat(entry.getValue())
-                    .as("stage %s whitelist size must stay compact (6..10)", entry.getKey())
-                    .hasSizeBetween(6, 10);
+                    .as("工序 %s 的工具范围", entry.getKey())
+                    .hasSizeBetween(10, 15)
+                    .doesNotContain("fusion_attention_triage_decide", "fusion_executive_brief_choose_option");
             assertThat(entry.getValue()).doesNotHaveDuplicates();
         }
     }

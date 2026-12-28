@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.generation.audio;
 
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.kernel.ProviderBilling;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.json.JSONObject;
@@ -47,6 +48,7 @@ public class AudioTaskRunner {
     private final MediaIntakeService intake;
     private final CanvasJson json;
     private final ChargeLedgerService charges;
+    private final ProviderBilling billing;
     private final AudioTaskRepository tasks;
 
     public AudioTaskData.Received submit(AudioTask task) {
@@ -71,8 +73,21 @@ public class AudioTaskRunner {
                 : google.modelUrl(api, model.getCode(), spec.operation());
         var request = google.post(api, endpoint, spec.body());
         begin(task, input);
-        var response = google.execute(api, request);
-        return new AudioTaskData.Received(spec.operation(), response.toString());
+        boolean billable = task.getProjectId() != null && config.getBool("submissionBilling", false)
+                && google.developerApi(api);
+        try {
+            var response = billable ? ProviderBilling.submit(api, task.getId(), () -> google.execute(api, request))
+                    : google.execute(api, request);
+            if (billable) {
+                billing.verify(api, config.toString(), task.getId(), false);
+            }
+            return new AudioTaskData.Received(spec.operation(), response.toString());
+        } catch (RuntimeException failure) {
+            if (task.getProjectId() != null) {
+                billing.verify(api, billable ? config.toString() : null, task.getId(), true);
+            }
+            throw failure;
+        }
     }
 
 

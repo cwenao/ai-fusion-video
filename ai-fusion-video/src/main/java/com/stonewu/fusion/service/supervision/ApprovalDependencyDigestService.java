@@ -42,6 +42,8 @@ import com.stonewu.fusion.mapper.supervision.phase3a.PerformanceDialogueTrackMap
 import com.stonewu.fusion.mapper.supervision.phase3b.AutonomyGovernancePolicyMapper;
 import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.SceneAcousticRigMapper;
+import com.stonewu.fusion.mapper.supervision.phase4a.TableReadSessionMapper;
+import com.stonewu.fusion.mapper.supervision.phase2a.TimelineManifestMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.ShotReferencePackMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.VisualAnchorMatrixMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.VocalActingScoreMapper;
@@ -84,6 +86,8 @@ public class ApprovalDependencyDigestService {
     private final PromptShotSpecMapper prompts;
     private final VlmCriticReportMapper critics;
     private final MediaPrecheckMapper checks;
+    private final TableReadSessionMapper tableReads;
+    private final TimelineManifestMapper manifests;
     private final VocalActingScoreMapper scores;
     private final SceneAcousticRigMapper acoustics;
     private final VoiceDialogueAudioMapper dialogue;
@@ -102,7 +106,16 @@ public class ApprovalDependencyDigestService {
 
         public void require(Integer version, String digest) {
             if (!matches(version, digest)) {
-                throw stale();
+                var details = new LinkedHashMap<String, Object>();
+                details.put("currentVersion", targetVersion);
+                details.put("currentDigest", dependencyDigest);
+                if (version != null) {
+                    details.put("expectedVersion", version);
+                }
+                if (digest != null) {
+                    details.put("expectedDigest", digest);
+                }
+                throw new SupervisionException(409, "APPROVAL_EVIDENCE_STALE", "审批依据已变化或缺失，请重新审阅", details);
             }
         }
     }
@@ -416,6 +429,28 @@ public class ApprovalDependencyDigestService {
     private Evidence decision(DecisionInboxEntity row, List<Long> ids, String run) {
         long project = row.getProjectId();
         String kind = row.getTargetKind();
+        if (row.getReviewRunId() != null && "TABLE_READ".equals(row.getCategory())) {
+            var session = tableReads.selectForUpdate(project, row.getTargetId());
+            if (session == null || session.getTargetVersion() == null || session.getRenderedAudioMediaId() == null
+                    || !Integer.valueOf(1).equals(session.getGatePassed())) {
+                throw stale();
+            }
+            var live = audio(project, session.getEpisodeId(), session.getRenderedAudioMediaId(), session.getTargetVersion());
+            live.require(session.getTargetVersion(), session.getDependencyDigest());
+            return live;
+        }
+        if (row.getReviewRunId() != null && "ANIMATIC_PRE_VIZ".equals(row.getCategory())) {
+            var proof = json.read(row.getEvidenceJson(), JsonNode.class);
+            var manifest = manifests.selectById(proof.path("manifestId").asLong());
+            if (manifest == null || manifest.getProjectId() != project || manifest.getAnimaticMediaId() == null
+                    || !manifest.getAnimaticMediaId().equals(proof.path("animaticMediaId").asText())
+                    || row.getId() != null && !row.getId().equals(manifest.getAnimaticDecisionId())) {
+                throw stale();
+            }
+            var base = target(project, kind, row.getTargetId(), run);
+            return evidence(EPISODE_CUT, project, manifest.getVersion(), List.of(base.dependencyDigest(),
+                    manifest.getId(), fingerprint(project, manifest.getAnimaticMediaId()), manifest.getVideoClipsJson()));
+        }
         if ("BUDGET_EXCEEDED".equals(row.getCategory())) {
             var budget = project(budgets, project);
             return evidence(BUDGET_QUOTA, project, budget.isEmpty() ? 0 : budget.getFirst().getVersion(),
@@ -490,7 +525,10 @@ public class ApprovalDependencyDigestService {
             budgets.selectByProjectIdForUpdate(row.getProjectId());
             pools.selectByProjectIdForUpdate(row.getProjectId());
         }
-        if (!current(row, ids)) {
+        var live = decision(row, ids);
+        live.require(row.getTargetVersion(), row.getDependencyDigest());
+        if (!live.scope().name().equals(row.getApprovalScope()) || row.getEvidenceSnapshotJson() == null
+                || !json.hash(json.read(row.getEvidenceSnapshotJson(), JsonNode.class)).equals(row.getDependencyDigest())) {
             throw stale();
         }
     }

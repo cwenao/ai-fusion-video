@@ -36,13 +36,18 @@ public final class ShotVideoState {
 
     public static void requireEditable(JsonNode shot) {
         if (shot.path(LOCKED).asBoolean()) {
-            throw locked(shot.path("id").longValue());
+            throw locked(shot.path("id").longValue(), shot.hasNonNull("version") ? shot.get("version").asInt() : null);
         }
     }
 
     public static CanvasException locked(long shotId) {
+        return locked(shotId, null);
+    }
+
+    static CanvasException locked(long shotId, Integer version) {
         return new CanvasException(409, CanvasErrorCode.VIDEO_LOCKED,
-                "镜头 #" + shotId + " 的视频已锁定，请先解锁", Map.of("shotId", shotId));
+                "镜头 #" + shotId + " 的视频已锁定，请先解锁", version == null ? Map.of("shotId", shotId)
+                        : Map.of("shotId", shotId, "lockedVersion", version));
     }
 
     /** 调用方持有镜头行锁。换片与复审必须和内容写入共用同一个版本。 */

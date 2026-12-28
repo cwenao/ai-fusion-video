@@ -42,6 +42,11 @@ public class McpProjectCredentials {
     private final McpProjectCredentialMapper credentials;
     private final CanvasAccessPolicy access;
 
+    List<String> activeStages(Grant grant, long project) {
+        return credentials.activeStages(project,
+                new ExecutionPrincipal(grant.actor().userId(), grant.actor().teamId(), grant.credentialId()).key());
+    }
+
     public record Grant(String credentialId, long projectId, CanvasActor actor, String scope) {
         public boolean canWrite() {
             return READ_WRITE.equals(scope);
@@ -191,12 +196,16 @@ public class McpProjectCredentials {
         access.requireProjectEditor(projectId, actor);
     }
 
-    public void requireConnection(Grant grant) {
+    public Grant requireConnection(Grant grant) {
         if (grant.projectId() == ALL_PROJECTS_ID) {
             access.requireActorScope(grant.actor());
         } else {
             access.requireProject(grant.projectId(), grant.actor());
+            if (grant.canWrite() && !access.canEditProject(grant.projectId(), grant.actor())) {
+                return new Grant(grant.credentialId(), grant.projectId(), grant.actor(), READ);
+            }
         }
+        return grant;
     }
 
     void requireCreation(Grant grant) {

@@ -16,6 +16,7 @@ import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
 import java.util.Map;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
 import java.util.Set;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -311,6 +312,7 @@ public class PaidDispatchService {
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
     public GenerationAttemptRepository.Attempt beginSubmission(GenerationSubmission submission,
             RemoteGenerationJob job, GenerationPreparedRequest request) {
+        charges.lockDispatch();
         var binding = beforeSend(submission, job);
         if (submission.projectId() != null) {
             reserve(submission, job, binding, true);
@@ -418,11 +420,17 @@ public class PaidDispatchService {
         Long runId = binding.hasNonNull("productionRunId") ? binding.get("productionRunId").asLong() : null;
         Long epoch = binding.hasNonNull("runEpoch") ? binding.get("runEpoch").asLong() : null;
         String target = "prompt:" + json.hash(binding.path("prompt"));
+        var covered = new HashSet<String>();
+        for (var plan : binding.path("plans")) {
+            covered.add("shotId:" + json.hash(plan.required("shotId").asLong()));
+        }
         for (String field : List.of("shotId", "guideShotId", "assetItemId", "guideAssetItemId", "productionShots")) {
             if (binding.hasNonNull(field)) {
                 target = field + ":" + json.hash(binding.get(field));
-                if ("guideShotId".equals(field)) {
-                    target += ":" + binding.path("guideFrame").asText();
+                if ("guideShotId".equals(field) || "shotId".equals(field)) {
+                    target = "shotId:" + json.hash(binding.get(field).asLong());
+                } else if ("guideAssetItemId".equals(field) || "assetItemId".equals(field)) {
+                    target = "assetItemId:" + json.hash(binding.get(field).asLong());
                 }
                 break;
             }
@@ -447,7 +455,7 @@ public class PaidDispatchService {
         var intent = new ChargeLedgerService.Intent(submission.projectId(), runId, epoch, job.id(), target,
                 submission.kind().name(), bound, submission.userId());
         if (begin) {
-            charges.reserveAndBegin(intent, binding.path("prepaidRun").textValue());
+            charges.reserveAndBegin(intent, binding.path("prepaidRun").textValue(), covered);
         } else {
             charges.reserve(intent, null);
         }

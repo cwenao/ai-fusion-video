@@ -168,6 +168,7 @@ class McpProjectGeneration {
                     ? prepareVoice(grant, args, shotId, run, epoch, request, purpose) : null;
             try {
                 return tx.execute(status -> {
+                    charges.lockDispatch();
                     dispatchGuard.requireOpen();
                     budgets.ensurePool(project);
                     budgets.selectByProjectIdForUpdate(project);
@@ -211,8 +212,13 @@ class McpProjectGeneration {
                 });
             } catch (RunEpochService.Held hold) {
                 // 入队、预算和一次性授权一并回滚后，再在同一代次持久化停机裁决。
-                throw tx.execute(status -> epochs.suspend(project, epochs.lock(project, run, epoch),
-                        hold.getErrorCode(), grant.actor().userId()));
+                throw tx.execute(status -> {
+                    charges.lockDispatch();
+                    budgets.ensurePool(project);
+                    budgets.selectByProjectIdForUpdate(project);
+                    return epochs.suspend(project, epochs.lock(project, run, epoch),
+                            hold.getErrorCode(), grant.actor().userId());
+                });
             }
         });
     }
@@ -330,10 +336,15 @@ class McpProjectGeneration {
         }
         String opType = scope.pipeline() == ProjectMediaPipeline.ASSET ? "ASSET_IMAGE" : "STORYBOARD_VIDEO";
         try {
+            var targets = new LinkedHashSet<String>();
+            for (long targetId : scope.targetIds()) {
+                targets.add(targetKind + "Id:" + json.hash(targetId));
+            }
             budgetService.checkAndConsume(grant.projectId(), opType, scope.targetIds().size(), runId,
-                    rawRequestId, grant.actor().userId());
+                    rawRequestId, grant.actor().userId(), targets);
         } catch (SupervisionException failure) {
-            if (scope.productionRunId() != null && "BUDGET_EXCEEDED".equals(failure.getErrorCode())) {
+            if (scope.productionRunId() != null && "BUDGET_EXCEEDED".equals(failure.getErrorCode())
+                    && failure.getDetails().containsKey("decisionId")) {
                 epochs.pauseForBudget(grant.projectId(), scope.productionRunId(), scope.runEpoch(),
                         Long.parseLong(failure.getDetails().get("decisionId").toString()));
             }

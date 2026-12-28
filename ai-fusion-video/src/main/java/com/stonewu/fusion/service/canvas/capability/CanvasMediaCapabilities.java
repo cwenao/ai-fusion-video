@@ -88,7 +88,8 @@ final class CanvasMediaCapabilities {
     }
 
     private static Map<String, CanvasConfigField> videoFields() {
-        return fields(field("modelId", integer(1, MAX_SAFE_ID, false)), field("prompt", text(32000)),
+        return fields(field("modelId", integer(1, MAX_SAFE_ID, false)), field("shotId", integer(1, MAX_SAFE_ID, false)),
+                field("prompt", text(32000)),
                 field("additionalPrompt", text(32000)),
                 field("ratio", text(32)), field("resolution", text(64)), field("duration", integer(-1, 3600, false)),
                 field("count", integer(1, 64, false)), field("seed", integer(-1, MAX_SAFE_ID, false)),

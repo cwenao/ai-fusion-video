@@ -38,10 +38,10 @@ class McpProjectPhase5UnifiedToolsTests {
         var json = new CanvasJson(new ObjectMapper());
         var schemas = new McpProjectToolSchemas(new CanvasMcpSchemas(), json);
         var tools = Arrays.stream(McpProjectTool.values()).map(McpProjectTool::toolName).toList();
-        assertThat(tools).hasSize(201).doesNotHaveDuplicates()
+        assertThat(tools).hasSize(210).doesNotHaveDuplicates()
                 .contains("fusion_project_create", "fusion_storyboard_frame_generate", "fusion_dialogue_tts_submit");
         var supervision = tools.subList(tools.indexOf("fusion_governance_state_get"), tools.size());
-        assertThat(supervision).hasSize(126);
+        assertThat(supervision).hasSize(135);
         var phase5 = Arrays.stream(McpProjectTool.values())
                 .filter(t -> McpProjectPhase5aSchemas.handles(t) || McpProjectPhase5bSchemas.handles(t)).toList();
         assertThat(phase5).hasSize(14);
@@ -51,11 +51,15 @@ class McpProjectPhase5UnifiedToolsTests {
         assertThat(profiles).hasSize(7);
         var discoverable = new HashSet<String>();
         profiles.forEach((stage, profile) -> {
-            assertThat(profile).as(stage).hasSize(10).doesNotHaveDuplicates().isSubsetOf(tools);
+            assertThat(profile).as(stage).hasSizeBetween(10, 18).doesNotHaveDuplicates().isSubsetOf(tools);
             discoverable.addAll(profile);
         });
         for (var tool : phase5) {
-            assertThat(discoverable).contains(tool.toolName());
+            if (tool == McpProjectTool.ATTENTION_TRIAGE_DECIDE) {
+                assertThat(discoverable).doesNotContain(tool.toolName());
+            } else {
+                assertThat(discoverable).contains(tool.toolName());
+            }
             var wire = schemas.contract(tool).wire();
             if (tool.write) {
                 assertThat(wire).contains("requestId", "holderId", "dispatchId");
@@ -65,7 +69,7 @@ class McpProjectPhase5UnifiedToolsTests {
         }
         assertThat(profiles.get("SCRIPT")).contains("fusion_script_ir_compile_and_gate", "fusion_script_ir_lock_and_derive");
         assertThat(profiles.get("SURGICAL_REPAIR")).contains("fusion_attention_triage_build",
-                "fusion_attention_triage_decide", "fusion_canvas_redline_to_prescription");
+                "fusion_self_heal", "fusion_canvas_redline_to_prescription");
         assertThat(profiles.get("ASSET_ANCHOR")).contains("fusion_studio_ip_vault_fork", "fusion_season_canon_handover");
 
         String skill = Files.readString(Path.of("../.agents/skills/fusion-multi-model-orchestration/SKILL.md"));

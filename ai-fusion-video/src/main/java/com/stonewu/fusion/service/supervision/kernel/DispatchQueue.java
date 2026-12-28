@@ -86,15 +86,17 @@ public class DispatchQueue {
         return plans.selectOne(Wrappers.<DispatchPlan>lambdaQuery().eq(DispatchPlan::getJobId, job));
     }
 
+    // 过期领取可在本事务内直接终结并退款。所有状态变更必须先锁全局槽，再锁计划行。
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public DispatchPlan claim(String kind) {
+        charges.lockDispatch();
         var now = LocalDateTime.now();
         var plan = plans.selectOne(Wrappers.<DispatchPlan>lambdaQuery().eq(DispatchPlan::getKind, kind)
                 .in(DispatchPlan::getStatus, "QUEUED", "CLAIMED").le(DispatchPlan::getNextRetryAt, now)
                 .orderByAsc(DispatchPlan::getNextRetryAt).last("LIMIT 1 FOR UPDATE SKIP LOCKED"));
         if (plan != null) {
             if ("CLAIMED".equals(plan.getStatus())) {
-                retry(plan);
+                retryLocked(plan);
                 return null;
             }
             plan.setAttemptCount(plan.getAttemptCount() + 1);
@@ -108,8 +110,13 @@ public class DispatchQueue {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void retry(DispatchPlan plan) {
+        charges.lockDispatch();
+        retryLocked(plan);
+    }
+
+    private void retryLocked(DispatchPlan plan) {
         if (plan.getAttemptCount() >= plan.getMaxAttempts()) {
-            finish(plan, null);
+            finishLocked(plan, null);
             return;
         }
         long delay = 1L << Math.min(8, plan.getAttemptCount() - 1);
@@ -122,6 +129,11 @@ public class DispatchQueue {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void finish(DispatchPlan plan, String result) {
+        charges.lockDispatch();
+        finishLocked(plan, result);
+    }
+
+    private void finishLocked(DispatchPlan plan, String result) {
         String status = result == null ? "FAILED" : "ACCEPTED";
         int written = plans.update(null, Wrappers.<DispatchPlan>lambdaUpdate()
                 .eq(DispatchPlan::getId, plan.getId()).eq(DispatchPlan::getClaimToken, plan.getClaimToken())

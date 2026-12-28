@@ -18,6 +18,7 @@ import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.CanvasActorResolver;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.supervision.SupervisionApproval;
+import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.phase2b.ProductionRunRuntimeService;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase2b.ShotRecipeFlywheelService;
@@ -480,10 +481,21 @@ public class Phase2bSupervisionController {
         return CommonResult.success(epochs.forecast(projectId, runId));
     }
 
+    @GetMapping("/charges/{submissionKey}")
+    public CommonResult<ChargeReservation> charge(@PathVariable Long projectId, @PathVariable String submissionKey) {
+        SupervisionApproval.requireManager(access.canManageProject(projectId, actors.current()));
+        var row = charges.find(submissionKey);
+        if (row == null || !projectId.equals(row.getProjectId())) {
+            throw SupervisionException.notFound("预占记录不存在");
+        }
+        return CommonResult.success(row);
+    }
+
     @GetMapping("/charges")
     public CommonResult<List<ChargeReservation>> charges(@PathVariable Long projectId,
-            @RequestParam(required = false) Long beforeId) {
+            @RequestParam(required = false) Long beforeId,
+            @RequestParam(required = false) String status, @RequestParam(required = false) String targetKey) {
         SupervisionApproval.requireManager(access.canManageProject(projectId, actors.current()));
-        return CommonResult.success(charges.recent(projectId, beforeId));
+        return CommonResult.success(charges.recent(projectId, beforeId, status, targetKey));
     }
 }

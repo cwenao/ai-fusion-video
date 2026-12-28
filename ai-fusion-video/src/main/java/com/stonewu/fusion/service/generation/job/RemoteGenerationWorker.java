@@ -132,6 +132,9 @@ public class RemoteGenerationWorker {
                 return;
             }
             if (jobs.now().isAfter(job.deadline()) && !job.phase().equals("INGESTING")) {
+                if (!preparing && job.projectId() != null) {
+                    billing.verify(models.forExecution(submission), submission.model().getConfig(), job.id(), true);
+                }
                 lifecycle.fail(claim, preparing ? "FAILED" : "UNKNOWN_SUBMISSION", "GENERATION_DEADLINE_EXCEEDED",
                         preparing ? "准备超过等待期限，未提交供应商" : "远端结果未知，已结束本地等待，原请求不会自动重发");
                 return;

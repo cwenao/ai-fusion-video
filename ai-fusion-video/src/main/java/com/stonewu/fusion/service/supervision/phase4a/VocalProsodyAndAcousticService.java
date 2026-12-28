@@ -257,7 +257,7 @@ public class VocalProsodyAndAcousticService {
             Long approvedBy,
             String approvedNote,
             LocalDateTime approvedAt,
-            LocalDateTime updatedAt) {
+            LocalDateTime updatedAt, Integer targetVersion, String dependencyDigest) {
     }
 
     public List<VocalActingScoreView> listVocalScores(Long projectId, Long episodeId, Long shotId) {
@@ -1069,7 +1069,7 @@ public class VocalProsodyAndAcousticService {
                 Integer.valueOf(1).equals(e.getGatePassed()),
                 dependencies.approved(e),
                 e.getApprovedBy(), e.getApprovedNote(), e.getApprovedAt(),
-                e.getUpdatedAt());
+                e.getUpdatedAt(), e.getTargetVersion(), e.getDependencyDigest());
     }
 
     private double defaultWetForPreset(String preset) {

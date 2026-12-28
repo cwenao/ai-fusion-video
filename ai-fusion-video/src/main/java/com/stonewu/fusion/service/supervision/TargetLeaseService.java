@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -183,6 +184,17 @@ public class TargetLeaseService {
         }
         query.orderByDesc(TargetLeaseEntity::getAcquiredAt);
         return leaseMapper.selectList(query).stream().map(item -> summary(item, now, principal, canForce)).toList();
+    }
+
+    public void requireActiveOwner(long project, String kind, long target) {
+        var scope = SupervisionRequestContext.current();
+        var active = findActiveLeases(project, kind, target, LocalDateTime.now());
+        if (active.isEmpty()) {
+            throw new SupervisionException(409, "LEASE_CONFLICT", "请重新领取目标租约", Map.of("targetId", target));
+        }
+        for (var lease : active) {
+            requireHolder(lease, principals.require(project, true), scope.holderId(), scope.leaseTokens());
+        }
     }
 
     public void requireWriteAllowed(Long projectId, String targetKind, Long targetId, String holderId) {

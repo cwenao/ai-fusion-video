@@ -32,7 +32,8 @@ class SupervisionScopeMigrationIT {
         var current = flyway().load();
         var result = current.migrate();
         assertThat(result.migrations).extracting(migration -> migration.version)
-                .containsExactly("1.1.4.4.18", "1.1.4.4.19", "1.1.4.4.20");
+                .containsExactly("1.1.4.4.18", "1.1.4.4.19", "1.1.4.4.20", "1.1.4.4.21",
+                        "1.1.4.4.22", "1.1.4.4.23", "1.1.4.4.24");
         assertThat(result.warnings).isEmpty();
         current.validate();
         assertThat(sql("""

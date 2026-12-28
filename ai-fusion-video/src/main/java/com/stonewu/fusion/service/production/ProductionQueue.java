@@ -137,6 +137,7 @@ public class ProductionQueue {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Source source(ProductionEntry row) {
+        charges.lockDispatch();
         renew(row);
         if (row.getSubmissionId() == null) {
             return db.read(row, ProductionPlans.Take.class).original();

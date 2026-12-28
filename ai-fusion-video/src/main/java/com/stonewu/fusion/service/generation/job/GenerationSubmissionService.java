@@ -169,6 +169,7 @@ public class GenerationSubmissionService {
             return existing;
         }
         contexts.prepare(task, context);
+        editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.IMAGE);
         var binding = dispatch.image(task, context, frozen);
         if (task.getAssetItemId() != null) {
             String current = json.hash(Map.of("version", task.getTargetVersion(), "modelId", task.getModelId(),
@@ -177,7 +178,6 @@ public class GenerationSubmissionService {
                 throw new GenerationJobException(409, "ROUTING_PLAN_STALE", "资产或路由已变化，请重新确认");
             }
         }
-        editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.IMAGE);
         bindRun(binding.snapshot(), context, task.getProjectId());
         validateCommon(task.getPrompt(), task.getCount());
         Criteria criteria = freezeReview(review, GenerationKind.IMAGE, task.getPrompt(), task.getProjectId(), context,
@@ -249,6 +249,7 @@ public class GenerationSubmissionService {
             return existing;
         }
         contexts.prepare(task, context);
+        editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.VIDEO);
         if (task.getShotId() != null) {
             var scope = projectScope(context);
             if (scope != null) {
@@ -259,7 +260,6 @@ public class GenerationSubmissionService {
         }
         var binding = task.getGuideAssetItemId() == null ? dispatch.video(task, frozen, context.agentRunId())
                 : dispatch.assetPreview(task, frozen, context, nodeRunId);
-        editors.requireGenerationEnabled(task.getProjectId(), GenerationKind.VIDEO);
         bindRun(binding.snapshot(), context, task.getProjectId());
         Criteria criteria = freezeReview(review, GenerationKind.VIDEO, task.getPrompt(), task.getProjectId(), context,
                 task.getFirstFrameImageUrl(), task.getLastFrameImageUrl(), task.getReferenceImageUrls(),

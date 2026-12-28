@@ -116,6 +116,7 @@ public class GenerationAttemptRepository {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
     public void acknowledge(String id, GenerationProviderReceipt receipt) {
+        charges.lockDispatch();
         attempts.lock(id);
         var previous = get(id);
         if (!previous.submitted()) {

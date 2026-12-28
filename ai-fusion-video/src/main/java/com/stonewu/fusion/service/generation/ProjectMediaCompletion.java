@@ -118,6 +118,7 @@ public class ProjectMediaCompletion {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Object poll(AgentRun waiting, String toolCallId, ObjectNode input) {
+        charges.lockDispatch();
         if (waiting.getParentRunId() != null) {
             var parent = runs.selectByRunIdForUpdate(waiting.getParentRunId());
             if (parent == null || parent.getCancelRequestedAt() != null

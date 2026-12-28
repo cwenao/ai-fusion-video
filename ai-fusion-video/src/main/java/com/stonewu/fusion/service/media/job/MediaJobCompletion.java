@@ -32,6 +32,7 @@ public class MediaJobCompletion {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void complete(MediaJob.Claim claim) {
+        charges.lockDispatch();
         var job = jobs.get(claim.id());
         fence.require(claim, job.context(), false);
         commands.execute(new ComposeWritebackCommand("compose:" + job.id() + ":complete", job.targetId(), job.id(),
@@ -64,6 +65,7 @@ public class MediaJobCompletion {
         if (!Set.of("SUCCEEDED", "FAILED", "CANCELLED", "CONFLICT", "UNKNOWN_SUBMISSION").contains(status)) {
             throw MediaException.invalid("无效的媒体终态");
         }
+        charges.lockDispatch();
         mediaJobs.lock(claim.id());
         var unresolved = audio.unresolved(claim.id());
         if (!unresolved.isEmpty() && !status.equals("UNKNOWN_SUBMISSION")) {

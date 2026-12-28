@@ -130,7 +130,9 @@ public class MediaJobWorker {
             if (unresolved) {
                 status = "UNKNOWN_SUBMISSION";
                 message = "远端结果未知，已结束本地等待。" + message;
-            } else if (current.cancelRequested()) {
+            } else if (current.cancelRequested()
+                    || failure instanceof CanvasException denied && denied.getErrorCode() == CanvasErrorCode.ACCESS_DENIED) {
+                // 撤权可发生在供应商已响应、下一次业务权限检查之前。结果已确定时结束本地处理。
                 status = "CANCELLED";
                 message = "原音频请求已结束，后续处理已停止";
             } else if (failure instanceof CanvasException canvas && canvas.getErrorCode() == CanvasErrorCode.VERSION_CONFLICT) {

@@ -19,6 +19,7 @@ import com.stonewu.fusion.service.media.model.MediaException;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.StoryboardFields;
 import com.stonewu.fusion.service.resource.model.*;
+import com.stonewu.fusion.service.supervision.BusinessIntentLedger;
 import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
@@ -51,6 +52,10 @@ class McpProjectTools {
             "fusion://(?:projects/([1-9][0-9]{0,18})|current)/([a-z/-]+)(?:\\?([a-zA-Z0-9=&]+))?");
     @Autowired
     private ProjectReadModel readModel;
+    @Autowired
+    private McpWorkCommands work;
+    @Autowired
+    private BusinessIntentLedger intents;
 
     private static long resourceNumber(String value) {
         try {
@@ -271,15 +276,46 @@ class McpProjectTools {
     }
 
     CallToolResult call(McpProjectTool tool, Grant grant, Map<String, Object> arguments) {
+        return call(tool, grant, arguments, new McpFacet("", "", "", activeStages(grant)), false);
+    }
+
+    List<String> activeStages(Grant grant) {
+        return grant.projectId() == 0 ? List.of() : credentials.activeStages(grant, grant.projectId());
+    }
+
+    CallToolResult call(McpProjectTool tool, Grant grant, Map<String, Object> arguments, McpFacet facet, boolean compact) {
+        return invoke(tool, grant, json.object(arguments == null ? Map.of() : arguments), facet, compact, false);
+    }
+
+    private CallToolResult invoke(McpProjectTool tool, Grant grant, ObjectNode args, McpFacet facet,
+                                  boolean compact, boolean submitted) {
         Long projectId = null;
         String requestId = null;
-        ObjectNode args = json.object(arguments == null ? Map.of() : arguments);
         try {
+            if (tool == McpProjectTool.ATTENTION_TRIAGE_DECIDE || tool == McpProjectTool.EXECUTIVE_BRIEF_CHOOSE_OPTION) {
+                throw new McpProjectFailure(403, "HUMAN_APPROVAL_REQUIRED", "请由管理员在站内审批", Map.of());
+            }
             var contract = schemas.contract(tool);
             if (tool.ordinal() >= McpProjectTool.GOVERNANCE_STATE_GET.ordinal()) {
                 McpSupervisionArguments.omitOptionalNulls(args, contract.definition());
             }
             McpProjectToolSchemas.validate(contract.validator(), args, "arguments");
+            if (tool != McpProjectTool.PROJECT_CREATE) {
+                projectId = id(args, "projectId");
+                if (grant.projectId() == 0 && !submitted) {
+                    facet = facet.withActiveStages(credentials.activeStages(grant, projectId));
+                }
+            }
+            facet.require(grant, tool, McpFacet.norm(args.path("stageCode").asText()), submitted);
+            if (tool == McpProjectTool.WORK_CLAIM || tool == McpProjectTool.WORK_SUBMIT
+                    || tool == McpProjectTool.WORK_SUBSCRIBE) {
+                var operation = McpWorkRoutes.resolve(tool, args);
+                var body = McpWorkRoutes.arguments(operation, args);
+                if (operation == McpProjectTool.EVENT_OUTBOX_PULL) {
+                    credentials.authorizeProject(grant, id(args, "projectId"), true);
+                }
+                return invoke(operation, grant, body, facet.routed(operation), compact, true);
+            }
             if (tool == McpProjectTool.PROJECT_CREATE) {
                 credentials.requireCreation(grant);
                 requestId = args.path("requestId").asText();
@@ -292,11 +328,26 @@ class McpProjectTools {
                 var data = json.object(Map.of("projectId", projectId.toString(),
                         "workspace", resources.workspace(created, true)));
                 audit(grant, projectId, tool, requestId, receipt.commandId(), "OK");
-                return result(json.object(Map.of("ok", true, "data", data, "requestId", requestId,
-                        "commandId", receipt.commandId())), false);
+                return McpEnvelope.build(json, tool, json.object(Map.of("ok", true, "data", data, "requestId", requestId,
+                        "commandId", receipt.commandId())), false, compact, args);
             }
-            projectId = id(args, "projectId");
             var target = credentials.authorizeProject(grant, projectId, tool.write);
+            if (tool == McpProjectTool.TOOL_CATALOG) {
+                var filter = new McpFacet("", McpFacet.norm(args.path("role").asText()),
+                        McpFacet.norm(args.path("stage").asText()), List.of());
+                var keyword = McpFacet.norm(args.path("keyword").asText());
+                var items = new ArrayList<Map<String, Object>>();
+                boolean writable = credentials.canWrite(target);
+                for (var operation : McpProjectTool.values()) {
+                    if ((!operation.write || writable) && facet.allows(grant, operation) && filter.allows(grant, operation)
+                            && McpFacet.norm(operation.toolName() + operation.description).contains(keyword)) {
+                        items.add(Map.of("name", operation.toolName(), "write", operation.write,
+                                "description", operation.description));
+                    }
+                }
+                return McpEnvelope.build(json, tool, json.object(Map.of("ok", true, "data", Map.of("tools", items))),
+                        false, compact, args);
+            }
             if (tool == McpProjectTool.TOURNAMENT_RESOLVE || tool == McpProjectTool.AUTONOMY_POLICY_UPSERT
                     || (tool == McpProjectTool.AUTONOMY_GATE_EVALUATE && args.has("rawVlmScore"))) {
                 SupervisionApproval.requireManager(credentials.canManage(target));
@@ -315,34 +366,44 @@ class McpProjectTools {
                      WORKBENCH_CHECKOUT, WORKBENCH_COMMIT_STAGE -> scope.holderId();
                 default -> null;
             };
-            var outcome = PrincipalScope.runWith(target.principal(), receiptHolder,
-                    () -> SupervisionRequestContext.runWith(scope, () -> execute(tool, target, args, key)));
-            var output = json.object(Map.of("ok", true, "data", outcome.data()));
-            String commandId = null;
+            var output = PrincipalScope.runWith(target.principal(), receiptHolder,
+                    () -> SupervisionRequestContext.runWith(scope, () -> {
+                        boolean intent = submitted && McpWorkRoutes.submittable(tool) || args.has("businessIntentKey");
+                        if (intent && !BusinessIntentLedger.paid(tool.toolName())) {
+                            return intents.execute(target.projectId(), target.principal().key(), tool.toolName(),
+                                    args.path("requestId").asText(), McpSupervisionArguments.payload(args),
+                                    () -> output(execute(tool, target, args, key)));
+                        }
+                        return output(execute(tool, target, args, key));
+                    }));
             if (tool.write) {
                 output.put("requestId", requestId);
             }
-            if (outcome.receipt() != null) {
-                commandId = outcome.receipt().commandId();
-                output.put("commandId", commandId);
-                var versions = output.putArray("versions");
-                for (ResourceChange change : outcome.receipt().changes()) {
-                    versions.addObject().put("kind", change.resourceType().code())
-                            .put("id", Long.toString(change.resourceId())).put("version", change.version());
-                }
-            }
-            audit(grant, projectId, tool, requestId, commandId, "OK");
-            return result(output, false);
+            audit(grant, projectId, tool, requestId, output.path("commandId").asText(null), "OK");
+            return McpEnvelope.build(json, tool, output, false, compact, args);
         } catch (BusinessException exception) {
             var error = failure(tool, args, exception);
             audit(grant, projectId, tool, requestId, null, error.getErrorCode());
-            return error(error);
+            return error(tool, error, compact, args);
         } catch (RuntimeException unexpected) {
             log.error("MCP 工具异常 credentialId={} projectId={} tool={} type={}", grant.credentialId(),
                     projectId, tool.toolName(), unexpected.getClass().getSimpleName());
             audit(grant, projectId, tool, requestId, null, "INTERNAL_ERROR");
-            return error(new McpProjectFailure(500, "INTERNAL_ERROR", "工具执行未完成", Map.of()));
+            return error(tool, new McpProjectFailure(500, "INTERNAL_ERROR", "工具执行未完成", Map.of()), compact, args);
         }
+    }
+
+    private ObjectNode output(Outcome outcome) {
+        var output = json.object(Map.of("ok", true, "data", outcome.data()));
+        if (outcome.receipt() != null) {
+            output.put("commandId", outcome.receipt().commandId());
+            var versions = output.putArray("versions");
+            for (ResourceChange change : outcome.receipt().changes()) {
+                versions.addObject().put("kind", change.resourceType().code())
+                        .put("id", Long.toString(change.resourceId())).put("version", change.version());
+            }
+        }
+        return output;
     }
 
     private Outcome execute(McpProjectTool tool, ProjectGrant grant, ObjectNode args, String key) {
@@ -352,6 +413,9 @@ class McpProjectTools {
                  PRODUCTION_PROPOSE, EDITOR_CAMERA_LIST, EDITOR_CAMERA_SUGGEST,
                  EDITOR_DOCUMENT_LIST, EDITOR_DOCUMENT_GET,
                  EDITOR_PROPOSAL_GET -> Outcome.read(production.execute(tool, grant, args, key));
+            case NARRATIVE_GATE_COMMIT, TABLE_READ_REQUEST, ANIMATIC_REQUEST, SELF_HEAL, WORK_HANDOVER ->
+                    Outcome.read(work.execute(tool, grant, args));
+            case WORK_CLAIM, WORK_SUBMIT, WORK_SUBSCRIBE, TOOL_CATALOG -> throw new IllegalStateException("编排入口已分发");
             case PROJECT_CREATE -> throw new IllegalStateException("创建项目无需指定已有项目");
             case STORYBOARD_FRAME_GENERATE, DIALOGUE_TTS_SUBMIT ->
                     Outcome.read(generation.submitShot(grant, tool, args, key));
@@ -393,13 +457,13 @@ class McpProjectTools {
             case PRODUCTION_EXECUTE -> Outcome.read(generation.confirmed(grant, tool, args,
                     () -> production.execute(tool, grant, args, key)));
             case STORYBOARD_RETAKE_GENERATE -> Outcome.read(generation.confirmed(grant, tool, args,
-                    () -> retakes.execute(tool.retake, args, grant.actor())));
+                    () -> retakes.execute(tool.retake, retakeArguments(args), grant.actor())));
             case STORYBOARD_RETAKE_INSPECT, STORYBOARD_RETAKE_OPEN, STORYBOARD_RETAKE_STATUS,
                  STORYBOARD_RETAKE_MARK, STORYBOARD_RETAKE_BIND, STORYBOARD_RETAKE_OPTIONS,
                  STORYBOARD_RETAKE_PLAN, STORYBOARD_RETAKE_PREVIEW,
                  STORYBOARD_RETAKE_UNDO, STORYBOARD_RETAKE_CANCEL, STORYBOARD_RETAKE_APPLY,
                  STORYBOARD_RETAKE_MEASURE, STORYBOARD_RETAKE_RESTORE ->
-                    Outcome.read(retakes.execute(tool.retake, args, grant.actor()));
+                    Outcome.read(retakes.execute(tool.retake, retakeArguments(args), grant.actor()));
             case GENERATION_GET -> Outcome.read(args.has("jobId")
                     ? generation.shotStatus(grant, args.path("jobId").asText())
                     : generation.status(grant, args.path("runId").textValue()));
@@ -526,6 +590,13 @@ class McpProjectTools {
                     Outcome.read(phase5bSupervision.execute(tool, grant, args));
             // END PHASE 5B
         };
+    }
+
+    private ObjectNode retakeArguments(ObjectNode args) {
+        // 补拍领域另有严格 Schema，传输层租约只进入请求上下文。
+        var body = args.deepCopy();
+        body.remove(List.of("businessIntentKey", "holderId", "leaseToken", "leaseTokens", "dispatchId", "overrideToken"));
+        return body;
     }
 
     private Outcome initialize(ProjectGrant grant, ObjectNode args, String key) {
@@ -859,6 +930,9 @@ class McpProjectTools {
             return new McpProjectFailure(supervisionFailure.getCode(), supervisionFailure.getErrorCode(),
                     supervisionFailure.getMessage(), supervisionFailure.getDetails());
         }
+        if (failure.getCode() == 429) {
+            return new McpProjectFailure(429, "RATE_LIMITED", "请求过于频繁，请稍后重试", Map.of());
+        }
         if (failure.getCode() == 404 || failure.getCode() == 410) {
             return McpProjectFailure.missing();
         }
@@ -866,8 +940,9 @@ class McpProjectTools {
             return McpProjectFailure.denied();
         }
         if (failure instanceof CanvasException canvas && canvas.getErrorCode() == CanvasErrorCode.VIDEO_LOCKED) {
-            return new McpProjectFailure(409, "VIDEO_LOCKED", canvas.getMessage(),
-                    Map.of("shotId", canvas.getDetails().get("shotId").toString()));
+            var details = new LinkedHashMap<>(canvas.getDetails());
+            details.put("shotId", details.get("shotId").toString());
+            return new McpProjectFailure(409, "VIDEO_LOCKED", canvas.getMessage(), details);
         }
         if (tool.retake != null && failure.getCode() == 409) {
             return new McpProjectFailure(409, "RETAKE_CONFLICT", failure.getMessage(), Map.of());
@@ -917,34 +992,10 @@ class McpProjectTools {
         return new McpProjectFailure(409, "VERSION_CONFLICT", failure.getMessage(), details);
     }
 
-    private CallToolResult error(McpProjectFailure failure) {
-        return result(json.object(Map.of("ok", false, "error", Map.of("code", failure.getErrorCode(),
-                "message", failure.getMessage(), "details", failure.getDetails()))), true);
-    }
-
-    private CallToolResult result(ObjectNode value, boolean error) {
-        String code = value.at("/error/code").asText();
-        String action = switch (code) {
-            case "REQUEST_IN_PROGRESS" -> "WAIT_ASYNC";
-            case "VERSION_CONFLICT", "LEASE_CONFLICT", "STALE_EPOCH_SUPERSEDED", "STALE_ATTEMPT_SUPERSEDED",
-                 "ROUTING_PLAN_STALE" -> "RECHECKOUT";
-            case "HUMAN_APPROVAL_REQUIRED", "FROZEN_UNKNOWN_CHARGE", "BUDGET_EXCEEDED", "DISPATCH_GUARD_ACTIVE",
-                 "TARGET_LOCKED", "QUOTE_UNBOUNDED", "SCHEDULE_DEADLINE_BREACH" -> "HUMAN_REVIEW";
-            case "INTERNAL_ERROR", "ACCESS_DENIED" -> "ABORT";
-            default -> error ? "FIX_INPUT" : nextStatus(value);
-        };
-        value.put("nextAction", action).put("retryable", error && "REQUEST_IN_PROGRESS".equals(code));
-        return CallToolResult.builder().isError(error).structuredContent(value).addTextContent(json.write(value)).build();
-    }
-
-    private String nextStatus(ObjectNode value) {
-        return switch (value.at("/data/status").asText()) {
-            case "FAILED", "CANCELLED", "NO_OUTPUT" -> "ABORT";
-            case "UNKNOWN", "UNKNOWN_SUBMISSION", "HELD", "PAUSED" -> "HUMAN_REVIEW";
-            default -> "QUEUED".equals(value.at("/data/status").asText())
-                    || value.at("/data/terminal").isBoolean() && !value.at("/data/terminal").asBoolean()
-                    ? "WAIT_ASYNC" : "DONE";
-        };
+    private CallToolResult error(McpProjectTool tool, McpProjectFailure failure, boolean compact, ObjectNode args) {
+        var body = json.object(Map.of("ok", false, "error", Map.of("code", failure.getErrorCode(),
+                "message", failure.getMessage(), "details", failure.getDetails())));
+        return McpEnvelope.build(json, tool, body, true, compact, args);
     }
 
     private void audit(Grant grant, Long projectId, McpProjectTool tool, String requestId, String commandId, String code) {

@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.generation.audio;
 
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.kernel.ProviderBilling;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -60,10 +61,11 @@ class AudioTaskRunnerTests {
                         return resource;
                     });
             var json = new CanvasJson(new ObjectMapper().findAndRegisterModules());
+            var charges = mock(ChargeLedgerService.class);
             context.registerBean(AudioTaskRunner.class, () -> new AudioTaskRunner(google, live,
                     mock(ApiConfigService.class), mock(GenerationModelCapabilityService.class),
                     mock(MediaInputTransport.class), mock(MediaResourceQueries.class), intake, json,
-                    mock(ChargeLedgerService.class), mock(AudioTaskRepository.class)));
+                    charges, new ProviderBilling(charges, json), mock(AudioTaskRepository.class)));
             context.refresh();
             var task = new AudioTask();
             task.setId("saved-output");

@@ -80,12 +80,16 @@ public class GovernanceMutationObserver implements ResourceMutationObserver {
         }
         Map<Long, JsonNode> before = mutation.changes().stream().anyMatch(c -> c.resourceType() == SHOT)
                 ? mutation.previousShots() : Map.of();
-        projects.forEach((project, changes) -> applyProject(project, changes, before, removedProjects.contains(project),
+        Map<TargetKey, Integer> versions = new HashMap<>();
+        if (scope.overrideToken() != null) {
+            collectVersions(mutation.previousValues(), versions);
+        }
+        projects.forEach((project, changes) -> applyProject(project, changes, before, versions, removedProjects.contains(project),
                 trustedWriteback, context, scope));
     }
 
     private void applyProject(Long project, List<ResourceChange> changes, Map<Long, JsonNode> before,
-                              boolean projectDeleted, boolean trustedWriteback, ResourceCommandContext context,
+                              Map<TargetKey, Integer> versions, boolean projectDeleted, boolean trustedWriteback, ResourceCommandContext context,
                               SupervisionRequestContext.Scope scope) {
         Set<TargetKey> targets = new HashSet<>();
         Map<TargetKey, Boolean> deleted = new HashMap<>();
@@ -122,14 +126,29 @@ public class GovernanceMutationObserver implements ResourceMutationObserver {
                 leaseService.requireDeletionAllowed(project, key, context.actor());
             } else if (!trustedWriteback) {
                 leaseService.requireWriteAllowed(project, key.targetKind(), key.targetId(), scope.holderId());
-                governanceService.requireWritable(project, key.targetKind(), key.targetId(),
-                        false, false, scope.overrideToken(), scope.humanOverride());
+                governanceService.requireMutationWritable(project, key.targetKind(), key.targetId(),
+                        scope.overrideToken(), scope.humanOverride(), versions.get(key));
             }
             if (cascades.containsKey(key)) {
                 String reason = "上游 " + key.targetKind() + " #" + key.targetId() + " 字段变更（"
                         + String.join(", ", change.changedFields()) + "）";
                 lineageService.markDownstream(project, key.targetKind(), key.targetId(), reason,
                         context.actor().userId(), true, cascades.get(key));
+            }
+        }
+    }
+
+    // 资源事务已写入新版本。覆写票必须绑定本次实际加锁读取的旧版本，批量命令取第一次变更。
+    private void collectVersions(JsonNode previous, Map<TargetKey, Integer> versions) {
+        for (var op : previous.path("operations")) {
+            collectVersions(op, versions);
+        }
+        for (var row : previous.path("resources")) {
+            var header = row.required("header");
+            String kind = header.required("resourceType").asText();
+            if (TargetKinds.ALL.contains(kind)) {
+                versions.putIfAbsent(new TargetKey(kind, header.required("resourceId").asLong()),
+                        header.required("version").asInt());
             }
         }
     }

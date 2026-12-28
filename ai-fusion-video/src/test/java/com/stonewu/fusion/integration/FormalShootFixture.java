@@ -12,6 +12,8 @@ import com.stonewu.fusion.entity.supervision.phase4a.VisualAnchorMatrixEntity;
 import com.stonewu.fusion.mapper.supervision.phase2a.TimelineManifestMapper;
 import com.stonewu.fusion.entity.supervision.phase2a.TimelineManifestEntity;
 import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.service.supervision.TargetGovernanceService;
+import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
@@ -77,6 +79,11 @@ final class FormalShootFixture {
 
     String prepare(long project, long episode, long owner, Long videoModel, List<Long> ids, String draft,
                    boolean independentlyReviewedVoice) throws Exception {
+        return prepare(project, episode, owner, videoModel, ids, draft, independentlyReviewedVoice, true);
+    }
+
+    String prepare(long project, long episode, long owner, Long videoModel, List<Long> ids, String draft,
+                   boolean independentlyReviewedVoice, boolean approved) throws Exception {
         var helper = context.getBean(Phase2aManagedMediaHelper.class);
         var actor = new CanvasActor(owner, null);
         var temp = Files.createTempDirectory("wave61-preproduction");
@@ -107,8 +114,10 @@ final class FormalShootFixture {
             var vocal = context.getBean(VocalProsodyAndAcousticService.class);
             vocal.renderTableRead(project, new VocalProsodyAndAcousticService.TableReadRenderRequest(
                     episode, false, null, null, null, null), actor, true);
-            vocal.approveOrGetTableRead(project, new VocalProsodyAndAcousticService.TableReadActionRequest(
-                    episode, "APPROVE", "听审通过", null, null), owner, true);
+            if (approved) {
+                vocal.approveOrGetTableRead(project, new VocalProsodyAndAcousticService.TableReadActionRequest(
+                        episode, "APPROVE", "听审通过", null, null), owner, true);
+            }
         } finally {
             try (var files = Files.list(temp)) {
                 for (var file : files.toList()) {
@@ -123,7 +132,9 @@ final class FormalShootFixture {
                 .episodeNumber(1).beatOrder(1).beatType("OPENING_3S_HOOK").startEstSec(BigDecimal.ZERO)
                 .durationEstSec(BigDecimal.valueOf(3)).actionDensityScore(95).tensionScore(95)
                 .linkedShotIdsJson(json.write(ids)).summary("骤雨中忽然传来敲门声").build());
-        context.getBean(NarrativeBeatEpistemicService.class).evaluateNarrativeGate(project, 1, true);
+        if (approved) {
+            context.getBean(NarrativeBeatEpistemicService.class).evaluateNarrativeGate(project, 1, true);
+        }
         context.getBean(WorldStateSnapshotMapper.class).insert(WorldStateSnapshotEntity.builder().projectId(project)
                 .episodeNo(1).boundaryType("ENTRY").entityKey("storyboardEpisode:" + episode)
                 .locationSceneCode("S1").stateHash(json.hash(List.of(episode, "S1"))).build());
@@ -169,6 +180,9 @@ final class FormalShootFixture {
                 .videoClipsJson(json.write(ids.stream().map(id -> Map.of("shotId", id, "mediaResourceId", image)).toList()))
                 .build();
         manifests.insert(manifest);
+        if (!approved) {
+            return preview;
+        }
         var decisions = context.getBean(DecisionInboxService.class);
         var decision = decisions.submit(project, new DecisionInboxService.SubmitDecisionRequest(
                 "MILESTONE_LOCK", "ANIMATIC_PRE_VIZ", "确认预演", null, TargetKinds.STORYBOARD_EPISODE, episode,
@@ -182,6 +196,11 @@ final class FormalShootFixture {
             context.getBean(FormalAdmissionService.class).require(project, id);
         }
         return preview;
+    }
+
+    void openForWriteback(long project, long episode, long director) {
+        context.getBean(TargetGovernanceService.class).transition(project, TargetKinds.STORYBOARD_EPISODE, episode,
+                null, TargetGovernanceState.DRAFT, director, "导演开放分集回填", null, true);
     }
 
     void profile(long project, String code, String next) {
