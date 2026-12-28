@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.kernel;
 
+import com.stonewu.fusion.service.ai.ProviderBaseUrl;
 import java.util.function.BooleanSupplier;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.ai.ApiConfig;
@@ -42,7 +43,13 @@ public class ProviderBilling {
     public static <T> T submit(ApiConfig api, String key, Supplier<T> action) {
         GenerationHttpClients.requireNoTransaction();
         var previous = CURRENT.get();
-        CURRENT.set(new Submission(HttpUrl.get(api.getApiUrl()), key));
+        // 没有 HTTP 账单源的通道仍执行其原生提交，并隔离外层的提交键。
+        var origin = ProviderBaseUrl.http(api);
+        if (origin.isPresent()) {
+            CURRENT.set(new Submission(origin.get(), key));
+        } else {
+            CURRENT.remove();
+        }
         try {
             return action.get();
         } finally {
@@ -82,7 +89,11 @@ public class ProviderBilling {
 
     public ChargeLedgerService.Bill lookup(ApiConfig api, String key) throws IOException {
         GenerationHttpClients.requireNoTransaction();
-        var url = HttpUrl.get(api.getApiUrl()).newBuilder().addPathSegments("billing/submissions")
+        var origin = ProviderBaseUrl.http(api);
+        if (origin.isEmpty()) {
+            return null;
+        }
+        var url = origin.get().newBuilder().addPathSegments("billing/submissions")
                 .addPathSegment(key).build();
         var request = new Request.Builder().url(url).header("Authorization", "Bearer " + api.getApiKey()).build();
         var client = GenerationHttpClients.singleRequestBuilder().callTimeout(5, TimeUnit.SECONDS).build();

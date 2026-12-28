@@ -282,32 +282,46 @@ class SupervisionWave72cCommercialResilienceIT extends Wave71bSandbox {
     private void callback(String key) throws Exception {
         var row = charges.find(key);
         String provider = row.getProviderCode();
-        String secret = UUID.randomUUID().toString();
-        settings.insert(SystemConfig.builder().configKey("provider_callback_" + provider + "_secret")
-                .configValue(cipher.write(secret)).build());
+        String secret = UUID.randomUUID().toString().replace("-", "");
+        String shortSecret = secret.substring(1);
+        var config = SystemConfig.builder().configKey("provider_callback_" + provider + "_secret")
+                .configValue(cipher.write(shortSecret)).build();
+        settings.insert(config);
         String raw = mapper.writeValueAsString(new ProviderCallbacks.Notice("settle-01", key, bill(key, 14)));
         long timestamp = Instant.now().getEpochSecond();
-        assertThat(notify(provider, timestamp, raw, UUID.randomUUID().toString())).isFalse();
-        assertThat(notify(provider, timestamp - 301, raw, secret)).isFalse();
+        // 即使签名匹配，弱密钥与损坏密文也只能返回相同的拒绝结果。
+        var weak = notify(provider, timestamp, raw, shortSecret);
+        assertThat(weak.statusCode()).isEqualTo(403);
+        config.setConfigValue("enc:v1:" + UUID.randomUUID());
+        settings.updateById(config);
+        var damaged = notify(provider, timestamp, raw, secret);
+        assertThat(damaged.statusCode()).isEqualTo(403);
+        assertThat(mapper.readTree(damaged.body()).path("msg")).isEqualTo(mapper.readTree(weak.body()).path("msg"));
+        config.setConfigValue(cipher.write(secret));
+        settings.updateById(config);
+        assertThat(notify(provider, timestamp, "{", secret).statusCode()).isEqualTo(400);
+        assertThat(notify(provider, timestamp, raw + "{}", secret).statusCode()).isEqualTo(400);
+        assertThat(notify(provider, timestamp, raw, UUID.randomUUID().toString()).statusCode()).isEqualTo(403);
+        assertThat(notify(provider, timestamp - 301, raw, secret).statusCode()).isEqualTo(403);
         assertThat(charges.find(key).getStatus()).isEqualTo("ACCEPTED");
-        assertThat(notify(provider, timestamp, raw, secret)).isTrue();
-        assertThat(notify(provider, timestamp, raw, secret)).isFalse();
+        var accepted = notify(provider, timestamp, raw, secret);
+        assertThat(accepted.statusCode()).isEqualTo(200);
+        assertThat(mapper.readTree(accepted.body()).required("data").booleanValue()).isTrue();
+        var duplicate = notify(provider, timestamp, raw, secret);
+        assertThat(duplicate.statusCode()).isEqualTo(200);
+        assertThat(mapper.readTree(duplicate.body()).required("data").isBoolean()).isTrue();
+        assertThat(mapper.readTree(duplicate.body()).required("data").booleanValue()).isFalse();
         assertThat(pricing.find(provider, row.getModality(), row.getSpecKey()).getSampleCount()).isOne();
     }
 
-    private boolean notify(String provider, long timestamp, String raw, String secret) throws Exception {
+    private HttpResponse<String> notify(String provider, long timestamp, String raw, String secret) throws Exception {
         String signature = WebhookUrlValidator.signHmacSha256(secret, provider + "." + timestamp + "." + raw);
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/generation/callbacks/" + provider))
                 .header("Content-Type", "application/json").header("X-Fusion-Timestamp", Long.toString(timestamp))
                 .header("X-Fusion-Signature", signature).POST(HttpRequest.BodyPublishers.ofString(raw)).build();
-        HttpResponse<String> response;
         try (var http = HttpClient.newHttpClient()) {
-            response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            return http.send(request, HttpResponse.BodyHandlers.ofString());
         }
-        var result = mapper.readTree(response.body());
-        assertThat(response.statusCode() == 403 || result.path("code").asInt() == 403
-                || result.path("data").isBoolean()).as(result.toString()).isTrue();
-        return result.path("data").asBoolean();
     }
 
     private void rename(Long id, String replacement) {
@@ -337,6 +351,13 @@ class SupervisionWave72cCommercialResilienceIT extends Wave71bSandbox {
             assertThat(count.path("changed").asInt()).isEqualTo(step == 1 ? 1 : 0);
             assertThat(apis.selectById(api.getId()).getApiKey().startsWith("enc:v1:")).isEqualTo(step != 0);
         }
+        // 历史明文可装入列但加密后超长，显式清空不能先走保留旧值的分支。
+        apis.update(null, Wrappers.<ApiConfig>lambdaUpdate().eq(ApiConfig::getId, api.getId())
+                .set(ApiConfig::getApiKey, plain.repeat(14)).set(ApiConfig::getAppSecret, plain.repeat(1600)));
+        configs.updateApiConfig(api.getId(), null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, true, true, false);
+        var cleared = apis.selectById(api.getId());
+        assertThat(cleared.getApiKey() == null && cleared.getAppSecret() == null).isTrue();
         assertThatThrownBy(() -> new OutboundPolicy("").resolve("http://10.2.3.4")).isInstanceOf(OutboundPolicy.Denied.class);
         var policy = OutboundPolicy.configured("", "10.2.3.4,169.254.169.254");
         assertThat(policy.resolve("http://10.2.3.4").port()).isEqualTo(80);

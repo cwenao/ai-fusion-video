@@ -75,7 +75,7 @@ public class ChargeReviewService {
             api = models.requireApi(task.getApiConfigId());
             var route = json.read(task.getApiRouteJson(), AudioTaskData.Route.class);
             if (!route.equals(new AudioTaskData.Route(api.getPlatform(), api.getApiUrl(), api.getAppId()))
-                    || !List.of("gemini", "openai_compatible").contains(api.getPlatform())) {
+                    || !List.of("gemini", "openai_compatible", "openai").contains(api.getPlatform())) {
                 throw unavailable();
             }
             model = json.read(task.getModelSnapshotJson(), AiModel.class);

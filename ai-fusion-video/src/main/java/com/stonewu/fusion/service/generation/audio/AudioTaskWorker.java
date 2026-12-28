@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import org.springframework.beans.factory.annotation.Value;
 import com.stonewu.fusion.service.supervision.phase5a.ProviderTraffic;
 import java.time.Instant;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,6 +28,9 @@ import java.util.concurrent.Semaphore;
 @RequiredArgsConstructor
 @Slf4j
 public class AudioTaskWorker {
+    @Value(ProviderTraffic.RETRY_LIMIT)
+    private int maxRetryAfter = ProviderTraffic.DEFAULT_MAX_SECONDS;
+
     @Autowired
     private DispatchGuard dispatchGuard;
 
@@ -84,7 +88,7 @@ public class AudioTaskWorker {
             tasks.finish(task, "FAILED", null, task.getOutputJson() != null
                     ? "结果保存失败，可重试保存" : "参考素材无法读取，请重新选择");
         } catch (RuntimeException failure) {
-            int retry = ProviderTraffic.retrySeconds(failure, Instant.now());
+            int retry = ProviderTraffic.retrySeconds(failure, Instant.now(), maxRetryAfter);
             if (retry > 0 && task.getOutputJson() == null && !"VERIFYING".equals(task.getState())) {
                 tasks.defer(task, retry, true);
                 return;

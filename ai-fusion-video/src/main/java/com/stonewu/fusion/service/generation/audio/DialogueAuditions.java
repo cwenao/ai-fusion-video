@@ -84,7 +84,8 @@ public class DialogueAuditions {
     }
 
     private boolean backup(AudioTask task) {
-        return "openai_compatible".equals(json.read(task.getApiRouteJson(), AudioTaskData.Route.class).platform());
+        String platform = json.read(task.getApiRouteJson(), AudioTaskData.Route.class).platform();
+        return DialogueTtsProvider.backupPlatform(platform);
     }
 
     private String digest(AudioTask task, AudioTaskData.Input input) {

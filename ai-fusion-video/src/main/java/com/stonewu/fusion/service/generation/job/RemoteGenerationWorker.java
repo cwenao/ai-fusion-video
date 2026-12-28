@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.job;
 
+import org.springframework.beans.factory.annotation.Value;
 import com.stonewu.fusion.service.generation.transport.GenerationHttpClients;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiTiming;
 import com.stonewu.fusion.service.ai.comfyui.ComfyUiWorkflowService;
@@ -38,6 +39,9 @@ import java.util.concurrent.Semaphore;
 @RequiredArgsConstructor
 @Slf4j
 public class RemoteGenerationWorker {
+    @Value(ProviderTraffic.RETRY_LIMIT)
+    private int maxRetryAfter = ProviderTraffic.DEFAULT_MAX_SECONDS;
+
     @Autowired
     private PaidDispatchService paidDispatch;
 
@@ -326,7 +330,7 @@ public class RemoteGenerationWorker {
         try {
             var current = jobs.get(claim.id());
             int retry = failure instanceof ProviderTraffic.Deferred deferred
-                    ? deferred.seconds : ProviderTraffic.retrySeconds(failure, Instant.now());
+                    ? deferred.seconds : ProviderTraffic.retrySeconds(failure, Instant.now(), maxRetryAfter);
             if (retry > 0) {
                 // SUBMITTING 仍只恢复原回执或查单，绝不回到准备阶段。
                 jobs.waitForNextPoll(claim, retry, current.phase(), "PROVIDER_BACKOFF", "渠道繁忙，已延后查询");

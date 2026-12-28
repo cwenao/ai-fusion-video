@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.kernel;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.common.security.crypto.CredentialCipher;
@@ -27,6 +30,7 @@ public class ProviderCallbacks {
     private final CredentialCipher cipher;
     private final ProviderBilling billing;
     private final CanvasJson json;
+    private final ObjectMapper mapper;
 
     public record Notice(String callbackId, String submissionKey, ChargeLedgerService.Bill bill) {
     }
@@ -43,13 +47,28 @@ public class ProviderCallbacks {
                 || !row.getConfigValue().startsWith("enc:v1:")) {
             throw denied();
         }
-        String secret = cipher.read(row.getConfigValue());
+        String secret;
+        try {
+            secret = cipher.read(row.getConfigValue());
+        } catch (IllegalStateException | IllegalArgumentException invalid) {
+            throw denied();
+        }
+        if (secret.isBlank() || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw denied();
+        }
         String expected = WebhookUrlValidator.signHmacSha256(secret, provider + "." + timestamp + "." + raw);
-        if (secret.isBlank() || !MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII),
+        if (!MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII),
                 signature.getBytes(StandardCharsets.US_ASCII))) {
             throw denied();
         }
-        var notice = json.read(raw, Notice.class);
+        Notice notice;
+        try {
+            notice = mapper.readerFor(Notice.class)
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+                    .readValue(raw);
+        } catch (JsonProcessingException invalid) {
+            throw new BusinessException(400, "请核对回调正文格式");
+        }
         if (notice == null || notice.callbackId() == null || !notice.callbackId().matches("[A-Za-z0-9._:-]{1,128}")
                 || notice.submissionKey() == null || notice.submissionKey().isBlank() || notice.bill() == null) {
             throw new BusinessException(400, "请核对回调编号和账单");

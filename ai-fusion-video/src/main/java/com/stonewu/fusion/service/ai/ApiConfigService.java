@@ -28,7 +28,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
-import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -65,7 +64,7 @@ public class ApiConfigService {
         apiConfig.setImageProtocol(normalizeProtocol(apiConfig.getImageProtocol()));
         apiConfig.setVideoProtocol(normalizeProtocol(apiConfig.getVideoProtocol()));
         validateConnection(apiConfig);
-        apiConfig.setApiUrl(normalizeApiUrl(apiConfig.getPlatform(), apiConfig.getApiUrl()));
+        apiConfig.setApiUrl(ProviderBaseUrl.forStorage(apiConfig.getPlatform(), apiConfig.getApiUrl()));
         normalizeProxyConfig(apiConfig);
         CodexLocalAgent.validateConfig(apiConfig);
         return apiConfig.toBuilder()
@@ -165,12 +164,12 @@ public class ApiConfigService {
         boolean dropProxyPassword = clearProxyPassword || config.getProxyType() == null
                 || config.getProxyUsername() == null;
         validateConnection(config);
-        config.setApiUrl(normalizeApiUrl(effectivePlatform, config.getApiUrl()));
+        config.setApiUrl(ProviderBaseUrl.forStorage(effectivePlatform, config.getApiUrl()));
         CodexLocalAgent.validateConfig(config);
         // 只回填明文，锁内比对完整快照，避免覆盖并发更新。
-        config.setApiKey(apiKey == null
+        config.setApiKey(clearApiKey ? null : apiKey == null
                 ? retained(original.getApiKey(), "API 密钥", 512) : cipher.write(config.getApiKey()));
-        config.setAppSecret(appSecret == null
+        config.setAppSecret(clearAppSecret ? null : appSecret == null
                 ? retained(original.getAppSecret(), "应用密钥", 65535) : cipher.write(config.getAppSecret()));
         config.setProxyPassword(dropProxyPassword ? null : proxyPassword == null
                 ? retained(original.getProxyPassword(), "代理密码", 255) : cipher.write(config.getProxyPassword()));
@@ -224,11 +223,11 @@ public class ApiConfigService {
 
     public void validateConnection(ApiConfig config) {
         config.setOutboundPolicy(outbound);
-        String platform = normalizedPlatform(config.getPlatform());
+        String platform = ProviderBaseUrl.normalizedPlatform(config.getPlatform());
         String url = StrUtil.trim(config.getApiUrl());
         if (StrUtil.isBlank(url)
                 && ("comfyui".equals(platform) || "ollama".equals(platform) || "googleflowreverseapi".equals(platform))) {
-            url = getPlatformDefaultApiUrl(platform);
+            url = ProviderBaseUrl.defaultValue(platform);
         }
         if (StrUtil.isNotBlank(url)) {
             boolean region = ("vertex_ai".equals(platform) || VertexAiAuthentication.API_KEY_PLATFORM.equals(platform))
@@ -294,18 +293,6 @@ public class ApiConfigService {
                 .in(ApiConfig::getPlatform, platforms)).stream().map(this::decode).toList();
     }
 
-    private String normalizeApiUrl(String platform, String apiUrl) {
-        if (StrUtil.isBlank(apiUrl)) {
-            return null;
-        }
-        String normalizedApiUrl = apiUrl.trim();
-        String defaultApiUrl = getPlatformDefaultApiUrl(platform);
-        if (StrUtil.isNotBlank(defaultApiUrl) && isSameApiUrl(normalizedApiUrl, defaultApiUrl)) {
-            return null;
-        }
-        return normalizedApiUrl;
-    }
-
     private String normalizeProtocol(String protocol) {
         if (StrUtil.isBlank(protocol)) {
             return null;
@@ -345,38 +332,6 @@ public class ApiConfigService {
         }
         config.setProxyType(proxyType);
         config.setProxyHost(config.getProxyHost().trim());
-    }
-
-    private boolean isSameApiUrl(String currentApiUrl, String defaultApiUrl) {
-        return normalizeComparableApiUrl(currentApiUrl)
-                .equalsIgnoreCase(normalizeComparableApiUrl(defaultApiUrl));
-    }
-
-    private String normalizeComparableApiUrl(String apiUrl) {
-        if (StrUtil.isBlank(apiUrl)) {
-            return "";
-        }
-        return apiUrl.trim().replaceAll("/+$", "");
-    }
-
-    private static String normalizedPlatform(String platform) {
-        return platform == null ? "" : platform.strip().toLowerCase(Locale.ROOT);
-    }
-
-    private String getPlatformDefaultApiUrl(String platform) {
-        return switch (normalizedPlatform(platform)) {
-            case "openai_compatible", "openai" -> "https://api.openai.com";
-            case "newapi" -> "https://docs.newapi.ai";
-            case "volcengine" -> "https://ark.cn-beijing.volces.com";
-            case "vertex_ai" -> "us-central1";
-            case "googleflowreverseapi" -> "http://localhost:8000";
-            case "dashscope" -> "https://dashscope.aliyuncs.com";
-            case "anthropic" -> "https://api.anthropic.com";
-            case "ollama" -> "http://localhost:11434";
-            case "comfyui" -> "http://localhost:8188";
-            case SoniloAudioClient.PLATFORM -> SoniloAudioClient.DEFAULT_BASE_URL;
-            default -> null;
-        };
     }
 
     private void applyPlatformDefaults(ApiConfig config) {

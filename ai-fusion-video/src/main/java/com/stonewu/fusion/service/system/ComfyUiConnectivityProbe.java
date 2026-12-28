@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.system;
 
+import java.util.function.BooleanSupplier;
+import com.stonewu.fusion.service.ai.ProviderBaseUrl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.ai.ApiConfig;
@@ -29,6 +31,11 @@ public class ComfyUiConnectivityProbe {
     }
 
     public Result probe(long configId) {
+        return probe(configId, () -> Files.exists(Path.of("/.dockerenv")) || Files.exists(Path.of("/run/.containerenv"))
+                || System.getenv("KUBERNETES_SERVICE_HOST") != null);
+    }
+
+    Result probe(long configId, BooleanSupplier container) {
         GenerationHttpClients.requireNoTransaction();
         admin.require();
         var api = configs.getById(configId);
@@ -36,10 +43,9 @@ public class ComfyUiConnectivityProbe {
             throw new BusinessException(404, "请选择 ComfyUI 渠道");
         }
         try {
-            var url = HttpUrl.get(api.getApiUrl());
+            var url = ProviderBaseUrl.requireHttp(api);
             if (url.port() == 8188 && Set.of("localhost", "127.0.0.1", "::1").contains(url.host())
-                    && (Files.exists(Path.of("/.dockerenv")) || Files.exists(Path.of("/run/.containerenv"))
-                    || System.getenv("KUBERNETES_SERVICE_HOST") != null)) {
+                    && container.getAsBoolean()) {
                 throw new BusinessException(409, "容器内 localhost 指向容器自身，请配置 host.docker.internal 并加入出站白名单");
             }
             String version = get(api, url, "system_stats").path("system").path("comfyui_version").asText();

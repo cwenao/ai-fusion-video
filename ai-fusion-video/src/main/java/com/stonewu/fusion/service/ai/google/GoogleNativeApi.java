@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.google;
 
+import com.stonewu.fusion.service.ai.ProviderBaseUrl;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
@@ -45,7 +46,7 @@ public class GoogleNativeApi {
     }
 
     public String developerBase(ApiConfig api) {
-        return StrUtil.blankToDefault(api.getApiUrl(), "https://generativelanguage.googleapis.com")
+        return ProviderBaseUrl.requireHttp(api).toString()
                 .replaceAll("/+$", "").replaceAll("/v1(?:beta)?$", "") + "/v1beta";
     }
 

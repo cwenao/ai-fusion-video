@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.ai.ProviderBaseUrl;
 import cn.hutool.json.JSONObject;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
@@ -19,22 +20,27 @@ import java.util.Base64;
 import java.util.concurrent.TimeUnit;
 
 record OpenAiCompatibleDialogueTtsProvider(CanvasJson json) implements DialogueTtsProvider {
+    static HttpUrl speechUrl(ApiConfig api) {
+        var base = ProviderBaseUrl.requireHttp(api);
+        var url = base.newBuilder();
+        if (!Boolean.FALSE.equals(api.getAutoAppendV1Path()) && !base.encodedPath().matches(".*/v1/?")) {
+            url.addPathSegment("v1");
+        }
+        return url.addPathSegments("audio/speech").build();
+    }
+
     @Override
     public Supplier<AudioTaskData.Received> prepare(ApiConfig api, AiModel model, AudioTaskData.Input input,
                                                     List<String> sources, JSONObject config) {
         if (api.getApiKey() == null || api.getApiKey().isBlank()) {
             throw new BusinessException("请配置配音渠道密钥");
         }
-        var url = HttpUrl.get(api.getApiUrl()).newBuilder();
-        if (!Boolean.FALSE.equals(api.getAutoAppendV1Path()) && !url.build().encodedPath().matches(".*/v1/?")) {
-            url.addPathSegment("v1");
-        }
         var body = new JSONObject().set("model", model.getCode()).set("input", input.text())
                 .set("voice", input.voice()).set("response_format", "wav");
         if (input.speechRate() != null) {
             body.set("speed", input.speechRate());
         }
-        var request = new Request.Builder().url(url.addPathSegments("audio/speech").build())
+        var request = new Request.Builder().url(speechUrl(api))
                 .header("Authorization", "Bearer " + api.getApiKey())
                 .post(RequestBody.create(body.toString(), MediaType.get("application/json"))).build();
         var client = AiProxySupport.applyToOkHttp(GenerationHttpClients.providerRequestBuilder(), api)

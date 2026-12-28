@@ -43,6 +43,9 @@ import static com.stonewu.fusion.service.supervision.phase5a.Phase5aOwnershipHel
 @Component
 @RequiredArgsConstructor
 public class ProviderHealthWindow {
+    @Value(ProviderTraffic.RETRY_LIMIT)
+    private int maxRetryAfter = ProviderTraffic.DEFAULT_MAX_SECONDS;
+
     @Value("${afv.generation.rpm:600}")
     private int rpm;
     @Value("${afv.generation.tpm:1000000}")
@@ -50,7 +53,7 @@ public class ProviderHealthWindow {
     private final Map<Long, ProviderTraffic> traffic = new ConcurrentHashMap<>();
 
     private ProviderTraffic channel(long api) {
-        return traffic.computeIfAbsent(api, ignored -> new ProviderTraffic());
+        return traffic.computeIfAbsent(api, ignored -> new ProviderTraffic(maxRetryAfter));
     }
 
     public void checkChannel(long api) {

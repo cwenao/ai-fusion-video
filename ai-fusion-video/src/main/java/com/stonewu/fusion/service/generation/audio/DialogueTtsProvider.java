@@ -11,7 +11,11 @@ import com.stonewu.fusion.service.ai.google.GoogleModelFamily;
 
 public interface DialogueTtsProvider {
     static boolean backup(ApiConfig api) {
-        return "openai_compatible".equals(api.getPlatform());
+        return backupPlatform(api.getPlatform());
+    }
+
+    static boolean backupPlatform(String platform) {
+        return "openai_compatible".equals(platform) || "openai".equals(platform);
     }
 
     static void requireModel(ApiConfig api, AiModel model) {
