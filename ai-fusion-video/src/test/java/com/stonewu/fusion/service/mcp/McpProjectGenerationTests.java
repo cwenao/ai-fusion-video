@@ -261,7 +261,12 @@ class McpProjectGenerationTests {
         stubAdmission();
         var single = Map.of("projectId", "11", "requestId", "videos-2", "sceneId", "25", "shotId", "31",
                 "regenerate", true, "reviewModelId", "9");
-        assertThat(call(writer, "fusion_storyboard_video_generate", single).at("/data/sceneId").asText()).isEqualTo("25");
+        var admitted = call(writer, "fusion_storyboard_video_generate", single);
+        assertThat(admitted.at("/data/sceneId").asText()).isEqualTo("25");
+        // 已有实际运行记录时也不能向其他凭证泄露该视频任务是否已被调度。
+        var query = Map.of("projectId", "11", "runId", admitted.at("/data/runId").asText());
+        assertThat(call(reader, "fusion_generation_get", query).at("/error/code").asText())
+                .isEqualTo("RESOURCE_NOT_FOUND");
         var request = ArgumentCaptor.forClass(AiChatReqVO.class);
         var scope = ArgumentCaptor.forClass(ProjectGenerationScope.class);
         verify(pipelines).startProjectGeneration(request.capture(), eq(actor), anyString(), scope.capture());

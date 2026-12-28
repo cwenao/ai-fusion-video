@@ -22,3 +22,5 @@ profile、packCode、domainCode、roleCode、ruleGitCommitSha、effectiveDate、
 含生成或混合片段须启用 GB_45438_2025，配置 contentProducer、explicitNoticeVerified、publishDeclarationVerified。直播电商 AI 人物声明另须 SAMR_ORDER_117_LIVE_AI_HUMAN 和 continuousNoticeVerified。配置与签收响应返回 legalDisclaimer 和 autoPublishEnabled。MCP 工具目录维持 211 项，未增加代理签收能力。
 
 来源登记经 StoryboardMutationGateway 写入，执行派发锁、治理闭包锁、租约和锁稿检查，统一维护版本、血缘与缓存。网关扫描和七项商业合规集成测试均已复验通过。
+
+跨凭证查询独立分镜视频时，排队阶段和运行落库后统一隐藏任务，避免后台调度时序改变错误码。保持资产生图拒绝和已有制作批次交接校验。

@@ -423,6 +423,10 @@ class McpProjectGeneration {
         if (grant.principal().key().equals(scope.principalKey())) {
             return describe(run, scope(grant, run));
         }
+        // 独立分镜视频不支持批次交接。与排队阶段保持相同的跨凭证不可见语义。
+        if (scope.productionRunId() == null && scope.pipeline() == ProjectMediaPipeline.VIDEO) {
+            throw McpProjectFailure.missing();
+        }
         if (scope.productionRunId() == null || !handovers.delegated(grant, runId, scope.productionRunId(), scope.runEpoch())) {
             throw McpProjectFailure.denied();
         }
