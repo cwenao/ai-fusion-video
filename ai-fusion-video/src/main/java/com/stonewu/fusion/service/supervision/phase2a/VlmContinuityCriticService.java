@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.supervision.MediaPrecheckService;
+import com.stonewu.fusion.service.supervision.RecheckEvidence;
+import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import lombok.extern.slf4j.Slf4j;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
@@ -43,6 +46,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.LinkedHashSet;
+import java.util.Objects;
+import com.stonewu.fusion.service.supervision.ModalityCheckPlan;
+import com.stonewu.fusion.service.supervision.phase2a.MultimodalVisionProvider.*;
 import java.util.Map;
 
 /**
@@ -53,6 +60,15 @@ import java.util.Map;
 @Slf4j
 @Service
 public class VlmContinuityCriticService {
+    @Autowired
+    private MediaPrecheckService precheck;
+
+    @Autowired
+    private RecheckEvidence history;
+
+    @Autowired
+    private ShotExecutionCompiler executionCompiler;
+
     @Autowired
     private CritiqueRulePromotionService critiqueRules;
     @Autowired
@@ -228,6 +244,12 @@ public class VlmContinuityCriticService {
         String verifiedMediaId = mediaHelper.normalizeAndVerifyProjectMedia(projectId, req.mediaResourceId());
         List<String> verifiedRefIds = mediaHelper.verifyProjectMediaList(projectId, req.referenceMediaIds());
 
+        var compiled = TargetKinds.SHOT.equals(normalizedKind)
+                ? executionCompiler.compile(projectId, req.targetId(), false) : null;
+        var references = new LinkedHashSet<>(verifiedRefIds);
+        if (compiled != null) {
+            references.addAll(compiled.images());
+        }
         int maxSelfHeal = req.maxSelfHealAttempts() == null
                 ? DEFAULT_MAX_SELF_HEAL
                 : Math.max(1, Math.min(DEFAULT_MAX_SELF_HEAL, req.maxSelfHealAttempts()));
@@ -303,7 +325,7 @@ public class VlmContinuityCriticService {
                 tailFrameMediaId = tailResource.id();
             }
 
-            List<BufferedImage> refImages = loadReferenceImages(projectId, verifiedRefIds, actor, tempCleanup);
+            List<BufferedImage> refImages = loadReferenceImages(projectId, List.copyOf(references), actor, tempCleanup);
             VideoPromptCompilerService.PromptShotSpecView promptSpec = TargetKinds.SHOT.equals(normalizedKind)
                     ? promptCompiler.getPromptSpec(projectId, req.targetId()) : null;
             AestheticMemoryService.AestheticContext aesthetic = aestheticMemoryService.getProjectContext(projectId);
@@ -314,39 +336,32 @@ public class VlmContinuityCriticService {
                 avoidanceRules = new ArrayList<>(avoidanceRules);
                 avoidanceRules.addAll(critiqueRules.constraints(projectId, req.targetId()));
             }
-            Path audio = null;
-            if (isVideo && probe.hasAudio() && probe.durationSec() <= 90 && remoteVisionProvider.isAvailable()) {
-                audio = Files.createTempFile("critic-", ".wav");
-                tempCleanup.add(audio);
-                mediaHelper.runFfmpeg(List.of("-i", tempSource.toString(), "-vn", "-ac", "1", "-ar", "16000",
-                        "-t", "90", audio.toString()), 30);
-            }
-            MultimodalVisionProvider.VisionEvaluationInput evalInput = new MultimodalVisionProvider.VisionEvaluationInput(
-                    projectId,
-                    normalizedKind,
-                    req.targetId(),
-                    isVideo,
-                    probe.durationSec(),
-                    probe.width(),
-                    probe.height(),
-                    tempContactSheet,
-                    sampledFrames,
-                    refImages,
-                    promptSpec,
-                    avoidanceRules, audio);
-
-            MultimodalVisionProvider provider = remoteVisionProvider.isAvailable()
-                    ? remoteVisionProvider : localVisionAnalyzer;
-            MultimodalVisionProvider.VisionEvaluation evaluation;
-            try {
-                evaluation = provider.evaluate(evalInput);
-            } catch (IllegalStateException | IllegalArgumentException unavailable) {
-                if (provider == localVisionAnalyzer) {
-                    throw unavailable;
+            var plan = ModalityCheckPlan.plan(isVideo, probe.hasAudio(), history.dialogue(projectId, normalizedKind, req.targetId()));
+            var hard = precheck.screen(tempSource, projectId, plan, isVideo);
+            var input = new VisionEvaluationInput(projectId, normalizedKind, req.targetId(), isVideo,
+                    probe.durationSec(), probe.width(), probe.height(), tempContactSheet, sampledFrames,
+                    refImages, promptSpec, avoidanceRules, null, List.of(), List.of(), plan, 0);
+            var local = localVisionAnalyzer.evaluate(input);
+            var evaluation = local;
+            String version = remoteVisionProvider.evaluationVersion();
+            if (hard.isEmpty() && remoteVisionProvider.isAvailable()) {
+                try {
+                    evaluation = deep(input, tempSource, probe.hasAudio(), compiled, actor, tempCleanup, false, false);
+                } catch (IllegalStateException | IllegalArgumentException unavailable) {
+                    log.warn("远程预审不可用，转人工检查 project={} type={}", projectId, unavailable.getClass().getSimpleName());
                 }
-                log.warn("远程预审不可用，转辅助检查 project={} type={}", projectId, unavailable.getClass().getSimpleName());
-                evaluation = localVisionAnalyzer.evaluate(evalInput);
             }
+            var metrics = new LinkedHashMap<>(evaluation.signalMetrics());
+            metrics.put("contactSheet", local.signalMetrics());
+            metrics.put("deterministicDefects", hard);
+            metrics.put("plan", plan);
+            metrics.put("evalVersion", version);
+            if (compiled != null) {
+                metrics.put("compiledDigest", compiled.compiledDigest());
+            }
+            var violations = new ArrayList<>(evaluation.violatedDimensions());
+            violations.addAll(hard);
+            evaluation = withMetrics(evaluation, metrics, violations);
 
             String finalTailMediaId = tailFrameMediaId;
             return persistEvaluationTransaction(
@@ -561,6 +576,13 @@ public class VlmContinuityCriticService {
         checkDimThreshold("actionBeatCompletion", actionScore, minDim, violated);
         checkDimThreshold("motionAnatomyIntegrity", motionScore, minDim, violated);
 
+        var plan = (ModalityCheckPlan) eval.signalMetrics().get("plan");
+        String version = remoteVisionProvider.evaluationVersion();
+        if (!version.equals(eval.signalMetrics().get("evalVersion")) || TargetKinds.SHOT.equals(targetKind)
+                && !executionCompiler.compile(projectId, targetId, false).compiledDigest()
+                .equals(eval.signalMetrics().get("compiledDigest"))) {
+            throw ApprovalDependencyDigestService.stale();
+        }
         boolean passed = !tasteRedCard && effectiveOverallScore >= minOverall && violated.isEmpty();
         int consecutiveFailures = passed ? 0 : prevConsecutiveFail + 1;
 
@@ -582,9 +604,18 @@ public class VlmContinuityCriticService {
         }
         // 在绑定审批依据前先保存本次视觉评分，回填决策编号和审计摘要不改变视觉依据。
         boolean remote = "REMOTE_VISION".equals(eval.providerMode());
-        Object missing = remote ? eval.signalMetrics().get("missing") : List.of("VLM", "AUDIO");
-        boolean measured = remote && missing instanceof List<?> checks && checks.isEmpty();
+        List<String> missing = remote ? json.read(json.write(eval.signalMetrics().get("missing")), STRING_LIST)
+                : plan.required();
+        boolean measured = remote && missing.isEmpty();
+        history.project(VlmCriticReportEntity.builder().projectId(projectId).targetKind(targetKind).targetId(targetId)
+                .attemptNo(nextAttempt).mediaResourceId(mediaResourceId).contactSheetMediaId(contactSheetMediaId)
+                .signalMetricsJson(json.write(mergedMetrics)).violatedDimensionsJson(json.write(violated)).build(),
+                plan, missing, passed);
+        var projected = dependencies.evaluationInput(projectId, targetKind, targetId);
+        mergedMetrics.put("evaluatedInputDigest", projected.dependencyDigest());
         VlmCriticReportEntity entity = VlmCriticReportEntity.builder()
+                .evalVersion(version)
+                .assetFamilyKey(TargetKinds.SHOT.equals(targetKind) ? executionCompiler.family(targetId) : null)
                 .evidenceGrade(measured ? "REAL_VLM_AUDIO" : "HEURISTIC_DEGRADED")
                 .missingMandatoryChecksJson(json.write(missing))
                 .strataJson(json.write(eval.signalMetrics().getOrDefault("strata", Map.of())))
@@ -729,11 +760,11 @@ public class VlmContinuityCriticService {
 
     /** 候选不写线上预审表，不触发签收。前后镜只读抽样，单独返回两侧连续性。 */
     public MultimodalVisionProvider.VisionEvaluation inspectCandidate(long project, long shot, Path candidate,
-            Path previous, Path next, String fault, long start, long end, String region) throws IOException {
+            Path previous, Path next, String fault, long start, long end, String region, CanvasActor actor) throws IOException {
         var files = new ArrayList<Path>();
         try {
             var probe = mediaHelper.probeFile(candidate);
-            if (!probe.hasAudio() || probe.durationSec() > 90 || !remoteVisionProvider.isAvailable()) {
+            if (!probe.hasAudio() || !remoteVisionProvider.isAvailable()) {
                 throw new IllegalStateException("缺少候选音画证据");
             }
             var frames = new ArrayList<MultimodalVisionProvider.SampledFrame>();
@@ -750,18 +781,123 @@ public class VlmContinuityCriticService {
             var sheet = Files.createTempFile("review-", ".png");
             files.add(sheet);
             renderTimestampedContactSheet(frames, 3, (frames.size() + 2) / 3, sheet);
-            var audio = Files.createTempFile("review-", ".wav");
-            files.add(audio);
-            mediaHelper.runFfmpeg(List.of("-i", candidate.toString(), "-vn", "-ac", "1", "-ar", "16000", audio.toString()), 30);
+            var compiled = executionCompiler.compile(project, shot, false);
+            var references = loadReferenceImages(project, compiled.images(), actor, files);
             String instruction = "复验故障 " + fault + "，时间 " + start + " 至 " + end + " 毫秒，区域 " + region
-                    + "。前镜末帧在首格 " + (previous != null) + "，后镜首帧在最后一格 " + (next != null)
                     + "。返回 originalCheck、previous、next，逐项填 PASS、FAIL 或 UNKNOWN，并将画面字幕逐字填入 ocr，ocrConfidence 填 0 至 1 的识别置信度。";
-            return remoteVisionProvider.evaluate(new MultimodalVisionProvider.VisionEvaluationInput(project,
+            return deep(new VisionEvaluationInput(project,
                     TargetKinds.SHOT, shot, true, probe.durationSec(), probe.width(), probe.height(), sheet,
-                    frames, List.of(), null, List.of(instruction), audio));
+                    frames, references, null, List.of(instruction), null, List.of(), List.of(),
+                    ModalityCheckPlan.plan(true, true, history.dialogue(project, TargetKinds.SHOT, shot)), 0),
+                    candidate, true, compiled, actor, files, previous != null, next != null);
         } finally {
             files.forEach(mediaHelper::deleteQuietly);
         }
+    }
+
+    private VisionEvaluation withMetrics(VisionEvaluation value, Map<String, Object> metrics, List<String> violations) {
+        return new VisionEvaluation(value.providerMode(), value.overallScore(), value.characterConsistencyScore(),
+                value.sceneLightingScore(), value.framingCameraScore(), value.actionCompletionScore(),
+                value.motionAnatomyScore(), value.defectFrames(), violations, value.slotRepairSuggestions(), metrics,
+                value.summary());
+    }
+
+    private Path wav(Path source, double offset, double length, List<Path> files) throws IOException {
+        Path audio = Files.createTempFile("critic-", ".wav");
+        files.add(audio);
+        mediaHelper.runFfmpeg(List.of("-ss", Double.toString(offset), "-i", source.toString(), "-vn", "-ac", "1",
+                "-ar", "16000", "-t", Double.toString(length), audio.toString()), 60);
+        if (Files.size(audio) <= 80) {
+            throw new IllegalStateException("音频窗口缺失");
+        }
+        return audio;
+    }
+
+    private VisionEvaluation deep(VisionEvaluationInput input, Path source, boolean audio,
+                                  ShotExecutionCompiler.Compilation compiled, CanvasActor actor, List<Path> files,
+                                  boolean hasPrevious, boolean hasNext) throws IOException {
+        var samples = new ArrayList<Path>();
+        if (compiled != null) {
+            for (var voice : compiled.voices()) {
+                if (voice.getSampleMediaId() != null) {
+                    var original = mediaHelper.copyManagedMediaToTemp(input.projectId(), voice.getSampleMediaId(),
+                            actor, "voice-", ".audio");
+                    files.add(original);
+                    samples.add(wav(original, 0, 15, files));
+                }
+            }
+        }
+        var windows = new ArrayList<VisionEvaluation>();
+        var ranges = new ArrayList<Map<String, Object>>();
+        for (double start = 0; ; start += 52) {
+            double length = Math.min(60, input.durationSec() - start);
+            boolean firstWindow = start == 0;
+            boolean lastWindow = length >= input.durationSec() - start;
+            var instructions = new ArrayList<>(input.aestheticAvoidanceRules());
+            if (hasPrevious || hasNext) {
+                instructions.add("前镜末帧在本窗首格 " + (firstWindow && hasPrevious)
+                        + "，后镜首帧在本窗末格 " + (lastWindow && hasNext) + "。没有对应邻镜时填 UNKNOWN。");
+            }
+            Path sheet = input.contactSheetFile();
+            var frames = input.frames();
+            if (input.durationSec() > 60) {
+                frames = new ArrayList<>();
+                for (int i = 0; i < 12; i++) {
+                    double time = (length - 0.15) * i / 11;
+                    sample(source, start + time, frames, files);
+                    frames.set(i, new SampledFrame(i, time, frames.get(i).image()));
+                }
+                if (firstWindow && hasPrevious) {
+                    frames.addFirst(input.frames().getFirst());
+                }
+                if (lastWindow && hasNext) {
+                    frames.add(input.frames().getLast());
+                }
+                sheet = Files.createTempFile("window-", ".png");
+                files.add(sheet);
+                renderTimestampedContactSheet(frames, 4, (frames.size() + 3) / 4, sheet);
+            }
+            var evaluation = remoteVisionProvider.evaluate(new VisionEvaluationInput(input.projectId(),
+                    input.targetKind(), input.targetId(), input.isVideo(), length, input.width(), input.height(),
+                    sheet, frames, input.referenceAnchorImages(), input.promptSpec(), instructions,
+                    audio ? wav(source, start, length, files) : null, samples,
+                    compiled == null ? List.of() : compiled.constraints(), input.plan(), start));
+            windows.add(evaluation);
+            ranges.add(Map.of("start", start, "end", start + length, "checks", evaluation.signalMetrics()));
+            if (lastWindow) {
+                break;
+            }
+        }
+        var first = windows.getFirst();
+        var metrics = new LinkedHashMap<>(first.signalMetrics());
+        metrics.put("next", windows.getLast().signalMetrics().get("next"));
+        var missing = new LinkedHashSet<String>();
+        var checks = new ArrayList<Object>();
+        for (var window : windows) {
+            json.read(json.write(window.signalMetrics().get("missing")), STRING_LIST).forEach(missing::add);
+            if (!Objects.equals(first.signalMetrics().get("strata"), window.signalMetrics().get("strata"))) {
+                missing.add("INCONSISTENT_STRATA");
+            }
+            if (window.signalMetrics().get("tabooChecks") instanceof List<?> values) {
+                checks.addAll(values);
+            }
+            if (!"PASS".equals(window.signalMetrics().get("originalCheck"))) {
+                metrics.put("originalCheck", window.signalMetrics().get("originalCheck"));
+            }
+        }
+        metrics.put("missing", List.copyOf(missing));
+        metrics.put("tabooChecks", checks);
+        metrics.put("windows", ranges);
+        return new VisionEvaluation(first.providerMode(),
+                windows.stream().mapToInt(VisionEvaluation::overallScore).min().orElseThrow(),
+                windows.stream().mapToInt(VisionEvaluation::characterConsistencyScore).min().orElseThrow(),
+                windows.stream().mapToInt(VisionEvaluation::sceneLightingScore).min().orElseThrow(),
+                windows.stream().mapToInt(VisionEvaluation::framingCameraScore).min().orElseThrow(),
+                windows.stream().mapToInt(VisionEvaluation::actionCompletionScore).min().orElseThrow(),
+                windows.stream().mapToInt(VisionEvaluation::motionAnatomyScore).min().orElseThrow(),
+                windows.stream().flatMap(w -> w.defectFrames().stream()).toList(),
+                windows.stream().flatMap(w -> w.violatedDimensions().stream()).distinct().toList(),
+                windows.stream().flatMap(w -> w.slotRepairSuggestions().stream()).toList(), metrics, first.summary());
     }
 
     private void sample(Path file, double at, List<MultimodalVisionProvider.SampledFrame> frames,
@@ -836,11 +972,12 @@ public class VlmContinuityCriticService {
                 Path refFile = mediaHelper.copyManagedMediaToTemp(projectId, mediaId, actor, "afv-vlm-ref-", ".img");
                 tempCleanup.add(refFile);
                 BufferedImage img = ImageIO.read(refFile.toFile());
-                if (img != null) {
-                    images.add(img);
+                if (img == null) {
+                    throw SupervisionException.invalid("请核对参考图格式");
                 }
-            } catch (IOException ignored) {
-                // 非图片类参考媒体略过图像比对
+                images.add(img);
+            } catch (IOException failure) {
+                throw SupervisionException.invalid("参考图读取失败，请重新核对");
             }
         }
         return images;

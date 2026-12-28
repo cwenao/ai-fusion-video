@@ -24,6 +24,8 @@ public class ProductionEntry {
     private Integer stateVer;
     private String bodyJson;
     private String digest;
+    private Long deliverySnapshotId;
+    private String snapshotDigest;
     private String grantId;
     private LocalDateTime expiresAt;
     private String submissionId;

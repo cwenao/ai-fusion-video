@@ -45,9 +45,22 @@ class LocalCandidateRenderer {
         var region = request.region();
         int width = (int) (probe.width() * region.w());
         int height = (int) (probe.height() * region.h());
+        var image = subtitle(width, height, locked);
+        Path overlay = Files.createTempFile("locked-line-", ".png");
+        try {
+            ImageIO.write(image, "png", overlay.toFile());
+            String filter = String.format(Locale.ROOT, "overlay=%d:%d:enable='between(t,%f,%f)'",
+                    (int) (region.x() * probe.width()) & ~1, (int) (region.y() * probe.height()) & ~1, start, end);
+            media.runFfmpeg(List.of("-i", source.toString(), "-i", overlay.toString(), "-filter_complex", filter,
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", output.toString()), 60);
+        } finally {
+            Files.deleteIfExists(overlay);
+        }
+    }
+
+    static BufferedImage subtitle(int width, int height, String locked) {
         var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         var pen = image.createGraphics();
-        Path overlay = Files.createTempFile("locked-line-", ".png");
         try {
             pen.setColor(Color.WHITE);
             var font = new Font(Font.SANS_SERIF, Font.BOLD, Math.max(8, height * 2 / 3));
@@ -61,14 +74,9 @@ class LocalCandidateRenderer {
             }
             pen.drawString(locked, (width - metrics.stringWidth(locked)) / 2,
                     (height - metrics.getHeight()) / 2 + metrics.getAscent());
-            ImageIO.write(image, "png", overlay.toFile());
-            String filter = String.format(Locale.ROOT, "overlay=%d:%d:enable='between(t,%f,%f)'",
-                    (int) (region.x() * probe.width()), (int) (region.y() * probe.height()), start, end);
-            media.runFfmpeg(List.of("-i", source.toString(), "-i", overlay.toString(), "-filter_complex", filter,
-                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", output.toString()), 60);
+            return image;
         } finally {
             pen.dispose();
-            Files.deleteIfExists(overlay);
         }
     }
 }

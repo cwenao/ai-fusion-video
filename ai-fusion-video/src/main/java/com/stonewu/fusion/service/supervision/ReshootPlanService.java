@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+
+import org.springframework.beans.factory.annotation.Autowired;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.supervision.director.DirectorPolicy;
@@ -33,6 +37,9 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class ReshootPlanService {
+    @Autowired
+    private ChargeLedgerService charges;
+
     private final StoryboardItemMapper shots;
     private final DirectorDirectiveMapper directives;
     private final DirectorPolicyMapper policies;
@@ -212,18 +219,24 @@ public class ReshootPlanService {
         return new SupervisionException(409, "REPRESENTATIVE_REQUIRED", "请先试制并确认代表镜", Map.of());
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
     public Impact approve(long project, Approval input, long actor) {
+        charges.lockDispatch();
         if (!input.representativeApproved() || input.sessionId() == null) {
             throw required();
         }
         var trial = trials.selectOne(Wrappers.<RepresentativeTrial>lambdaQuery()
                 .eq(RepresentativeTrial::getProjectId, project).eq(RepresentativeTrial::getSessionId, input.sessionId())
-                .eq(RepresentativeTrial::getStatus, "SELECTED").last("FOR UPDATE"));
+                .eq(RepresentativeTrial::getStatus, "SELECTED"));
         if (trial == null) {
             throw required();
         }
         epochs.requireOpen(epochs.lock(project, trial.getRunId(), trial.getRunEpoch()));
+        var locked = trials.selectOne(Wrappers.<RepresentativeTrial>lambdaQuery()
+                .eq(RepresentativeTrial::getId, trial.getId()).last("FOR UPDATE"));
+        if (!trial.equals(locked)) {
+            throw ApprovalDependencyDigestService.stale();
+        }
         governance.lockTargetsForUpdate(project, List.of(new TargetGovernanceService.TargetKey(TargetKinds.SHOT, trial.getShotId())));
         var impact = evaluate(project, source(trial));
         if (!trial.getScopeDigest().equals(impact.scopeDigest()) || !impact.scopeDigest().equals(input.scopeDigest())

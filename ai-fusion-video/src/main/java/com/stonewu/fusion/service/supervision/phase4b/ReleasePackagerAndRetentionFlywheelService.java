@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase4b;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
@@ -66,6 +67,9 @@ import java.util.stream.Stream;
  */
 @Service
 public class ReleasePackagerAndRetentionFlywheelService {
+    @Autowired
+    private DeliverySnapshotService delivery;
+
     @Autowired
     private ArtifactProvenance provenance;
 
@@ -427,7 +431,7 @@ public class ReleasePackagerAndRetentionFlywheelService {
             throw SupervisionException.invalid("商业发行包参数不能为空");
         }
         MediaIoBoundary.requireOutsideTransaction();
-        StoryboardEpisode episode = ownershipHelper.requireOwnedStoryboardEpisode(projectId, req.episodeId());
+        ownershipHelper.requireOwnedStoryboardEpisode(projectId, req.episodeId());
         Phase4bSafeZoneAndRetentionHelper.PlatformDeadZone zone =
                 safeZoneHelper.requirePlatformZone(req.platformProfile());
         String masterMediaId = ownershipHelper.validateRequiredMedia(
@@ -452,13 +456,14 @@ public class ReleasePackagerAndRetentionFlywheelService {
                     false, false, effOverrideToken, humanAction);
         }
 
-        List<StoryboardItem> shots = ownershipHelper.listProjectShots(projectId, List.of(req.episodeId()));
-        List<String> complianceTexts = new ArrayList<>();
-        if (episode.getTitle() != null) {
-            complianceTexts.add(episode.getTitle());
+        var signed = delivery.release(projectId, req.episodeId(), masterMediaId, null);
+        var episode = signed.episode();
+        List<String> complianceTexts = new ArrayList<>(signed.dialogue());
+        if (episode.title() != null) {
+            complianceTexts.add(episode.title());
         }
-        if (episode.getSynopsis() != null) {
-            complianceTexts.add(episode.getSynopsis());
+        if (episode.synopsis() != null) {
+            complianceTexts.add(episode.synopsis());
         }
         if (req.coverTitle() != null) {
             complianceTexts.add(req.coverTitle());
@@ -466,20 +471,15 @@ public class ReleasePackagerAndRetentionFlywheelService {
         if (req.coverBadgeText() != null && !req.coverBadgeText().isBlank()) {
             complianceTexts.add(req.coverBadgeText());
         }
-        for (StoryboardItem shot : shots) {
-            if (shot.getDialogue() != null) {
-                complianceTexts.add(shot.getDialogue());
-            }
-        }
         Phase4bSafeZoneAndRetentionHelper.ComplianceScanResult compliance =
                 safeZoneHelper.scanComplianceKeywords(complianceTexts);
 
         List<String> modelCodes = collectModelCodesForEpisode(projectId, req.episodeId());
         String title = (req.coverTitle() == null || req.coverTitle().isBlank())
-                ? (episode.getTitle() == null ? "EP " + episode.getEpisodeNumber() : episode.getTitle())
+                ? (episode.title() == null ? "EP " + episode.episodeNumber() : episode.title())
                 : req.coverTitle().trim();
         String badge = (req.coverBadgeText() == null || req.coverBadgeText().isBlank())
-                ? "EP" + (episode.getEpisodeNumber() == null ? 1 : episode.getEpisodeNumber())
+                ? "EP" + (episode.episodeNumber() == null ? 1 : episode.episodeNumber())
                 : req.coverBadgeText().trim();
 
         Path workDir = null;
@@ -542,6 +542,7 @@ public class ReleasePackagerAndRetentionFlywheelService {
         }
 
         Map<String, Object> manifest = new LinkedHashMap<>();
+        manifest.put("deliverySnapshot", signed.ticket());
         manifest.put("platformProfile", zone.profileCode());
         manifest.put("width", probe.width());
         manifest.put("height", probe.height());
@@ -562,13 +563,16 @@ public class ReleasePackagerAndRetentionFlywheelService {
                 ? "PACKAGED"
                 : "BLOCKED";
 
-        // 事务外预初始化治理行与发行包行，杜绝加锁事务内嵌套 REQUIRES_NEW
+        // 事务外预建治理行，发行包只在复验通过后写入。
         if (governanceMapper != null) {
             governanceMapper.insertIgnoreIfAbsent(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId());
         }
-        bundleMapper.insertIgnoreIfAbsent(projectId, req.episodeId(), zone.profileCode(), masterMediaId);
-
-        return runInTransaction(() -> {
+        ReleaseBundleView result = runInTransaction(() -> {
+            try {
+                delivery.release(projectId, req.episodeId(), masterMediaId, signed.ticket());
+            } catch (DeliverySnapshotService.Stale stale) {
+                return null;
+            }
             if (governanceService != null) {
                 governanceService.lockRowForUpdate(projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId());
             }
@@ -580,6 +584,7 @@ public class ReleasePackagerAndRetentionFlywheelService {
                         projectId, TargetKinds.STORYBOARD_EPISODE, req.episodeId(),
                         false, false, effOverrideToken, humanAction);
             }
+            bundleMapper.insertIgnoreIfAbsent(projectId, req.episodeId(), zone.profileCode(), masterMediaId);
             ReleasePackageBundleEntity locked = bundleMapper.selectForUpdate(
                     projectId, req.episodeId(), zone.profileCode());
             locked.setMasterVideoMediaId(masterMediaId);
@@ -611,6 +616,10 @@ public class ReleasePackagerAndRetentionFlywheelService {
 
             return toBundleView(locked);
         });
+        if (result == null) {
+            throw new DeliverySnapshotService.Stale();
+        }
+        return result;
     }
 
     public List<ReleaseBundleView> listReleaseBundles(Long projectId, Long episodeId) {

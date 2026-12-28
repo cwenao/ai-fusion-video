@@ -11,6 +11,7 @@ import lombok.Data;
 public class OrphanArtifact {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Long deliverySnapshotId;
     private Long runId;
     private Long runEpoch;
     private String submissionKey;

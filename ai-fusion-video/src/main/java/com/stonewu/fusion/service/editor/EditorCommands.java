@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.editor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.common.BusinessException;
@@ -9,6 +10,9 @@ import com.stonewu.fusion.mapper.editor.EditorEventMapper;
 import com.stonewu.fusion.mapper.editor.EditorDocumentMapper;
 import com.stonewu.fusion.mapper.editor.EditorReceiptMapper;
 import com.stonewu.fusion.repository.resource.ResourceReadRepository;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
+import org.springframework.beans.factory.ObjectProvider;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +31,9 @@ import static com.stonewu.fusion.service.editor.EditorProtocol.*;
 @Component
 @RequiredArgsConstructor
 public class EditorCommands {
+    @Autowired
+    private ObjectProvider<ChargeLedgerService> dispatch;
+
     private final ResourceReadRepository resources;
     private final CanvasAccessPolicy access;
     private final EditorReceiptMapper receipts;
@@ -35,8 +42,11 @@ public class EditorCommands {
     private final CanvasJson json;
 
     // 采用分镜命令同一项目行锁。授权在回执前执行，状态前置条件只对首次提交判断。
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = DeliverySnapshotService.Stale.class)
     public ObjectNode write(Scope scope, String action, Object input, Runnable authorize, Supplier<?> mutation) {
+        if (action.startsWith("timeline.") || action.equals("delivery.accept")) {
+            dispatch.getObject().lockDispatch();
+        }
         requireKey(scope);
         access.requireProject(scope.project(), scope.actor());
         resources.require(PROJECT, scope.project(), true);

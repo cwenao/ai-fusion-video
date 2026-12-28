@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
@@ -83,7 +84,7 @@ class MediaJobIT extends MediaResourceTestContext {
         context.getBeanFactory().registerSingleton("soniloAudioClient", sonilo);
         context.getBeanFactory().registerSingleton("providerMediaFetcher", fetcher);
         RetakeChecks.register(context);
-        context.register(ChargeLedgerService.class, RunEpochService.class, EpisodeScheduleCircuitBreakerService.class);
+        context.register(DeliverySnapshotService.class, ChargeLedgerService.class, RunEpochService.class, EpisodeScheduleCircuitBreakerService.class);
         context.register(StoryboardReadRepository.class, ResourceHistoryCache.class, StoryboardResourceQueryService.class,
                 DispatchGuard.class, EpisodeBgmProperties.class, EpisodeBgmService.class, VideoComposeService.class,
                 MediaJobOutputs.class, MediaJobQueries.class, MediaJobCompletion.class,
@@ -617,6 +618,9 @@ class MediaJobIT extends MediaResourceTestContext {
                 shot, board, episode, scene, MediaReference.of(firstMedia));
         if (second) jdbc.update("INSERT INTO afv_storyboard_item(id, storyboard_id, storyboard_episode_id, storyboard_scene_id, video_url, sort_order) VALUES (?, ?, ?, ?, ?, 1)",
                 IDS.incrementAndGet(), board, episode, scene, MediaReference.of(audioMedia));
+        var delivery = context.getBean(DeliverySnapshotService.class);
+        var ticket = delivery.freeze(71, episode, null, null);
+        delivery.sign(71, episode, ticket, null, USER.actor().userId());
         return new Fixture(episode, shot);
     }
     private record Fixture(long episode, long shot) { }

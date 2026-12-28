@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.ai.google;
 
+import java.math.BigDecimal;
+import com.stonewu.fusion.common.BusinessException;
 import cn.hutool.json.JSONUtil;
 import cn.hutool.json.JSONObject;
 import com.stonewu.fusion.entity.ai.AiModel;
@@ -20,6 +22,27 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** 保护 Google 各类原生接口的请求格式、异步结束条件和媒体结果，避免套用文本协议。 */
 class GoogleGenerationProtocolTests {
+    @Test
+    void boundSampleMustReachBothSpeechProtocolsOrBeRejectedBeforeDispatch() {
+        var model = AiModel.builder().modelType(4).code("gemini-3.8-flash-tts").build();
+        var speech = new AudioTaskData.Input("再见", List.of(), "Kore", BigDecimal.ONE, null, "sample", "digest");
+        var source = List.of("data:audio/wav;base64,UklGRg==");
+        assertThatThrownBy(() -> GoogleAudioProtocol.request(model, speech, source, new JSONObject(), true))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("不支持参考样音");
+        var config = new JSONObject().set("supportReferenceAudios", true);
+        assertThatThrownBy(() -> GoogleAudioProtocol.request(model, speech, List.of(), config, false))
+                .isInstanceOf(BusinessException.class);
+        var interaction = GoogleAudioProtocol.request(model, speech, source, config, true).body();
+        assertThat(interaction.getByPath("input[0].content[1].type", String.class)).isEqualTo("audio");
+        assertThat(interaction.getByPath("input[0].content[1].data", String.class)).isEqualTo("UklGRg==");
+        assertThat(interaction.getByPath("input[0].content[0].text", String.class)).contains("语速倍率 1").doesNotContain("null");
+        var emotional = new AudioTaskData.Input("再见", List.of(), "Kore", null, "开心", "sample", "digest");
+        var content = GoogleAudioProtocol.request(model, emotional, source, config, false).body();
+        assertThat(content.getByPath("contents[0].parts[1].inlineData.mimeType", String.class)).isEqualTo("audio/wav");
+        assertThat(content.getByPath("contents[0].parts[1].inlineData.data", String.class)).isEqualTo("UklGRg==");
+        assertThat(content.getByPath("contents[0].parts[0].text", String.class)).contains("情绪 开心").doesNotContain("null");
+    }
+
     @Test
     void omniPreservesFrameOrderAndCreatesAnAsyncVideoInteraction() {
         var model = AiModel.builder().code("gemini-omni-1.2-flash").modelType(3).build();

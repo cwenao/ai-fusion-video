@@ -24,6 +24,10 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import java.io.ByteArrayOutputStream;
+import javax.imageio.ImageIO;
 
 /**
  * OpenAI 兼容多模态视觉大模型评审提供方（支持 Gemini / GPT-4o / Qwen-VL OpenAI 兼容端点）。
@@ -41,6 +45,12 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
     private final OutboundPolicy policy;
 
     private record Channel(ApiConfig config, String url, String model) {
+    }
+
+    public String evaluationVersion() {
+        var active = channel();
+        String channel = active == null ? "local" : active.config().getId() + "|" + active.url() + "|" + active.model();
+        return "w72a-p3-f4-" + new CanvasJson(objectMapper).hash(channel);
     }
 
     private Channel channel() {
@@ -116,10 +126,21 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                     "type", "image_url",
                     "image_url", Map.of("url", "data:image/png;base64," + base64Sheet)));
 
+            for (var reference : input.referenceAnchorImages()) {
+                var bytes = new ByteArrayOutputStream();
+                ImageIO.write(reference, "png", bytes);
+                contentParts.add(Map.of("type", "image_url", "image_url", Map.of("url",
+                        "data:image/png;base64," + Base64.getEncoder().encodeToString(bytes.toByteArray()))));
+            }
             Map<String, Object> body = new LinkedHashMap<>();
             if (input.audio() != null) {
                 String audio = Base64.getEncoder().encodeToString(Files.readAllBytes(input.audio()));
                 contentParts.add(Map.of("type", "input_audio", "input_audio", Map.of("data", audio, "format", "wav")));
+            }
+            for (var sample : input.samples()) {
+                contentParts.add(Map.of("type", "text", "text", "独立声纹参考样音"));
+                contentParts.add(Map.of("type", "input_audio", "input_audio", Map.of("data",
+                        Base64.getEncoder().encodeToString(Files.readAllBytes(sample)), "format", "wav")));
             }
             body.put("model", selected.model());
             body.put("temperature", 0.1);
@@ -151,16 +172,48 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
             int overall = score(parsed, "overallScore");
             var missing = new ArrayList<String>();
             var violated = new ArrayList<String>();
-            if (input.audio() == null) {
+            var required = input.plan().required();
+            if (input.audio() == null && required.contains("AUDIO")) {
                 missing.add("AUDIO");
             }
             for (String check : List.of("transcription", "timbre", "lipsync", "subtitle", "dynamics")) {
+                String item = "dynamics".equals(check) ? "VOCAL_DYNAMICS" : check.toUpperCase(Locale.ROOT);
+                if (!required.contains(item)) {
+                    continue;
+                }
                 String result = parsed.path("checks").path(check).textValue();
                 if ("FAIL".equals(result)) {
                     violated.add(check);
                 } else if (!"PASS".equals(result)) {
                     missing.add(check);
                 }
+            }
+            var tabooChecks = new ArrayList<Map<String, Object>>();
+            for (var taboo : input.taboos()) {
+                var matches = new ArrayList<JsonNode>();
+                for (var node : parsed.path("tabooChecks")) {
+                    if (taboo.code().equals(node.path("code").textValue()) && taboo.label().equals(node.path("label").textValue())) {
+                        matches.add(node);
+                    }
+                }
+                var node = matches.size() == 1 ? matches.getFirst() : objectMapper.createObjectNode();
+                var time = node.path("evidenceTimestampSec");
+                boolean validTime = time.isNumber() && time.asDouble() >= 0 && time.asDouble() <= input.durationSec();
+                String verdict = validTime ? node.path("verdict").asText() : "UNKNOWN";
+                if ("FAIL".equals(verdict)) {
+                    violated.add("TABOO:" + taboo.code());
+                } else if (!"PASS".equals(verdict)) {
+                    missing.add("TABOO:" + taboo.code());
+                    violated.add("TABOO_UNKNOWN:" + taboo.code());
+                }
+                var result = new LinkedHashMap<String, Object>();
+                result.put("code", taboo.code());
+                result.put("label", taboo.label());
+                result.put("verdict", verdict);
+                if (validTime) {
+                    result.put("evidenceTimestampSec", time.asDouble() + input.offset());
+                }
+                tabooChecks.add(result);
             }
             if (!parsed.path("defectFrames").isArray()) {
                 missing.add("DEFECT_FRAMES");
@@ -182,7 +235,7 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
             for (JsonNode d : parsed.path("defectFrames")) {
                 defects.add(new DefectFrame(
                         d.path("frameIndex").asInt(0),
-                        d.path("timestampSec").asDouble(0.0),
+                        d.path("timestampSec").asDouble(0.0) + input.offset(),
                         d.path("code").asText("VISUAL_DEFECT"),
                         d.path("detail").asText("")));
             }
@@ -220,7 +273,7 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                     defects,
                     violated,
                     repairs,
-                    Map.of("model", selected.model(), "missing", missing, "strata", strata,
+                    Map.of("tabooChecks", tabooChecks, "model", selected.model(), "missing", missing, "strata", strata,
                             "previous", parsed.path("previous").asText("UNKNOWN"),
                             "next", parsed.path("next").asText("UNKNOWN"),
                             "originalCheck", parsed.path("originalCheck").asText("UNKNOWN"),
@@ -250,6 +303,15 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
         }
         if (input.aestheticAvoidanceRules() != null && !input.aestheticAvoidanceRules().isEmpty()) {
             sb.append("【项目审美负面禁忌】\n").append(String.join("\n", input.aestheticAvoidanceRules())).append("\n");
+        }
+        sb.append("窗口内时间从零开始，时长 ").append(input.durationSec()).append(" 秒。首图为本窗，其余为核定参考。")
+                .append("仅核对以下必检项 ").append(input.plan().required());
+        if (input.plan().dialogue() != null) {
+            sb.append("逐字核对对白原文 ").append(input.plan().dialogue());
+        }
+        if (!input.taboos().isEmpty()) {
+            sb.append("逐项观察实际画面，返回 tabooChecks 数组，原样填写 code、label，verdict 为 PASS/FAIL/UNKNOWN，")
+                    .append("evidenceTimestampSec 为本窗证据秒数。").append(objectMapper.valueToTree(input.taboos()).toString());
         }
         return sb.toString();
     }

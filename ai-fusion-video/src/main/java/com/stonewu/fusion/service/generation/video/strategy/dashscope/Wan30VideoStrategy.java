@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.video.strategy.dashscope;
 
+import com.stonewu.fusion.service.generation.transport.GenerationConstraints;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
@@ -88,6 +89,11 @@ public final class Wan30VideoStrategy implements VideoGenerationStrategy {
             parameters.set("seed", task.getSeed());
         }
         var config = JSONUtil.parseObj(model.getConfig());
+        String negative = GenerationConstraints.negative(config.getStr("negativePrompt", config.getStr("negative_prompt")),
+                task.getPrompt());
+        if (StrUtil.isNotBlank(negative)) {
+            input.set("negative_prompt", negative);
+        }
         if (config.containsKey("promptExtend")) {
             parameters.set("prompt_extend", config.getBool("promptExtend"));
         }

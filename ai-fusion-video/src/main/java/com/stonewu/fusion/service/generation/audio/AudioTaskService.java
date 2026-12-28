@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.ai.google.GoogleAudioProtocol;
+import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +39,9 @@ import java.util.UUID;
 @Transactional(propagation = Propagation.NEVER)
 public class AudioTaskService {
     @Autowired
+    private ShotExecutionCompiler executionCompiler;
+
+    @Autowired
     private DispatchGuard dispatchGuard;
 
     private final PaidDispatchService paid;
@@ -50,12 +55,19 @@ public class AudioTaskService {
 
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
     public AudioTaskData.View create(AudioTaskData.Create request, CanvasActor actor) {
+        if (request.input().sampleMediaId() != null) {
+            throw new BusinessException("请通过镜头角色绑定参考样音");
+        }
         return enqueue(prepare(request, actor, null, null, ArtifactPurpose.TABLE_READ_VOICE_SAMPLE), actor);
     }
 
     public AudioTask prepareDialogue(AudioTaskData.Create request, CanvasActor actor,
                                               long shot, int version, ArtifactPurpose purpose) {
-        return prepare(request, actor, shot, version, purpose);
+        var compiled = executionCompiler.compile(request.projectId(), shot, false);
+        var input = executionCompiler.voice(compiled, request.input().text(), request.input().voice());
+        var task = prepare(new AudioTaskData.Create(request.modelId(), request.requestId(), input, request.projectId(),
+                request.productionRunId(), request.runEpoch()), actor, shot, version, purpose);
+        return task;
     }
 
     private AudioTask prepare(AudioTaskData.Create request, CanvasActor actor,
@@ -99,7 +111,9 @@ public class AudioTaskService {
         task.setModelId(model.getId());
         task.setModelName(model.getName());
         var snapshot = BeanUtil.copyProperties(model, AiModel.class);
-        snapshot.setConfig(capabilities.getMergedModelConfig(model).toString());
+        var config = capabilities.getMergedModelConfig(model);
+        GoogleAudioProtocol.requireVoiceReference(model, request.input(), config);
+        snapshot.setConfig(config.toString());
         snapshot.setCapabilityPresetCode(null);
         task.setModelSnapshotJson(json.write(snapshot));
         task.setApiConfigId(model.getApiConfigId());

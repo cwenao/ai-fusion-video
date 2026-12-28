@@ -11,6 +11,10 @@ import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.supervision.BlindLabelCalibrationService;
 import org.springframework.context.ApplicationContext;
 import java.util.Map;
+import java.util.List;
+import com.stonewu.fusion.service.supervision.RecheckEvidence;
+import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
+import com.stonewu.fusion.service.supervision.phase2a.OpenAiCompatibleVisionProvider;
 
 /** 旧签收场景的历史实测报告与独立标注。通过正式校准服务录入，未直接写开关。 */
 class BlindLabelFixture {
@@ -21,8 +25,13 @@ class BlindLabelFixture {
     static VlmCriticReportEntity report(ApplicationContext context, long project, long shot, String media, boolean pass) {
         var evidence = context.getBean(ApprovalDependencyDigestService.class).evaluationInput(project, "shot", shot);
         String measured = context.getBean(CanvasJson.class).write(Map.of("evaluatedVersion", evidence.targetVersion(),
-                "evaluatedInputDigest", evidence.dependencyDigest()));
+                "evaluatedInputDigest", evidence.dependencyDigest(), "compiledDigest",
+                context.getBean(ShotExecutionCompiler.class).compile(project, shot, false).compiledDigest()));
+        context.getBean(RecheckEvidence.class).append(project, "shot", shot, media, -1, "VISUAL", "VIDEO",
+                "L3_DEEP_WINDOWED", null, new RecheckEvidence.Grade(List.of(), false), pass, measured);
         return VlmCriticReportEntity.builder().projectId(project).targetKind("shot").targetId(shot)
+                .evalVersion(context.getBean(OpenAiCompatibleVisionProvider.class).evaluationVersion())
+                .assetFamilyKey(context.getBean(CanvasJson.class).hash(shot))
                 .signalMetricsJson(measured).mediaResourceId(media).providerMode("REMOTE_VISION").overallScore(pass ? 98 : 35)
                 .verdict(pass ? "PASS" : "SELF_HEAL_REQUIRED").defectFramesJson("[]")
                 .evidenceGrade("REAL_VLM_AUDIO").missingMandatoryChecksJson("[]").strataJson(JSON).build();
@@ -46,9 +55,15 @@ class BlindLabelFixture {
     static void calibrate(ApplicationContext context, long project, long shot, String media, CanvasActor actor) {
         var labels = context.getBean(BlindLabelCalibrationService.class);
         var reports = context.getBean(VlmCriticReportMapper.class);
-        for (int i = 0; i < 20; i++) {
-            boolean pass = i >= 10;
+        for (int i = 0; i < 24; i++) {
+            boolean pass = i >= 12;
             var row = report(context, project, shot, media, pass);
+            // 独立历史族，正负各九族留出，最后一份仍指向待验镜头。
+            int family = i;
+            do {
+                row.setAssetFamilyKey(context.getBean(CanvasJson.class).hash("历史素材族-" + family));
+                family += 24;
+            } while (BlindLabelCalibrationService.holdout(row.getAssetFamilyKey()) != (i % 12 < 9));
             reports.insert(row);
             labels.record(project, new BlindLabelCalibrationService.Label(row.getId(), pass, STRATA), actor);
         }

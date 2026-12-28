@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
+
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import org.junit.jupiter.params.provider.CsvSource;
 import com.stonewu.fusion.mapper.media.MediaJobMapper;
@@ -108,6 +110,14 @@ import static com.stonewu.fusion.service.canvas.model.CanvasValueType.PROJECT;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CanvasRunWiringIT {
+    @Autowired
+    private DeliverySnapshotService delivery;
+
+    private void signEpisode(long project, long episode) {
+        var ticket = delivery.freeze(project, episode, null, null);
+        delivery.sign(project, episode, ticket, null, project);
+    }
+
     @Container static final TestObjectStorage S3 = new TestObjectStorage();
     @Container static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.6")
             .withDatabaseName("ai_fusion_video").withUsername("afv").withPassword("afv-test");
@@ -1250,6 +1260,7 @@ class CanvasRunWiringIT {
             jdbc.update("INSERT INTO afv_storyboard_episode(id, storyboard_id, title) VALUES (?, ?, '音频共享额度验证')", episode, board);
             jdbc.update("INSERT INTO afv_storyboard_item(id, storyboard_id, storyboard_episode_id, video_url) VALUES (?, ?, ?, ?)",
                     shot, board, episode, "media://" + media);
+            signEpisode(f.id, episode);
             String job = ok(post(f, "/api/storyboard/episode/" + episode + "/compose-video", Map.of(
                     "version", 0, "requestId", id(), "includeBgm", true))).asText();
             await().atMost(Duration.ofSeconds(25)).until(() -> episodeAudio.posts.get() == 1);
@@ -1565,6 +1576,7 @@ class CanvasRunWiringIT {
             jdbc.update("INSERT INTO afv_storyboard(id, project_id) VALUES (?, ?)", board, f.id);
             jdbc.update("INSERT INTO afv_storyboard_episode(id, storyboard_id, title) VALUES (?, ?, '撤权分集合成验证')", episode, board);
             jdbc.update("INSERT INTO afv_storyboard_item(id, storyboard_id, storyboard_episode_id, video_url) VALUES (?, ?, ?, ?)", shot, board, episode, "media://" + media);
+            signEpisode(f.id, episode);
             String job = ok(post(f, "/api/storyboard/episode/" + episode + "/compose-video", Map.of("version", 0, "requestId", id(), "includeBgm", true))).asText();
             await().atMost(Duration.ofSeconds(20)).until(() -> scenario.posts.get() == 1);
             String context = jdbc.queryForObject("SELECT context_json FROM afv_media_job WHERE id = ?", String.class, job);
@@ -1894,6 +1906,7 @@ class CanvasRunWiringIT {
                 episodes.insert(ep);
                 shots.insert(StoryboardItem.builder().storyboardId(board.getId()).storyboardEpisodeId(ep.getId())
                         .videoUrl("media://" + media).build());
+                signEpisode(f.id, ep.getId());
                 job = ok(post(f, "/api/storyboard/episode/" + ep.getId() + "/compose-video",
                         Map.of("version", 0, "requestId", id(), "includeBgm", true))).asText();
             } else {

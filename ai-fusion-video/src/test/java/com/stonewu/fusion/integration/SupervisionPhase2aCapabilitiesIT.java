@@ -583,6 +583,7 @@ class SupervisionPhase2aCapabilitiesIT {
                     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", mp4.toString())
                     : List.of("ffmpeg", "-hide_banner", "-nostdin", "-y",
                     "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=15:duration=2.4",
+                    "-f", "lavfi", "-i", "sine=frequency=330:duration=2.4", "-c:a", "aac",
                     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", mp4.toString());
             Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
             assertThat(proc.waitFor(30, TimeUnit.SECONDS)).isTrue();

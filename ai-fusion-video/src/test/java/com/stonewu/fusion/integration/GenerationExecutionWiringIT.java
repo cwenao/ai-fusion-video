@@ -248,7 +248,7 @@ class GenerationExecutionWiringIT {
         var write = mcpCredential(fixture, project, "read_write");
         var read = mcpCredential(fixture, project, "read");
         var ids = List.of(second.path("id").asText(), first.path("id").asText());
-        new FormalShootFixture(context).prepare(project, episode.path("id").asLong(), fixture.id, videoModel,
+        new FormalShootFixture(context).withPicture(sceneAsset.reference()).prepare(project, episode.path("id").asLong(), fixture.id, videoModel,
                 ids.stream().map(Long::valueOf).toList(), DRAFT_STORYBOARD_PROMPT);
         var started = mcpCall(write, "fusion_storyboard_video_batch_generate", Map.of("projectId", Long.toString(project),
                 "requestId", "scene-videos-1", "sceneId", sceneId, "shotIds", ids, "orchestrationModelId",
@@ -432,7 +432,7 @@ class GenerationExecutionWiringIT {
                 disconnectBatch ? """
                         {"pollIntervalMillis":1000,"supportReferenceImages":true,"maxReferenceImages":6,
                          "referenceImageInputFormats":["data_uri"]}
-                        """ : "{\"pollIntervalMillis\":1000}");
+                        """ : "{\"pollIntervalMillis\":1000,\"supportReferenceImages\":true,\"referenceImageInputFormats\":[\"data_uri\"]}");
         var reviewer = reviewer(f, "分镜审查桩", "video");
         reviewer.remote().release.countDown();
         long chat = IDS.incrementAndGet();
@@ -486,7 +486,7 @@ class GenerationExecutionWiringIT {
         }
         STORYBOARD_SHOTS.set(shots);
         var shotIds = shots.stream().map(item -> item.path("id").asLong()).toList();
-        new FormalShootFixture(context).prepare(projectId, episode.path("id").asLong(), f.id, model,
+        new FormalShootFixture(context).withPicture(sceneAsset.reference()).prepare(projectId, episode.path("id").asLong(), f.id, model,
                 shotIds, DRAFT_STORYBOARD_PROMPT);
         long shotId = shot.path("id").asLong();
         String shotPath = "/api/storyboard/item/" + shotId;

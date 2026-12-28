@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
+import com.stonewu.fusion.service.supervision.RecheckEvidence;
+import com.stonewu.fusion.service.supervision.ModalityCheckPlan;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
@@ -62,6 +65,12 @@ import java.util.Set;
  */
 @Service
 public class PerformanceSoundscapeMasteringService {
+    @Autowired
+    private DeliverySnapshotService delivery;
+
+    @Autowired
+    private RecheckEvidence history;
+
     @Autowired
     private ArtifactProvenance provenance;
 
@@ -325,11 +334,14 @@ public class PerformanceSoundscapeMasteringService {
         String prosodyJson = req.prosodyMarkers() == null ? "{}" : json.write(req.prosodyMarkers());
         LocalDateTime now = LocalDateTime.now();
 
+        var required = ModalityCheckPlan.plan(true, audioMediaId != null, req.dialogueText()).required().stream()
+                .filter(check -> List.of("TRANSCRIPTION", "TIMBRE", "LIPSYNC").contains(check)).toList();
+        var pending = new RecheckEvidence.Grade(required, true);
         PerformanceDialogueTrackEntity existing = dialogueMapper.selectForUpdate(projectId, req.shotId());
         if (existing == null) {
             PerformanceDialogueTrackEntity created = PerformanceDialogueTrackEntity.builder()
-                    .evidenceGrade("HEURISTIC_DEGRADED")
-                    .missingMandatoryChecksJson("[\"TRANSCRIPTION\",\"TIMBRE\",\"LIPSYNC\"]")
+                    .evidenceGrade(pending.name())
+                    .missingMandatoryChecksJson(json.write(pending.missing()))
                     .projectId(projectId)
                     .shotId(req.shotId())
                     .characterAssetId(req.characterAssetId())
@@ -372,7 +384,9 @@ public class PerformanceSoundscapeMasteringService {
         boolean modeChanged = !Objects.equals(existing.getDeliveryMode(), deliveryMode);
         boolean audioChanged = audioMediaId != null && !Objects.equals(existing.getDialogueAudioMediaId(), audioMediaId);
         boolean videoChanged = videoMediaId != null && !Objects.equals(existing.getLipsyncVideoMediaId(), videoMediaId);
-        boolean mediaOrModeChanged = modeChanged || audioChanged || videoChanged;
+        boolean mediaOrModeChanged = modeChanged || audioChanged || videoChanged
+                || !Objects.equals(existing.getDialogueText(), trimOrNull(req.dialogueText()))
+                || !Objects.equals(existing.getCharacterAssetId(), req.characterAssetId());
         existing.setCharacterAssetId(req.characterAssetId());
         existing.setDeliveryMode(deliveryMode);
         existing.setDialogueText(trimOrNull(req.dialogueText()));
@@ -390,8 +404,8 @@ public class PerformanceSoundscapeMasteringService {
                 existing.setSpeechEndMs(0);
                 existing.setEnvelopeBinsJson("[]");
             }
-            existing.setEvidenceGrade("HEURISTIC_DEGRADED");
-            existing.setMissingMandatoryChecksJson("[\"TRANSCRIPTION\",\"TIMBRE\",\"LIPSYNC\"]");
+            existing.setEvidenceGrade(pending.name());
+            existing.setMissingMandatoryChecksJson(json.write(pending.missing()));
             existing.setLipsyncAlignmentScore(null);
             existing.setLastIssuesJson("[]");
             existing.setGatePassed(isClosedMouthMode(deliveryMode) ? 1 : 0);
@@ -538,8 +552,16 @@ public class PerformanceSoundscapeMasteringService {
                 locked.setSpeechEndMs(finalAudioEnv.speechEndMs());
                 locked.setEnvelopeBinsJson(json.write(finalAudioEnv.bins()));
             }
-            locked.setEvidenceGrade("HEURISTIC_DEGRADED");
-            locked.setMissingMandatoryChecksJson("[\"TRANSCRIPTION\",\"TIMBRE\",\"LIPSYNC\"]");
+            if (!Objects.equals(snapshot.getVersion(), locked.getVersion())) {
+                throw SupervisionException.invalid("对白已修改，请重新核验");
+            }
+            boolean spoken = locked.getDialogueText() != null && !locked.getDialogueText().isBlank();
+            var grade = new RecheckEvidence.Grade(spoken ? List.of("TRANSCRIPTION", "TIMBRE", "LIPSYNC")
+                    : List.of(), true);
+            locked.setEvidenceGrade(grade.name());
+            locked.setMissingMandatoryChecksJson(json.write(grade.missing()));
+            history.append(projectId, "shot", req.shotId(), videoMediaId, -1, "LIPSYNC", "VIDEO_AUDIO",
+                    "L1_DETERMINISTIC", spoken ? null : "NO_DIALOGUE", grade, outcome.passed(), outcome);
             locked.setLipsyncAlignmentScore(outcome.score());
             locked.setGatePassed(outcome.passed() ? 1 : 0);
             locked.setLastIssuesJson(json.write(outcome.issues()));
@@ -863,13 +885,11 @@ public class PerformanceSoundscapeMasteringService {
         }
         ownership.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
 
-        SoundscapeEpisodeMixPlanEntity mixPlan = req.mixPlanId() != null
-                ? ownership.requireOwnedMixPlan(projectId, req.mixPlanId())
-                : mixPlanMapper.selectOne(Wrappers.<SoundscapeEpisodeMixPlanEntity>lambdaQuery()
-                        .eq(SoundscapeEpisodeMixPlanEntity::getProjectId, projectId)
-                        .eq(SoundscapeEpisodeMixPlanEntity::getEpisodeId, req.episodeId()));
-        if (mixPlan != null && !req.episodeId().equals(mixPlan.getEpisodeId())) {
-            throw SupervisionException.invalid("mixPlanId 与当前 episodeId 不匹配");
+        var frozen = delivery.master(projectId, req.episodeId());
+        var ticket = frozen.ticket();
+        var mixPlan = frozen.mix();
+        if (req.mixPlanId() != null && (mixPlan == null || !req.mixPlanId().equals(mixPlan.getId()))) {
+            throw SupervisionException.invalid("请选择本次已签署的混音方案");
         }
         boolean syncManifest = Boolean.TRUE.equals(req.syncToTimelineManifest());
         Long manifestId = mixPlan == null ? null : mixPlan.getTimelineManifestId();
@@ -894,32 +914,13 @@ public class PerformanceSoundscapeMasteringService {
 
         List<BgmSegment> bgmSegments = mixPlan == null ? List.of() : readBgmSegments(mixPlan.getBgmSegmentsJson());
         List<SfxEvent> sfxEvents = mixPlan == null ? List.of() : readSfxEvents(mixPlan.getSfxEventsJson());
-        Map<Long, SoundscapeCueAssetEntity> cueMap = new HashMap<>();
-        for (BgmSegment seg : bgmSegments) {
-            var cue = cueMap.computeIfAbsent(seg.cueId(), id -> ownership.requireOwnedCue(projectId, id));
+        var cueMap = frozen.soundtrack();
+        for (var cue : cueMap.values()) {
             provenance.requireFinal(cue.getAudioMediaId());
         }
-        for (SfxEvent evt : sfxEvents) {
-            var cue = cueMap.computeIfAbsent(evt.cueId(), id -> ownership.requireOwnedCue(projectId, id));
-            provenance.requireFinal(cue.getAudioMediaId());
-        }
-
-        List<StoryboardItem> shots = ownership.findProjectShotsByEpisode(projectId, req.episodeId());
-        if (shots.isEmpty()) {
-            throw SupervisionException.invalid("当前分集尚无镜头，无法执行母带成片渲染");
-        }
-        Map<Long, PerformanceDialogueTrackEntity> trackByShot = new HashMap<>();
-        List<Long> shotIds = shots.stream().map(StoryboardItem::getId).toList();
-        for (PerformanceDialogueTrackEntity t : dialogueMapper.selectList(
-                Wrappers.<PerformanceDialogueTrackEntity>lambdaQuery()
-                        .eq(PerformanceDialogueTrackEntity::getProjectId, projectId)
-                        .in(PerformanceDialogueTrackEntity::getShotId, shotIds))) {
-            trackByShot.put(t.getShotId(), t);
-        }
-        Map<Long, String> charNames = new HashMap<>();
-        for (Asset a : ownership.findProjectAssets(projectId, "character")) {
-            charNames.put(a.getId(), a.getName());
-        }
+        var shots = frozen.shots();
+        var trackByShot = frozen.tracks();
+        var charNames = frozen.names();
 
         List<ShotRenderSegment> segments = new ArrayList<>();
         double cursorSec = 0.0;
@@ -931,7 +932,7 @@ public class PerformanceSoundscapeMasteringService {
                 lipsyncChecked++;
             }
             double dur = shot.getDuration() == null ? 3.0 : Math.max(0.8, shot.getDuration().doubleValue());
-            String videoRef = extractMediaRefIfManaged(projectId, firstNonBlank(shot.getVideoUrl(), shot.getGeneratedVideoUrl()));
+            String videoRef = extractMediaRefIfManaged(projectId, Phase2aManagedMediaHelper.shotVideoReference(shot));
             String imageRef = extractMediaRefIfManaged(projectId, firstNonBlank(shot.getFirstFrameImageUrl(), shot.getImageUrl()));
             String audioRef = track == null ? null : track.getDialogueAudioMediaId();
             provenance.requireFinal(videoRef == null ? imageRef : videoRef);
@@ -1121,6 +1122,8 @@ public class PerformanceSoundscapeMasteringService {
             boolean qcPassed = probe.hasVideo() && probe.hasAudio() && lufsInRange && peakSafe;
 
             Map<String, Object> qcDetail = new LinkedHashMap<>();
+            qcDetail.put("deliverySnapshot", ticket);
+            qcDetail.put("masterMediaDigest", ingested.content().contentHash());
             qcDetail.put("hasVideo", probe.hasVideo());
             qcDetail.put("hasAudio", probe.hasAudio());
             qcDetail.put("targetLufs", targetLufs);
@@ -1138,18 +1141,20 @@ public class PerformanceSoundscapeMasteringService {
             Long mixPlanIdFinal = mixPlan == null ? null : mixPlan.getId();
             TransactionTemplate tx = new TransactionTemplate(transactionManager);
             tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-            return tx.execute(status -> {
+            MasteredEpisodeJobView published = tx.execute(status -> {
+                if (!delivery.publish(projectId, req.episodeId(), ticket, null, ingested.id())) {
+                    return null;
+                }
                 String episodeTargetKind = ownership.resolveEpisodeTargetKind(projectId, req.episodeId());
                 if (syncManifest && manifest != null) {
                     ownership.requireControlledWriteAllowed(projectId, episodeTargetKind, req.episodeId(),
                             false, false, req.holderId(), req.overrideToken(), humanAction);
-                    manifest.setRoughCutMediaId(ingested.id());
-                    manifest.setRoughCutStale(0);
-                    manifest.setUpdatedBy(actor.userId());
-                    manifest.setUpdateTime(LocalDateTime.now());
-                    if (timelineManifestMapper != null) {
-                        timelineManifestMapper.updateById(manifest);
-                    }
+                    var current = timelineManifestMapper.selectForUpdateById(projectId, manifestId);
+                    current.setRoughCutMediaId(ingested.id());
+                    current.setRoughCutStale(0);
+                    current.setUpdatedBy(actor.userId());
+                    current.setUpdateTime(LocalDateTime.now());
+                    timelineManifestMapper.updateById(current);
                 }
                 MasteredEpisodeJobEntity job = MasteredEpisodeJobEntity.builder()
                         .projectId(projectId)
@@ -1191,6 +1196,10 @@ public class PerformanceSoundscapeMasteringService {
                 }
                 return toJobView(job);
             });
+            if (published == null) {
+                throw new DeliverySnapshotService.Stale();
+            }
+            return published;
         } catch (IOException ioEx) {
             throw new SupervisionException(500, "MASTER_RENDER_FAILED",
                     "整集声景母带成片渲染失败: " + ioEx.getMessage(), Map.of());

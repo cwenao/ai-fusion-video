@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.math.BigDecimal;
 
 public final class AudioTaskData {
     private AudioTaskData() {
@@ -13,7 +14,11 @@ public final class AudioTaskData {
 
     public record Input(@NotBlank @Size(max = 16000) String text,
                         @NotNull @Size(max = 6) List<@NotBlank String> media,
-                        @Size(max = 100) String voice) {
+                        @Size(max = 100) String voice, BigDecimal speechRate, String emotion,
+                        String sampleMediaId, String compiledDigest) {
+        public Input(String text, List<String> media, String voice) {
+            this(text, media, voice, null, null, null, null);
+        }
     }
 
     public record Create(@NotNull Long modelId, @NotBlank @Size(max = 80) String requestId,

@@ -208,12 +208,15 @@ class SupervisionWave61aKernelIntegrityIT extends SupervisionPhase5IntegrationSu
         shot.setGeneratedVideoUrl(MediaReference.of(original));
         storyboardItemMapper.updateById(shot);
         var prop = asset(f.project());
+        var picture = tempDir.resolve("anchor.png");
+        writePng(picture, 320, 200, Color.GREEN);
+        String reference = intake(picture, "anchor.png", "image/png", "prop", f.project(), actor);
         var anchor = VisualAnchorMatrixEntity.builder().projectId(f.project()).targetKind("PROP")
-                .targetId(prop.getId()).propDetailMediaId(original).completenessScore(100).gatePassed(1).build();
+                .targetId(prop.getId()).propDetailMediaId(reference).completenessScore(100).gatePassed(1).build();
         anchors.insert(anchor);
         var pack = ShotReferencePackEntity.builder().projectId(f.project()).shotId(id)
                 .readinessPassed(1).selectedSlotBindingsJson(mapper.writeValueAsString(List.of(Map.of(
-                        "targetKind", "PROP", "targetId", prop.getId(), "mediaId", original, "slotKind", "PROP_DETAIL")))).build();
+                        "targetKind", "PROP", "targetId", prop.getId(), "mediaId", reference, "slotKind", "PROP_DETAIL")))).build();
         packs.insert(pack);
         assertThat(precheck.runPrecheck(new MediaPrecheckService.PrecheckRequest(f.project(), "shot",
                 id, original, null, 3.0, null, null, true, owner.getId()), actor).passed()).isTrue();

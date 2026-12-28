@@ -308,6 +308,11 @@ class SupervisionPhase3aCapabilitiesIT {
                 "targetLufs", -14.0,
                 "subtitleTheme", "COMIC_CHARACTER_BADGE")).statusCode()).isEqualTo(200);
 
+        String delivery = "/api/supervision/projects/" + projectId + "/delivery/" + sbEp.getId();
+        var ticket = objectMapper.readTree(postJson(delivery + "/freeze", jwt, Map.of()).body()).required("data");
+        assertThat(postJson(delivery + "/sign", jwt, Map.of(
+                "deliverySnapshotId", ticket.required("deliverySnapshotId").asLong(),
+                "snapshotDigest", ticket.required("snapshotDigest").asText())).statusCode()).isEqualTo(200);
         JsonNode masterJob = objectMapper.readTree(postJson(base + "/mastering/render", jwt, Map.of(
                 "episodeId", sbEp.getId(),
                 "width", 640,

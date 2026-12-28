@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
@@ -19,6 +20,9 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class GroupedSignOffService {
+    @Autowired
+    private DeliverySnapshotService delivery;
+
     private final StoryboardItemMapper shots;
     private final Phase2bOwnershipValidator ownership;
     private final TargetGovernanceService governance;
@@ -27,6 +31,11 @@ public class GroupedSignOffService {
     private final PartialSignOffService signOff;
     private final PlatformTransactionManager transactions;
     private final CanvasJson json;
+
+    public DeliverySnapshotService.Ticket signDelivery(long project, long episode,
+                                                       DeliverySnapshotService.Ticket expected, long actor) {
+        return delivery.sign(project, episode, expected, null, actor);
+    }
 
     public record Member(Long targetId, String shotNumber, Integer targetVersion, String dependencyDigest,
                          String lockState, int lockVersion) {

@@ -1,0 +1,441 @@
+package com.stonewu.fusion.service.supervision;
+
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
+import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.stonewu.fusion.entity.storyboard.StoryboardItem;
+import com.stonewu.fusion.entity.asset.Asset;
+import com.stonewu.fusion.mapper.asset.AssetMapper;
+import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.stonewu.fusion.entity.supervision.*;
+import com.stonewu.fusion.entity.supervision.phase2a.*;
+import com.stonewu.fusion.entity.supervision.phase3a.*;
+import com.stonewu.fusion.entity.supervision.phase4a.*;
+import com.stonewu.fusion.mapper.media.MediaResourceMapper;
+import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
+import com.stonewu.fusion.mapper.supervision.*;
+import com.stonewu.fusion.mapper.supervision.phase2a.*;
+import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
+import com.stonewu.fusion.mapper.supervision.phase3a.*;
+import com.stonewu.fusion.mapper.supervision.phase4a.*;
+import com.stonewu.fusion.repository.resource.ResourceReadRepository;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.canvas.model.CanvasValueType;
+import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class DeliverySnapshotService {
+    private final ChargeLedgerService charges;
+    private final ResourceReadRepository resources;
+    private final ProductionRunMapper runs;
+    private final StoryboardItemMapper shots;
+    private final StoryboardEpisodeMapper episodes;
+    private final MasteredEpisodeJobMapper masters;
+    private final DeliverySnapshotMapper snapshots;
+    private final DeliverySignoffMapper signatures;
+    private final OrphanArtifactMapper orphans;
+    private final MediaResourceMapper media;
+    private final AssetMapper assets;
+    private final ShotReferencePackMapper packs;
+    private final VisualAnchorMatrixMapper anchors;
+    private final PerformanceDialogueTrackMapper tracks;
+    private final VocalActingScoreMapper scores;
+    private final VoiceCastBindingMapper voices;
+    private final VoiceDialogueAudioMapper audios;
+    private final TimelineManifestMapper manifests;
+    private final SoundscapeEpisodeMixPlanMapper mixes;
+    private final SoundscapeCueAssetMapper cues;
+    private final PhysicalTabooMapper taboos;
+    private final CanvasJson json;
+
+    public record Ticket(long deliverySnapshotId, String snapshotDigest) {
+    }
+
+    public static class Stale extends SupervisionException {
+        public Stale() {
+            super(409, "DELIVERY_SNAPSHOT_STALE", "交付清单已变化，请重新送审", Map.of());
+        }
+    }
+
+    private void project(long project, long episode) {
+        resources.require(CanvasValueType.PROJECT, project, true);
+        var header = resources.require(CanvasValueType.STORYBOARD_EPISODE, episode, true);
+        if (!Objects.equals(header.projectId(), project)) {
+            throw SupervisionException.notFound("分集不存在");
+        }
+    }
+
+    private DeliverySnapshot latest(long project, long episode) {
+        return snapshots.selectOne(Wrappers.<DeliverySnapshot>query().eq("project_id", project)
+                .eq("episode_id", episode).orderByDesc("snapshot_version").last("LIMIT 1"));
+    }
+
+    private Long epoch(long project, Long run) {
+        if (run == null) {
+            return null;
+        }
+        var row = runs.selectByIdForUpdate(run);
+        if (row == null || row.getProjectId() != project || !"RUNNING".equals(row.getStatus())) {
+            throw new Stale();
+        }
+        return RunEpochService.epoch(row);
+    }
+
+    private <T> QueryWrapper<T> ordered(long project) {
+        return new QueryWrapper<T>().eq("project_id", project).orderByAsc("id").last("FOR UPDATE");
+    }
+
+    private void add(Set<String> ids, String raw) {
+        if (raw != null && !raw.isBlank()) {
+            ids.add(MediaReference.managed(raw) ? MediaReference.id(raw) : raw);
+        }
+    }
+
+    private void collect(JsonNode node, Set<String> ids) {
+        for (String field : List.of("mediaResourceId", "mediaId", "sampleMediaId", "audioMediaId",
+                "dialogueAudioMediaId", "sourceAudioMediaId", "processedAudioMediaId")) {
+            node.findValuesAsText(field).forEach(v -> {
+                if (!"null".equals(v)) {
+                    add(ids, v);
+                }
+            });
+        }
+    }
+
+    private DeliverySnapshot capture(long project, long episode, Long run, int version, JsonNode manifest) {
+        Long current = epoch(project, run);
+        var items = shots.episodeShots(episode);
+        if (items.isEmpty()) {
+            throw SupervisionException.invalid("请先添加镜头");
+        }
+        var keys = items.stream().map(StoryboardItem::getId).toList();
+        var targets = new ArrayList<Map<String, Object>>();
+        var ids = new TreeSet<String>();
+        var lines = new TreeMap<Long, String>();
+        var checks = new TreeMap<Long, List<String>>();
+        for (long key : keys.stream().sorted().toList()) {
+            resources.require(CanvasValueType.SHOT, key, true);
+        }
+        for (var item : shots.episodeShots(episode)) {
+            lines.put(item.getId(), item.getDialogue());
+            for (var value : Arrays.asList(item.getVideoUrl(), item.getGeneratedVideoUrl(), item.getFirstFrameImageUrl(),
+                    item.getLastFrameImageUrl(), item.getImageUrl(), item.getReferenceImageUrl())) {
+                add(ids, value);
+            }
+            var target = new LinkedHashMap<String, Object>();
+            var source = Phase2aManagedMediaHelper.shotVideoReference(item);
+            if (source == null || source.isBlank()) {
+                source = item.getFirstFrameImageUrl() == null ? item.getImageUrl() : item.getFirstFrameImageUrl();
+            }
+            target.put("sourceType", "STORYBOARD");
+            target.put("shotId", item.getId());
+            target.put("version", item.getVersion());
+            target.put("mediaId", MediaReference.managed(source) ? MediaReference.id(source) : source);
+            target.put("shot", item);
+            targets.add(target);
+        }
+        var packsInUse = packs.selectList(this.<ShotReferencePackEntity>ordered(project).in("shot_id", keys));
+        var ref = new TreeMap<Long, String>();
+        for (var pack : packsInUse) {
+            var bindings = json.read(pack.getSelectedSlotBindingsJson(), JsonNode.class);
+            collect(bindings, ids);
+            var matrices = new ArrayList<VisualAnchorMatrixEntity>();
+            for (var slot : bindings) {
+                matrices.addAll(anchors.selectList(this.<VisualAnchorMatrixEntity>ordered(project)
+                        .eq("target_id", slot.path("targetId").asLong()).eq("target_kind", slot.path("targetKind").asText())));
+            }
+            ref.put(pack.getShotId(), json.hash(List.of(pack, matrices)));
+        }
+        var acting = tracks.selectList(this.<PerformanceDialogueTrackEntity>ordered(project).in("shot_id", keys));
+        var vocal = scores.selectList(this.<VocalActingScoreEntity>ordered(project).in("shot_id", keys));
+        var audio = audios.selectList(this.<VoiceDialogueAudioEntity>ordered(project).in("shot_id", keys));
+        var bindings = voices.selectList(this.<VoiceCastBindingEntity>ordered(project));
+        var dialogue = json.object(Map.of("verbatim", lines, "performance", acting, "lines", vocal, "audio", audio));
+        collect(dialogue, ids);
+        bindings.forEach(v -> add(ids, v.getSampleMediaId()));
+        var mix = mixes.selectList(this.<SoundscapeEpisodeMixPlanEntity>ordered(project).eq("episode_id", episode));
+        var soundtrack = new TreeMap<Long, SoundscapeCueAssetEntity>();
+        for (var plan : mix) {
+            for (var raw : Arrays.asList(plan.getBgmSegmentsJson(), plan.getSfxEventsJson())) {
+                if (raw != null) {
+                    for (var cue : json.read(raw, JsonNode.class)) {
+                        var asset = cues.selectOne(this.<SoundscapeCueAssetEntity>ordered(project)
+                                .eq("id", cue.required("cueId").asLong()));
+                        if (asset == null) {
+                            throw new Stale();
+                        }
+                        soundtrack.put(asset.getId(), asset);
+                        add(ids, asset.getAudioMediaId());
+                    }
+                }
+            }
+        }
+        var timeline = new ArrayList<Object>();
+        for (var cut : manifests.selectList(this.<TimelineManifestEntity>ordered(project).eq("episode_id", episode))) {
+            timeline.add(Arrays.asList(cut.getId(), cut.getVersion(), cut.getVideoClipsJson(), cut.getDialogueClipsJson(),
+                    cut.getBgmSfxClipsJson(), cut.getSubtitleCuesJson()));
+            for (var clips : Arrays.asList(cut.getVideoClipsJson(), cut.getDialogueClipsJson(), cut.getBgmSfxClipsJson())) {
+                if (clips != null) {
+                    collect(json.read(clips, JsonNode.class), ids);
+                }
+            }
+        }
+        collect(manifest, ids);
+        var digests = new TreeMap<String, String>();
+        for (String id : ids) {
+            var file = media.lock(id);
+            if (file == null || !Objects.equals(file.getProjectId(), project) || !"READY".equals(file.getState())
+                    || file.getContentHash() == null) {
+                throw new Stale();
+            }
+            digests.put(id, file.getContentHash());
+        }
+        for (var target : targets) {
+            if (target.get("mediaId") != null) {
+                target.put("mediaDigest", digests.get(target.get("mediaId")));
+                var source = media.selectById((String) target.get("mediaId"));
+                long shot = (Long) target.get("shotId");
+                checks.put(shot, ModalityCheckPlan.plan("VIDEO".equals(source.getMediaKind()),
+                        Boolean.TRUE.equals(source.getHasAudio()), lines.get(shot)).required());
+            }
+        }
+        var names = new TreeMap<Long, String>();
+        for (var track : acting) {
+            if (track.getCharacterAssetId() != null) {
+                var speaker = assets.selectOne(this.<Asset>ordered(project).eq("type", "character")
+                        .eq("id", track.getCharacterAssetId()));
+                if (speaker != null) {
+                    names.put(speaker.getId(), speaker.getName());
+                }
+            }
+        }
+        var row = new DeliverySnapshot();
+        row.setProjectId(project);
+        row.setEpisodeId(episode);
+        row.setProductionRunId(run);
+        row.setRunEpoch(current);
+        row.setSnapshotVersion(version);
+        row.setProductionProfile("SERIES_EPISODE");
+        var ep = episodes.selectById(episode);
+        var caption = new EpisodeCopy(ep.getTitle(), ep.getSynopsis(), ep.getEpisodeNumber());
+        row.setShotTargetsJson(json.write(Map.of("episode", caption, "targets", targets, "timeline", timeline, "mix", mix,
+                "soundtrack", soundtrack, "speakers", names, "manifest", manifest)));
+        row.setManifestDigest(manifest.isNull() ? null : json.hash(manifest));
+        row.setInputMediaDigestsJson(json.write(digests));
+        row.setDialogueVerbatimJson(json.write(dialogue));
+        row.setRefPackDigestsJson(json.write(ref));
+        row.setVoiceBindingsJson(json.write(bindings));
+        row.setRequiredChecksJson(json.write(Map.of("checks", List.of("MEDIA", "DIALOGUE", "REFERENCES", "VOICE"),
+                "byShot", checks,
+                "taboos", taboos.selectList(this.<PhysicalTaboo>ordered(project)
+                        .and(q -> q.isNull("shot_id").or().in("shot_id", keys))))));
+        row.setRequiredSignoffsJson(json.write(List.of("SHOWRUNNER")));
+        row.setSnapshotDigest(digest(row));
+        row.setStatus("FROZEN");
+        return row;
+    }
+
+    public record MasterInput(Ticket ticket, List<StoryboardItem> shots, Map<Long, PerformanceDialogueTrackEntity> tracks,
+                              Map<Long, String> names, SoundscapeEpisodeMixPlanEntity mix,
+                              Map<Long, SoundscapeCueAssetEntity> soundtrack) {
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
+    public MasterInput master(long project, long episode) {
+        charges.lockDispatch();
+        var row = verified(project, episode, null, null, true);
+        var body = json.read(row.getShotTargetsJson(), JsonNode.class);
+        var ordered = new ArrayList<StoryboardItem>();
+        for (var target : body.required("targets")) {
+            ordered.add(json.read(target.required("shot").toString(), StoryboardItem.class));
+        }
+        var byShot = new HashMap<Long, PerformanceDialogueTrackEntity>();
+        for (var entry : json.read(row.getDialogueVerbatimJson(), JsonNode.class).required("performance")) {
+            var track = json.read(entry.toString(), PerformanceDialogueTrackEntity.class);
+            byShot.put(track.getShotId(), track);
+        }
+        var mix = body.required("mix");
+        return new MasterInput(ticket(row), ordered, byShot,
+                json.read(body.required("speakers").toString(), new TypeReference<>() {
+                }), mix.isEmpty() ? null : json.read(mix.get(0).toString(), SoundscapeEpisodeMixPlanEntity.class),
+                json.read(body.required("soundtrack").toString(), new TypeReference<>() {
+                }));
+    }
+
+    private String digest(DeliverySnapshot row) {
+        var data = json.object(row);
+        data.remove(List.of("id", "createdAt", "snapshotDigest", "status", "invalidationReason"));
+        for (var field : List.copyOf(data.properties())) {
+            if (field.getKey().endsWith("Json") && field.getValue().isTextual()) {
+                data.set(field.getKey(), json.read(field.getValue().asText(), JsonNode.class));
+            }
+        }
+        return json.hash(data);
+    }
+
+    public DeliverySnapshot inspect(long project, long episode, long snapshotId) {
+        var row = snapshots.selectById(snapshotId);
+        if (row == null || row.getProjectId() != project || row.getEpisodeId() != episode) {
+            throw SupervisionException.notFound("交付快照不存在");
+        }
+        return row;
+    }
+
+    public record EpisodeCopy(String title, String synopsis, Integer episodeNumber) {
+    }
+
+    public record Release(Ticket ticket, EpisodeCopy episode, List<String> dialogue) {
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
+    public Release release(long project, long episode, String mediaId, Ticket expected) {
+        charges.lockDispatch();
+        var row = verified(project, episode, expected, null, true);
+        var job = masters.selectOne(Wrappers.<MasteredEpisodeJobEntity>query()
+                .eq("project_id", project).eq("episode_id", episode).eq("mastered_video_media_id", mediaId)
+                .orderByDesc("id").last("LIMIT 1 FOR UPDATE"));
+        if (!"DELIVERED".equals(row.getStatus()) || job == null || job.getQcDetailJson() == null) {
+            throw new Stale();
+        }
+        var details = json.read(job.getQcDetailJson(), JsonNode.class);
+        var file = media.lock(mediaId);
+        if (file == null || !Objects.equals(file.getProjectId(), project) || !"READY".equals(file.getState())
+                || !details.path("deliverySnapshot").equals(json.read(json.write(ticket(row)), JsonNode.class))
+                || !details.path("masterMediaDigest").asText().equals(file.getContentHash())) {
+            throw new Stale();
+        }
+        var copy = json.read(row.getShotTargetsJson(), JsonNode.class).required("episode");
+        var lines = json.read(row.getDialogueVerbatimJson(), JsonNode.class);
+        var text = new ArrayList<String>();
+        lines.required("verbatim").forEach(line -> {
+            if (line.isTextual()) {
+                text.add(line.textValue());
+            }
+        });
+        lines.findValues("dialogueText").stream().filter(JsonNode::isTextual).map(JsonNode::textValue).forEach(text::add);
+        return new Release(ticket(row), json.read(copy.toString(), EpisodeCopy.class), List.copyOf(text));
+    }
+
+    private Ticket ticket(DeliverySnapshot row) {
+        return new Ticket(row.getId(), row.getSnapshotDigest());
+    }
+
+    private void transition(DeliverySnapshot row, String state, String reason) {
+        snapshots.update(null, Wrappers.<DeliverySnapshot>update().eq("id", row.getId())
+                .eq("status", row.getStatus()).set("status", state).set("invalidation_reason", reason));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Ticket freeze(long project, long episode, Long run, Object manifest) {
+        charges.lockDispatch();
+        project(project, episode);
+        var prior = latest(project, episode);
+        var row = capture(project, episode, run, prior == null ? 1 : prior.getSnapshotVersion() + 1,
+                json.read(json.write(manifest), JsonNode.class));
+        if (prior != null && !"INVALIDATED".equals(prior.getStatus())) {
+            transition(prior, "SUPERSEDED", "NEW_VERSION");
+        }
+        snapshots.insert(row);
+        return ticket(row);
+    }
+
+    private DeliverySnapshot verified(long project, long episode, Ticket expected, String manifestDigest, boolean signed) {
+        project(project, episode);
+        var row = latest(project, episode);
+        if (row == null || !Set.of("FROZEN", "DELIVERED").contains(row.getStatus())
+                || expected != null && !expected.equals(ticket(row)) || !Objects.equals(row.getManifestDigest(), manifestDigest)) {
+            throw new Stale();
+        }
+        try {
+            var manifest = json.read(row.getShotTargetsJson(), JsonNode.class).required("manifest");
+            var current = capture(project, episode, row.getProductionRunId(), row.getSnapshotVersion(), manifest);
+            if (!row.getSnapshotDigest().equals(digest(row)) || !row.getSnapshotDigest().equals(current.getSnapshotDigest())) {
+                throw new Stale();
+            }
+        } catch (Stale stale) {
+            transition(row, "INVALIDATED", "INPUT_OR_EPOCH_CHANGED");
+            throw stale;
+        }
+        if (signed) {
+            var required = json.read(row.getRequiredSignoffsJson(), JsonNode.class);
+            for (var role : required) {
+                if (!signatures.exists(Wrappers.<DeliverySignoff>query().eq("delivery_snapshot_id", row.getId())
+                        .eq("snapshot_digest", row.getSnapshotDigest()).eq("role_code", role.asText()))) {
+                    throw new SupervisionException(409, "SIGN_OFF_INVALIDATED", "请先完成交付签署", Map.of());
+                }
+            }
+        }
+        return row;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
+    public Ticket sign(long project, long episode, Ticket expected, String manifest, long actor) {
+        charges.lockDispatch();
+        SupervisionApproval.requireManager(PrincipalScope.current() == null);
+        if (expected == null || expected.deliverySnapshotId() <= 0 || expected.snapshotDigest() == null
+                || !expected.snapshotDigest().matches("[0-9a-f]{64}")) {
+            throw SupervisionException.invalid("请提供有效的送审快照编号与摘要");
+        }
+        var row = verified(project, episode, expected, manifest, false);
+        // 全局协调锁和项目锁串行化同一角色重试，保留首位签署人。
+        if (signatures.exists(Wrappers.<DeliverySignoff>query().eq("delivery_snapshot_id", row.getId())
+                .eq("snapshot_digest", row.getSnapshotDigest()).eq("role_code", "SHOWRUNNER"))) {
+            return ticket(row);
+        }
+        var signature = new DeliverySignoff();
+        signature.setDeliverySnapshotId(row.getId());
+        signature.setSnapshotDigest(row.getSnapshotDigest());
+        signature.setActorId(actor);
+        signature.setRoleCode("SHOWRUNNER");
+        signatures.insert(signature);
+        return ticket(row);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
+    public Ticket require(long project, long episode, Ticket expected, String manifest) {
+        charges.lockDispatch();
+        return ticket(verified(project, episode, expected, manifest, true));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public boolean publish(long project, long episode, Ticket expected, String manifest, String mediaId) {
+        charges.lockDispatch();
+        if (expected == null) {
+            throw new Stale();
+        }
+        try {
+            var row = verified(project, episode, expected, manifest, true);
+            transition(row, "DELIVERED", null);
+            return true;
+        } catch (SupervisionException stale) {
+            var old = snapshots.selectById(expected.deliverySnapshotId());
+            if (old == null || old.getProjectId() != project || !expected.equals(ticket(old))) {
+                throw stale;
+            }
+            var orphan = new OrphanArtifact();
+            orphan.setDeliverySnapshotId(old.getId());
+            orphan.setRunId(old.getProductionRunId() == null ? 0 : old.getProductionRunId());
+            orphan.setRunEpoch(old.getRunEpoch() == null ? 0 : old.getRunEpoch());
+            orphan.setSubmissionKey("delivery:" + old.getId() + ":" + json.hash(mediaId));
+            // 本地交付不发生付费预占，零值只在带交付快照的隔离行中表示无账目。
+            orphan.setReservationId(0L);
+            orphan.setMediaJson(json.write(Map.of("media", mediaId, "snapshot", expected)));
+            orphan.setCreatedAt(LocalDateTime.now());
+            orphans.insert(orphan);
+            return false;
+        }
+    }
+}

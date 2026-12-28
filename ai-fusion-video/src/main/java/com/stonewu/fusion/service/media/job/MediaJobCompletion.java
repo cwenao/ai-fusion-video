@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.media.job;
 
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.mapper.media.MediaJobMapper;
 import com.stonewu.fusion.mapper.media.EpisodeAudioJobMapper;
@@ -21,6 +24,12 @@ import java.util.Set;
 @Component
 @RequiredArgsConstructor
 public class MediaJobCompletion {
+    @Autowired
+    private CanvasJson json;
+
+    @Autowired
+    private DeliverySnapshotService delivery;
+
     private final MediaJobMapper mediaJobs;
     private final EpisodeAudioJobMapper audioJobs;
     private final MediaJobRepository jobs;
@@ -34,7 +43,16 @@ public class MediaJobCompletion {
     public void complete(MediaJob.Claim claim) {
         charges.lockDispatch();
         var job = jobs.get(claim.id());
+        var input = json.read(json.write(job.input()), ComposeSnapshot.class);
+        boolean valid = delivery.publish(job.projectId(), job.targetId(), input.delivery(), null,
+                json.write(job.checkpoint()));
         fence.require(claim, job.context(), false);
+        if (!valid) {
+            commands.execute(new ComposeWritebackCommand("compose:" + job.id() + ":end", job.targetId(), job.id(),
+                    ComposeWritebackCommand.Stage.END, claim), job.context());
+            terminal(claim, "CONFLICT", "交付内容已变化，请重新送审");
+            return;
+        }
         commands.execute(new ComposeWritebackCommand("compose:" + job.id() + ":complete", job.targetId(), job.id(),
                 ComposeWritebackCommand.Stage.COMPLETE, claim), job.context());
         terminal(claim, "SUCCEEDED", null);
@@ -62,10 +80,10 @@ public class MediaJobCompletion {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void terminal(MediaJob.Claim claim, String status, String error) {
+        charges.lockDispatch();
         if (!Set.of("SUCCEEDED", "FAILED", "CANCELLED", "CONFLICT", "UNKNOWN_SUBMISSION").contains(status)) {
             throw MediaException.invalid("无效的媒体终态");
         }
-        charges.lockDispatch();
         mediaJobs.lock(claim.id());
         var unresolved = audio.unresolved(claim.id());
         if (!unresolved.isEmpty() && !status.equals("UNKNOWN_SUBMISSION")) {

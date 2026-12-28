@@ -5,24 +5,41 @@
         SELECT r.id AS reportId,r.target_id AS shotId,r.media_resource_id AS mediaResourceId,r.strata_json AS strataJson
         FROM afv_vlm_critic_report r
         WHERE r.project_id=#{project} AND r.target_kind='shot' AND r.id &gt; #{cursor}
-          AND r.provider_mode='REMOTE_VISION' AND r.evidence_grade='REAL_VLM_AUDIO'
+          AND r.eval_version=#{version} AND r.provider_mode='REMOTE_VISION' AND r.evidence_grade='REAL_VLM_AUDIO'
           AND JSON_LENGTH(r.missing_mandatory_checks_json)=0
           AND NOT EXISTS (SELECT 1 FROM afv_blind_label_sample l WHERE l.project_id=r.project_id AND l.report_id=r.id)
         ORDER BY r.id LIMIT #{limit}
     </select>
     <insert id="sample">
-        INSERT INTO afv_blind_label_sample(project_id,report_id,strata,predicted,truth,actor_id)
-        VALUES(#{project},#{report},#{strata},#{predicted},#{truth},#{actor})
+        INSERT INTO afv_blind_label_sample(project_id,report_id,strata,predicted,truth,actor_id,eval_version,asset_family_key,holdout)
+        VALUES(#{project},#{report},#{strata},#{predicted},#{truth},#{actor},#{version},#{family},#{held})
     </insert>
     <insert id="accumulate">
-        INSERT INTO afv_blind_label_calibration(project_id,stratum,samples,positives,false_pass,false_reject)
-        VALUES(#{project},#{key},1,#{truth},#{predicted} AND NOT #{truth},#{truth} AND NOT #{predicted})
-        ON DUPLICATE KEY UPDATE samples=samples+1, positives=positives+VALUES(positives),
-            false_pass=false_pass+VALUES(false_pass), false_reject=false_reject+VALUES(false_reject)
+        INSERT INTO afv_blind_label_calibration(project_id,stratum,samples,positives,false_pass,false_reject,
+            held_samples,held_positives,held_fp,held_fn,eval_version)
+        VALUES(#{project},#{key},1,#{truth},#{predicted} AND NOT #{truth},#{truth} AND NOT #{predicted},
+            #{held},#{held} AND #{truth},#{held} AND #{predicted} AND NOT #{truth},
+            #{held} AND #{truth} AND NOT #{predicted},#{version})
+        ON DUPLICATE KEY UPDATE
+            samples=IF(eval_version=#{version},samples,0)+VALUES(samples),
+            positives=IF(eval_version=#{version},positives,0)+VALUES(positives),
+            false_pass=IF(eval_version=#{version},false_pass,0)+VALUES(false_pass),
+            false_reject=IF(eval_version=#{version},false_reject,0)+VALUES(false_reject),
+            held_samples=IF(eval_version=#{version},held_samples,0)+VALUES(held_samples),
+            held_positives=IF(eval_version=#{version},held_positives,0)+VALUES(held_positives),
+            held_fp=IF(eval_version=#{version},held_fp,0)+VALUES(held_fp),
+            held_fn=IF(eval_version=#{version},held_fn,0)+VALUES(held_fn),
+            state=IF(eval_version=#{version},state,'UNTRUSTED_LOCKED'), eval_version=#{version}
     </insert>
+    <select id="families" resultType="com.stonewu.fusion.mapper.supervision.BlindLabelMapper$Families">
+        SELECT COUNT(DISTINCT CASE WHEN holdout=0 THEN asset_family_key END) AS training,
+               COUNT(DISTINCT CASE WHEN holdout=1 THEN asset_family_key END) AS held
+        FROM afv_blind_label_sample
+        WHERE project_id=#{project} AND eval_version=#{version} AND JSON_CONTAINS(strata, #{subset})
+    </select>
     <sql id="counts">
-        SELECT stratum,samples,positives,false_pass,false_reject,state FROM afv_blind_label_calibration
-        WHERE project_id=#{project}
+        SELECT stratum,samples,positives,false_pass,false_reject,state,held_samples,held_positives,held_fp,held_fn
+        FROM afv_blind_label_calibration WHERE project_id=#{project} AND eval_version=#{version}
     </sql>
     <select id="lock" resultType="com.stonewu.fusion.mapper.supervision.BlindLabelMapper$Counts">
         <include refid="counts"/> AND stratum=#{key} FOR UPDATE

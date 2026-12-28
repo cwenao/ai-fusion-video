@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.video.strategy.newapi;
 
+import com.stonewu.fusion.service.generation.transport.GenerationConstraints;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
@@ -97,7 +98,8 @@ public class NewApiVideoProtocolSupport {
             }
         }
 
-        appendOptionalString(metadata, "negative_prompt", getString(modelConfig, "negativePrompt", "negative_prompt"));
+        appendOptionalString(metadata, "negative_prompt", GenerationConstraints.negative(
+                getString(modelConfig, "negativePrompt", "negative_prompt"), context.task().getPrompt()));
         appendOptionalString(metadata, "style", getString(modelConfig, "style"));
         appendOptionalString(metadata, "quality_level", getString(modelConfig, "qualityLevel", "quality_level"));
         if (Boolean.TRUE.equals(getBoolean(modelConfig, "forwardGenerationFlagsViaMetadata"))) {
@@ -194,11 +196,10 @@ public class NewApiVideoProtocolSupport {
     }
 
     private String resolveInputImage(VideoTask task) {
-        if (StrUtil.isNotBlank(task.getFirstFrameImageUrl())) {
-            return task.getFirstFrameImageUrl();
+        if (StrUtil.isNotBlank(task.getLastFrameImageUrl())) {
+            throw new BusinessException("当前视频协议不支持尾帧，请更换首尾帧模型");
         }
-        List<String> referenceImages = parseJsonUrls(task.getReferenceImageUrls());
-        return referenceImages.isEmpty() ? null : referenceImages.get(0);
+        return GenerationConstraints.singleImage(task.getFirstFrameImageUrl(), parseJsonUrls(task.getReferenceImageUrls()));
     }
 
     private List<String> parseJsonUrls(String jsonUrls) {

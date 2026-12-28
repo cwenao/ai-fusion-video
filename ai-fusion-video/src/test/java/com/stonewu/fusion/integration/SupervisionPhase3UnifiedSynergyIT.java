@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import org.springframework.context.ApplicationContext;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -459,6 +460,9 @@ class SupervisionPhase3UnifiedSynergyIT {
                         sbEp.getId(), null,
                         List.of(new PerformanceSoundscapeMasteringService.BgmSegment(cue.id(), 0, 4000, -8.0, 200, 300)),
                         List.of(), true, -10.0, -14.0, "COMIC_CHARACTER_BADGE", null), user.getId());
+        var delivery = labelContext.getBean(DeliverySnapshotService.class);
+        var ticket = delivery.freeze(projectId, sbEp.getId(), null, null);
+        delivery.sign(projectId, sbEp.getId(), ticket, null, actor.userId());
         var masterJob = soundscapeService.renderMasteredEpisode(projectId,
                 new PerformanceSoundscapeMasteringService.MasterRenderRequest(
                         sbEp.getId(), mixPlan.id(), 320, 180, 24, false, null, null), actor, true);

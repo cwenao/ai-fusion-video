@@ -19,6 +19,7 @@ import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
 import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
 import com.stonewu.fusion.mapper.supervision.phase4a.ShotReferencePackMapper;
+import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import com.stonewu.fusion.entity.supervision.phase4a.ShotReferencePackEntity;
 import com.stonewu.fusion.mapper.supervision.phase2a.PromptShotSpecMapper;
 import com.stonewu.fusion.entity.supervision.phase2a.PromptShotSpecEntity;
@@ -45,6 +46,7 @@ import com.stonewu.fusion.entity.ai.AiModel;
 import java.nio.file.Files;
 import java.math.BigDecimal;
 import java.util.Map;
+import com.stonewu.fusion.service.media.MediaReference;
 import java.util.List;
 import org.springframework.context.ApplicationContext;
 
@@ -52,6 +54,12 @@ import org.springframework.context.ApplicationContext;
 final class FormalShootFixture {
     private final ApplicationContext context;
     private final CanvasJson json;
+    private String approvedPicture;
+
+    FormalShootFixture withPicture(String reference) {
+        approvedPicture = MediaReference.id(reference);
+        return this;
+    }
 
     FormalShootFixture(ApplicationContext context) {
         this.context = context;
@@ -143,8 +151,9 @@ final class FormalShootFixture {
             permit(project, model);
             profile(project, model.getCode(), null);
         }
+        String approvedImage = approvedPicture == null ? image : approvedPicture;
         context.getBean(VisualAnchorMatrixMapper.class).insert(VisualAnchorMatrixEntity.builder().projectId(project)
-                .targetKind("PROP").targetId(episode).propDetailMediaId(image).gatePassed(1).completenessScore(100).build());
+                .targetKind("PROP").targetId(episode).propDetailMediaId(approvedImage).gatePassed(1).completenessScore(100).build());
         for (long id : ids) {
             var shot = context.getBean(StoryboardItemMapper.class).selectById(id);
             var specs = context.getBean(PromptShotSpecMapper.class);
@@ -154,9 +163,18 @@ final class FormalShootFixture {
                 specs.update(null, Wrappers.<PromptShotSpecEntity>lambdaUpdate().eq(PromptShotSpecEntity::getShotId, id)
                         .set(PromptShotSpecEntity::getTargetVersion, shot.getVersion()));
             }
+            // 单图渠道把选定首帧同时登记为镜头锚点，避免人为额外添加一张无关图片。
+            boolean frame = MediaReference.managed(shot.getFirstFrameImageUrl());
+            String anchor = frame ? MediaReference.id(shot.getFirstFrameImageUrl()) : approvedImage;
+            if (frame) {
+                context.getBean(VisualAnchorMatrixMapper.class).insert(VisualAnchorMatrixEntity.builder()
+                        .projectId(project).targetKind("CHARACTER_VARIANT").targetId(id).frontMediaId(anchor)
+                        .gatePassed(1).completenessScore(100).build());
+            }
             context.getBean(ShotReferencePackMapper.class).insert(ShotReferencePackEntity.builder()
                     .projectId(project).shotId(id).readinessPassed(1).selectedSlotBindingsJson(json.write(List.of(
-                            Map.of("targetKind", "PROP", "targetId", episode, "mediaId", image)))).build());
+                            Map.of("targetKind", frame ? "CHARACTER_VARIANT" : "PROP", "targetId", frame ? id : episode,
+                                    "slotKind", frame ? "FRONT" : "PROP_DETAIL", "mediaId", anchor)))).build());
             if (model == null) {
                 continue;
             }
@@ -169,7 +187,8 @@ final class FormalShootFixture {
                     .purpose(ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name())
                     .compiledDialectPrompt(shot.getVideoPrompt() == null || shot.getVideoPrompt().isBlank()
                             ? draft : shot.getVideoPrompt())
-                    .frozenQuoteJson(json.write(Map.of("duration", 4, "estimatedUnits", 10, "unitPrice", 2.5,
+                    .frozenQuoteJson(json.write(Map.of("compiledDigest", context.getBean(ShotExecutionCompiler.class)
+                            .compile(project, id, true).compiledDigest(), "duration", 4, "estimatedUnits", 10, "unitPrice", 2.5,
                             "modelId", model.getId(), "apiConfigId", model.getApiConfigId()))).build();
             plan.setRoutingDigest(ApprovalDependencyDigestService.routingDigest(json, plan));
             context.getBean(ShotTierRoutingPlanMapper.class).insert(plan);

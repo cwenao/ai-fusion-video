@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
@@ -34,6 +35,9 @@ import static com.stonewu.fusion.service.production.ProductionQueue.scope;
 @RequiredArgsConstructor
 public class DeliveryRenderer {
     @Autowired
+    private DeliverySnapshotService snapshots;
+
+    @Autowired
     private ArtifactProvenance provenance;
 
     private final MediaContentReader reader;
@@ -49,6 +53,7 @@ public class DeliveryRenderer {
     public void render(ProductionEntry job, Delivery delivery, Runnable active) throws IOException {
         MediaIoBoundary.requireOutsideTransaction();
         var s = scope(job);
+        snapshots.require(s.project(), Long.parseLong(job.getSubjectId()), delivery.ticket(), delivery.request().manifestDigest());
         var work = Files.createTempDirectory("fusion-delivery-");
         try {
             var format = delivery.request().format();

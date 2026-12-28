@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.stonewu.fusion.entity.asset.AssetItem;
 import com.stonewu.fusion.entity.asset.Asset;
@@ -205,7 +206,8 @@ class SupervisionWave61bAdmissionRoutingReplayIT extends SupervisionPhase5Integr
 
     private AiModel model(String code, int kind) {
         var row = AiModel.builder().name(code).code(code + owner.getId()).modelType(kind).status(1)
-                .apiConfigId(api.getId()).modelProtocol("openai").config("{}").build();
+                .apiConfigId(api.getId()).modelProtocol("openai")
+                .config("{\"supportReferenceImages\":true,\"referenceImageInputFormats\":[\"data_uri\"]}").build();
         context.getBean(AiModelMapper.class).insert(row);
         return row;
     }
@@ -660,6 +662,9 @@ class SupervisionWave61bAdmissionRoutingReplayIT extends SupervisionPhase5Integr
                     true, null, null, null, null), owner.getId());
             cues.update(null, Wrappers.<SoundscapeCueAssetEntity>lambdaUpdate()
                     .eq(SoundscapeCueAssetEntity::getId, cue.getId()).set(SoundscapeCueAssetEntity::getAudioMediaId, sample));
+            var delivery = context.getBean(DeliverySnapshotService.class);
+            var ticket = delivery.freeze(id, project.episode(), null, null);
+            delivery.sign(id, project.episode(), ticket, null, actor.userId());
             blocked(() -> sound.renderMasteredEpisode(id, new PerformanceSoundscapeMasteringService.MasterRenderRequest(
                     project.episode(), plan.id(), 320, 180, 24, false, null, null), actor, true),
                     "ARTIFACT_PURPOSE_MISMATCH");

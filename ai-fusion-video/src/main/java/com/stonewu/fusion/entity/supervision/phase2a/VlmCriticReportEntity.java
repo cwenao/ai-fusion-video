@@ -21,6 +21,8 @@ public class VlmCriticReportEntity {
     private String evidenceGrade;
     private String missingMandatoryChecksJson;
     private String strataJson;
+    private String evalVersion;
+    private String assetFamilyKey;
 
     private Long projectId;
     private String targetKind;

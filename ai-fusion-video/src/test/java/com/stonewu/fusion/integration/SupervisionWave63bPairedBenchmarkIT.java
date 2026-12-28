@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -264,6 +265,9 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
         assertThat(production).isEqualTo(count * 3L);
         assertThat(money.reservedUnits()).isZero();
         attempts.add(new Attempt("提交母带", 1, production, false));
+        var delivery = labelContext.getBean(DeliverySnapshotService.class);
+        var ticket = delivery.freeze(f.project(), f.episode(), run, null);
+        delivery.sign(f.project(), f.episode(), ticket, null, actor.userId());
         var master = mastering.renderMasteredEpisode(f.project(),
                 new PerformanceSoundscapeMasteringService.MasterRenderRequest(f.episode(), null,
                         320, 180, 12, false, null, null), actor, false);

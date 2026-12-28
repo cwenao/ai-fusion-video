@@ -1736,7 +1736,10 @@ class CanvasAgentWiringIT {
             jdbc.update("""
                     INSERT INTO afv_ai_model(id,name,code,model_type,model_protocol,api_config_id,config,max_concurrency,multimodal_input_types,multimodal_input_transports,reasoning_effort_levels)
                     VALUES(?,'业务生成媒体模型',?,?,'openai',?, ?,1,JSON_ARRAY(),JSON_OBJECT(),JSON_ARRAY())
-                    """, imageModel, video ? "sora-2" : "gpt-image-2", video ? 3 : 2, imageModel, video ? "{}" : mapper.writeValueAsString(Map.of(
+                    """, imageModel, video ? "sora-2" : "gpt-image-2", video ? 3 : 2, imageModel, video
+                            ? mapper.writeValueAsString(Map.of("supportReferenceImages", true,
+                                    "referenceImageInputFormats", List.of("data_uri")))
+                            : mapper.writeValueAsString(Map.of(
                             "defaultWidth", 1024, "defaultHeight", 1024,
                             "supportsReferenceImages", true, "supportDataUriInput", true)));
             if (video) {

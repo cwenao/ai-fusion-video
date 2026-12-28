@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import com.stonewu.fusion.mapper.supervision.phase2b.EventConsumerCursorMapper;
@@ -195,7 +196,8 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
         apis.insert(api);
         assertThat(apis.selectById(api.getId()).getApiKey()).startsWith("enc:v1:");
         var model = AiModel.builder().name(code).code(code).status(1).modelType(type).supportVision(multimodal)
-                .apiConfigId(api.getId()).modelProtocol(type == 4 ? "gemini" : "openai").config("{}").build();
+                .apiConfigId(api.getId()).modelProtocol(type == 4 ? "gemini" : "openai")
+                .config("{\"supportReferenceImages\":true,\"referenceImageInputFormats\":[\"data_uri\"]}").build();
         models.insert(model);
         return model;
     }
@@ -647,6 +649,9 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
         assertThat(finished.getVideoUrl()).isNotBlank();
         shot.setVideoUrl(finished.getVideoUrl());
         storyboardItemMapper.updateById(shot);
+        var delivery = labelContext.getBean(DeliverySnapshotService.class);
+        var ticket = delivery.freeze(project, board.episode(), runId, null);
+        delivery.sign(project, board.episode(), ticket, null, actor.userId());
         var master = labelContext.getBean(PerformanceSoundscapeMasteringService.class)
                 .renderMasteredEpisode(project, new PerformanceSoundscapeMasteringService.MasterRenderRequest(
                         board.episode(), null, 320, 180, 12, false, null, null), actor, false);
