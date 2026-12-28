@@ -69,8 +69,9 @@ public class CompliancePolicyService {
         human();
         var actor = actors.current();
         var scope = access.requireProject(project, actor);
-        if (scope.ownerType() == 1 && scope.ownerId() != actor.userId()
-                || scope.ownerType() == 2 && !access.canManageProject(project, actor)) {
+        boolean allowed = (scope.ownerType() == 1 && scope.ownerId() == actor.userId())
+                || (scope.ownerType() == 2 && access.canManageProject(project, actor));
+        if (!allowed) {
             throw denied();
         }
     }
@@ -87,7 +88,7 @@ public class CompliancePolicyService {
                 || p.licenseCategory() == null || p.licenseCategory().isBlank() || p.licenseCategory().length() > 96
                 || p.effectiveDate() == null || p.effectiveDate().isAfter(LocalDate.now())
                 || p.pageContext() == null || !p.pageContext().isObject() || p.policyTags() == null
-                || p.rules() == null || p.rules().isEmpty()) {
+                || p.policyTags().stream().anyMatch(Objects::isNull) || p.rules() == null || p.rules().isEmpty()) {
             throw SupervisionException.invalid("请核对规则版本、适用范围、审查材料和生效日期");
         }
         for (String flag : List.of("purchaseLink", "explicitNoticeVerified", "publishDeclarationVerified",

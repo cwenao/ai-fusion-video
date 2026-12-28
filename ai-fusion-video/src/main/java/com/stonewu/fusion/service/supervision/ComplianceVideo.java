@@ -127,12 +127,14 @@ public class ComplianceVideo {
                             "gte(t,%.9f)*lt(t,%.9f)", w.start(), w.end())).toList());
                     cmd.addAll(List.of("-i", png.toString(), "-filter_complex",
                             "[0:v][1:v]overlay=8:8:enable='" + enable + "'[marked]", "-map", "[marked]",
-                            "-c:v", "libx264", "-threads", "2", "-crf", "0", "-pix_fmt", "yuv420p"));
+                            "-c:v", "libx264", "-profile:v", "high", "-preset", "fast", "-crf", "18",
+                            "-pix_fmt", "yuv420p", "-threads", "2"));
                 } else {
                     cmd.addAll(List.of("-map", "0:v", "-c:v", "copy"));
                 }
                 cmd.addAll(List.of("-map", "0:a?", "-map", "0:s?", "-c:a", "copy", "-c:s", "copy",
-                        "-movflags", "+faststart+use_metadata_tags", "-metadata", "AIGC=" + json.write(expected), out.toString()));
+                        "-movie_timescale", "48000", "-movflags", "+faststart+use_metadata_tags",
+                        "-metadata", "AIGC=" + json.write(expected), out.toString()));
                 runner.run(cmd, work, out, active);
                 Files.move(out, file, StandardCopyOption.REPLACE_EXISTING);
             } finally {

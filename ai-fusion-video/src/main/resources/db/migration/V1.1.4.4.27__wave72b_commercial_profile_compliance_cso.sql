@@ -70,7 +70,7 @@ CREATE TABLE afv_compliance_decision (
     domain_code VARCHAR(64) NOT NULL COMMENT '领域',
     decision VARCHAR(12) NOT NULL COMMENT '裁决',
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '签署时间',
-    UNIQUE KEY uk_decision (delivery_snapshot_id, role_code, decision)
+    UNIQUE KEY uk_decision (delivery_snapshot_id, role_code, actor_id, decision)
 ) ENGINE=InnoDB COMMENT='合规签署与否决流水';
 
 CREATE TABLE afv_compliance_output (

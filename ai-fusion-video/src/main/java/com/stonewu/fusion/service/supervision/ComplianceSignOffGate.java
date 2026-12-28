@@ -90,21 +90,32 @@ public class ComplianceSignOffGate {
             throw denied();
         }
         access.requireProject(project, actor);
-        if (!Set.of("FROZEN", "DELIVERED").contains(row.getStatus()) || request.decision() == null
+        if (request.decision() == null
                 || !v.snapshotDigest().equals(request.snapshotDigest()) || !v.artifactDigest().equals(request.artifactDigest())
                 || !v.complianceRulePackSha().equals(request.complianceRulePackSha())) {
             throw new DeliverySnapshotService.Stale();
         }
+        var prior = decisions.selectOne(Wrappers.<ComplianceDecision>query().eq("delivery_snapshot_id", id)
+                .eq("role_code", v.roleCode()).eq("actor_id", actor.userId()).eq("decision", request.decision().name()));
+        boolean repeatedVeto = prior != null && request.decision() == Decision.VETO
+                && "INVALIDATED".equals(row.getStatus()) && "COMPLIANCE_VETO".equals(row.getInvalidationReason());
+        if (!repeatedVeto && !Set.of("FROZEN", "DELIVERED").contains(row.getStatus())) {
+            throw new DeliverySnapshotService.Stale();
+        }
         if (request.decision() == Decision.APPROVE) {
             delivery.getObject().validateApproval(row);
-            if (signatures.exists(Wrappers.<DeliverySignoff>query().eq("delivery_snapshot_id", id)
-                    .eq("role_code", "SHOWRUNNER").eq("actor_id", actor.userId()))) {
-                throw denied();
-            }
         }
-        if (decisions.exists(Wrappers.<ComplianceDecision>query().eq("delivery_snapshot_id", id)
-                .eq("role_code", v.roleCode()).eq("decision", request.decision().name()))) {
+        if (prior != null) {
+            if (!v.snapshotDigest().equals(prior.getSnapshotDigest()) || !v.artifactDigest().equals(prior.getArtifactDigest())
+                    || !v.complianceRulePackSha().equals(prior.getComplianceRulePackSha())
+                    || !v.domainCode().equals(prior.getDomainCode())) {
+                throw new DeliverySnapshotService.Stale();
+            }
             return v;
+        }
+        if (request.decision() == Decision.APPROVE && signatures.exists(Wrappers.<DeliverySignoff>query()
+                .eq("delivery_snapshot_id", id).eq("role_code", "SHOWRUNNER").eq("actor_id", actor.userId()))) {
+            throw denied();
         }
         var record = new ComplianceDecision();
         record.setDeliverySnapshotId(id);
@@ -126,11 +137,11 @@ public class ComplianceSignOffGate {
 
     public void require(DeliverySnapshot row, long director) {
         var v = view(row);
-        var signed = decisions.selectOne(Wrappers.<ComplianceDecision>query().eq("delivery_snapshot_id", row.getId())
+        var signed = decisions.selectList(Wrappers.<ComplianceDecision>query().eq("delivery_snapshot_id", row.getId())
                 .eq("role_code", v.roleCode()).eq("domain_code", v.domainCode())
                 .eq("snapshot_digest", v.snapshotDigest()).eq("compliance_rule_pack_sha", v.complianceRulePackSha())
-                .eq("artifact_digest", v.artifactDigest()).eq("decision", "APPROVE"));
-        if (signed == null || signed.getActorId() == director || !authorized(row.getProjectId(), signed.getActorId(), v)
+                .eq("artifact_digest", v.artifactDigest()).eq("decision", "APPROVE").ne("actor_id", director));
+        if (signed.stream().noneMatch(signature -> authorized(row.getProjectId(), signature.getActorId(), v))
                 || decisions.exists(Wrappers.<ComplianceDecision>query().eq("delivery_snapshot_id", row.getId())
                 .eq("decision", "VETO"))) {
             throw blocked("COMPLIANCE_SIGN_OFF_REQUIRED");

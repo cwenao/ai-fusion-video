@@ -73,8 +73,11 @@ public class SubtitleTrack {
         return (int) result;
     }
 
+    // 以时码划分原始正文，避免紧凑匹配把时码末尾的毫秒误认为下一句的剂量或倍数。
+    private static final Pattern CUE_HEADER = Pattern.compile("(?m)^(?:[0-9]+\\R)?" + TIMING.pattern() + "\\R");
+
     public List<Cue> checked(long project, String input, List<SyncPoint> sync) {
-        lexicon.require(project, "SUBTITLE", "PROJECT", project, input);
+        lexicon.require(project, "SUBTITLE", "PROJECT", project, CUE_HEADER.split(input));
         var cues = parse(input, sync);
         lexicon.require(project, "SUBTITLE", "PROJECT", project, cues.stream().map(Cue::text).toList());
         return cues;

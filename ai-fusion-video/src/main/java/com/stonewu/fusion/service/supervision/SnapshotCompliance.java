@@ -66,7 +66,7 @@ public class SnapshotCompliance {
         for (var target : targets) {
             var item = (StoryboardItem) target.get("shot");
             if (ProductionProfile.COMMERCIAL_SHORT.name().equals(profile.getProductionProfile())) {
-                var missing = admission.missing(project, item);
+                var missing = admission.beforeFreeze(project, item);
                 if (!missing.isEmpty()) {
                     throw blocked(missing.getFirst());
                 }

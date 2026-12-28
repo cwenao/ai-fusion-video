@@ -115,7 +115,7 @@ public class FormalAdmissionService {
     private List<String> missing(long project, StoryboardItem shot, String run) {
         var ep = episode(project, shot);
         if (commercial.commercial(project)) {
-            return List.copyOf(commercial.missing(project, shot));
+            return commercial.beforeShoot(project, shot);
         }
         var missing = new ArrayList<String>();
         if (!animatic(project, ep.getId(), shot, run)) {

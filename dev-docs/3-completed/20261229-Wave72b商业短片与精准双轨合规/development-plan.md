@@ -4,7 +4,7 @@
 
 ## 数据与责任
 
-- afv_commercial_profile 为项目绑定一种制作类型和一个当前领域规则包。未配置时沿用 SERIES_EPISODE 的六项准入。COMMERCIAL_SHORT 采用四项准入，检查授权、道具锚、逐镜 L3 和确定性文案。运行沿用所属项目策略，送审时固化版本。
+- afv_commercial_profile 为项目绑定一种制作类型和一个当前领域规则包。未配置时沿用 SERIES_EPISODE 的六项准入。COMMERCIAL_SHORT 在开拍时检查来源、规则、文案、实拍道具锚及授权、登记的物理禁忌。纯实拍须有已授权视频，生成与混合镜头须有能承载禁忌的正式路由。冻结时对全部镜头加验授权成片和最新同素材、同约束的远程 L3 证据。运行沿用所属项目策略，送审时固化版本。
 - afv_storyboard_item.provenance_type 为可空来源列。新快照把分镜来源、时间线、文案、音画证据、规则包及所需角色纳入摘要。导出按冻结来源和实际剪辑顺序计算时间窗，冲突或未登记的来源阻断商业交付。
 - afv_compliance_rule_pack 保存项目或平台规则版本。平台按显式绑定生效。发布、配置和撤权在派发锁内完成，对待发快照重新扫描并失效。afv_compliance_audit_log 独立提交逐句流水，拒绝业务写入时仍能回查。
 - afv_project_compliance_role 按项目、用户、角色和领域授权。afv_compliance_decision 追加人类裁决。否决使当前版本失效，保留历史签收。签署时绑定快照、规则 SHA 和送审素材哈希集合的规范化摘要。成片生成后另由 afv_compliance_output 绑定实际文件 SHA-256 与回读结果，交付时检查媒资记录，发行前再对文件本身复核。

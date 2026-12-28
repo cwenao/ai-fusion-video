@@ -17,6 +17,7 @@ import java.util.regex.PatternSyntaxException;
 @Service
 @RequiredArgsConstructor
 public class ComplianceLexicon implements L1ComplianceCheck {
+    private static final Pattern SEPARATORS = Pattern.compile("[\\s\\u200B-\\u200D\\uFEFF]+", Pattern.UNICODE_CHARACTER_CLASS);
     private final ComplianceRulePackMapper packs;
     private final CommercialProfileMapper profiles;
     private final ComplianceAudit audit;
@@ -143,6 +144,17 @@ public class ComplianceLexicon implements L1ComplianceCheck {
         for (var raw : lines) {
             if (raw == null) {
                 continue;
+            }
+            // 先按完整输入单元匹配，跨行命中仍保存未删改的原文。逐句记录保留原始语境。
+            String compact = SEPARATORS.matcher(raw).replaceAll("");
+            if (!compact.equals(raw) && !compact.isEmpty()) {
+                for (var rule : enabled.entrySet()) {
+                    var matcher = rule.getValue().matcher(compact);
+                    if (matcher.find()) {
+                        entries.add(entry(project, pack, point, kind, id, index, raw, rule.getKey(), matcher.group()));
+                        hits.add(rule.getKey());
+                    }
+                }
             }
             for (var line : raw.split("(?<=[。！？!?\\n])")) {
                 if (line.isBlank()) {

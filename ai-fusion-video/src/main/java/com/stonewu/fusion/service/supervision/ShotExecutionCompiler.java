@@ -44,7 +44,7 @@ public class ShotExecutionCompiler {
 
     public record Compilation(long project, long shot, List<String> images, List<VoiceCastBindingEntity> voices,
                               List<Constraint> constraints, String refPackDigest, String voiceBindingDigest,
-                              String tabooConstraintDigest, String compiledDigest) {
+                              String tabooConstraintDigest, String compiledDigest, boolean physicalTabooRegistered) {
         public String apply(String prompt) {
             if (constraints.isEmpty()) {
                 return prompt;
@@ -65,13 +65,17 @@ public class ShotExecutionCompiler {
         NATIVE_AND_TEXT, STRUCTURED_TEXT, UNSUPPORTED
     }
 
-    public static Transport requireTransport(String protocol) {
-        var transport = switch (protocol) {
+    static Transport transport(String protocol) {
+        return switch (protocol) {
             case "agnes", "dashscope", "dashscope_wan3", "newapi", "sora", "kling", "jimeng" -> Transport.NATIVE_AND_TEXT;
             case "openai", "agnes_25", "gemini", "vertex_ai", "volcengine",
                     "minimax_h3", "youkou", "apixo", "infistar_video", "metaso_video", "google_flow" -> Transport.STRUCTURED_TEXT;
             case null, default -> Transport.UNSUPPORTED;
         };
+    }
+
+    public static Transport requireTransport(String protocol) {
+        var transport = transport(protocol);
         if (transport == Transport.UNSUPPORTED) {
             throw new SupervisionException(409, "MANDATORY_CONSTRAINT_UNSUPPORTED",
                     "当前渠道无法承载强制禁忌，请更换模型", Map.of());
@@ -163,6 +167,8 @@ public class ShotExecutionCompiler {
                 .and(q -> q.isNull("shot_id").or().eq("shot_id", shot)).orderByAsc("id"))) {
             constraints.add(new Constraint(item.getCode(), item.getLabel()));
         }
+        // 复盘规则也会追加到禁止画面中，但不能充当项目或镜头登记的物理禁忌。
+        boolean physicalTabooRegistered = !constraints.isEmpty();
         for (String rule : rules.constraints(project, shot)) {
             constraints.add(new Constraint("RULE_" + json.hash(rule).substring(0, 16), rule));
         }
@@ -170,7 +176,7 @@ public class ShotExecutionCompiler {
         String voice = json.hash(List.of(voices, samples));
         String taboo = json.hash(constraints);
         return new Compilation(project, shot, List.copyOf(images.keySet()), voices, List.copyOf(constraints),
-                ref, voice, taboo, json.hash(List.of(project, shot, ref, voice, taboo)));
+                ref, voice, taboo, json.hash(List.of(project, shot, ref, voice, taboo)), physicalTabooRegistered);
     }
 
     static SortedSet<Long> assetIds(String raw) {

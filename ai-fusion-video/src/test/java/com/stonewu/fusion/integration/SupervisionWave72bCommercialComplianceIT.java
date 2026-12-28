@@ -1,6 +1,13 @@
 package com.stonewu.fusion.integration;
 
 import com.stonewu.fusion.entity.generation.AudioTask;
+import com.stonewu.fusion.entity.ai.AiModel;
+import com.stonewu.fusion.service.canvas.model.CanvasValueType;
+import com.stonewu.fusion.service.resource.ResourceCommandService;
+import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
+import com.stonewu.fusion.service.resource.model.ResourceCreateCommand;
+import com.stonewu.fusion.service.resource.model.ResourcePatchCommand;
+import com.stonewu.fusion.service.media.job.MediaProcessRunner;
 import com.stonewu.fusion.service.supervision.phase4b.ReleasePackagerAndRetentionFlywheelService;
 import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService.*;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
@@ -57,6 +64,8 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
     @Autowired ComplianceDecisionMapper decisions;
     @MockitoBean SubtitleOcrVerifier ocr;
     private User cso;
+    private AiModel videoModel;
+    private String propAnchor;
     private boolean hardware;
     private final Map<String, Object> licenses = new TreeMap<>();
     private final List<StoryboardItem> items = new ArrayList<>();
@@ -91,6 +100,12 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
         projectMemberMapper.insert(ProjectMember.builder().projectId(f.project()).userId(cso.getId()).role(4).build());
         when(ocr.read(any(), anyLong(), any())).thenReturn(new SubtitleOcrVerifier.Reading("", 0));
         channel();
+        videoModel = AiModel.builder().name("测试视频路由").code("local-video-" + f.project())
+                .modelType(3).status(1).apiConfigId(vision.getApiConfigId()).modelProtocol("openai").config("{}").build();
+        models.insert(videoModel);
+        var fixture = new FormalShootFixture(labelContext);
+        fixture.permit(f.project(), videoModel);
+        fixture.profile(f.project(), videoModel.getCode(), null);
         tabooLabel = hardware ? "接口悬空" : "明火收膏";
         var taboo = new PhysicalTaboo();
         taboo.setCode("PROP");
@@ -111,9 +126,9 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
         g.drawString(hardware ? "USB" : "200g", 143, 103);
         g.dispose();
         ImageIO.write(image, "png", png.toFile());
-        String anchor = ingest(png, MediaKind.IMAGE, Provenance.LIVE_ACTION);
+        propAnchor = ingest(png, MediaKind.IMAGE, Provenance.LIVE_ACTION);
         anchors.insert(VisualAnchorMatrixEntity.builder().projectId(f.project()).targetKind("PROP").targetId(1L)
-                .propDetailMediaId(anchor).gatePassed(1).completenessScore(100).build());
+                .propDetailMediaId(propAnchor).gatePassed(1).completenessScore(100).build());
         int seconds = hardware ? 3 : 26;
         for (int i = 0; i < (hardware ? 1 : 2); i++) {
             var type = hardware ? Provenance.HYBRID : i == 0 ? Provenance.LIVE_ACTION : Provenance.AI_GENERATED;
@@ -130,9 +145,10 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
             policies.register(f.project(), item.getId(), type);
             item = storyboardItemMapper.selectById(item.getId());
             items.add(item);
-            var slots = List.of(Map.of("targetKind", "PROP", "slotKind", "PROP_DETAIL", "targetId", 1, "mediaId", anchor));
-            packs.insert(ShotReferencePackEntity.builder().projectId(f.project()).shotId(item.getId()).readinessPassed(1)
-                    .selectedSlotBindingsJson(mapper.writeValueAsString(slots)).build());
+            bindProp(item);
+            if (type != Provenance.LIVE_ACTION) {
+                fixture.route(f.project(), f.episode(), item, videoModel, "装配");
+            }
             assertThat(review(item, id).verdict()).isEqualTo("PASS");
         }
         page.put("mediaLicenses", licenses);
@@ -145,6 +161,12 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
         for (var item : items) {
             assertThat(admission.check(f.project(), item.getId()).missingGates()).isEmpty();
         }
+    }
+
+    private void bindProp(StoryboardItem shot) throws Exception {
+        var slots = List.of(Map.of("targetKind", "PROP", "slotKind", "PROP_DETAIL", "targetId", 1, "mediaId", propAnchor));
+        packs.insert(ShotReferencePackEntity.builder().projectId(f.project()).shotId(shot.getId()).readinessPassed(1)
+                .selectedSlotBindingsJson(mapper.writeValueAsString(slots)).build());
     }
 
     private void publish(String revision) {
@@ -196,6 +218,67 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
 
 
     @Test
+    void generatedShotCanStartBeforeFootageButCannotFreezeUntilLicensedAndVisuallyVerified() throws Exception {
+        prepare(true);
+        var draft = StoryboardItem.builder().storyboardId(f.board()).storyboardEpisodeId(f.episode())
+                .storyboardSceneId(f.scene()).shotNumber("S1-2").sortOrder(2).content("工序示意")
+                .duration(BigDecimal.valueOf(3)).version(0).build();
+        storyboardItemMapper.insert(draft);
+        long id = draft.getId();
+        policies.register(f.project(), id, Provenance.AI_GENERATED);
+        var item = storyboardItemMapper.selectById(id);
+        bindProp(item);
+        assertThat(admission.check(f.project(), id).missingGates()).contains("MANDATORY_CONSTRAINT_UNSUPPORTED");
+        new FormalShootFixture(labelContext).route(f.project(), f.episode(), item, videoModel, "工序");
+        videoModel.setModelProtocol("unsupported");
+        models.updateById(videoModel);
+        assertThat(admission.check(f.project(), id).missingGates()).contains("MANDATORY_CONSTRAINT_UNSUPPORTED");
+        videoModel.setModelProtocol("openai");
+        models.updateById(videoModel);
+        assertThat(admission.require(f.project(), id).getVideoUrl()).isNull();
+        assertThatThrownBy(this::director).extracting("errorCode").isEqualTo("MEDIA_LICENSE_VERIFIED");
+        var video = video(3);
+        item.setGeneratedVideoUrl(MediaReference.of(video));
+        storyboardItemMapper.updateById(item);
+        var file = mediaHelper.copyManagedMediaToTemp(f.project(), video, actor, "source-", ".mp4");
+        try {
+            licenses.put(video, Map.of("sha256", MediaIndex.hash(file), "verified", true,
+                    "provenanceType", Provenance.AI_GENERATED));
+        } finally {
+            Files.deleteIfExists(file);
+        }
+        publish(second);
+        assertThatThrownBy(this::director).extracting("errorCode").isEqualTo("PHYSICAL_TABOO_VERIFIED");
+        assertThat(review(item, video).verdict()).isEqualTo("PASS");
+        var ticket = director();
+        assertThat(frozen.selectById(ticket.deliverySnapshotId()).getStatus()).isEqualTo("FROZEN");
+    }
+
+    @Test
+    void secondOfficerCanSignAfterFirstOfficerBecomesDirector() throws Exception {
+        prepare(true);
+        policies.assign(f.project(), owner.getId(), true);
+        var ticket = delivery.freeze(f.project(), f.episode(), run, null);
+        long id = ticket.deliverySnapshotId();
+        var approval = request(ticket, Decision.APPROVE);
+        gate.sign(f.project(), id, approval);
+        delivery.sign(f.project(), f.episode(), ticket, null, owner.getId());
+        gate.sign(f.project(), id, approval);
+        assertThatThrownBy(this::render).extracting("errorCode").isEqualTo("COMPLIANCE_SIGN_OFF_REQUIRED");
+        decide(ticket, Decision.APPROVE);
+        decide(ticket, Decision.APPROVE);
+        var signed = decisions.selectList(Wrappers.<ComplianceDecision>query().eq("delivery_snapshot_id", id));
+        assertThat(signed).extracting(ComplianceDecision::getActorId)
+                .containsExactlyInAnyOrder(owner.getId(), cso.getId());
+        assertThat(delivery.require(f.project(), f.episode(), ticket, null)).isEqualTo(ticket);
+        decide(ticket, Decision.VETO);
+        decide(ticket, Decision.VETO);
+        assertThat(decisions.selectCount(Wrappers.<ComplianceDecision>query().eq("delivery_snapshot_id", id)
+                .eq("decision", "VETO"))).isOne();
+        assertThatThrownBy(this::render).isInstanceOf(DeliverySnapshotService.Stale.class);
+    }
+
+    @Test
     void hardwareUsesIndependentRulesAndHybrid() throws Exception {
         prepare(true);
         var ticket = director();
@@ -217,6 +300,17 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
         flyway.validate();
         assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.27");
         prepare(false);
+        var liveShot = items.getFirst();
+        var liveId = MediaReference.id(liveShot.getVideoUrl());
+        var videoLicense = licenses.remove(liveId);
+        var propLicense = licenses.remove(propAnchor);
+        publish(first);
+        assertThat(admission.check(f.project(), liveShot.getId()).missingGates()).containsExactly("MEDIA_LICENSE_VERIFIED");
+        licenses.put(propAnchor, propLicense);
+        publish(first);
+        assertThat(admission.check(f.project(), liveShot.getId()).missingGates()).containsExactly("MEDIA_LICENSE_VERIFIED");
+        licenses.put(liveId, videoLicense);
+        publish(first);
         var ticket = director();
         assertThat(request(ticket, Decision.APPROVE).roleCode()).isEqualTo("BIOFOOD_CSO");
         decide(ticket, Decision.APPROVE);
@@ -240,10 +334,18 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
             assertThat(tags.required("ContentPropagator")).isEqualTo(tags.get("ContentProducer"));
             assertThat(tags.required("PropagateID")).isEqualTo(tags.get("ProduceID"));
             assertThat(tags.required("ReservedCode2").asText()).isEmpty();
+            var report = tempDir.resolve("video-profile.json");
+            labelContext.getBean(MediaProcessRunner.class).capture(List.of(System.getProperty("test.ffprobe.path", "ffprobe"),
+                    "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=profile,pix_fmt",
+                    "-of", "json", path.toString()), tempDir, report, () -> {
+                    });
+            var stream = mapper.readTree(Files.readString(report)).at("/streams/0");
+            assertThat(stream.required("profile").asText()).isEqualTo("High");
+            assertThat(stream.required("pix_fmt").asText()).isEqualTo("yuv420p");
             int[] live = corner(path, 2);
             int[] generated = corner(path, 26);
-            assertThat(corner(path, 25.9)).containsExactly(live);
-            assertThat(corner(path, 50)).containsExactly(generated);
+            assertThat(Arrays.stream(corner(path, 25.9)).filter(this::yellow).count()).isZero();
+            assertThat(Arrays.stream(corner(path, 50)).filter(this::yellow).count()).isGreaterThan(250);
             assertThat(Arrays.stream(live).filter(this::yellow).count()).isZero();
             assertThat(Arrays.stream(generated).filter(this::yellow).count()).isGreaterThan(250);
             var stripped = tempDir.resolve("stripped.mp4");
@@ -283,10 +385,10 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
         var source = MediaReference.id(shot.getVideoUrl());
         var license = licenses.remove(source);
         publish(first);
-        assertThat(admission.check(f.project(), shot.getId()).missingGates()).contains("MEDIA_LICENSE_VERIFIED");
+        assertThatThrownBy(this::director).extracting("errorCode").isEqualTo("MEDIA_LICENSE_VERIFIED");
         licenses.put(source, license);
         packs.update(null, Wrappers.<ShotReferencePackEntity>update().eq("shot_id", shot.getId()).set("readiness_passed", 0));
-        assertThat(admission.check(f.project(), shot.getId()).missingGates()).contains("PROP_ANCHOR_REQUIRED");
+        assertThat(admission.check(f.project(), shot.getId()).missingGates()).contains("PROP_ANCHOR_LOCKED");
         packs.update(null, Wrappers.<ShotReferencePackEntity>update().eq("shot_id", shot.getId()).set("readiness_passed", 1));
         assertThat(review(shot, source).verdict()).isEqualTo("PASS");
         for (String field : List.of("explicitNoticeVerified", "publishDeclarationVerified")) {
@@ -313,7 +415,7 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
         for (var bad : List.of("FAIL", "UNKNOWN")) {
             verdict = bad;
             assertThat(review(item, MediaReference.id(item.getVideoUrl())).verdict()).isNotEqualTo("PASS");
-            assertThat(admission.check(f.project(), item.getId()).missingGates()).contains("PHYSICAL_TABOO_VERIFIED");
+            assertThat(admission.check(f.project(), item.getId()).passed()).isTrue();
             assertThatThrownBy(this::director).extracting("errorCode").isEqualTo("PHYSICAL_TABOO_VERIFIED");
         }
     }
@@ -360,7 +462,31 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
     void fiveCheckpointsRollbackContentAndRetainAuditBeforeCompute() throws Exception {
         prepare(true);
         var item = items.getFirst();
-        var bad = "全球第一";
+        for (var bad : List.of("全球第一", "全球\n第一", "全\u200B球\u200C第\u200D一\uFEFF", "12\r\n\t 倍")) {
+            verifyWordBlocking(item, bad);
+            transcript = "";
+            assertThat(review(item, MediaReference.id(item.getVideoUrl())).verdict()).isEqualTo("PASS");
+        }
+    }
+
+    private void verifyWordBlocking(StoryboardItem item, String bad) throws Exception {
+        var commands = labelContext.getBean(ResourceCommandService.class);
+        var user = ResourceCommandContext.user(actor, null);
+        var fields = mapper.createObjectNode().put("storyboardSceneId", f.scene()).put("parentVersion", 0)
+                .put("shotNumber", "S1-2").put("content", bad);
+        assertThatThrownBy(() -> commands.execute(new ResourceCreateCommand(UUID.randomUUID().toString(),
+                CanvasValueType.SHOT, f.project(), fields), user))
+                .extracting("errorCode").isEqualTo("COMPLIANCE_LEXICON_BLOCKED");
+        for (var field : List.of("dialogue", "videoPrompt", "content")) {
+            var patch = new ResourcePatchCommand(UUID.randomUUID().toString(), CanvasValueType.SHOT, item.getId(),
+                    item.getVersion(), mapper.createObjectNode().put(field, bad));
+            assertThatThrownBy(() -> commands.patch(patch, user)).extracting("errorCode")
+                    .isEqualTo("COMPLIANCE_LEXICON_BLOCKED");
+        }
+        var route = new PerformanceSoundscapeMasteringService.DialogueRouteRequest(item.getId(), null, "OFF_SCREEN_VO",
+                bad, null, null, null, null, false, null, null, null);
+        assertThatThrownBy(() -> mastering.routeDialoguePerformance(f.project(), route, actor.userId(), true))
+                .extracting("errorCode").isEqualTo("COMPLIANCE_LEXICON_BLOCKED");
         var block = new Block("S1", "VO_NARRATION", null, null, List.of(), null, bad, 1200, null, null);
         var ir = new Compile(f.episode(), 0, 3.0, 0, 0, 0, List.of(block));
         assertThatThrownBy(() -> labelContext.getBean(ExecutableScriptIrAndBudgetGateService.class)
@@ -389,9 +515,14 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
         assertThat(review(item, MediaReference.id(item.getVideoUrl())).verdict()).isEqualTo("PASS");
         assertThatThrownBy(this::director).extracting("errorCode").isEqualTo("COMPLIANCE_LEXICON_BLOCKED");
         var audit = logs.selectList(Wrappers.<ComplianceAuditLog>query().eq("project_id", f.project())
-                .eq("rule_git_commit_sha", first).eq("blocked", true).eq("matched_term", bad));
-        assertThat(audit).extracting(ComplianceAuditLog::getCheckpoint)
-                .contains("SCRIPT_IR", "VOCAL_SCORE", "TTS", "SUBTITLE", "FINAL_COPY", "FINAL_OCR");
+                .eq("rule_git_commit_sha", first).eq("blocked", true)
+                .eq("matched_term", bad.startsWith("12") ? "12倍" : "全球第一"));
+        var original = audit.stream().filter(log -> log.getVerbatimText().contains(bad)).toList();
+        assertThat(original).extracting(ComplianceAuditLog::getCheckpoint)
+                .contains("SCRIPT_IR", "VOCAL_SCORE", "TTS", "SUBTITLE", "FINAL_COPY", "FINAL_OCR",
+                        "STORYBOARD", "DIALOGUE_ROUTE");
+        assertThat(original).filteredOn(log -> "STORYBOARD".equals(log.getCheckpoint()))
+                .extracting(ComplianceAuditLog::getTargetKind).contains("STORYBOARD", "SHOT");
     }
 
     @Test
@@ -413,6 +544,24 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
         storyboardItemMapper.updateById(item);
         assertThatThrownBy(this::render).isInstanceOf(DeliverySnapshotService.Stale.class);
         assertThat(frozen.selectById(next.deliverySnapshotId()).getStatus()).isEqualTo("INVALIDATED");
+    }
+
+    @Test
+    void malformedPoliciesReturnBadRequestAtBothScopes() throws Exception {
+        var rule = new Rule("R1", Type.EXACT, "禁用文案", Condition.ALWAYS);
+        var tags = new HashSet<String>();
+        tags.add(null);
+        var publication = new Publication(ProductionProfile.COMMERCIAL_SHORT, "P1", "D1", "CSO", first,
+                LocalDate.now(), "test", false, mapper.createObjectNode(), "c".repeat(64), List.of(rule), tags, null);
+        var auth = admin();
+        for (var prefix : List.of("projects/" + f.project(), "platform")) {
+            String path = "/api/supervision/" + prefix + "/compliance-rule-packs";
+            for (Object input : List.of(publication, Map.of("profile", "INVALID"))) {
+                var response = rawPost(auth, path, input);
+                assertThat(response.statusCode()).isEqualTo(400);
+                assertThat(mapper.readTree(response.body()).at("/data/errorCode").asText()).isEqualTo("INVALID_ARGUMENT");
+            }
+        }
     }
 
     @Test

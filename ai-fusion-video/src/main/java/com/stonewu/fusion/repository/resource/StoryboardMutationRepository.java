@@ -1,5 +1,6 @@
 package com.stonewu.fusion.repository.resource;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
@@ -26,6 +27,7 @@ import static com.stonewu.fusion.service.canvas.model.CanvasValueType.*;
 @Repository
 @RequiredArgsConstructor
 public class StoryboardMutationRepository {
+    private final ComplianceLexicon lexicon;
     private final StoryboardMutationGateway gateway;
     private final ResourceMutationMapper mutations;
     private final StoryboardItemMapper shots;
@@ -126,10 +128,19 @@ public class StoryboardMutationRepository {
                     .thenComparingLong(ResourceHeader::resourceId)).toList();
         }
 
+        private void checkCopy(Map<String, Object> fields, String kind, long id) {
+            var text = List.of("content", "dialogue", "videoPrompt").stream()
+                    .map(fields::get).filter(Objects::nonNull).toList();
+            if (!text.isEmpty()) {
+                lexicon.require(board.projectId(), "STORYBOARD", kind, id, text);
+            }
+        }
+
         public ObjectNode patch(ResourceHeader current, Map<String, Object> fields) {
             ResourceMutations.requireVersion(current, current.version());
             ObjectNode previous = data(current);
             if (current.resourceType() == SHOT) {
+                checkCopy(fields, "SHOT", current.resourceId());
                 fields = ShotVideoState.preparePatch(previous, fields);
             }
             before.add(json.object(Map.of("header", current, "data", previous)));
@@ -151,6 +162,9 @@ public class StoryboardMutationRepository {
         }
 
         public ObjectNode create(CanvasValueType type, Map<String, Object> fields) {
+            if (type == SHOT) {
+                checkCopy(fields, "STORYBOARD", board.resourceId());
+            }
             if (++creations > 5000) {
                 throw StoryboardFields.invalid("单次操作最多创建 5000 个分镜对象");
             }

@@ -178,20 +178,7 @@ final class FormalShootFixture {
             if (model == null) {
                 continue;
             }
-            var plan = ShotTierRoutingPlanEntity.builder().projectId(project).episodeId(episode).shotId(id)
-                    .selectedModelCode(model.getCode()).selectedGenerationMode("MULTI_SUBJECT_R2V")
-                    .shotArchetype("OPENING_HOOK").shotTier("A_CORE").dialectFamily("INDEXED_SUBJECT_R2V")
-                    .tournamentBranchCount(1).budgetPoolTarget("PRODUCTION_POOL").estimatedComputeUnits(BigDecimal.TEN)
-                    .referenceBindingsJson("{}").fallbackChainJson(json.write(List.of(model.getCode())))
-                    .attemptIndex(0).status("ROUTED").targetVersion(shot.getVersion()).planVersion(1L)
-                    .purpose(ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name())
-                    .compiledDialectPrompt(shot.getVideoPrompt() == null || shot.getVideoPrompt().isBlank()
-                            ? draft : shot.getVideoPrompt())
-                    .frozenQuoteJson(json.write(Map.of("compiledDigest", context.getBean(ShotExecutionCompiler.class)
-                            .compile(project, id, true).compiledDigest(), "duration", 4, "estimatedUnits", 10, "unitPrice", 2.5,
-                            "modelId", model.getId(), "apiConfigId", model.getApiConfigId()))).build();
-            plan.setRoutingDigest(ApprovalDependencyDigestService.routingDigest(json, plan));
-            context.getBean(ShotTierRoutingPlanMapper.class).insert(plan);
+            route(project, episode, shot, model, draft);
         }
         var manifests = context.getBean(TimelineManifestMapper.class);
         var manifest = TimelineManifestEntity.builder().projectId(project).episodeId(episode)
@@ -220,6 +207,24 @@ final class FormalShootFixture {
     void openForWriteback(long project, long episode, long director) {
         context.getBean(TargetGovernanceService.class).transition(project, TargetKinds.STORYBOARD_EPISODE, episode,
                 null, TargetGovernanceState.DRAFT, director, "导演开放分集回填", null, true);
+    }
+
+    void route(long project, long episode, StoryboardItem shot, AiModel model, String draft) {
+        long id = shot.getId();
+        var plan = ShotTierRoutingPlanEntity.builder().projectId(project).episodeId(episode).shotId(id)
+                .selectedModelCode(model.getCode()).selectedGenerationMode("MULTI_SUBJECT_R2V")
+                .shotArchetype("OPENING_HOOK").shotTier("A_CORE").dialectFamily("INDEXED_SUBJECT_R2V")
+                .tournamentBranchCount(1).budgetPoolTarget("PRODUCTION_POOL").estimatedComputeUnits(BigDecimal.TEN)
+                .referenceBindingsJson("{}").fallbackChainJson(json.write(List.of(model.getCode())))
+                .attemptIndex(0).status("ROUTED").targetVersion(shot.getVersion()).planVersion(1L)
+                .purpose(ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name())
+                .compiledDialectPrompt(shot.getVideoPrompt() == null || shot.getVideoPrompt().isBlank()
+                        ? draft : shot.getVideoPrompt())
+                .frozenQuoteJson(json.write(Map.of("compiledDigest", context.getBean(ShotExecutionCompiler.class)
+                        .compile(project, id, true).compiledDigest(), "duration", 4, "estimatedUnits", 10, "unitPrice", 2.5,
+                        "modelId", model.getId(), "apiConfigId", model.getApiConfigId()))).build();
+        plan.setRoutingDigest(ApprovalDependencyDigestService.routingDigest(json, plan));
+        context.getBean(ShotTierRoutingPlanMapper.class).insert(plan);
     }
 
     void profile(long project, String code, String next) {

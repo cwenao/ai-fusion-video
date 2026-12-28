@@ -24,7 +24,7 @@ class ShotExecutionCompilerTests {
                 .isInstanceOfSatisfying(SupervisionException.class,
                         error -> assertThat(error.getErrorCode()).isEqualTo("MANDATORY_CONSTRAINT_UNSUPPORTED"));
         var compiled = new Compilation(1, 2, List.of("PROP_DETAIL"), List.of(),
-                List.of(new Constraint("GRAVITY", "杯子悬浮"), new Constraint("RULE", "穿模")), "a", "b", "c", "d");
+                List.of(new Constraint("GRAVITY", "杯子悬浮"), new Constraint("RULE", "穿模")), "a", "b", "c", "d", true);
         assertThatThrownBy(() -> compiled.apply(null)).isInstanceOf(SupervisionException.class);
         assertThatThrownBy(() -> ShotExecutionCompiler.requireImageTransport("comfyui"))
                 .isInstanceOfSatisfying(SupervisionException.class,

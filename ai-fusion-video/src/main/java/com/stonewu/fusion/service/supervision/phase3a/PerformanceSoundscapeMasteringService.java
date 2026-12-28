@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.ComplianceVideo;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.stonewu.fusion.service.supervision.CompliancePolicyService;
@@ -68,6 +69,9 @@ import java.util.Set;
  */
 @Service
 public class PerformanceSoundscapeMasteringService {
+    @Autowired
+    private ComplianceLexicon lexicon;
+
     @Autowired
     private ComplianceVideo complianceVideo;
 
@@ -336,6 +340,7 @@ public class PerformanceSoundscapeMasteringService {
         ownership.requireOwnedShot(projectId, req.shotId());
         ownership.verifyOptionalAssetOwnership(projectId, req.characterAssetId(), "characterAsset");
         String deliveryMode = normalizeEnum(req.deliveryMode(), VALID_DELIVERY_MODES, "deliveryMode");
+        lexicon.require(projectId, "DIALOGUE_ROUTE", "SHOT", req.shotId(), req.dialogueText());
         String audioMediaId = ownership.verifyOptionalManagedMedia(projectId, req.dialogueAudioMediaId());
         String videoMediaId = ownership.verifyOptionalManagedMedia(projectId, req.lipsyncVideoMediaId());
         provenance.requireFinal(audioMediaId);
