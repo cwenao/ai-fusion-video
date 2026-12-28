@@ -531,6 +531,7 @@ class SupervisionWave62aAutonomyKernelIT extends SupervisionPhase5IntegrationSup
             var scope = new ProjectGenerationScope(project, ProjectMediaPipeline.ASSET, null, List.of(1L, 2L),
                     false, "request", principal.key(), Map.of(), run, 1L);
             tx.executeWithoutResult(status -> {
+                charges.lockDispatch();
                 pipelines.startProjectGeneration(new AiChatReqVO().setProjectId(project), actor, root, scope).subscribe();
                 due(root);
                 var claimed = queue.claim("MCP_GENERATION");
@@ -580,6 +581,7 @@ class SupervisionWave62aAutonomyKernelIT extends SupervisionPhase5IntegrationSup
         assertThat(RetryReplayFixture.enqueue(context, request, actor, health)).isEqualTo(job);
         assertThat(queue.find(job).getPayloadJson()).isEqualTo(first.getPayloadJson());
         tx.executeWithoutResult(status -> {
+            charges.lockDispatch();
             for (int i = 1; i <= first.getMaxAttempts(); i++) {
                 due(job);
                 var claim = queue.claim("PROVIDER_RETRY");
