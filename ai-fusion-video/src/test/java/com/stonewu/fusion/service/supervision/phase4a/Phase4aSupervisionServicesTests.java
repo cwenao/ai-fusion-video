@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -155,6 +157,7 @@ class Phase4aSupervisionServicesTests {
         vocalService = new VocalProsodyAndAcousticService(
                 scoreMapper, acousticMapper, sessionMapper, ownership, mediaHelper, compositor, txManager, json);
 
+        ReflectionTestUtils.setField(vocalService, "lexicon", mock(ComplianceLexicon.class));
         stubOwnedStoryboard(10L, PROJECT_A);
         stubOwnedStoryboard(20L, PROJECT_B);
         stubMediaOwner(MEDIA_A, PROJECT_A);

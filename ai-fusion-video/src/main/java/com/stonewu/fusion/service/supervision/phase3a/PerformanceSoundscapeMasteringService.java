@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
+import com.stonewu.fusion.service.supervision.ComplianceVideo;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.stonewu.fusion.service.supervision.CompliancePolicyService;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.supervision.RecheckEvidence;
 import com.stonewu.fusion.service.supervision.ModalityCheckPlan;
@@ -65,6 +68,9 @@ import java.util.Set;
  */
 @Service
 public class PerformanceSoundscapeMasteringService {
+    @Autowired
+    private ComplianceVideo complianceVideo;
+
     @Autowired
     private DeliverySnapshotService delivery;
 
@@ -298,6 +304,15 @@ public class PerformanceSoundscapeMasteringService {
             Map<String, Object> qcDetail,
             Long actorId,
             LocalDateTime createdAt) {
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        public String legalDisclaimer() {
+            return CompliancePolicyService.DISCLAIMER;
+        }
+
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        public boolean autoPublishEnabled() {
+            return false;
+        }
     }
 
     private record ShotRenderSegment(
@@ -1107,6 +1122,10 @@ public class PerformanceSoundscapeMasteringService {
             mixCmd.add(masteredMp4.toAbsolutePath().toString());
 
             mediaHelper.runFfmpeg(mixCmd, 180);
+            complianceVideo.finish(projectId, req.episodeId(), ticket, segments.stream()
+                    .map(seg -> new ComplianceVideo.Segment(seg.videoMediaId() == null ? seg.imageMediaId()
+                            : seg.videoMediaId(), seg.durationSec())).toList(), masteredMp4, () -> {
+                    });
 
             Phase2aManagedMediaHelper.ProbeSummary probe = mediaHelper.probeFile(masteredMp4);
             Phase3aMediaSignalHelper.LoudnessMeasurement loudness = signalHelper.measureLoudnessEbur128(masteredMp4);

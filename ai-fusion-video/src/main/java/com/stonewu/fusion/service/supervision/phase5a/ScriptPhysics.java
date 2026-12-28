@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase5a;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.AssetDeclaration;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.Block;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.Compile;
@@ -38,6 +39,10 @@ final class ScriptPhysics {
 
     static int chars(String line) {
         return line == null ? 0 : (int) line.codePoints().filter(Character::isLetterOrDigit).count();
+    }
+
+    static void verify(ComplianceLexicon lexicon, long project, long episode, List<Block> blocks) {
+        lexicon.require(project, "SCRIPT_IR", "EPISODE", episode, blocks);
     }
 
     static Assessment assess(Compile req, EpisodeScriptIrEntity ir, Set<String> existing) {

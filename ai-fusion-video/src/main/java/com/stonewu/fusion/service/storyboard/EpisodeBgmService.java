@@ -109,6 +109,7 @@ public class EpisodeBgmService {
         command.add("aac");
         command.add("-t");
         command.add(String.format(Locale.ROOT, "%.3f", durationSeconds));
+        command.addAll(List.of("-map_metadata", "0", "-movflags", "+use_metadata_tags"));
         command.add(output.toString());
         return command;
     }

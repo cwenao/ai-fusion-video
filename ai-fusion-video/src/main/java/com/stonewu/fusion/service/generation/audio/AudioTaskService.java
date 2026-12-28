@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.ai.google.GoogleAudioProtocol;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import com.stonewu.fusion.service.generation.job.PaidDispatchService;
@@ -38,6 +39,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.NEVER)
 public class AudioTaskService {
+    private final ComplianceLexicon lexicon;
+
     @Autowired
     private ShotExecutionCompiler executionCompiler;
 
@@ -74,6 +77,8 @@ public class AudioTaskService {
                                       Long shot, Integer version, ArtifactPurpose purpose) {
         if (request.projectId() != null) {
             access.requireProjectEditor(request.projectId(), actor);
+            lexicon.require(request.projectId(), "TTS", shot == null ? "PROJECT" : "SHOT",
+                    shot == null ? request.projectId() : shot, request.input().text());
             paid.verifyRun(request.projectId(), request.productionRunId(), request.runEpoch());
         } else if (request.productionRunId() != null || request.runEpoch() != null) {
             throw new BusinessException("请选择音频所属项目");

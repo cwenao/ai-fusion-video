@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.media.job;
 
+import com.stonewu.fusion.service.supervision.ComplianceVideo;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +26,9 @@ import java.util.List;
 @Component
 @RequiredArgsConstructor
 public class ComposeBgmProcessor {
+    @Autowired
+    private ComplianceVideo complianceVideo;
+
     @Autowired
     private ArtifactProvenance provenance;
 
@@ -99,6 +103,8 @@ public class ComposeBgmProcessor {
             processes.run(mixer.buildMixCommand(video, music, sfx, base.content().hasAudio(), duration, mixed,
                             settings.volume()),
                     work, mixed, () -> jobs.check(claim));
+            complianceVideo.mixed(job.projectId(), job.targetId(),
+                    json.read(json.write(job.input()), ComposeSnapshot.class).delivery(), mixed, () -> jobs.check(claim));
             checkpoint.put("video", outputs.store(claim, "mixed", mixed, "video/mp4", MediaKind.VIDEO));
         }
         jobs.checkpoint(claim, checkpoint, "配乐混音完成，准备写回");

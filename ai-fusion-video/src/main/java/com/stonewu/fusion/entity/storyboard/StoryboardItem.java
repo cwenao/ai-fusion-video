@@ -35,6 +35,7 @@ public class StoryboardItem extends BaseEntity {
      * 业务内容与子集合版本
      */
     private Integer version;
+    private String provenanceType;
 
     /**
      * 所属分镜ID

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.repository.resource;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
@@ -29,6 +30,8 @@ import java.util.*;
 @Repository
 @RequiredArgsConstructor
 public class ProjectWorkspaceRepository {
+    private final ComplianceLexicon lexicon;
+
     private static final List<CanvasValueType> CHILD_TYPES = List.of(CanvasValueType.ASSET, CanvasValueType.ASSET_ITEM,
             CanvasValueType.SCRIPT, CanvasValueType.SCRIPT_EPISODE, CanvasValueType.SCRIPT_SCENE,
             CanvasValueType.STORYBOARD,
@@ -73,6 +76,7 @@ public class ProjectWorkspaceRepository {
         List<ResourceChange> changes = new ArrayList<>();
         Long scriptId = scripts.lockLatest(project.resourceId());
         if (scriptId == null) {
+            lexicon.require(project.resourceId(), "SCRIPT_IR", "PROJECT", project.resourceId(), data.path("name"));
             scriptId = createContainer(CanvasValueType.SCRIPT, project, data, null);
             changes.add(ResourceMutations.change(CanvasValueType.SCRIPT, scriptId, project.resourceId(), 0, false,
                     List.of("*")));

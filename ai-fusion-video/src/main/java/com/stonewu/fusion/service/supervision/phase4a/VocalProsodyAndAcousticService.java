@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.RecheckEvidence;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
@@ -54,6 +55,9 @@ import java.util.TreeSet;
 @Slf4j
 @Service
 public class VocalProsodyAndAcousticService {
+    @Autowired
+    private ComplianceLexicon lexicon;
+
     @Autowired
     private RecheckEvidence history;
 
@@ -301,6 +305,7 @@ public class VocalProsodyAndAcousticService {
         if (!hasText(req.dialogueText()) || !hasText(req.emotionTag())) {
             throw SupervisionException.invalid("dialogueText 与 emotionTag 不能为空");
         }
+        lexicon.require(projectId, "VOCAL_SCORE", "SHOT", req.shotId(), req.dialogueText());
         int lineIndex = req.lineIndex() == null ? 0 : req.lineIndex();
         if (lineIndex < 0 || lineIndex > 1000) {
             throw SupervisionException.invalid("lineIndex 必须在 [0, 1000] 范围内");

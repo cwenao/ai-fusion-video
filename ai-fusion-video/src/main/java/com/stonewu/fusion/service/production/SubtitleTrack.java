@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.editor.EditorProtocol.Scope;
 import com.stonewu.fusion.service.editor.MediaIndex;
 import com.stonewu.fusion.service.media.MediaContentReader;
@@ -23,6 +24,8 @@ import static com.stonewu.fusion.service.editor.EditorProtocol.*;
 @Component
 @RequiredArgsConstructor
 public class SubtitleTrack {
+    private final ComplianceLexicon lexicon;
+
     private final ProductionStore db;
     private final MediaContentReader content;
 
@@ -68,6 +71,13 @@ public class SubtitleTrack {
             throw invalid("校时后字幕超出有效范围，请调整锚点");
         }
         return (int) result;
+    }
+
+    public List<Cue> checked(long project, String input, List<SyncPoint> sync) {
+        lexicon.require(project, "SUBTITLE", "PROJECT", project, input);
+        var cues = parse(input, sync);
+        lexicon.require(project, "SUBTITLE", "PROJECT", project, cues.stream().map(Cue::text).toList());
+        return cues;
     }
 
     static List<Cue> parse(String input, List<SyncPoint> sync) {
@@ -139,7 +149,7 @@ public class SubtitleTrack {
                 if (!MediaIndex.hash(path).equals(source.sha256())) {
                     throw conflict("字幕文件已变化，请重新选择");
                 }
-                var cues = parse(Files.readString(path), sync);
+                var cues = checked(s.project(), Files.readString(path), sync);
                 db.access.project(s, true);
                 return cues;
             } finally {

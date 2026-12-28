@@ -450,6 +450,9 @@ public class MediaPrecheckService {
             for (double ratio : List.of(0.2, 0.5, 0.8)) {
                 var reading = ocr.read(file, Math.round(durationMs * ratio), region);
                 readings.add(reading);
+                for (var check : compliance) {
+                    defects.addAll(check.violations(req.projectId(), reading.text()));
+                }
                 confidence = Math.min(confidence, reading.confidence());
                 String current = normalizeText(reading.text());
                 if (!current.equals(previous)) {

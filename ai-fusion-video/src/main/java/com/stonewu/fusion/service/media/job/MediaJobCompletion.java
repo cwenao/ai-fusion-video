@@ -44,8 +44,12 @@ public class MediaJobCompletion {
         charges.lockDispatch();
         var job = jobs.get(claim.id());
         var input = json.read(json.write(job.input()), ComposeSnapshot.class);
+        if (!job.checkpoint().hasNonNull("video")) {
+            fence.require(claim, job.context(), false);
+            throw MediaException.invalid("合成任务缺少成片，请检查处理进度");
+        }
         boolean valid = delivery.publish(job.projectId(), job.targetId(), input.delivery(), null,
-                json.write(job.checkpoint()));
+                job.checkpoint().required("video").asText());
         fence.require(claim, job.context(), false);
         if (!valid) {
             commands.execute(new ComposeWritebackCommand("compose:" + job.id() + ":end", job.targetId(), job.id(),

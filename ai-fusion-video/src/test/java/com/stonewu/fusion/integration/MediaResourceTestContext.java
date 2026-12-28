@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
+import com.stonewu.fusion.service.supervision.ComplianceAudit;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.stonewu.fusion.common.security.crypto.CredentialCipher;
@@ -253,6 +255,7 @@ abstract class MediaResourceTestContext {
         context.registerBean(CanvasActorResolver.class, () -> actors);
         context.registerBean(RedisConnectionFactory.class,
                 () -> new LettuceConnectionFactory(REDIS.getHost(), REDIS.getMappedPort(6379)));
+        context.register(ComplianceLexicon.class, ComplianceAudit.class);
         context.register(Transactions.class, CacheConfig.class, CanvasJson.class, CanvasDocumentRepository.class,
                 CanvasGraphRepository.class, CanvasJournalRepository.class, CanvasBindingPolicy.class,
                 CanvasCommandService.class,

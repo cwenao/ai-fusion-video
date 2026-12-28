@@ -51,6 +51,7 @@ public class FormalAdmissionService {
     private final VideoPromptCompilerService prompts;
     private final MediaResourceMapper resources;
     private final CanvasJson json;
+    private final CommercialAdmission commercial;
 
     public record Readiness(String shotId, int targetVersion, boolean passed, List<String> missingGates) {
     }
@@ -113,6 +114,9 @@ public class FormalAdmissionService {
 
     private List<String> missing(long project, StoryboardItem shot, String run) {
         var ep = episode(project, shot);
+        if (commercial.commercial(project)) {
+            return List.copyOf(commercial.missing(project, shot));
+        }
         var missing = new ArrayList<String>();
         if (!animatic(project, ep.getId(), shot, run)) {
             missing.add("ANIMATIC_APPROVED");

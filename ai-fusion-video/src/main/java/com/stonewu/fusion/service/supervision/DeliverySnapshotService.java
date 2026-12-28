@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
 import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -60,8 +61,20 @@ public class DeliverySnapshotService {
     private final SoundscapeCueAssetMapper cues;
     private final PhysicalTabooMapper taboos;
     private final CanvasJson json;
+    private final SnapshotCompliance compliance;
+    private final ComplianceSignOffGate gate;
+    private final ComplianceOutputMapper outputs;
 
     public record Ticket(long deliverySnapshotId, String snapshotDigest) {
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        public String legalDisclaimer() {
+            return CompliancePolicyService.DISCLAIMER;
+        }
+
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        public boolean autoPublishEnabled() {
+            return false;
+        }
     }
 
     public static class Stale extends SupervisionException {
@@ -144,6 +157,9 @@ public class DeliverySnapshotService {
             target.put("shotId", item.getId());
             target.put("version", item.getVersion());
             target.put("mediaId", MediaReference.managed(source) ? MediaReference.id(source) : source);
+            if (item.getProvenanceType() != null) {
+                target.put("provenanceType", item.getProvenanceType());
+            }
             target.put("shot", item);
             targets.add(target);
         }
@@ -243,6 +259,7 @@ public class DeliverySnapshotService {
                 "taboos", taboos.selectList(this.<PhysicalTaboo>ordered(project)
                         .and(q -> q.isNull("shot_id").or().in("shot_id", keys))))));
         row.setRequiredSignoffsJson(json.write(List.of("SHOWRUNNER")));
+        compliance.bind(row, targets);
         row.setSnapshotDigest(digest(row));
         row.setStatus("FROZEN");
         return row;
@@ -277,7 +294,8 @@ public class DeliverySnapshotService {
 
     private String digest(DeliverySnapshot row) {
         var data = json.object(row);
-        data.remove(List.of("id", "createdAt", "snapshotDigest", "status", "invalidationReason"));
+        data.remove(List.of("id", "createdAt", "snapshotDigest", "status", "invalidationReason",
+                "legalDisclaimer", "autoPublishEnabled"));
         for (var field : List.copyOf(data.properties())) {
             if (field.getKey().endsWith("Json") && field.getValue().isTextual()) {
                 data.set(field.getKey(), json.read(field.getValue().asText(), JsonNode.class));
@@ -352,6 +370,10 @@ public class DeliverySnapshotService {
         return ticket(row);
     }
 
+    void validateApproval(DeliverySnapshot row) {
+        verified(row.getProjectId(), row.getEpisodeId(), ticket(row), row.getManifestDigest(), false);
+    }
+
     private DeliverySnapshot verified(long project, long episode, Ticket expected, String manifestDigest, boolean signed) {
         project(project, episode);
         var row = latest(project, episode);
@@ -365,17 +387,18 @@ public class DeliverySnapshotService {
             if (!row.getSnapshotDigest().equals(digest(row)) || !row.getSnapshotDigest().equals(current.getSnapshotDigest())) {
                 throw new Stale();
             }
-        } catch (Stale stale) {
+        } catch (SupervisionException stale) {
             transition(row, "INVALIDATED", "INPUT_OR_EPOCH_CHANGED");
-            throw stale;
+            throw new Stale();
         }
         if (signed) {
-            var required = json.read(row.getRequiredSignoffsJson(), JsonNode.class);
-            for (var role : required) {
-                if (!signatures.exists(Wrappers.<DeliverySignoff>query().eq("delivery_snapshot_id", row.getId())
-                        .eq("snapshot_digest", row.getSnapshotDigest()).eq("role_code", role.asText()))) {
-                    throw new SupervisionException(409, "SIGN_OFF_INVALIDATED", "请先完成交付签署", Map.of());
-                }
+            var director = signatures.selectOne(Wrappers.<DeliverySignoff>query().eq("delivery_snapshot_id", row.getId())
+                    .eq("snapshot_digest", row.getSnapshotDigest()).eq("role_code", "SHOWRUNNER"));
+            if (director == null) {
+                throw new SupervisionException(409, "SIGN_OFF_INVALIDATED", "请先完成交付签署", Map.of());
+            }
+            if (row.getComplianceRulePackSha() != null) {
+                gate.require(row, director.getActorId());
             }
         }
         return row;
@@ -418,6 +441,16 @@ public class DeliverySnapshotService {
         }
         try {
             var row = verified(project, episode, expected, manifest, true);
+            if (row.getComplianceRulePackSha() != null) {
+                var file = media.lock(MediaReference.managed(mediaId) ? MediaReference.id(mediaId) : mediaId);
+                if (file == null || !Objects.equals(file.getProjectId(), project) || !"READY".equals(file.getState())
+                        || manifest == null && !"VIDEO".equals(file.getMediaKind())
+                        || "VIDEO".equals(file.getMediaKind()) && !outputs.exists(Wrappers.<ComplianceOutput>query()
+                        .eq("delivery_snapshot_id", row.getId()).eq("snapshot_digest", row.getSnapshotDigest())
+                        .eq("content_hash", file.getContentHash()))) {
+                    throw new Stale();
+                }
+            }
             transition(row, "DELIVERED", null);
             return true;
         } catch (SupervisionException stale) {
@@ -425,17 +458,59 @@ public class DeliverySnapshotService {
             if (old == null || old.getProjectId() != project || !expected.equals(ticket(old))) {
                 throw stale;
             }
-            var orphan = new OrphanArtifact();
-            orphan.setDeliverySnapshotId(old.getId());
-            orphan.setRunId(old.getProductionRunId() == null ? 0 : old.getProductionRunId());
-            orphan.setRunEpoch(old.getRunEpoch() == null ? 0 : old.getRunEpoch());
-            orphan.setSubmissionKey("delivery:" + old.getId() + ":" + json.hash(mediaId));
-            // 本地交付不发生付费预占，零值只在带交付快照的隔离行中表示无账目。
-            orphan.setReservationId(0L);
-            orphan.setMediaJson(json.write(Map.of("media", mediaId, "snapshot", expected)));
-            orphan.setCreatedAt(LocalDateTime.now());
-            orphans.insert(orphan);
+            quarantine(old, expected, mediaId);
             return false;
+        }
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    void quarantine(Ticket ticket, String reason) {
+        charges.lockDispatch();
+        var row = snapshots.selectById(ticket.deliverySnapshotId());
+        if (!ticket.equals(ticket(row))) {
+            throw new Stale();
+        }
+        quarantine(row, ticket, reason);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
+    void recordOutput(Ticket expected, String hash, JsonNode metadata) {
+        charges.lockDispatch();
+        var row = snapshots.selectById(expected.deliverySnapshotId());
+        if (!ticket(row).equals(expected) || !Set.of("FROZEN", "DELIVERED").contains(row.getStatus())) {
+            quarantine(row, expected, hash);
+            throw new Stale();
+        }
+        if (!outputs.exists(Wrappers.<ComplianceOutput>query().eq("delivery_snapshot_id", row.getId())
+                .eq("content_hash", hash))) {
+            var output = new ComplianceOutput();
+            output.setContentHash(hash);
+            output.setSnapshotDigest(row.getSnapshotDigest());
+            output.setDeliverySnapshotId(row.getId());
+            output.setMetadataJson(metadata == null ? null : json.write(metadata));
+            outputs.insert(output);
+        }
+    }
+
+    void checkOutput(Ticket ticket, String hash) {
+        if (!outputs.exists(Wrappers.<ComplianceOutput>query().eq("delivery_snapshot_id", ticket.deliverySnapshotId())
+                .eq("snapshot_digest", ticket.snapshotDigest()).eq("content_hash", hash))) {
+            throw new Stale();
+        }
+    }
+
+    private void quarantine(DeliverySnapshot old, Ticket expected, String mediaId) {
+        var orphan = new OrphanArtifact();
+        orphan.setDeliverySnapshotId(old.getId());
+        orphan.setRunId(old.getProductionRunId() == null ? 0 : old.getProductionRunId());
+        orphan.setRunEpoch(old.getRunEpoch() == null ? 0 : old.getRunEpoch());
+        orphan.setSubmissionKey("delivery:" + old.getId() + ":" + json.hash(mediaId));
+        // 本地交付不发生付费预占，零值只在带交付快照的隔离行中表示无账目。
+        orphan.setReservationId(0L);
+        orphan.setMediaJson(json.write(Map.of("media", mediaId, "snapshot", expected)));
+        orphan.setCreatedAt(LocalDateTime.now());
+        if (!orphans.exists(Wrappers.<OrphanArtifact>query().eq("submission_key", orphan.getSubmissionKey()))) {
+            orphans.insert(orphan);
         }
     }
 }

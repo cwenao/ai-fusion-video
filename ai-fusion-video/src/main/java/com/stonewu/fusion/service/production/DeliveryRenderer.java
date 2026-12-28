@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.ComplianceVideo;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,11 +36,15 @@ import static com.stonewu.fusion.service.production.ProductionQueue.scope;
 @RequiredArgsConstructor
 public class DeliveryRenderer {
     @Autowired
+    private ComplianceVideo complianceVideo;
+
+    @Autowired
     private DeliverySnapshotService snapshots;
 
     @Autowired
     private ArtifactProvenance provenance;
 
+    private final SubtitleTrack subtitles;
     private final MediaContentReader reader;
     private final MediaProcessRunner processes;
     private final MediaIntakeService intake;
@@ -107,8 +112,8 @@ public class DeliveryRenderer {
                     command.addAll(List.of("-f", "srt"));
                     var file = sources.get(subtitle);
                     // 旧清单直接引用 SRT。带校时摘要的清单须按同版源字幕重建并核对每一句。
+                    var cues = subtitles.checked(s.project(), Files.readString(file), manifest.input().subtitleSync());
                     if (manifest.captions() != null) {
-                        var cues = SubtitleTrack.parse(Files.readString(file), manifest.input().subtitleSync());
                         if (!json.hash(cues).equals(manifest.captions().digest())) {
                             throw new IOException("字幕校时与签署清单不一致");
                         }
@@ -119,6 +124,9 @@ public class DeliveryRenderer {
                 filters(command, delivery, work);
                 command.add(output.toString());
                 processes.run(command, work, output, active);
+                complianceVideo.finish(s.project(), Long.parseLong(job.getSubjectId()), delivery.ticket(),
+                        manifest.spans().stream().map(span -> new ComplianceVideo.Segment(span.source().mediaId(),
+                                (double) span.frames() * span.fpsDen() / span.fpsNum())).toList(), output, active);
                 verify(work, output, delivery, active);
             }
             active.run();

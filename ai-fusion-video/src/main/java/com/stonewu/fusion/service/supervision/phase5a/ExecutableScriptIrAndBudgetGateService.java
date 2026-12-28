@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase5a;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.*;
@@ -50,6 +51,8 @@ import static com.stonewu.fusion.service.supervision.phase5a.Phase5aOwnershipHel
 @Service
 @RequiredArgsConstructor
 public class ExecutableScriptIrAndBudgetGateService {
+    private final ComplianceLexicon lexicon;
+
     private final EpisodeScriptIrMapper scripts;
     private final EpisodeScriptBlockMapper blocks;
     private final NarrativeBeatNodeMapper beats;
@@ -101,6 +104,7 @@ public class ExecutableScriptIrAndBudgetGateService {
             ir.setProjectId(project);
             ir.setDerivedBeatCount(0);
         }
+        ScriptPhysics.verify(lexicon, project, episode.getId(), req.blocks());
         var report = ScriptPhysics.assess(req, ir, existingAssets(project));
         validateReferences(project, episode.getEpisodeNumber(), req.blocks());
         ir.setScriptVersion(version + 1);
@@ -166,6 +170,7 @@ public class ExecutableScriptIrAndBudgetGateService {
                     req.scriptVersion(), ir.getScriptVersion());
         }
         var items = readBlocks(project, ir);
+        ScriptPhysics.verify(lexicon, project, episode.getId(), items);
         validateReferences(project, episode.getEpisodeNumber(), items);
         var report = ScriptPhysics.assess(new Compile(episode.getId(), ir.getScriptVersion(), ir.getTargetDurationSec(),
                 ir.getNewCharacterBudgetMax(), ir.getNewSceneBudgetMax(), ir.getNewPropBudgetMax(), items),
