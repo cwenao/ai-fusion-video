@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import java.util.Set;
@@ -220,8 +221,10 @@ class McpProjectGeneration {
                             audioTasks.insert(voiceTask);
                         }
                         job = voiceTask.getId();
-                        charges.reserve(new ChargeLedgerService.Intent(project, run, epoch, job, "dialogue:" + shotId,
-                                "AUDIO", budgets.ensurePool(project).getAudioQuoteUpperBound(), grant.actor().userId()), null);
+                        audioTasks.requireAudition(voiceTask, voice);
+                        charges.reserve(charges.audioIntent(project, job, "dialogue:" + shotId, grant.actor().userId(),
+                                run, epoch, json.read(voiceTask.getModelSnapshotJson(), AiModel.class),
+                                budgets.ensurePool(project).getAudioQuoteUpperBound()), null);
                     }
                     return json.object(Map.of("jobId", job, "status", "QUEUED", "purpose", purpose,
                             "shotId", Long.toString(shotId), "productionRunId", Long.toString(run), "runEpoch", epoch));

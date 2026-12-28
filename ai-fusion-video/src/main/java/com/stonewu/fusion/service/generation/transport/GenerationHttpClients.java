@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.transport;
 
+import java.util.function.Supplier;
 import com.stonewu.fusion.service.supervision.kernel.ProviderBilling;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
@@ -22,6 +23,38 @@ import java.util.zip.GZIPInputStream;
  * 生成请求的一次传输边界；任何重查或重提均由持久化执行器决定。
  */
 public final class GenerationHttpClients {
+    // 仅在工作者执行请求时捕获限流。部分 SDK 会把 HTTP 状态转换为普通失败回执。
+    private static final ThreadLocal<Backoff> BACKOFF = new ThreadLocal<>();
+
+    private static final class Backoff {
+        private GenerationProviderFailure response;
+    }
+
+    public static <T> T scheduled(Supplier<T> operation) {
+        requireNoTransaction();
+        var previous = BACKOFF.get();
+        var observed = new Backoff();
+        BACKOFF.set(observed);
+        try {
+            T result;
+            try {
+                result = operation.get();
+            } catch (RuntimeException failure) {
+                throw observed.response == null ? failure : observed.response;
+            }
+            if (observed.response != null) {
+                throw observed.response;
+            }
+            return result;
+        } finally {
+            if (previous == null) {
+                BACKOFF.remove();
+            } else {
+                BACKOFF.set(previous);
+            }
+        }
+    }
+
     private static final OkHttpClient REST_BASE = providerRequestBuilder()
             .connectTimeout(1, TimeUnit.MINUTES)
             .readTimeout(25, TimeUnit.MINUTES)
@@ -56,7 +89,12 @@ public final class GenerationHttpClients {
                     if (permit == null || !permit.used.compareAndSet(false, true)) {
                         throw new IOException("生成传输禁止自动重复发送，请由任务状态重新调度");
                     }
-                    return chain.proceed(chain.request());
+                    var response = chain.proceed(chain.request());
+                    var observed = BACKOFF.get();
+                    if (observed != null && (response.code() == 429 || response.code() == 503)) {
+                        observed.response = GenerationProviderFailure.http(response.code(), "渠道繁忙", response.header("Retry-After"));
+                    }
+                    return response;
                 });
     }
 

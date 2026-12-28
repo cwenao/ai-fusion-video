@@ -298,7 +298,7 @@ class SupervisionWave72bCommercialComplianceIT extends SupervisionWave72Support 
     @Test
     void fiftyTwoSecondsVerifyContainerBadgePixelsAndStripQuarantine() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.27");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.28");
         prepare(false);
         var liveShot = items.getFirst();
         var liveId = MediaReference.id(liveShot.getVideoUrl());

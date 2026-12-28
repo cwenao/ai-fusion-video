@@ -179,7 +179,7 @@
     "id": "openai", "platform": "openai_compatible", "label": "OpenAI",
     "url": "https://api.openai.com", "textProtocol": "openai_compatible", "imageProtocol": "openai",
     "videoProtocol": "openai", "appendV1": true, "sponsored": false,
-    "supportedModelTypes": [1, 2, 3], "discovery": "remote", "modelPresetCodes": []
+    "supportedModelTypes": [1, 2, 3, 4], "discovery": "remote", "modelPresetCodes": []
   },
   {
     "id": "agnes", "platform": "openai_compatible", "label": "Agnes AI",

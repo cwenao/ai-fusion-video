@@ -36,6 +36,7 @@ public class GenerationAttemptRepository {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Attempt prepare(RemoteGenerationJob.Claim claim) {
+        charges.lockDispatch();
         var job = jobs.leased(claim, false);
         if (job.phase().equals("PREPARING") && job.activeAttemptId() != null) {
             return get(job.activeAttemptId());

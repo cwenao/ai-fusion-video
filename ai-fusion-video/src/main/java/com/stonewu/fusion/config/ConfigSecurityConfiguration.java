@@ -22,7 +22,9 @@ public class ConfigSecurityConfiguration {
 
     @Bean
     public OutboundPolicy outboundPolicy(Environment environment) {
-        return new OutboundPolicy(environment.getProperty("afv.security.outbound.allowlist", ""));
+        String legacy = environment.getProperty("afv.security.outbound.allowlist", "");
+        String hosts = environment.getProperty("afv.security.ssrf.allowlisted-hosts", "");
+        return OutboundPolicy.configured(legacy, hosts);
     }
 
     @Bean

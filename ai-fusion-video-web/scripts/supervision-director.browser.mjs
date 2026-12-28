@@ -19,7 +19,7 @@ const candidates = ["A", "B"].map((branchLabel, i) => ({
   qualityScore: i ? null : 95, actualUnits: 2, quoteUpperBound: 3, hasAudio: true, width: 240, height: 136, promptDiff: branchLabel,
 }));
 
-async function setup(t, query, narrow = false, manage = true) {
+async function setup(t, query, narrow = false, manage = true, admin = false) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? "/usr/bin/chromium" });
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: narrow ? { width: 390, height: 844 } : { width: 1366, height: 900 } });
@@ -28,10 +28,12 @@ async function setup(t, query, narrow = false, manage = true) {
   page.setDefaultTimeout(10000);
   const state = { streams: [], decisions: [], sign: [], compiled: 0, reads: 0, rule: null, mode: "READY", errors: [] };
   page.on("pageerror", err => state.errors.push(err.message));
-  await page.addInitScript(() => {
+  await page.addInitScript(isAdmin => {
     localStorage.setItem("auth-storage", JSON.stringify({ version: 0,
-      state: { user: { id: 1, username: "desk", roles: [] }, token: "fixture", refreshToken: "fixture" } }));
-  });
+      state: { user: { id: 1, username: "desk", roles: isAdmin ? ["admin"] : [] }, token: "fixture", refreshToken: "fixture" } }));
+  }, admin);
+  const order = { id: 3, submissionKey: "job-1", targetKey: "dialogue:5", status: "FROZEN_UNKNOWN_CHARGE",
+    modality: "AUDIO", quoteUpperBound: 3, actualUnits: null };
   await context.route("**/api/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -44,7 +46,21 @@ async function setup(t, query, narrow = false, manage = true) {
         ? 'event:SNAPSHOT_REBUILD_REQUIRED\nid:22\ndata:{"rebuiltCursorId":22}\n\n'
         : 'id:22\ndata:{}\n\n' });
     }
-    if (path.endsWith("/project/7")) {
+    if (path.endsWith("/phase2b/charges")) {
+      state.filter = url.searchParams;
+      data = order.status === "SETTLED" ? [] : [order];
+    } else if (path.endsWith("/budget")) {
+      data = { consumedUnits: order.actualUnits ?? 3, maxComputeUnits: 4 };
+    } else if (path.endsWith("/charges/job-1/review")) {
+      data = { order, price: { sampleCount: 2, effectiveUnitPrice: 4 },
+        audits: order.actualUnits ? [{ id: 5, actorId: 1, createdAt: "2026-12-29" }] : [] };
+    } else if (path.endsWith("/charges/job-1/verify")) {
+      data = { externalBillingId: "check-1", actualUnits: 5, terminalState: "CHARGED" };
+    } else if (path.endsWith("/charges/job-1/reconcile")) {
+      state.receipt = payload;
+      Object.assign(order, payload.bill, { status: "SETTLED", evidence: payload.evidence, auditNote: payload.note });
+      data = order;
+    } else if (path.endsWith("/project/7")) {
       data = { id: 7, name: "山门", ownerId: 1, type: 1 };
     } else if (path.endsWith("/director/progress")) {
       state.reads++;
@@ -278,5 +294,53 @@ test("看片批注填入草稿，桌面与窄屏首末及中间字段保持完�
       }
     }
   }
+  assert.deepEqual(state.errors, []);
+});
+
+test("扣费核销只向系统管理员开放，重查后核对账单并刷新超额提示", async t => {
+  const manager = await setup(t, "?task=decide");
+  await manager.page.getByText("扣费核销仅限", { exact: false }).waitFor();
+  assert.equal(manager.state.filter, undefined);
+  assert.equal(await button(manager.page, "实扣核销").count(), 0);
+  const { page, state } = await setup(t, "?task=decide", false, true, true);
+  const desk = page.getByRole("region", { name: "扣费核销" });
+  await page.getByText("内部双签不替代法定广告审查").waitFor();
+  await desk.getByLabel("目标标识").fill("dialogue:5");
+  await button(desk, "查询").click();
+  await button(desk, "详情").click();
+  assert.equal(state.filter.get("targetKey"), "dialogue:5");
+  assert.equal(state.filter.get("status"), "FROZEN_UNKNOWN_CHARGE");
+  await button(desk, "重查账单").click();
+  await desk.getByText("已查到账单，请核对后提交").waitFor();
+  assert.equal(await desk.getByLabel("外部账单号").inputValue(), "check-1");
+  await desk.getByLabel("账单凭据").fill("发票");
+  await desk.getByLabel("核销备注").fill("已对账");
+  await desk.getByLabel("实扣单元").fill("0");
+  await button(desk, "实扣核销").click();
+  await desk.getByText("实扣单元须为正整数").waitFor();
+  assert.equal(state.receipt, undefined);
+  for (const width of [1366, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const dark of [false, true]) {
+      await page.evaluate(theme => document.documentElement.classList.toggle("dark", theme), dark);
+      for (const label of ["目标标识", "外部账单号", "实扣单元", "核销备注"]) {
+        const field = desk.getByLabel(label);
+        await field.evaluate(e => e.scrollIntoView({ block: "center" }));
+        await field.focus();
+        await field.press("Tab");
+        await page.keyboard.press("Shift+Tab");
+        assert.ok(await field.evaluate(e => {
+          const rect = e.getBoundingClientRect();
+          return e.matches(":focus-visible") && getComputedStyle(e).boxShadow !== "none"
+            && rect.left >= 4 && rect.top >= 4 && rect.right <= innerWidth - 4 && rect.bottom <= innerHeight - 4;
+        }), label);
+      }
+    }
+  }
+  await desk.getByLabel("实扣单元").fill("5");
+  await button(desk, "实扣核销").click();
+  await desk.getByText(/已暂停新订单/).waitFor();
+  await desk.getByText(/管理员 #1/).waitFor();
+  assert.deepEqual(state.receipt.bill, { actualUnits: 5, externalBillingId: "check-1", terminalState: "CHARGED" });
   assert.deepEqual(state.errors, []);
 });

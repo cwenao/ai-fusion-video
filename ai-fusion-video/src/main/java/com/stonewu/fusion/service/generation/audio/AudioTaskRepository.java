@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.supervision.phase5a.ProviderHealthWindow;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.FormalAdmissionService;
@@ -40,6 +41,8 @@ public class AudioTaskRepository {
     @Autowired
     private ShotExecutionCompiler executionCompiler;
 
+    private final DialogueAuditions auditions;
+    private final ProviderHealthWindow health;
     private final GenerationSnapshots snapshots;
     private final FormalAdmissionService admission;
     private final DispatchGuard guard;
@@ -53,6 +56,7 @@ public class AudioTaskRepository {
     @Transactional
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
     public void insert(AudioTask task) {
+        charges.lockDispatch();
         LocalDateTime now = coordination.now();
         task.setCreateTime(now);
         task.setUpdateTime(now);
@@ -94,20 +98,23 @@ public class AudioTaskRepository {
     public Optional<AudioTask> claim(String owner) {
         charges.lockDispatch();
         LocalDateTime now = coordination.now();
-        tasks.selectList(new LambdaQueryWrapper<AudioTask>()
+        var expired = tasks.selectOne(new LambdaQueryWrapper<AudioTask>()
                 .eq(AudioTask::getState, "RUNNING").lt(AudioTask::getLeaseUntil, now)
-                .isNull(AudioTask::getOutputJson).isNotNull(AudioTask::getProjectId).last("FOR UPDATE"))
-                .forEach(task -> {
-                    snapshots.audio(task, "UNKNOWN", null);
-                    charges.freezeUnknown(task.getId());
-                    charges.releaseUnsent(task.getId());
-                });
+                .isNull(AudioTask::getOutputJson).isNotNull(AudioTask::getProjectId)
+                .orderByAsc(AudioTask::getLeaseUntil).last("LIMIT 1 FOR UPDATE"));
+        if (expired != null) {
+            tasks.update(null, new LambdaUpdateWrapper<AudioTask>().eq(AudioTask::getId, expired.getId())
+                    .set(AudioTask::getLeaseOwner, owner).set(AudioTask::getLeaseUntil, now.plusMinutes(2)));
+            expired.setLeaseOwner(owner);
+            expired.setState("VERIFYING");
+            return Optional.of(expired);
+        }
         // 未收到结果时不重发付费请求；已经接收的响应可以继续解析和保存。
         tasks.update(null, new LambdaUpdateWrapper<AudioTask>().eq(AudioTask::getState, "RUNNING")
                 .lt(AudioTask::getLeaseUntil, now)
                 .isNull(AudioTask::getOutputJson)
                 .set(AudioTask::getState, "UNKNOWN")
-                .set(AudioTask::getErrorMessage, "调用已中断，结果待确认，请检查 Google 记录后再试"));
+                .set(AudioTask::getErrorMessage, "调用已中断，结果待确认，请检查供应商记录后再试"));
         tasks.update(null, new LambdaUpdateWrapper<AudioTask>().eq(AudioTask::getState, "RUNNING")
                 .lt(AudioTask::getLeaseUntil, now).isNotNull(AudioTask::getOutputJson)
                 .set(AudioTask::getState, "INGESTING").set(AudioTask::getNextPollAt, now));
@@ -122,7 +129,7 @@ public class AudioTaskRepository {
                 snapshots.audio(task, "FAILED", null);
                 tasks.update(null, new LambdaUpdateWrapper<AudioTask>().eq(AudioTask::getId, task.getId())
                         .set(AudioTask::getState, "FAILED")
-                        .set(AudioTask::getErrorMessage, "任务超过等待时限，请到 Google 查看结果"));
+                        .set(AudioTask::getErrorMessage, "任务超过等待时限，请到供应商查看结果"));
                 continue;
             }
             AiModel model = models.selectById(task.getModelId());
@@ -158,6 +165,7 @@ public class AudioTaskRepository {
     public void beginDialogue(AudioTask task, AudioTaskData.Input input) {
         charges.lockDispatch();
         guard.requireOpen();
+        auditions.require(task, input);
         credentials.getObject().recheckPrincipal(task.getMcpCredentialId(), task.getProjectId(),
                 new CanvasActor(task.getUserId(), task.getTeamId()), true);
         var shot = ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name().equals(task.getPurpose())
@@ -179,6 +187,34 @@ public class AudioTaskRepository {
         if (current == null) {
             throw new BusinessException(409, "任务执行已停止");
         }
+    }
+
+    public void acquire(AudioTask task, AudioTaskData.Input input) {
+        health.acquire(task.getApiConfigId(), input.text());
+    }
+
+    public void outcome(AudioTask task, Throwable error) {
+        health.outcome(task.getApiConfigId(), error);
+    }
+
+    public void requireAudition(AudioTask task, AudioTaskData.Input input) {
+        auditions.require(task, input);
+        health.checkChannel(task.getApiConfigId());
+    }
+
+    @Transactional
+    @CacheEvict(value = "audioGenerationTasks", allEntries = true)
+    public void defer(AudioTask task, int seconds, boolean sent) {
+        charges.lockDispatch();
+        var now = coordination.now();
+        var next = now.plusSeconds(seconds);
+        if (next.isAfter(task.getDeadlineAt())) {
+            next = task.getDeadlineAt();
+        }
+        // 已进入传输的任务只续至查单时点，不能重新进入 QUEUED。
+        tasks.update(null, active(task).set(AudioTask::getState, sent ? "RUNNING" : "QUEUED")
+                .set(AudioTask::getLeaseOwner, null).set(AudioTask::getLeaseUntil, sent ? next : null)
+                .set(AudioTask::getNextPollAt, next).set(AudioTask::getUpdateTime, now));
     }
 
     public void assertActive(AudioTask task) {

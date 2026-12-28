@@ -48,6 +48,7 @@ public class SecurityConfig {
                         // SSE 流结束后的 async dispatch 不需要重新认证
                         .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         // 内容由短时凭据和逐次权限检查保护，仅开放读取方法。
+                        .requestMatchers(HttpMethod.POST, "/api/generation/callbacks/*").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/supervision/projects/*/external-approvals/callback").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/media-content/*", "/api/media-content/*/playback").permitAll()
                         .requestMatchers(HttpMethod.HEAD, "/api/media-content/*").permitAll()

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.kernel.AuthoritativePricingService;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.service.media.model.MediaKind;
@@ -350,7 +351,7 @@ public class ModelTierCapabilityRouterService {
         if (minDur.compareTo(BigDecimal.ZERO) <= 0 || maxDur.compareTo(minDur) < 0) {
             throw SupervisionException.invalid("建议时长区间不合法（需满足 0 < minDurationSec <= maxDurationSec）");
         }
-        BigDecimal cost = req.costUnitsPerSec() == null ? BigDecimal.valueOf(6.000) : req.costUnitsPerSec();
+        BigDecimal cost = req.costUnitsPerSec() == null ? AuthoritativePricingService.VIDEO_SECOND : req.costUnitsPerSec();
         if (cost.compareTo(BigDecimal.ZERO) < 0) {
             throw SupervisionException.invalid("每秒估算算力不能为负数");
         }
@@ -1153,7 +1154,7 @@ public class ModelTierCapabilityRouterService {
                     .displayName(base == null ? modelCode : base.getDisplayName())
                     .minDurationSec(base == null ? BigDecimal.valueOf(1.50) : base.getMinDurationSec())
                     .maxDurationSec(base == null ? BigDecimal.valueOf(6.00) : base.getMaxDurationSec())
-                    .costUnitsPerSec(base == null ? BigDecimal.valueOf(6.000) : base.getCostUnitsPerSec())
+                    .costUnitsPerSec(base == null ? AuthoritativePricingService.VIDEO_SECOND : base.getCostUnitsPerSec())
                     .priorAlpha(priorA)
                     .priorBeta(priorB)
                     .attemptCount(attempts)
@@ -1173,7 +1174,7 @@ public class ModelTierCapabilityRouterService {
                         .displayName(base == null ? modelCode : base.getDisplayName())
                         .minDurationSec(base == null ? BigDecimal.valueOf(1.50) : base.getMinDurationSec())
                         .maxDurationSec(base == null ? BigDecimal.valueOf(6.00) : base.getMaxDurationSec())
-                        .costUnitsPerSec(base == null ? BigDecimal.valueOf(6.000) : base.getCostUnitsPerSec())
+                        .costUnitsPerSec(base == null ? AuthoritativePricingService.VIDEO_SECOND : base.getCostUnitsPerSec())
                         .priorAlpha(priorA)
                         .priorBeta(priorB)
                         .attemptCount(0)
@@ -1264,7 +1265,7 @@ public class ModelTierCapabilityRouterService {
                                        boolean hasDualAnchors, int subjectCount,
                                        boolean preferZeroGpu25d, double recipeBonus) {
         double winRate = p.getSmoothedWinRate() == null ? 0.5 : p.getSmoothedWinRate().doubleValue();
-        double cost = p.getCostUnitsPerSec() == null ? 6.0 : p.getCostUnitsPerSec().doubleValue();
+        double cost = p.getCostUnitsPerSec() == null ? AuthoritativePricingService.VIDEO_SECOND.doubleValue() : p.getCostUnitsPerSec().doubleValue();
         String mode = p.getGenerationMode();
         String code = p.getModelCode();
 
@@ -1309,6 +1310,9 @@ public class ModelTierCapabilityRouterService {
         return winRate * 0.45 + bonus - (cost * 0.01) + recipeBonus * 0.10;
     }
 
+    @Autowired
+    private AuthoritativePricingService pricing;
+
     private void seal(ShotTierRoutingPlanEntity plan, StoryboardItem shot,
                       ModelCapabilityProfileEntity model, double seconds) {
         plan.setPlanVersion(plan.getPlanVersion() == null ? 1L : plan.getPlanVersion() + 1);
@@ -1339,6 +1343,14 @@ public class ModelTierCapabilityRouterService {
                 && !"STATIC_25D_MOTION".equals(model.getGenerationMode())) {
             var selected = policy.video(plan.getProjectId(), plan.getSelectedModelCode())
                     .orElseThrow(() -> SupervisionException.invalid("请重新核对路由授权"));
+            BigDecimal base = model.getCostUnitsPerSec();
+            BigDecimal quantity = BigDecimal.valueOf(seconds)
+                    .multiply(BigDecimal.valueOf(Math.max(1, plan.getTournamentBranchCount())));
+            var resolved = pricing.quote(selected, "VIDEO", "second", base, quantity);
+            quote.put("baseUnitPrice", base);
+            quote.put("unitPrice", resolved.effective());
+            plan.setEstimatedComputeUnits(resolved.effective().multiply(quantity).setScale(2, RoundingMode.HALF_UP));
+            quote.put("estimatedUnits", plan.getEstimatedComputeUnits());
             quote.put("modelId", selected.getId());
             quote.put("apiConfigId", selected.getApiConfigId());
         }
@@ -1465,7 +1477,7 @@ public class ModelTierCapabilityRouterService {
 
     private BigDecimal calculateEstimatedUnits(ModelCapabilityProfileEntity profile,
                                                double durationSec, int branchCount) {
-        double perSec = profile.getCostUnitsPerSec() == null ? 6.0 : profile.getCostUnitsPerSec().doubleValue();
+        double perSec = profile.getCostUnitsPerSec() == null ? AuthoritativePricingService.VIDEO_SECOND.doubleValue() : profile.getCostUnitsPerSec().doubleValue();
         if ("STATIC_25D_MOTION".equals(profile.getGenerationMode())) {
             return BigDecimal.valueOf(Math.max(1.0, round2(perSec * durationSec))).setScale(2, RoundingMode.HALF_UP);
         }

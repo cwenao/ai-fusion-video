@@ -202,7 +202,10 @@ export function resolveGenerationCapabilities(
     maxReferenceVideos: inputMaximum(config, "maxReferenceVideos", "maxRefVideos"),
     maxReferenceAudios: inputMaximum(config, "maxReferenceAudios", "maxRefAudios"),
     ...output,
-    supportedAspectRatios: "supportedAspectRatios" in output ? output.supportedAspectRatios : ratios,
+    supportedAspectRatios: "supportedAspectRatios" in output && (
+      config.comfyuiWorkflowVersionId || Array.isArray(config.supportedAspectRatios) ||
+      output.supportedResolutions.length || mappedRatios.length || config.supportCustomSize
+    ) ? output.supportedAspectRatios : ratios,
     minDuration: num(config, 3, "minDuration"),
     maxDuration: num(config, 10, "maxDuration"),
     maxDurationByResolution: config.maxDurationByResolution as Record<string, number> | undefined,

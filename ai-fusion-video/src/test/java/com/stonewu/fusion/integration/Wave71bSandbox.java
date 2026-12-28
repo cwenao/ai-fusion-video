@@ -37,6 +37,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -72,6 +73,7 @@ abstract class Wave71bSandbox extends SupervisionPhase5IntegrationSupport {
     Path wave;
     Path clip;
     volatile String expectedShot;
+    final List<String> submissionKeys = new CopyOnWriteArrayList<>();
 
     @DynamicPropertySource
     static void sandbox(DynamicPropertyRegistry properties) {
@@ -123,6 +125,10 @@ abstract class Wave71bSandbox extends SupervisionPhase5IntegrationSupport {
         server.createContext("/", exchange -> {
             try (exchange) {
                 String path = exchange.getRequestURI().getPath();
+                String key = exchange.getRequestHeaders().getFirst("X-Fusion-Submission-Key");
+                if (key != null) {
+                    submissionKeys.add(key);
+                }
                 byte[] request = exchange.getRequestBody().readAllBytes();
                 String mime = "application/json";
                 byte[] payload;

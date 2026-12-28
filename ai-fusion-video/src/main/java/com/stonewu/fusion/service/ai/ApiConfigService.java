@@ -28,7 +28,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
-import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -65,7 +64,7 @@ public class ApiConfigService {
         apiConfig.setImageProtocol(normalizeProtocol(apiConfig.getImageProtocol()));
         apiConfig.setVideoProtocol(normalizeProtocol(apiConfig.getVideoProtocol()));
         validateConnection(apiConfig);
-        apiConfig.setApiUrl(normalizeApiUrl(apiConfig.getPlatform(), apiConfig.getApiUrl()));
+        apiConfig.setApiUrl(ProviderBaseUrl.forStorage(apiConfig.getPlatform(), apiConfig.getApiUrl()));
         normalizeProxyConfig(apiConfig);
         CodexLocalAgent.validateConfig(apiConfig);
         return apiConfig.toBuilder()
@@ -93,10 +92,14 @@ public class ApiConfigService {
             throw new BusinessException(400, "清空凭据时不能同时填写新值");
         }
         ApiConfig original = apiConfigMapper.selectById(id);
-        ApiConfig config = decode(original);
-        if (config == null) {
+        if (original == null) {
             throw new BusinessException(404, "API配置不存在");
         }
+        // 显式替换的列无需解密旧值。其余列仍必须通过解密和渠道校验。
+        ApiConfig config = decode(original.toBuilder()
+                .apiKey(apiKey != null || clearApiKey ? null : original.getApiKey())
+                .appSecret(appSecret != null || clearAppSecret ? null : original.getAppSecret())
+                .proxyPassword(proxyPassword != null || clearProxyPassword ? null : original.getProxyPassword()).build());
         String effectivePlatform = platform != null ? platform : config.getPlatform();
         if (name != null) {
             config.setName(name);
@@ -161,12 +164,15 @@ public class ApiConfigService {
         boolean dropProxyPassword = clearProxyPassword || config.getProxyType() == null
                 || config.getProxyUsername() == null;
         validateConnection(config);
-        config.setApiUrl(normalizeApiUrl(effectivePlatform, config.getApiUrl()));
+        config.setApiUrl(ProviderBaseUrl.forStorage(effectivePlatform, config.getApiUrl()));
         CodexLocalAgent.validateConfig(config);
-        // 留空列不进入 SET，避免并发修改名称时覆盖另一位管理员刚更新的密钥。
-        config.setApiKey(apiKey == null ? null : cipher.write(config.getApiKey()));
-        config.setAppSecret(appSecret == null ? null : cipher.write(config.getAppSecret()));
-        config.setProxyPassword(proxyPassword == null ? null : cipher.write(config.getProxyPassword()));
+        // 只回填明文，锁内比对完整快照，避免覆盖并发更新。
+        config.setApiKey(clearApiKey ? null : apiKey == null
+                ? retained(original.getApiKey(), "API 密钥", 512) : cipher.write(config.getApiKey()));
+        config.setAppSecret(clearAppSecret ? null : appSecret == null
+                ? retained(original.getAppSecret(), "应用密钥", 65535) : cipher.write(config.getAppSecret()));
+        config.setProxyPassword(dropProxyPassword ? null : proxyPassword == null
+                ? retained(original.getProxyPassword(), "代理密码", 255) : cipher.write(config.getProxyPassword()));
         new TransactionTemplate(transactions).executeWithoutResult(statusValue -> {
             if (!original.equals(apiConfigMapper.selectByIdForUpdate(id))) {
                 throw new BusinessException(409, "API 配置已变化，请重新加载后保存");
@@ -194,6 +200,10 @@ public class ApiConfigService {
         evictModelCaches();
     }
 
+    private String retained(String value, String label, int capacity) {
+        return value == null || value.startsWith("enc:") ? null : ConfigSecrets.retain(cipher, value, label, capacity);
+    }
+
     public ApiConfig getById(Long id) {
         return decode(apiConfigMapper.selectById(id));
     }
@@ -213,11 +223,11 @@ public class ApiConfigService {
 
     public void validateConnection(ApiConfig config) {
         config.setOutboundPolicy(outbound);
-        String platform = normalizedPlatform(config.getPlatform());
+        String platform = ProviderBaseUrl.normalizedPlatform(config.getPlatform());
         String url = StrUtil.trim(config.getApiUrl());
         if (StrUtil.isBlank(url)
                 && ("comfyui".equals(platform) || "ollama".equals(platform) || "googleflowreverseapi".equals(platform))) {
-            url = getPlatformDefaultApiUrl(platform);
+            url = ProviderBaseUrl.defaultValue(platform);
         }
         if (StrUtil.isNotBlank(url)) {
             boolean region = ("vertex_ai".equals(platform) || VertexAiAuthentication.API_KEY_PLATFORM.equals(platform))
@@ -283,18 +293,6 @@ public class ApiConfigService {
                 .in(ApiConfig::getPlatform, platforms)).stream().map(this::decode).toList();
     }
 
-    private String normalizeApiUrl(String platform, String apiUrl) {
-        if (StrUtil.isBlank(apiUrl)) {
-            return null;
-        }
-        String normalizedApiUrl = apiUrl.trim();
-        String defaultApiUrl = getPlatformDefaultApiUrl(platform);
-        if (StrUtil.isNotBlank(defaultApiUrl) && isSameApiUrl(normalizedApiUrl, defaultApiUrl)) {
-            return null;
-        }
-        return normalizedApiUrl;
-    }
-
     private String normalizeProtocol(String protocol) {
         if (StrUtil.isBlank(protocol)) {
             return null;
@@ -334,38 +332,6 @@ public class ApiConfigService {
         }
         config.setProxyType(proxyType);
         config.setProxyHost(config.getProxyHost().trim());
-    }
-
-    private boolean isSameApiUrl(String currentApiUrl, String defaultApiUrl) {
-        return normalizeComparableApiUrl(currentApiUrl)
-                .equalsIgnoreCase(normalizeComparableApiUrl(defaultApiUrl));
-    }
-
-    private String normalizeComparableApiUrl(String apiUrl) {
-        if (StrUtil.isBlank(apiUrl)) {
-            return "";
-        }
-        return apiUrl.trim().replaceAll("/+$", "");
-    }
-
-    private static String normalizedPlatform(String platform) {
-        return platform == null ? "" : platform.strip().toLowerCase(Locale.ROOT);
-    }
-
-    private String getPlatformDefaultApiUrl(String platform) {
-        return switch (normalizedPlatform(platform)) {
-            case "openai_compatible", "openai" -> "https://api.openai.com";
-            case "newapi" -> "https://docs.newapi.ai";
-            case "volcengine" -> "https://ark.cn-beijing.volces.com";
-            case "vertex_ai" -> "us-central1";
-            case "googleflowreverseapi" -> "http://localhost:8000";
-            case "dashscope" -> "https://dashscope.aliyuncs.com";
-            case "anthropic" -> "https://api.anthropic.com";
-            case "ollama" -> "http://localhost:11434";
-            case "comfyui" -> "http://localhost:8188";
-            case SoniloAudioClient.PLATFORM -> SoniloAudioClient.DEFAULT_BASE_URL;
-            default -> null;
-        };
     }
 
     private void applyPlatformDefaults(ApiConfig config) {

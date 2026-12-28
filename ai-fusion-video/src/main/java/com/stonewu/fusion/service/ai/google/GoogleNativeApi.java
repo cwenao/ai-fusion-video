@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.ai.google;
 
+import com.stonewu.fusion.service.ai.ProviderBaseUrl;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
@@ -45,7 +46,7 @@ public class GoogleNativeApi {
     }
 
     public String developerBase(ApiConfig api) {
-        return StrUtil.blankToDefault(api.getApiUrl(), "https://generativelanguage.googleapis.com")
+        return ProviderBaseUrl.requireHttp(api).toString()
                 .replaceAll("/+$", "").replaceAll("/v1(?:beta)?$", "") + "/v1beta";
     }
 
@@ -98,9 +99,8 @@ public class GoogleNativeApi {
             String body = response.body() == null ? "" : response.body().string();
             if (!response.isSuccessful()) {
                 var failure = GenerationProviderFailure.http(response.code(), body);
-                String diagnostic = failure.reason().replaceAll("AIza[A-Za-z0-9_-]+|AQ\\.[A-Za-z0-9_.-]+", "[凭据已隐藏]");
-                log.warn("Google 请求失败: status={}, reason={}", response.code(), diagnostic);
-                throw GenerationProviderFailure.http(response.code(), GoogleRequestErrors.message(response.code(), failure.reason()));
+                log.warn("Google 请求失败: status={}", response.code());
+                throw GenerationProviderFailure.http(response.code(), GoogleRequestErrors.message(response.code(), failure.reason()), response.header("Retry-After"));
             }
             if (!JSONUtil.isTypeJSONObject(body)) {
                 throw new BusinessException("Google 返回的结果无法读取，请重试");

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.image.strategy.comfyui;
 
+import com.stonewu.fusion.service.ai.comfyui.ComfyUiTiming;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
@@ -36,8 +37,6 @@ import java.util.concurrent.ThreadLocalRandom;
 @Slf4j
 public class ComfyUiImageStrategy implements ImageGenerationStrategy {
 
-    private static final long DEFAULT_POLL_INTERVAL_MILLIS = 2_000L;
-    private static final long DEFAULT_TIMEOUT_MILLIS = 25L * 60L * 1_000L;
 
     private final AiModelService aiModelService;
     private final ImageGenerationService imageGenerationService;
@@ -81,7 +80,8 @@ public class ComfyUiImageStrategy implements ImageGenerationStrategy {
         var context = executor.resolveContext(model, task.getWorkflowVersionId(), apiConfig);
         var job = executor.query(context, platformTaskId);
         if (!job.completed()) {
-            return ProviderJobStates.result(job.status(), "ComfyUI 工作流未成功结束", 3, List::of);
+            return ProviderJobStates.result(job.status(), "ComfyUI 工作流未成功结束",
+                    ComfyUiTiming.of(model).seconds(), List::of);
         }
         String prefix = "comfy-" + GenerationLeaseScope.require().id() + "-";
         var stored = executor.storeOutputs(context, job, (output, file, index) ->
@@ -114,27 +114,6 @@ public class ComfyUiImageStrategy implements ImageGenerationStrategy {
             values.put("referenceImages", new ArrayList<>(references));
         }
         return values;
-    }
-
-    private long pollInterval(AiModel model) {
-        return configLong(model, "comfyuiPollIntervalMillis", DEFAULT_POLL_INTERVAL_MILLIS);
-    }
-
-    private long timeout(AiModel model) {
-        return configLong(model, "comfyuiTimeoutMillis", DEFAULT_TIMEOUT_MILLIS);
-    }
-
-    private long configLong(AiModel model, String key, long fallback) {
-        if (model == null || StrUtil.isBlank(model.getConfig())) {
-            return fallback;
-        }
-        try {
-            JSONObject config = JSONUtil.parseObj(model.getConfig());
-            Long value = config.getLong(key);
-            return value != null && value > 0 ? value : fallback;
-        } catch (RuntimeException ignored) {
-            return fallback;
-        }
     }
 
     private long randomSeed() {

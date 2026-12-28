@@ -156,7 +156,7 @@ test("Phase 4A (21) and Phase 4B (23) REST controllers match TS API clients verb
   assert.match(p4bApi, /dryRunDirective[\s\S]*panelLayout\?:\s*string[\s\S]*speedlineStyle\?:\s*string[\s\S]*acousticSpacePreset\?:\s*string/);
 });
 
-test("SKILL.md is 100% verbatim aligned with all 201/126 MCP tools and 28 Phase2bEventTypes events", () => {
+test("SKILL.md is 100% verbatim aligned with all 211/135 MCP tools and 29 Phase2bEventTypes events", () => {
   const toolJava = fs.readFileSync(
     path.join(repoRoot, "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectTool.java"),
     "utf8",
@@ -170,8 +170,8 @@ test("SKILL.md is 100% verbatim aligned with all 201/126 MCP tools and 28 Phase2
   }
   // BEGIN PHASE 5A
   // BEGIN PHASE 5B
-  assert.equal(allTools.length, 201);
-  assert.ok(new Set(allTools).size >= 201);
+  assert.equal(allTools.length, 211);
+  assert.ok(new Set(allTools).size >= 211);
   assert.equal(new Set(allTools).size, allTools.length);
   // END PHASE 5B
   // END PHASE 5A
@@ -179,7 +179,7 @@ test("SKILL.md is 100% verbatim aligned with all 201/126 MCP tools and 28 Phase2
   const supervisionTools = allTools.slice(allTools.indexOf("fusion_governance_state_get"));
   // BEGIN PHASE 5A
   // BEGIN PHASE 5B
-  assert.equal(supervisionTools.length, 126);
+  assert.equal(supervisionTools.length, 135);
   // END PHASE 5B
   // END PHASE 5A
 
@@ -187,8 +187,8 @@ test("SKILL.md is 100% verbatim aligned with all 201/126 MCP tools and 28 Phase2
     path.join(repoRoot, ".agents/skills/fusion-multi-model-orchestration/SKILL.md"),
     "utf8",
   );
-  assert.ok(skill.includes("126 个监督与 AI-Native 工具"));
-  assert.ok(skill.includes("201 个 MCP 工具"));
+  assert.ok(skill.includes("135 个监督与 AI-Native 工具"));
+  assert.ok(skill.includes("211 个 MCP 工具"));
   // BEGIN PHASE 5A
   // BEGIN PHASE 5B
   for (const supTool of supervisionTools) {
@@ -231,7 +231,7 @@ test("SKILL.md is 100% verbatim aligned with all 201/126 MCP tools and 28 Phase2
   }
   // BEGIN PHASE 5A
   // BEGIN PHASE 5B
-  assert.equal(events.length, 28);
+  assert.equal(events.length, 29);
   for (const ev of events) {
     assert.ok(skill.includes(ev), `SKILL.md missing event ${ev}`);
   }

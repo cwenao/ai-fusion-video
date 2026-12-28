@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.video.strategy.comfyui;
 
+import com.stonewu.fusion.service.ai.comfyui.ComfyUiTiming;
 import com.stonewu.fusion.entity.ai.ApiConfig;
 
 import com.stonewu.fusion.service.generation.job.ProviderJobStates;
@@ -50,8 +51,6 @@ import java.util.concurrent.ThreadLocalRandom;
 @Slf4j
 public class ComfyUiVideoStrategy implements VideoGenerationStrategy {
 
-    private static final long DEFAULT_POLL_INTERVAL_MILLIS = 5_000L;
-    private static final long DEFAULT_TIMEOUT_MILLIS = 60L * 60L * 1_000L;
 
     private final AiModelService aiModelService;
     private final VideoGenerationService videoGenerationService;
@@ -83,7 +82,10 @@ public class ComfyUiVideoStrategy implements VideoGenerationStrategy {
     public RemoteGenerationResult query(String platformTaskId, VideoTask task, AiModel model, ApiConfig apiConfig) {
         var context = executor.resolveContext(model, task.getWorkflowVersionId(), apiConfig);
         var job = executor.query(context, platformTaskId);
-        if (!job.completed()) return ProviderJobStates.result(job.status(), "ComfyUI 工作流未成功结束", 3, List::of);
+        if (!job.completed()) {
+            return ProviderJobStates.result(job.status(), "ComfyUI 工作流未成功结束",
+                    ComfyUiTiming.of(model).seconds(), List::of);
+        }
         String prefix = "comfy-" + GenerationLeaseScope.require().id() + "-";
         var stored = executor.storeOutputs(context, job, (output, file, index) ->
                 media.file(GenerationKind.VIDEO, task.getId(), prefix + index, file.path(),
@@ -94,7 +96,9 @@ public class ComfyUiVideoStrategy implements VideoGenerationStrategy {
                         }));
         var videos = stored.stream().filter(output -> "video".equals(output.mediaType()) && "primary".equals(output.role())).toList();
         var covers = stored.stream().filter(output -> "image".equals(output.mediaType()) && "cover".equals(output.role())).toList();
-        if (!covers.isEmpty() && covers.size() != videos.size()) throw new BusinessException("ComfyUI 视频和封面数量不匹配");
+        if (!covers.isEmpty() && covers.size() != videos.size()) {
+            throw new BusinessException("ComfyUI 视频和封面数量不匹配");
+        }
         var results = new ArrayList<RemoteGenerationResult.Output>();
         for (int i = 0; i < videos.size(); i++) {
             results.add(RemoteGenerationResult.Output.video(videos.get(i).url(), covers.isEmpty() ? null : covers.get(i).url(), task.getDuration()));
@@ -129,7 +133,9 @@ public class ComfyUiVideoStrategy implements VideoGenerationStrategy {
             }
         }
         Integer fps = configInt(model, "defaultFps");
-        if (fps != null) values.put("fps", fps);
+        if (fps != null) {
+            values.put("fps", fps);
+        }
         if (StrUtil.isNotBlank(task.getFirstFrameImageUrl())) {
             values.put("firstFrame", task.getFirstFrameImageUrl());
         }
@@ -137,17 +143,25 @@ public class ComfyUiVideoStrategy implements VideoGenerationStrategy {
             values.put("lastFrame", task.getLastFrameImageUrl());
         }
         List<String> images = parseList(task.getReferenceImageUrls());
-        if (!images.isEmpty()) values.put("referenceImages", images);
+        if (!images.isEmpty()) {
+            values.put("referenceImages", images);
+        }
         List<String> videos = parseList(task.getReferenceVideoUrls());
-        if (!videos.isEmpty()) values.put("referenceVideos", videos);
+        if (!videos.isEmpty()) {
+            values.put("referenceVideos", videos);
+        }
         List<String> audios = parseList(task.getReferenceAudioUrls());
-        if (!audios.isEmpty()) values.put("referenceAudios", audios);
+        if (!audios.isEmpty()) {
+            values.put("referenceAudios", audios);
+        }
         ComfyUiBoundInputs.overlay(values, task.getWorkflowInputs(), task.getCount());
         return values;
     }
 
     private List<String> parseList(String json) {
-        if (StrUtil.isBlank(json)) return List.of();
+        if (StrUtil.isBlank(json)) {
+            return List.of();
+        }
         try {
             return new ArrayList<>(JSONUtil.parseArray(json).toList(String.class));
         } catch (RuntimeException e) {
@@ -156,36 +170,21 @@ public class ComfyUiVideoStrategy implements VideoGenerationStrategy {
     }
 
     private int[] parseResolution(String resolution) {
-        if (StrUtil.isBlank(resolution) || !resolution.matches("\\d{2,5}x\\d{2,5}")) return null;
+        if (StrUtil.isBlank(resolution) || !resolution.matches("\\d{2,5}x\\d{2,5}")) {
+            return null;
+        }
         String[] parts = resolution.split("x", 2);
         return new int[]{Integer.parseInt(parts[0]), Integer.parseInt(parts[1])};
     }
 
-    private long pollInterval(AiModel model) {
-        return configLong(model, "comfyuiPollIntervalMillis", DEFAULT_POLL_INTERVAL_MILLIS);
-    }
-
-    private long timeout(AiModel model) {
-        return configLong(model, "comfyuiTimeoutMillis", DEFAULT_TIMEOUT_MILLIS);
-    }
-
     private Integer configInt(AiModel model, String key) {
-        if (model == null || StrUtil.isBlank(model.getConfig())) return null;
+        if (model == null || StrUtil.isBlank(model.getConfig())) {
+            return null;
+        }
         try {
             return JSONUtil.parseObj(model.getConfig()).getInt(key);
         } catch (RuntimeException ignored) {
             return null;
-        }
-    }
-
-    private long configLong(AiModel model, String key, long fallback) {
-        if (model == null || StrUtil.isBlank(model.getConfig())) return fallback;
-        try {
-            JSONObject config = JSONUtil.parseObj(model.getConfig());
-            Long value = config.getLong(key);
-            return value != null && value > 0 ? value : fallback;
-        } catch (RuntimeException ignored) {
-            return fallback;
         }
     }
 

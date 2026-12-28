@@ -12,6 +12,7 @@ import { toastApiError } from "@/lib/api/toast-api-error";
 import { useProject } from "../../project-context";
 import { useSupervisionEventStream } from "./use-supervision-event-stream";
 import { Decisions, ProgressPanel } from "./director-panels";
+import { ChargeReconciliationPanel } from "./charge-reconciliation-panel";
 import { ReviewPanel } from "./director-review";
 import { PolicyCalibration } from "./policy-calibration";
 
@@ -174,8 +175,14 @@ export function ShowrunnerTriModeShell(props: Props) {
       {!loading && data && (
         <>
           {task === "progress" && <ProgressPanel progress={data.progress} stream={stream} />}
+          {(task === "decide" || task === "review") && (
+            <p className="text-sm text-muted-foreground">内部双签不替代法定广告审查</p>
+          )}
           {task === "decide" && <Decisions key={highlighted} projectId={projectId} data={data} query={query}
             navigate={navigate} reload={reload} />}
+          {task === "decide" && (
+            <ChargeReconciliationPanel key={projectId} projectId={projectId} manage={data.overview.canManage} reload={reload} />
+          )}
           {task === "review" && <ReviewPanel key={highlighted} projectId={projectId} data={data} query={query}
             navigate={navigate} reload={reload} />}
         </>

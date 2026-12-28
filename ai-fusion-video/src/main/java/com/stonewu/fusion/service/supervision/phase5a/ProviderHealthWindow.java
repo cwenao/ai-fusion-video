@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase5a;
 
+import java.time.Instant;
+import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.beans.factory.annotation.Value;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.dto.supervision.phase5a.Phase5aContracts.Gateway;
@@ -39,7 +42,33 @@ import static com.stonewu.fusion.service.supervision.phase5a.Phase5aOwnershipHel
 
 @Component
 @RequiredArgsConstructor
-class ProviderHealthWindow {
+public class ProviderHealthWindow {
+    @Value(ProviderTraffic.RETRY_LIMIT)
+    private int maxRetryAfter = ProviderTraffic.DEFAULT_MAX_SECONDS;
+
+    @Value("${afv.generation.rpm:600}")
+    private int rpm;
+    @Value("${afv.generation.tpm:1000000}")
+    private int tpm;
+    private final Map<Long, ProviderTraffic> traffic = new ConcurrentHashMap<>();
+
+    private ProviderTraffic channel(long api) {
+        return traffic.computeIfAbsent(api, ignored -> new ProviderTraffic(maxRetryAfter));
+    }
+
+    public void checkChannel(long api) {
+        channel(api).check(Instant.now());
+    }
+
+    public void acquire(long api, String text) {
+        int tokens = Math.max(1, text.codePointCount(0, text.length()));
+        channel(api).acquire(Instant.now(), tokens, rpm, tpm);
+    }
+
+    public void outcome(long api, Throwable failure) {
+        channel(api).outcome(Instant.now(), failure);
+    }
+
     static final String SANITIZED = "SAFETY_FALSE_POSITIVE_SANITIZED";
     static final String SWITCH = "SAME_MODEL_ENDPOINT_SWITCH";
     static final String FAILOVER = "AUTHORIZED_TIER_FAILOVER";
