@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
+import com.stonewu.fusion.service.supervision.ComplianceAudit;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.stonewu.fusion.mapper.canvas.CanvasNodeMapper;
@@ -166,6 +168,7 @@ class CanvasPersistenceIT {
         context.registerBean(CanvasJournalRepository.class, () -> journal);
         context.registerBean(RedisConnectionFactory.class,
                 () -> new LettuceConnectionFactory(REDIS.getHost(), REDIS.getMappedPort(6379)));
+        context.register(ComplianceLexicon.class, ComplianceAudit.class);
         context.register(CacheConfig.class, CanvasJson.class, CanvasDocumentRepository.class,
                 CanvasAccessRepository.class,
                 CanvasAccessPolicy.class, CanvasSnapshotCache.class, CanvasRequestValidator.class,

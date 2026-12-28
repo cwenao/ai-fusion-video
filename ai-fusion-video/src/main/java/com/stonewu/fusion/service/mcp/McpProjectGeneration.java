@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import java.util.Set;
 import com.stonewu.fusion.mapper.generation.ImageItemMapper;
@@ -63,6 +64,9 @@ import static com.stonewu.fusion.service.mcp.McpProjectValues.ids;
 @Component
 @ConditionalOnProperty(name = "app.project-mcp.enabled", havingValue = "true")
 class McpProjectGeneration {
+    @Autowired
+    private ComplianceLexicon lexicon;
+
     @Autowired
     private ShotExecutionCompiler executionCompiler;
 
@@ -204,6 +208,9 @@ class McpProjectGeneration {
                         paid.reserveFrame(submission, remote);
                         job = remote.id();
                     } else {
+                        // 准备与预占之间可能发布新版规则，持派发锁复核实际待发文本。
+                        var voice = json.read(voiceTask.getInputJson(), AudioTaskData.Input.class);
+                        lexicon.require(project, "TTS", "SHOT", shotId, voice.text());
                         if (voiceTask.getCreateTime() == null) {
                             if (!voiceTask.getShotVersion().equals(shot.getVersion())) {
                                 throw SupervisionException.versionConflict(TargetKinds.SHOT, shotId,
@@ -415,6 +422,10 @@ class McpProjectGeneration {
         }
         if (grant.principal().key().equals(scope.principalKey())) {
             return describe(run, scope(grant, run));
+        }
+        // 独立分镜视频不支持批次交接。与排队阶段保持相同的跨凭证不可见语义。
+        if (scope.productionRunId() == null && scope.pipeline() == ProjectMediaPipeline.VIDEO) {
+            throw McpProjectFailure.missing();
         }
         if (scope.productionRunId() == null || !handovers.delegated(grant, runId, scope.productionRunId(), scope.runEpoch())) {
             throw McpProjectFailure.denied();

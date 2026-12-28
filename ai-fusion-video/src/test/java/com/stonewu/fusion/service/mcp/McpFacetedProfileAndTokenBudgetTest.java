@@ -70,7 +70,7 @@ class McpFacetedProfileAndTokenBudgetTest {
         int chars = json.codePointCount(0, json.length());
         int bytes = json.getBytes(StandardCharsets.UTF_8).length;
         System.out.printf("PROFILE %s %d %d %d %.0f %.0f%n", name, tools.size(), chars, bytes,
-                Math.ceil(chars / 3.5), Math.ceil(chars / 4.0));
+                Math.ceil(bytes / 3.5), Math.ceil(bytes / 4.0));
         if (limit > 0) {
             assertThat(Math.ceil(chars / 3.5)).as(name).isLessThanOrEqualTo(limit);
             assertThat(Math.ceil(chars / 4.0)).as(name).isLessThanOrEqualTo(limit);

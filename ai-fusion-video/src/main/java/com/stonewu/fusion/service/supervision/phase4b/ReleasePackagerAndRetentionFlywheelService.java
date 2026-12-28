@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.supervision.phase4b;
 
+import com.stonewu.fusion.service.supervision.ComplianceVideo;
+import com.stonewu.fusion.service.supervision.CompliancePolicyService;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
@@ -67,6 +71,12 @@ import java.util.stream.Stream;
  */
 @Service
 public class ReleasePackagerAndRetentionFlywheelService {
+    @Autowired
+    private ComplianceVideo complianceVideo;
+
+    @Autowired
+    private ComplianceLexicon lexicon;
+
     @Autowired
     private DeliverySnapshotService delivery;
 
@@ -216,6 +226,15 @@ public class ReleasePackagerAndRetentionFlywheelService {
             Map<String, Object> complianceManifest,
             String bundleStatus,
             LocalDateTime updatedAt) {
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        public String legalDisclaimer() {
+            return CompliancePolicyService.DISCLAIMER;
+        }
+
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        public boolean autoPublishEnabled() {
+            return false;
+        }
     }
 
     public record TimecodeBucket(
@@ -471,8 +490,14 @@ public class ReleasePackagerAndRetentionFlywheelService {
         if (req.coverBadgeText() != null && !req.coverBadgeText().isBlank()) {
             complianceTexts.add(req.coverBadgeText());
         }
-        Phase4bSafeZoneAndRetentionHelper.ComplianceScanResult compliance =
-                safeZoneHelper.scanComplianceKeywords(complianceTexts);
+        var rulePack = lexicon.active(projectId);
+        var violations = lexicon.scan(projectId, rulePack, "RELEASE", "SNAPSHOT",
+                signed.ticket().deliverySnapshotId(), complianceTexts);
+        if (!violations.isEmpty()) {
+            throw ComplianceLexicon.blocked("COMPLIANCE_LEXICON_BLOCKED");
+        }
+        var compliance = rulePack == null ? safeZoneHelper.scanComplianceKeywords(complianceTexts)
+                : new Phase4bSafeZoneAndRetentionHelper.ComplianceScanResult(violations.isEmpty(), violations);
 
         List<String> modelCodes = collectModelCodesForEpisode(projectId, req.episodeId());
         String title = (req.coverTitle() == null || req.coverTitle().isBlank())
@@ -495,6 +520,8 @@ public class ReleasePackagerAndRetentionFlywheelService {
             workDir = Files.createTempDirectory("afv-p4b-pkg-");
             videoTemp = mediaHelper.copyManagedMediaToTemp(
                     projectId, masterMediaId, actor, "afv-p4b-pkg-src-", ".mp4");
+            complianceVideo.verify(projectId, req.episodeId(), signed.ticket(), videoTemp, () -> {
+            });
             probe = mediaHelper.probeFile(videoTemp);
             aspectMatched = safeZoneHelper.isAspectRatioMatched(probe.width(), probe.height(), zone);
             double duration = probe.durationSec() > 0 ? probe.durationSec() : 1.0;
@@ -529,6 +556,7 @@ public class ReleasePackagerAndRetentionFlywheelService {
             Path hookMp4 = workDir.resolve("hook-teaser.mp4");
             actualHookSec = safeZoneHelper.trimHookTeaserMp4(
                     videoTemp, duration, hookSec, probe.hasAudio(), hookMp4);
+            complianceVideo.verifyDerivative(projectId, req.episodeId(), signed.ticket(), hookMp4);
             hookTeaserMediaId = mediaHelper.ingestGuide(
                     projectId, hookMp4, "hook-teaser-" + req.episodeId() + ".mp4",
                     "video/mp4", "p4b-hook", actor,
@@ -543,6 +571,8 @@ public class ReleasePackagerAndRetentionFlywheelService {
 
         Map<String, Object> manifest = new LinkedHashMap<>();
         manifest.put("deliverySnapshot", signed.ticket());
+        manifest.put("legalDisclaimer", CompliancePolicyService.DISCLAIMER);
+        manifest.put("autoPublishEnabled", false);
         manifest.put("platformProfile", zone.profileCode());
         manifest.put("width", probe.width());
         manifest.put("height", probe.height());

@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.supervision.phase4b;
 
+import org.springframework.core.io.ClassPathResource;
+import java.io.UncheckedIOException;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
@@ -14,10 +18,8 @@ import java.awt.GradientPaint;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -39,8 +41,15 @@ import java.util.Set;
 @Component
 public class Phase4bSafeZoneAndRetentionHelper {
     private static final int HIST_BINS = 16;
-    private static final List<String> COMPLIANCE_BLOCKLIST = List.of(
-            "赌博", "博彩", "代孕", "违禁品", "私服外挂", "刷单返现", "诈骗", "极端暴力", "未成年低俗");
+    private static final List<String> BASE_TERMS = baseTerms();
+
+    private static List<String> baseTerms() {
+        try (var input = new ClassPathResource("compliance/base.txt").getInputStream()) {
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8).lines().toList();
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
 
     private final Phase2aManagedMediaHelper mediaHelper;
 
@@ -387,7 +396,7 @@ public class Phase4bSafeZoneAndRetentionHelper {
             args.add("-an");
         }
         args.add("-movflags");
-        args.add("+faststart");
+        args.add("+faststart+use_metadata_tags");
         args.add(outMp4.toAbsolutePath().toString());
         mediaHelper.runFfmpeg(args, 60);
         return round2(clipDur);
@@ -400,7 +409,7 @@ public class Phase4bSafeZoneAndRetentionHelper {
                 if (text == null || text.isBlank()) {
                     continue;
                 }
-                for (String term : COMPLIANCE_BLOCKLIST) {
+                for (String term : BASE_TERMS) {
                     if (text.contains(term)) {
                         flagged.add(term);
                     }

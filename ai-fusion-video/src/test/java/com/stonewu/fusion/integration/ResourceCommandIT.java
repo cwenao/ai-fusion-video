@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
+import com.stonewu.fusion.service.supervision.ComplianceAudit;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.stonewu.fusion.service.production.StageBaselines;
@@ -224,6 +226,7 @@ class ResourceCommandIT {
         context.getEnvironment().setActiveProfiles("test");
         context.registerBean(TransactionTemplate.class,
                 () -> new TransactionTemplate(context.getBean(PlatformTransactionManager.class)));
+        context.register(ComplianceLexicon.class, ComplianceAudit.class);
         context.register(ConfigSecurityConfiguration.class);
         context.register(SystemConfigService.class, PresetArtStyleResourceResolver.class);
         context.register(CacheConfig.class, CanvasJson.class, CanvasDocumentRepository.class, CanvasAccessRepository.class,

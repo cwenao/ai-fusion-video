@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.media.job;
 
+import com.stonewu.fusion.service.supervision.ComplianceVideo;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.ArtifactProvenance;
@@ -31,6 +32,9 @@ import java.util.List;
 @Component
 @RequiredArgsConstructor
 public class ComposeVideoProcessor {
+    @Autowired
+    private ComplianceVideo complianceVideo;
+
     @Autowired
     private DeliverySnapshotService delivery;
 
@@ -115,6 +119,11 @@ public class ComposeVideoProcessor {
                         "-i", list.toString(), "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-movflags",
                         "+faststart", result.toString()),
                 work, result, () -> jobs.check(claim));
+        var segments = new ArrayList<ComplianceVideo.Segment>();
+        for (int index = 0; index < normalized.size(); index++) {
+            segments.add(new ComplianceVideo.Segment(ids.get(index).asText(), normalized.get(index).durationSeconds().doubleValue()));
+        }
+        complianceVideo.finish(job.projectId(), job.targetId(), input.delivery(), segments, result, () -> jobs.check(claim));
         checkpoint.put("baseVideo", outputs.store(claim, "base", result, "video/mp4", MediaKind.VIDEO));
         return jobs.checkpoint(claim, checkpoint, "镜头合成完成");
     }

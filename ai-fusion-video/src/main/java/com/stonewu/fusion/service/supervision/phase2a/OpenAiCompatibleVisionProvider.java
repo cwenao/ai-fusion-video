@@ -277,6 +277,7 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                             "previous", parsed.path("previous").asText("UNKNOWN"),
                             "next", parsed.path("next").asText("UNKNOWN"),
                             "originalCheck", parsed.path("originalCheck").asText("UNKNOWN"),
+                            "transcript", parsed.path("transcript").asText(""),
                             "ocr", parsed.path("ocr").asText(""),
                             "ocrConfidence", parsed.path("ocrConfidence").asDouble(0)),
                     summary);
@@ -292,7 +293,7 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
         sb.append("actionBeatCompletion(0-100), motionAnatomyIntegrity(0-100), overallScore(0-100), ");
         sb.append("defectFrames([{frameIndex,timestampSec,code,detail}]), ");
         sb.append("slotRepairSuggestions([{slotName,dimension,instruction}]), summary。\n");
-        sb.append("请同时核查原声和画面。返回 checks 对象，逐项填写 transcription、timbre、lipsync、subtitle、dynamics，")
+        sb.append("请同时核查原声和画面。有语音时用 transcript 字段返回逐字转写。返回 checks 对象，逐项填写 transcription、timbre、lipsync、subtitle、dynamics，")
                 .append("只允许 PASS、FAIL、UNKNOWN。证据不足填 UNKNOWN。返回 strata 对象，")
                 .append("用短字符串标记 dialect、occlusion、multi_character_frame、art_style。");
         if (input.promptSpec() != null && input.promptSpec().compiledPrompt() != null) {

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.entity.supervision;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.baomidou.mybatisplus.annotation.*;
 import lombok.Data;
 import java.time.LocalDateTime;
@@ -47,4 +48,14 @@ public class DeliverySnapshot {
     private String invalidationReason;
     @TableField(updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime createdAt;
+
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    public String legalDisclaimer() {
+        return "内部双签不替代法定广告审查";
+    }
+
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    public boolean autoPublishEnabled() {
+        return false;
+    }
 }

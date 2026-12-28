@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
@@ -69,6 +70,9 @@ import java.util.Objects;
  */
 @Service
 public class AnimaticAndTimelineService {
+    @Autowired
+    private ComplianceLexicon lexicon;
+
     @Autowired
     private DeliverySnapshotService delivery;
 
@@ -655,6 +659,7 @@ public class AnimaticAndTimelineService {
         List<DialogueClip> verifiedDialogues = verifyDialogueClips(projectId, req.dialogueClips());
         List<BgmSfxClip> verifiedBgms = verifyBgmClips(projectId, req.bgmSfxClips());
         List<SubtitleCue> subtitles = req.subtitleCues() == null ? List.of() : req.subtitleCues();
+        lexicon.require(projectId, "SUBTITLE", "PROJECT", projectId, subtitles);
         if (ownershipValidator != null) {
             for (SubtitleCue cue : subtitles) {
                 if (cue != null && cue.shotId() != null) {

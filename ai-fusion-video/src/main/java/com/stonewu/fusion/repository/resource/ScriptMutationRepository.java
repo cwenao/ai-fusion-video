@@ -1,5 +1,6 @@
 package com.stonewu.fusion.repository.resource;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
@@ -26,6 +27,8 @@ import static com.stonewu.fusion.service.canvas.model.CanvasValueType.*;
 @Repository
 @RequiredArgsConstructor
 public class ScriptMutationRepository {
+    private final ComplianceLexicon lexicon;
+
     private final ResourceMutationMapper mutations;
     private final ScriptEpisodeMapper episodes;
     private final ResourceReadRepository resources;
@@ -84,6 +87,7 @@ public class ScriptMutationRepository {
         }
 
         public ObjectNode patch(ResourceHeader header, Map<String, Object> fields) {
+            lexicon.require(script.projectId(), "SCRIPT_IR", "SCRIPT", script.resourceId(), fields);
             ResourceMutations.requireVersion(header, header.version());
             before.add(json.object(Map.of("header", header, "data", data(header))));
             Map<String, Object> columns = new LinkedHashMap<>();
@@ -103,6 +107,7 @@ public class ScriptMutationRepository {
         }
 
         public ObjectNode create(CanvasValueType type, Map<String, Object> fields) {
+            lexicon.require(script.projectId(), "SCRIPT_IR", "SCRIPT", script.resourceId(), fields);
             Map<String, Object> columns = new LinkedHashMap<>();
             fields.forEach((key, value) -> columns.put(ScriptFields.column(key), value));
             columns.put("version", 0);

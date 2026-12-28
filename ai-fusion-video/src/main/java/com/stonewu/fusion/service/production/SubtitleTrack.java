@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.editor.EditorProtocol.Scope;
 import com.stonewu.fusion.service.editor.MediaIndex;
 import com.stonewu.fusion.service.media.MediaContentReader;
@@ -23,6 +24,8 @@ import static com.stonewu.fusion.service.editor.EditorProtocol.*;
 @Component
 @RequiredArgsConstructor
 public class SubtitleTrack {
+    private final ComplianceLexicon lexicon;
+
     private final ProductionStore db;
     private final MediaContentReader content;
 
@@ -68,6 +71,16 @@ public class SubtitleTrack {
             throw invalid("校时后字幕超出有效范围，请调整锚点");
         }
         return (int) result;
+    }
+
+    // 以时码划分原始正文，避免紧凑匹配把时码末尾的毫秒误认为下一句的剂量或倍数。
+    private static final Pattern CUE_HEADER = Pattern.compile("(?m)^(?:[0-9]+\\R)?" + TIMING.pattern() + "\\R");
+
+    public List<Cue> checked(long project, String input, List<SyncPoint> sync) {
+        lexicon.require(project, "SUBTITLE", "PROJECT", project, CUE_HEADER.split(input));
+        var cues = parse(input, sync);
+        lexicon.require(project, "SUBTITLE", "PROJECT", project, cues.stream().map(Cue::text).toList());
+        return cues;
     }
 
     static List<Cue> parse(String input, List<SyncPoint> sync) {
@@ -139,7 +152,7 @@ public class SubtitleTrack {
                 if (!MediaIndex.hash(path).equals(source.sha256())) {
                     throw conflict("字幕文件已变化，请重新选择");
                 }
-                var cues = parse(Files.readString(path), sync);
+                var cues = checked(s.project(), Files.readString(path), sync);
                 db.access.project(s, true);
                 return cues;
             } finally {

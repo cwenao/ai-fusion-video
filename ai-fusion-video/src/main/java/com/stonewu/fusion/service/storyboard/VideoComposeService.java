@@ -104,6 +104,7 @@ public class VideoComposeService {
         ResourceMutations.requireVersion(changes.target, expectedVersion);
         activeJobs.requireIdle(episodeId, changes.data(changes.target));
         List<MediaSourceReference> clips = clips(episodeId);
+        var ticket = delivery.require(episode.projectId(), episodeId, null, null);
         ComposeSnapshot.Bgm settings = null;
         var config = includeBgm ? bgm.resolveApiConfig() : null;
         if (config != null) {
@@ -116,7 +117,6 @@ public class VideoComposeService {
                     properties.getMusicVolume(),
                     properties.isSfxEnabled(), properties.getTimeoutSeconds(), properties.getPollIntervalSeconds());
         }
-        var ticket = delivery.require(episode.projectId(), episodeId, null, null);
         String id = UUID.randomUUID().toString();
         mediaJobs.insertCompose(id, episode.projectId(), episodeId, expectedVersion + 1, context.actor().userId(),
                 requestId, hash, json.write(context), json.write(new ComposeSnapshot(clips, settings, ticket)));
