@@ -2,6 +2,7 @@ package com.stonewu.fusion.service.supervision.phase2a;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -122,7 +123,7 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
         policy.resolve(selected.url());
         if (TargetKinds.SHOT.equals(input.targetKind()) && !compiler.directives(input.projectId(), input.targetId())
                 .equals(input.taboos().stream().filter(rule -> rule.ruleId() != null).toList())) {
-            throw new IllegalStateException("导演约束已变更，请重新复检");
+            throw ApprovalDependencyDigestService.stale();
         }
         var client = AiProxySupport.providerBuilder(selected.config())
                 .callTimeout(Duration.ofSeconds(60)).retryOnConnectionFailure(false).build();

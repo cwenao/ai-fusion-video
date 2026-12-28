@@ -56,6 +56,14 @@ class SeriesInheritance {
 
     record Transfer(long source, long target, long actor, int finale, StoryboardEpisode entry, int end,
                     Map<String, String> bindings, LongUnaryOperator asset) {
+        int inheritedEnd(int from, Integer to) {
+            // 续季制作时通常只建了首集，终集仍生效的约束保持开放。
+            if (to == null || to >= finale || to >= 9999) {
+                return Math.max(end, 9999);
+            }
+            return Math.max(end, entry.getEpisodeNumber() + Math.max(0, to - from));
+        }
+
         long mapped(String key) {
             return CanonicalTargetKey.parse(bindings.get(key)).targetId();
         }
@@ -164,10 +172,12 @@ class SeriesInheritance {
             row.setInheritedFromRuleId(row.getId());
             row.setId(null);
             row.setProjectId(dest.target());
+            row.setSourceKind("SEASON_HANDOVER");
+            row.setSourceId(row.getInheritedFromRuleId());
             row.setCharacterIdsJson(remap(row.getCharacterIdsJson(), dest, true));
             row.setSceneIdsJson(remap(row.getSceneIdsJson(), dest, false));
+            row.setEffectiveToEpisode(dest.inheritedEnd(row.getEffectiveFromEpisode(), row.getEffectiveToEpisode()));
             row.setEffectiveFromEpisode(start);
-            row.setEffectiveToEpisode(dest.end());
             row.setVersion(0);
             row.setCreatedAt(now);
             inheritedRules.insert(row);

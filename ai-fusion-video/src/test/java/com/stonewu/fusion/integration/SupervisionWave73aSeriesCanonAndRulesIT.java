@@ -4,6 +4,7 @@ import cn.hutool.json.JSONObject;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.asset.Asset;
@@ -22,6 +23,7 @@ import com.stonewu.fusion.entity.supervision.phase2b.ShotRecipeEntity;
 import com.stonewu.fusion.entity.supervision.phase3a.*;
 import com.stonewu.fusion.entity.supervision.phase3b.ScreeningRoomNoteEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.VisualAnchorMatrixEntity;
+import com.stonewu.fusion.entity.supervision.phase4a.VocalActingScoreEntity;
 import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.stonewu.fusion.mapper.supervision.DecisionInboxMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.VoiceDialogueAudioMapper;
@@ -36,6 +38,12 @@ import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMaste
 import com.stonewu.fusion.service.supervision.phase4b.AgentWorkbenchAndWorldContinuityService.WorldStateDeltaRequest;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
+import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.phase2a.MultimodalVisionProvider.VisionEvaluationInput;
+import com.stonewu.fusion.service.supervision.phase2a.OpenAiCompatibleVisionProvider;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -62,6 +70,11 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
     @Autowired EpistemicFactStateMapper facts;
     @Autowired NarrativeForeshadowLedgerMapper threads;
 
+    @Autowired PlatformTransactionManager transactions;
+    @Autowired ChargeLedgerService charges;
+    @Autowired OpenAiCompatibleVisionProvider provider;
+
+    private volatile Long revokeDuringReview;
     private AiModel image;
     private String director;
     private String sample;
@@ -70,6 +83,14 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
     // 隔离 HTTP 协议端从实际 FFmpeg 候选联帧图量测红蓝通道，不读取期望结论或集数。
     @Override
     void measureRules(JsonNode content, JsonNode result) throws IOException {
+        if (revokeDuringReview != null) {
+            try {
+                restPost(director, base(f.project()) + "/" + revokeDuringReview + "/revoke", Map.of("version", 1));
+                revokeDuringReview = null;
+            } catch (Exception ex) {
+                throw new IOException(ex);
+            }
+        }
         String prompt = content.at("/0/text").asText();
         var rules = mapper.readTree(prompt.substring(prompt.lastIndexOf("秒数。") + 3));
         String data = content.at("/1/image_url/url").asText().split(",", 2)[1];
@@ -204,9 +225,7 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
                 .audioMediaId(binding.getSampleMediaId()).measuredDurationSec(BigDecimal.valueOf(3))
                 .voiceCode("VOICE_DRIFT".equals(fault) ? "Puck" : binding.getVoiceCode()).build());
         checkChannels(ep, shot, characterItem, clip);
-        var ticket = delivery.freeze(ep.project(), ep.episode(), null, null);
-        delivery.sign(ep.project(), ep.episode(), ticket, null, owner.getId());
-        var request = new MasterRenderRequest(ep.episode(), null, 320, 180, 12, false, null, null);
+        var request = sign(ep);
         if (fault == null) {
             assertThat(mastering.renderMasteredEpisode(ep.project(), request, actor, true).masteredVideoMediaId()).isNotBlank();
         } else {
@@ -266,6 +285,9 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
         recipes.insert(ShotRecipeEntity.builder().projectId(f.project()).title("远景").genreStyleTag("纪实")
                 .sceneCategory("室外").framingScale("WIDE").cameraMotion("STATIC").promptSlotSkeletonJson("{}")
                 .approvedCount(8).winRateScore(new BigDecimal("0.91")).build());
+        // 特意分开两个自增序列，避免批注编号与规则编号碰巧相同掩盖跨季串表。
+        notes.insert(ScreeningRoomNoteEntity.builder().projectId(f.project()).episodeId(f.episode())
+                .directorComment("仅作参考").actionType("ROUTE_REPAIR").build());
         long ruleId = activate(part, "红色占优");
         var finale = f;
         for (int i = 1; i <= 12; i++) {
@@ -292,7 +314,6 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
         assertThat(rawRequest(director, "GET", base(f.project()) + "/" + ruleId + "/compliance", null).body())
                 .contains("VIOLATED", "complianceRate");
         var second = fixture(owner, 1);
-        var last = episode(second, 2);
         var key = "ASSET:" + hero;
         workbenchService.applyWorldStateDelta(f.project(), new WorldStateDeltaRequest(12, key, "山门",
                 variant.getId(), "HEALTHY", List.of("ASSET:" + prop), "晨", variant.getId(), "HEALTHY",
@@ -308,7 +329,9 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
         assertThat(inherited.getInheritedFromRuleId()).isEqualTo(ruleId);
         assertThat(inherited.getPriorityTier()).isEqualTo("CANON_FACT");
         assertThat(inherited.getPriorityWeight()).isEqualTo(8);
-        assertThat(inherited.getEffectiveToEpisode()).isEqualTo(2);
+        assertThat(inherited.getEffectiveToEpisode()).isEqualTo(9999);
+        assertThat(inherited.getSourceKind()).isEqualTo("SEASON_HANDOVER");
+        assertThat(inherited.getSourceId()).isEqualTo(ruleId).isNotEqualTo(rules.get(f.project(), ruleId).rule().getSourceId());
         long nextPart = mapper.readTree(inherited.getCharacterIdsJson()).get(0).asLong();
         var nextHero = items.selectById(nextPart).getAssetId();
         var inheritedFacts = facts.selectList(Wrappers.<EpistemicFactStateEntity>query().eq("project_id", second.project()));
@@ -326,8 +349,14 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
         assertThat(casts.selectOne(Wrappers.<VoiceCastBindingEntity>query().eq("project_id", second.project()))
                 .getSampleMediaId()).isNotNull().isNotEqualTo(sample);
         var nextPropItem = item(nextProp);
-        episodeCheck(second, nextPart, nextPropItem, red, "PROP_MISMATCH");
-        episodeCheck(last, nextPart, nextPropItem, red, null);
+        episodeCheck(second, nextPart, nextPropItem, red, null);
+        var last = episode(second, 2);
+        episodeCheck(last, nextPart, nextPropItem, red, "PROP_MISMATCH");
+        var audit = workbenchService.listGoldenDriftAudits(second.project()).stream()
+                .filter(a -> a.episodeNo() == 2).findFirst().orElseThrow();
+        var measured = mapper.valueToTree(audit.diagnosis()).at("/characterAudits/0");
+        assertThat(measured.path("paletteDrift").isNumber()).isTrue();
+        assertThat(measured.path("propConsistency").doubleValue()).isZero();
         var sequel = observations.stats(second.project(), inherited.getId(), null, nextPart);
         assertThat(sequel.compliantCount()).isEqualTo(2);
         assertThat(sequel.evaluatedCount()).isEqualTo(2);
@@ -335,23 +364,79 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
         assertThat(requestsSeen).hasSize(14);
         assertThat(decisions.selectCount(Wrappers.<DecisionInboxEntity>query().in("project_id", f.project(), second.project())
                 .eq("title", "分集连续性高风险").eq("status", "PENDING"))).isEqualTo(3);
-        verifyVault(hero, matrix);
+        // 恢复道具后只改变候选色盘，验证新建分集仍能用继承锚点独立判定视觉漂移。
+        var blueId = mediaHelper.ingestGuide(last.project(), blue, "blue.mp4", "video/mp4", "palette", actor,
+                ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO).id();
+        var finalShot = storyboardItemMapper.episodeShots(last.episode()).getFirst();
+        finalShot.setVideoUrl(MediaReference.of(blueId));
+        finalShot.setPropIds("[" + nextPropItem + "]");
+        storyboardItemMapper.updateById(finalShot);
+        var visual = workbenchService.evaluateGoldenDrift(last.project(), new EvaluateGoldenDriftRequest(2, 1, null,
+                null, null, List.of(), List.of(), 0.1, true, last.episode(), nextHero), actor);
+        assertThat(visual.autopilotHalted()).isTrue();
+        assertThat(visual.paletteHistogramDrift()).isGreaterThan(0.3);
+        assertThat(mapper.valueToTree(visual.diagnosis()).at("/characterAudits/0/risks").size()).isZero();
+        verifyVault(hero, prop, matrix);
         System.out.println("连载实测 12+2，三类漂移拦截 3/3，候选逐条遵循 13/14，违例 1");
     }
 
-    private void verifyVault(long hero, VisualAnchorMatrixEntity matrix) throws Exception {
+    private void verifyVault(long hero, long prop, VisualAnchorMatrixEntity matrix) throws Exception {
         var target = fixture(owner, 1);
         long other = asset(target.project(), "character");
+        var original = assetMapper.selectById(prop);
+        var reference = MediaReference.of(matrix.getPropDetailMediaId());
+        original.setName("刻花钥匙");
+        original.setDescription("铜制");
+        original.setAiPrompt("带有齿痕");
+        original.setCoverUrl(reference);
+        original.setProperties(mapper.writeValueAsString(Map.of("sourceMediaUrl", reference, "color", "铜色")));
+        assetMapper.updateById(original);
+        items.insert(AssetItem.builder().assetId(prop).itemType("detail").name("齿痕").imageUrl(reference).build());
         lock(f, TargetKinds.ASSET, hero, owner);
         var entry = studio.promote(f.project(), new Promote(Category.CHARACTER_ANCHOR_MATRIX, matrix.getId(),
                 "LOOK", "红衣", List.of()), actor);
+        items.delete(Wrappers.<AssetItem>query().eq("asset_id", prop));
+        assetMapper.deleteById(prop);
+        assertThat(assetMapper.selectById(prop)).isNull();
         var fork = studio.forkVaultItemToProject(target.project(), new Fork(entry.id(), other, null, null), actor);
         var created = mapper.readTree(fork.getInheritedManifestJson()).path("created");
         var variant = variantMapper.selectById(created.path("characterVariantId").asLong());
         long cloned = mapper.readTree(variant.getPropAssetIdsJson()).get(0).asLong();
-        assertThat(assetMapper.selectById(cloned).getProjectId()).isEqualTo(target.project());
+        var copy = assetMapper.selectById(cloned);
+        assertThat(copy.getProjectId()).isEqualTo(target.project());
+        assertThat(copy.getName()).isEqualTo("刻花钥匙");
+        assertThat(copy.getDescription()).isEqualTo("铜制");
+        assertThat(copy.getAiPrompt()).isEqualTo("带有齿痕");
+        String clonedRef = MediaReference.of(anchors.selectById(created.path("anchorMatrixId").asLong()).getPropDetailMediaId());
+        assertThat(copy.getCoverUrl()).isEqualTo(clonedRef).isNotEqualTo(reference);
+        assertThat(mapper.readTree(copy.getProperties()).path("sourceMediaUrl").asText()).isEqualTo(clonedRef);
+        assertThat(items.selectOne(Wrappers.<AssetItem>query().eq("asset_id", cloned).eq("item_type", "detail"))
+                .getImageUrl()).isEqualTo(clonedRef);
         assertThat(anchors.selectById(created.path("anchorMatrixId").asLong()).getPropDetailMediaId())
                 .isNotNull().isNotEqualTo(matrix.getPropDetailMediaId());
+        verifyLegacyVault(entry.id(), prop, cloned);
+    }
+
+    private void verifyLegacyVault(long itemId, long deleted, long foreign) throws Exception {
+        var legacy = vault.selectById(itemId);
+        var snapshot = (ObjectNode) mapper.readTree(legacy.getCanonicalPayloadJson());
+        var look = (ObjectNode) mapper.readTree(snapshot.path("data").asText());
+        look.remove("props");
+        long valid = asset(f.project(), "prop");
+        ((ObjectNode) look.path("variant")).put("propAssetIdsJson", mapper.writeValueAsString(List.of(deleted, foreign, valid)));
+        legacy.setCanonicalPayloadJson(snapshot.put("data", look.toString()).toString());
+        legacy.setVaultCode("LEGACY");
+        legacy.setId(null);
+        vault.insert(legacy);
+        var target = fixture(owner, 1);
+        var fork = studio.forkVaultItemToProject(target.project(),
+                new Fork(legacy.getId(), asset(target.project(), "character"), null, null), actor);
+        var variantId = mapper.readTree(fork.getInheritedManifestJson()).at("/created/characterVariantId").asLong();
+        var refs = mapper.readTree(variantMapper.selectById(variantId).getPropAssetIdsJson());
+        assertThat(refs.size()).isEqualTo(1);
+        var prop = assetMapper.selectById(refs.get(0).asLong());
+        assertThat(prop.getProjectId()).isEqualTo(target.project());
+        assertThat(prop.getName()).isEqualTo(assetMapper.selectById(valid).getName());
     }
 
     @Test
@@ -375,14 +460,140 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
     }
 
     @Test
-    void sameRankArbitrationSurvivesRejectedCompilationAndRequiresHumanRevocation() throws Exception {
+    void onlyScoredDriftCanBeReportedWithoutDisablingAutonomy() {
+        var alert = workbenchService.evaluateGoldenDrift(f.project(), new EvaluateGoldenDriftRequest(
+                1, 1, null, null, 1.0, List.of(), List.of(), 0.3, false, f.episode(), null), actor);
+        assertThat(alert.alertLevel()).isEqualTo("CIRCUIT_TRIP");
+        assertThat(alert.autopilotHalted()).isFalse();
+        assertThat(autonomy.getPolicy(f.project()).enabled()).isTrue();
+        var defaultAction = workbenchService.evaluateGoldenDrift(f.project(), new EvaluateGoldenDriftRequest(
+                1, 1, null, null, 1.0, List.of(), List.of(), 0.3, null, f.episode(), null), actor);
+        assertThat(defaultAction.autopilotHalted()).isTrue();
+        assertThat(autonomy.getPolicy(f.project()).enabled()).isFalse();
+    }
+
+    private void line(Fixture ep, StoryboardItem shot, int index, long speaker, String text) {
+        scores.insert(VocalActingScoreEntity.builder().projectId(ep.project()).episodeId(ep.episode()).shotId(shot.getId())
+                .lineIndex(index).speakerCharacterId(speaker).dialogueText(text).emotionTag("NEUTRAL").build());
+    }
+
+    private MasterRenderRequest sign(Fixture ep) {
+        var ticket = delivery.freeze(ep.project(), ep.episode(), null, null);
+        delivery.sign(ep.project(), ep.episode(), ticket, null, owner.getId());
+        return new MasterRenderRequest(ep.episode(), null, 320, 180, 12, false, null, null);
+    }
+
+    @Test
+    void knownSpeakersDoNotLeakThroughTheSummaryButUnassignedSecretsStillBlockTheMaster() throws Exception {
+        var clip = video(3);
+        long known = asset(f.project(), "character");
+        long unaware = asset(f.project(), "character");
+        String cast = mapper.writeValueAsString(List.of(item(known), item(unaware)));
+        for (long speaker : List.of(known, unaware)) {
+            facts.insert(EpistemicFactStateEntity.builder().projectId(f.project()).characterAssetId(speaker)
+                    .factCode("KEY").factStatement("密钥位置").leakKeywordsJson("[\"密钥\"]")
+                    .knowledgeMode(speaker == known ? "KNOWS_TRUTH" : "UNKNOWN")
+                    .knownFromEpisode(speaker == known ? 1 : 9999).knownFromBeatOrder(0).build());
+        }
+        var first = shot(f, 1, clip);
+        first.setCharacterIds(cast);
+        first.setDialogue("密钥在桥下。天亮了。");
+        storyboardItemMapper.updateById(first);
+        line(f, first, 1, known, "密钥在桥下。");
+        line(f, first, 2, unaware, "天亮了。");
+        assertThat(mastering.renderMasteredEpisode(f.project(), sign(f), actor, true).masteredVideoMediaId()).isNotBlank();
+        var second = episode(f, 2);
+        var next = shot(second, 1, clip);
+        next.setCharacterIds(cast);
+        next.setDialogue("密钥在桥下。");
+        storyboardItemMapper.updateById(next);
+        line(second, next, 1, known, "密钥在桥下。");
+        var check = new EvaluateGoldenDriftRequest(2, 1, null, null, null, List.of(), List.of(),
+                null, false, second.episode(), unaware);
+        assertThat(workbenchService.evaluateGoldenDrift(f.project(), check, actor).autopilotHalted()).isFalse();
+        next.setDialogue("密钥在桥下。快把密钥给我！");
+        storyboardItemMapper.updateById(next);
+        var confirmed = workbenchService.evaluateGoldenDrift(f.project(), check, actor);
+        assertThat(confirmed.autopilotHalted()).isTrue();
+        assertThat(confirmed.diagnosis().toString()).contains("EPISTEMIC_LEAK");
+        assertThat(autonomy.getPolicy(f.project()).enabled()).isFalse();
+        var request = sign(second);
+        assertThatThrownBy(() -> mastering.renderMasteredEpisode(f.project(), request, actor, true))
+                .isInstanceOf(SupervisionException.class).extracting("errorCode").isEqualTo("GOLDEN_DRIFT_BLOCKED");
+        assertThat(mastering.getLatestMasteredJob(f.project(), second.episode())).isNull();
+    }
+
+    @Test
+    void changedRulesRejectStaleRequestsBeforeAndDuringRemoteReview() throws Exception {
         director = jwt(owner);
-        var shot = emptyShot(f);
+        channel();
+        String video = video(3);
+        var shot = shot(f, 1, video);
         long part = item(asset(f.project(), "character"));
         shot.setCharacterIds("[" + part + "]");
         storyboardItemMapper.updateById(shot);
+        var staleInput = new VisionEvaluationInput(f.project(), TargetKinds.SHOT, shot.getId(), true, 3, 320, 180,
+                tempDir.resolve("sheet.png"), List.of(), List.of(), null, List.of());
+        long rule = activate(part, "红色占优");
+        assertThatThrownBy(() -> provider.evaluate(staleInput)).isInstanceOfSatisfying(SupervisionException.class, ex -> {
+            assertThat(ex.getCode()).isEqualTo(409);
+            assertThat(ex.getErrorCode()).isEqualTo("APPROVAL_EVIDENCE_STALE");
+        });
+        assertThat(requestsSeen).isEmpty();
+        revokeDuringReview = rule;
+        assertThatThrownBy(() -> review(shot, video)).isInstanceOfSatisfying(SupervisionException.class, ex -> {
+            assertThat(ex.getCode()).isEqualTo(409);
+            assertThat(ex.getErrorCode()).isEqualTo("APPROVAL_EVIDENCE_STALE");
+        });
+        assertThat(requestsSeen).hasSize(1);
+        assertThat(revokeDuringReview).isNull();
+        assertThat(rules.get(f.project(), rule).rule().getStatus()).isEqualTo("REVOKED");
+        assertThat(critics.selectCount(Wrappers.<VlmCriticReportEntity>query().eq("project_id", f.project()))).isZero();
+        var stats = observations.stats(f.project(), rule, null, null);
+        assertThat(stats.evaluatedCount()).isZero();
+        assertThat(stats.unverifiedCount()).isZero();
+    }
+
+    private String assetPrompt(long item) {
+        var task = ImageTask.builder().projectId(f.project()).modelId(image.getId()).prompt("开场")
+                .assetItemId(item).count(1).build();
+        return paid.image(task, ResourceCommandContext.user(actor, null), image).snapshot().path("prompt").asText();
+    }
+
+    @Test
+    void sameRankArbitrationSurvivesRejectedCompilationAndRequiresHumanRevocation() throws Exception {
+        director = jwt(owner);
+        long part = item(asset(f.project(), "character"));
+        long other = item(asset(f.project(), "character"));
+        long prop = item(asset(f.project(), "prop"));
         long red = activate(part, "红色占优");
         long blue = activate(part, "蓝色占优");
+        long otherRule = activate(other, "绿色占优");
+        var shot = emptyShot(f);
+        shot.setCharacterIds("[" + part + "," + other + "]");
+        shot.setPropIds("[" + prop + "]");
+        storyboardItemMapper.updateById(shot);
+        channel();
+        image = AiModel.builder().name("资产通道").modelProtocol("openai").apiConfigId(vision.getApiConfigId())
+                .code("image-" + f.project()).modelType(2).status(1).maxConcurrency(1).build();
+        models.insert(image);
+        assertThat(assetPrompt(other)).contains("绿色占优").doesNotContain("蓝色占优", "红色占优");
+        assertThat(assetPrompt(prop)).isEqualTo("开场");
+        assertThat(decisions.selectCount(Wrappers.<DecisionInboxEntity>query().eq("project_id", f.project())
+                .eq("title", "规则冲突待裁决"))).isZero();
+        // 在激活之后才建镜头，排除先前已落卡导致的假阳性。用真实事务验证失败写入回滚且仲裁卡保留。
+        var tx = new TransactionTemplate(transactions);
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+            charges.lockDispatch();
+            storyboardItemMapper.update(null, Wrappers.<StoryboardItem>update().eq("id", shot.getId()).set("content", "待回滚"));
+            assetPrompt(part);
+        })).isInstanceOfSatisfying(SupervisionException.class, ex -> {
+            assertThat(ex.getCode()).isEqualTo(409);
+            assertThat(ex.getErrorCode()).isEqualTo("CRITIQUE_RULE_CONFLICT");
+        });
+        assertThat(storyboardItemMapper.selectById(shot.getId()).getContent()).isEqualTo(shot.getContent());
+        assertThat(decisions.selectCount(Wrappers.<DecisionInboxEntity>query().eq("project_id", f.project())
+                .eq("title", "规则冲突待裁决"))).isOne();
         assertThatThrownBy(() -> compiler.compile(f.project(), shot.getId(), false))
                 .isInstanceOf(SupervisionException.class).extracting("errorCode").isEqualTo("CRITIQUE_RULE_CONFLICT");
         var cards = decisions.selectList(Wrappers.<DecisionInboxEntity>query().eq("project_id", f.project())
@@ -401,6 +612,6 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
                 Map.of("version", 1)).statusCode()).isEqualTo(404);
         assertThat(rawPost(jwt(user()), path, Map.of("version", 1)).statusCode()).isIn(403, 404);
         restPost(director, path, Map.of("version", 1));
-        assertThat(rules.effective(f.project(), shot.getId())).extracting("id").containsExactly(red);
+        assertThat(rules.effective(f.project(), shot.getId())).extracting("id").containsExactly(red, otherRule);
     }
 }

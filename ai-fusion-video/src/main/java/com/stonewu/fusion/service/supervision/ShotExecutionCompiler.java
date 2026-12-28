@@ -18,6 +18,8 @@ import com.stonewu.fusion.mapper.supervision.phase4a.*;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.generation.audio.AudioTaskData;
 import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -39,6 +41,7 @@ public class ShotExecutionCompiler {
     private final CritiqueRulePromotionService rules;
     private final CanvasJson json;
     private final CritiqueObservations observations;
+    private final ChargeLedgerService charges;
 
     public record Constraint(String code, String label, Long ruleId, List<Long> characters) {
         public Constraint(String code, String label) {
@@ -74,8 +77,14 @@ public class ShotExecutionCompiler {
         observations.asset(plan, item);
     }
 
-    public void review(Compilation compiled, String purpose, Map<String, Object> metrics) {
-        observations.record(compiled, purpose, compiled.compiledDigest(), metrics);
+    @Transactional
+    public void review(long project, long shot, String expectedDigest, String purpose, Map<String, Object> metrics) {
+        charges.lockDispatch();
+        var current = compile(project, shot, false);
+        if (!current.compiledDigest().equals(expectedDigest)) {
+            throw ApprovalDependencyDigestService.stale();
+        }
+        observations.record(current, purpose, expectedDigest, metrics);
     }
 
     public record Compilation(long project, long shot, List<String> images, List<VoiceCastBindingEntity> voices,

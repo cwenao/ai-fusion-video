@@ -62,7 +62,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - 七个工作台工序使用服务端白名单，全仓 213 个唯一工具，其中监督工具 137 个，Outbox 共 29 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
 
 ### 2. 跨集世界状态防漂移、多视角定妆锚点与上下文聚合
-- **跨集 `World-State` 连续性硬门禁与 `Golden Drift` 熔断雷达**：每集开工与收官必须调用 `fusion_world_state_delta_apply` 登记位置/变体/伤势/道具/关系张力变更并确定性结算 `EXIT` 快照与 SHA-256 指纹；跨集切换前强制通过 `fusion_world_state_continuity_gate` 校验 `Ep(N).EXIT` 与 `Ep(N+1).ENTRY`，硬拦截 `PROP_RESURRECTED`、`INJURY_RESET`、`LOCATION_TELEPORT` 与 `VARIANT_MISMATCH`。母带渲染前自动核对身份、色盘、声线、道具和知情权。手动调用 `fusion_golden_drift_evaluate` 可指定 `episodeId` 与角色资产 `characterId`。泄密、换声、缺失道具或综合漂移超阈值时，停止自治并发布 `GOLDEN_DRIFT_CIRCUIT_TRIPPED`。
+- **跨集 `World-State` 连续性硬门禁与 `Golden Drift` 熔断雷达**：每集开工与收官必须调用 `fusion_world_state_delta_apply` 登记位置/变体/伤势/道具/关系张力变更并确定性结算 `EXIT` 快照与 SHA-256 指纹；跨集切换前强制通过 `fusion_world_state_continuity_gate` 校验 `Ep(N).EXIT` 与 `Ep(N+1).ENTRY`，硬拦截 `PROP_RESURRECTED`、`INJURY_RESET`、`LOCATION_TELEPORT` 与 `VARIANT_MISMATCH`。母带渲染前自动核对身份、色盘、声线、道具和知情权。手动调用 `fusion_golden_drift_evaluate` 可指定 `episodeId` 与角色资产 `characterId`。泄密、异常换声或道具错位始终停驾。仅评分超阈时默认停驾，指定 `haltAutopilotOnTrip=false` 可只告警。两种情况均发布 `GOLDEN_DRIFT_CIRCUIT_TRIPPED`。
 - 续季交接使用 `fusion_season_canon_handover`，核对正史清单中的知情权、伏笔、锚点、声线、规则和配方映射。规则角色使用资产条目编号。
 - 在 SURGICAL_REPAIR 用 `fusion_critique_rule_draft` 从画框批注或看片批注起草规则，填写正反例、集数、角色、场景和互斥域。用 `fusion_critique_rule_query` 执行 LIST、GET、REPLAY 或 COMPLIANCE_STATS。未验证记录不计入遵循率。冲突时暂停执行，交由项目管理员在站内独立签署或停用规则。
 - **死胡同避坑记忆库**：每次 Gate 驳回、预审失败或返修踩坑时调用 `fusion_dead_end_memory_record_or_list` 按作用域与失败签名去重累加踩坑次数，避坑指令将自动注入后续 `fusion_workbench_checkout` 上下文包。
@@ -353,7 +353,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | `fusion_workbench_commit_stage` | 写 | 校验工序门禁核对单后提交或中止工作台会话并安全释放目标租约 |
 | `fusion_world_state_delta_apply` | 写 | 应用单集世界状态变更 delta 并确定性计算 EXIT 快照与 SHA-256 指纹 |
 | `fusion_world_state_continuity_gate` | 读 | 校验跨集 Ep(N).EXIT 与 Ep(N+1).ENTRY 连续性，硬拦截道具复活、伤势重置与空间瞬移 |
-| `fusion_golden_drift_evaluate` | 写 | 事务外对比第 1 集黄金基准帧与当前集直方图/外观/口癖漂移，超阈自动熔断自动驾驶 |
+| `fusion_golden_drift_evaluate` | 写 | 按角色核对分集漂移，评分超阈默认停驾，泄密、换声和道具错位强制停驾 |
 | `fusion_dead_end_memory_record_or_list` | 写 | 按作用域与失败签名去重累加死胡同避坑记忆，或查询有效避坑指令列表 |
 | `fusion_executive_brief_generate_or_get` | 写 | 基于修订历史、死胡同记忆、预算池与模型胜率生成总导演 10 秒拍板简报与 3 方案卡 |
 | `fusion_executive_brief_choose_option` | 写 | 拍板选定 10 秒简报方案卡并同事务裁定 Decision Inbox、生成处方或豁免令牌 |

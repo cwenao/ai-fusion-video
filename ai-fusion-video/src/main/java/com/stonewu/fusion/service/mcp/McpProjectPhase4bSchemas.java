@@ -93,7 +93,8 @@ final class McpProjectPhase4bSchemas {
                 params.put("dialogueLines", array(TEXT, 0, 200));
                 params.put("forbiddenPhrases", array(SHORT_TOKEN, 0, 64));
                 params.put("circuitTripThreshold", number(0.1, 1.0));
-                params.put("haltAutopilotOnTrip", BOOLEAN);
+                params.put("haltAutopilotOnTrip", Map.of("type", "boolean", "default", true,
+                        "description", "仅控制评分超阈时是否停驾，泄密、换声、道具错位始终停驾"));
             }
             case DEAD_END_MEMORY_RECORD_OR_LIST -> {
                 required(params, required, "action", choice("RECORD", "LIST"));

@@ -232,6 +232,11 @@ public class CritiqueRulePromotionService {
     private List<CritiqueRule> resolve(long project, List<CritiqueRule> active, StoryboardItem shot,
                                        Long actor, boolean executing) {
         var cast = shot.getCharacterIds() == null ? List.<Long>of() : ids(shot.getCharacterIds(), "出场角色");
+        return resolve(project, active, shot, actor, executing, cast);
+    }
+
+    private List<CritiqueRule> resolve(long project, List<CritiqueRule> active, StoryboardItem shot,
+                                       Long actor, boolean executing, List<Long> cast) {
         var applicable = active.stream().filter(r -> matches(r, scope(r), shot)).toList();
         var selected = new TreeSet<>(CritiqueRuleResolver.ORDER);
         for (Long character : cast.isEmpty() ? Collections.<Long>singletonList(null) : cast) {
@@ -269,11 +274,8 @@ public class CritiqueRulePromotionService {
                     || ShotExecutionCompiler.assetIds(shot.getPropIds()).contains(item)
                     || Objects.equals(shot.getSceneAssetItemId(), item)) {
                 referenced = true;
-                for (var rule : resolve(project, active, shot, null, true)) {
-                    var characters = scope(rule).characters();
-                    if (characters.isEmpty() || characters.contains(item)) {
-                        result.add(new AssetScope(shot.getStoryboardEpisodeId(), shot.getId(), rule));
-                    }
+                for (var rule : resolve(project, active, shot, null, true, List.of(item))) {
+                    result.add(new AssetScope(shot.getStoryboardEpisodeId(), shot.getId(), rule));
                 }
             }
         }

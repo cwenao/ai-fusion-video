@@ -128,6 +128,7 @@ class CharacterDrift {
         if (characters.isEmpty() || filter != null && !characters.contains(filter)) {
             return;
         }
+        var residual = unassigned(shot.getDialogue(), dialogue);
         var props = assets(project, shot.getPropIds());
         var pack = packs.selectOne(Wrappers.<ShotReferencePackEntity>query()
                 .eq("project_id", project).eq("shot_id", shot.getId()).eq("readiness_passed", 1));
@@ -167,8 +168,8 @@ class CharacterDrift {
                 }
             }
             var text = new ArrayList<>(dialogue.getOrDefault(character, List.of()));
-            if (shot.getDialogue() != null && (dialogue.isEmpty() || dialogue.containsKey(character))) {
-                text.add(shot.getDialogue());
+            if (!dialogue.containsKey(character) || characters.size() == 1) {
+                text.addAll(residual);
             }
             if (report != null && report.getViolatedDimensionsJson() != null && binding != null
                     && dialogue.containsKey(character)
@@ -214,8 +215,30 @@ class CharacterDrift {
         return variants.selectOne(query.orderByDesc("from_episode", "from_scene", "id").last("LIMIT 1"));
     }
 
+    // 汇总台词可能重复分轨内容。按最长原句优先认领，同一句在音轨和表演谱出现多次也只扣除一次。
+    static List<String> unassigned(String summary, Map<Long, List<String>> dialogue) {
+        if (summary == null || summary.isBlank()) {
+            return List.of();
+        }
+        var fragments = new ArrayList<>(List.of(summary));
+        var claimed = dialogue.values().stream().flatMap(List::stream).map(String::strip).distinct()
+                .sorted(Comparator.comparingInt(String::length).reversed().thenComparing(Comparator.naturalOrder())).toList();
+        for (var line : claimed) {
+            for (int i = 0; i < fragments.size(); i++) {
+                var fragment = fragments.get(i);
+                int at = fragment.indexOf(line);
+                if (at >= 0) {
+                    fragments.set(i, fragment.substring(0, at));
+                    fragments.add(i + 1, fragment.substring(at + line.length()));
+                    break;
+                }
+            }
+        }
+        return fragments.stream().filter(fragment -> !fragment.isBlank()).toList();
+    }
+
     private void add(Map<Long, List<String>> dialogue, Long speaker, String line) {
-        if (speaker != null && line != null) {
+        if (speaker != null && line != null && !line.isBlank()) {
             dialogue.computeIfAbsent(speaker, unused -> new ArrayList<>()).add(line);
         }
     }

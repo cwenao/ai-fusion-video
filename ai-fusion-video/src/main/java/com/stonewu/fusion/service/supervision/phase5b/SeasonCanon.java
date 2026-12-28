@@ -56,7 +56,7 @@ class SeasonCanon {
                   GoldenDriftAuditEntity golden, SeriesInheritance.Source series) {
     }
 
-    record Destination(long project, StudioOwner owner, long creator) {
+    private record Destination(long project, StudioOwner owner, long creator) {
     }
 
     record Prepared(Source data, String digest, Map<String, String> bindings, Set<Key> keys, ObjectNode golden) {
@@ -218,8 +218,8 @@ class SeasonCanon {
             variant.setProjectId(target);
             variant.setCharacterAssetId(asset(source, destination, variant.getCharacterAssetId(), bindings));
             variant.setPropAssetIdsJson(props(source, destination, variant.getPropAssetIdsJson(), bindings));
+            variant.setToEpisode(transfer.inheritedEnd(variant.getFromEpisode(), variant.getToEpisode()));
             variant.setFromEpisode(entry.getEpisodeNumber());
-            variant.setToEpisode(transfer.end());
             variant.setToScene(9999);
             variant.setFromScene(1);
             variant.setVersion(0);
@@ -365,7 +365,7 @@ class SeasonCanon {
         asset(source, destination, ref.targetId(), bindings);
     }
 
-    String props(long source, Destination destination, String raw, Map<String, String> bindings) {
+    private String props(long source, Destination destination, String raw, Map<String, String> bindings) {
         if (raw == null) {
             return null;
         }

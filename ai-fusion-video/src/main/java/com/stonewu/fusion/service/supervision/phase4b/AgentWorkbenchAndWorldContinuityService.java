@@ -932,7 +932,8 @@ public class AgentWorkbenchAndWorldContinuityService {
         boolean haltAutopilot = false;
         if (hardRisk || composite >= tripThreshold) {
             alertLevel = "CIRCUIT_TRIP";
-            haltAutopilot = true;
+            // 仅评分超阈允许选择告警不停驾，泄密、换声和道具错位不可豁免。
+            haltAutopilot = hardRisk || !Boolean.FALSE.equals(req.haltAutopilotOnTrip());
         } else if (composite >= warnThreshold) {
             alertLevel = "WARN";
         } else {

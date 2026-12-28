@@ -192,7 +192,7 @@ enum McpProjectTool {
     WORKBENCH_COMMIT_STAGE(true, "校验工序门禁核对单后提交或中止工作台会话并安全释放目标租约"),
     WORLD_STATE_DELTA_APPLY(true, "应用单集世界状态变更 delta 并确定性计算 EXIT 快照与 SHA-256 指纹"),
     WORLD_STATE_CONTINUITY_GATE(false, "校验跨集 Ep(N).EXIT 与 Ep(N+1).ENTRY 连续性，硬拦截道具复活、伤势重置与空间瞬移"),
-    GOLDEN_DRIFT_EVALUATE(true, "事务外对比第 1 集黄金基准帧与当前集直方图/外观/口癖漂移，超阈自动熔断自动驾驶"),
+    GOLDEN_DRIFT_EVALUATE(true, "按角色核对分集漂移，评分超阈默认停驾，泄密、换声和道具错位强制停驾"),
     DEAD_END_MEMORY_RECORD_OR_LIST(true, "按作用域与失败签名去重累加死胡同避坑记忆，或查询有效避坑指令列表"),
     EXECUTIVE_BRIEF_GENERATE_OR_GET(true, "基于修订历史、死胡同记忆、预算池与模型胜率生成总导演 10 秒拍板简报与 3 方案卡"),
     EXECUTIVE_BRIEF_CHOOSE_OPTION(true, "拍板选定 10 秒简报方案卡并同事务裁定 Decision Inbox、生成处方或豁免令牌"),
