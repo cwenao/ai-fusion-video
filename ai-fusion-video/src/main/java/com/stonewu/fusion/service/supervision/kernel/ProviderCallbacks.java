@@ -1,0 +1,92 @@
+package com.stonewu.fusion.service.supervision.kernel;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.common.security.crypto.CredentialCipher;
+import com.stonewu.fusion.entity.system.SystemConfig;
+import com.stonewu.fusion.entity.supervision.ProviderCallbackDedupe;
+import com.stonewu.fusion.mapper.supervision.ProviderCallbackDedupeMapper;
+import com.stonewu.fusion.mapper.system.SystemConfigMapper;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.supervision.phase2b.WebhookUrlValidator;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.time.LocalDateTime;
+
+@Service
+@RequiredArgsConstructor
+public class ProviderCallbacks {
+    private final ChargeLedgerService charges;
+    private final ProviderCallbackDedupeMapper receipts;
+    private final SystemConfigMapper settings;
+    private final CredentialCipher cipher;
+    private final ProviderBilling billing;
+    private final CanvasJson json;
+
+    public record Notice(String callbackId, String submissionKey, ChargeLedgerService.Bill bill) {
+    }
+
+    public Notice verify(String provider, long timestamp, String signature, String raw) {
+        long now = Instant.now().getEpochSecond();
+        if (!provider.matches("api-[1-9][0-9]{0,18}") || timestamp < now - 300 || timestamp > now + 300
+                || raw.length() > 16384 || !signature.matches("sha256=[0-9a-f]{64}")) {
+            throw denied();
+        }
+        String key = "provider_callback_" + provider + "_secret";
+        var row = settings.selectOne(Wrappers.<SystemConfig>lambdaQuery().eq(SystemConfig::getConfigKey, key));
+        if (row == null || !key.equals(row.getConfigKey()) || row.getConfigValue() == null
+                || !row.getConfigValue().startsWith("enc:v1:")) {
+            throw denied();
+        }
+        String secret = cipher.read(row.getConfigValue());
+        String expected = WebhookUrlValidator.signHmacSha256(secret, provider + "." + timestamp + "." + raw);
+        if (secret.isBlank() || !MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII),
+                signature.getBytes(StandardCharsets.US_ASCII))) {
+            throw denied();
+        }
+        var notice = json.read(raw, Notice.class);
+        if (notice == null || notice.callbackId() == null || !notice.callbackId().matches("[A-Za-z0-9._:-]{1,128}")
+                || notice.submissionKey() == null || notice.submissionKey().isBlank() || notice.bill() == null) {
+            throw new BusinessException(400, "请核对回调编号和账单");
+        }
+        return notice;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public boolean accept(String provider, Notice notice) {
+        charges.lockDispatch();
+        var order = charges.find(notice.submissionKey());
+        if (order == null || !provider.equals(order.getProviderCode())
+                || !notice.submissionKey().equals(order.getSubmissionKey())) {
+            throw denied();
+        }
+        var found = receipts.selectOne(Wrappers.<ProviderCallbackDedupe>lambdaQuery()
+                .eq(ProviderCallbackDedupe::getProviderCode, provider)
+                .eq(ProviderCallbackDedupe::getCallbackId, notice.callbackId()));
+        String digest = json.hash(notice);
+        if (found != null) {
+            if (!digest.equals(found.getPayloadDigest())) {
+                throw new BusinessException(409, "回调编号已关联其他账单");
+            }
+            return false;
+        }
+        var record = new ProviderCallbackDedupe();
+        record.setProviderCode(provider);
+        record.setCallbackId(notice.callbackId());
+        record.setSubmissionKey(order.getSubmissionKey());
+        record.setPayloadDigest(digest);
+        record.setReceivedAt(LocalDateTime.now());
+        receipts.insert(record);
+        billing.confirm(order.getProjectId(), order.getSubmissionKey(), notice.bill());
+        return true;
+    }
+
+    private BusinessException denied() {
+        return new BusinessException(403, "供应商回调校验失败");
+    }
+}

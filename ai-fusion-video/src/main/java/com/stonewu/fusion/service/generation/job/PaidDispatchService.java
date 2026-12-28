@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.phase5a.ProviderHealthWindow;
+import com.stonewu.fusion.service.supervision.kernel.AuthoritativePricingService;
 import com.stonewu.fusion.service.ai.model.AiModelMetadataResolver;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -7,7 +9,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import com.stonewu.fusion.service.mcp.McpProjectCredentials;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
-import java.math.RoundingMode;
 import com.stonewu.fusion.service.generation.ProjectMediaVersions;
 import java.math.BigDecimal;
 import java.util.stream.Collectors;
@@ -59,6 +60,17 @@ public class PaidDispatchService {
     private ShotExecutionCompiler executionCompiler;
 
     private final ObjectProvider<McpProjectCredentials> credentials;
+    private final ProviderHealthWindow health;
+    private final AuthoritativePricingService pricing;
+
+    public void acquire(GenerationSubmission submission, String prompt) {
+        health.acquire(submission.apiConfigId(), prompt);
+    }
+
+    public void outcome(GenerationSubmission submission, Throwable failure) {
+        health.outcome(submission.apiConfigId(), failure);
+    }
+
     private final ProjectBudgetMapper budgets;
     private final GenerationAttemptRepository attempts;
     private final ChargeLedgerService charges;
@@ -474,6 +486,7 @@ public class PaidDispatchService {
     }
 
     public void reserveFrame(GenerationSubmission submission, RemoteGenerationJob job) {
+        health.checkChannel(submission.apiConfigId());
         reserve(submission, job, beforeSend(submission, job), false);
     }
 
@@ -500,21 +513,24 @@ public class PaidDispatchService {
         if (binding.has("plans")) {
             BigDecimal maxPrice = BigDecimal.ZERO;
             for (var plan : binding.path("plans")) {
-                var quote = json.read(plan.path("frozenQuoteJson").asText(), JsonNode.class);
-                BigDecimal price = quote.path("unitPrice").decimalValue();
+                var frozen = json.read(plan.path("frozenQuoteJson").asText(), JsonNode.class);
+                BigDecimal price = frozen.path(frozen.has("baseUnitPrice") ? "baseUnitPrice" : "unitPrice").decimalValue();
                 if (price.signum() <= 0) {
                     maxPrice = BigDecimal.ZERO;
                     break;
                 }
                 maxPrice = maxPrice.max(price);
             }
-            unit = maxPrice.multiply(binding.path("duration").decimalValue());
+            unit = maxPrice;
         }
-        var amount = unit.multiply(BigDecimal.valueOf(job.itemIds().size())).setScale(0, RoundingMode.CEILING);
-        Integer bound = amount.signum() > 0 && amount.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) <= 0
-                ? amount.intValueExact() : null;
+        boolean timed = binding.has("plans");
+        BigDecimal quantity = BigDecimal.valueOf(job.itemIds().size());
+        if (timed) {
+            quantity = quantity.multiply(binding.path("duration").decimalValue());
+        }
+        var quote = pricing.quote(submission.model(), submission.kind().name(), timed ? "second" : "item", unit, quantity);
         var intent = new ChargeLedgerService.Intent(submission.projectId(), runId, epoch, job.id(), target,
-                submission.kind().name(), bound, submission.userId());
+                submission.kind().name(), quote.upperBound(), submission.userId(), quote);
         if (begin) {
             charges.reserveAndBegin(intent, binding.path("prepaidRun").textValue(), covered);
         } else {

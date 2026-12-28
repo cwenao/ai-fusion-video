@@ -45,6 +45,10 @@ public final class CredentialCipher {
         return (capacity - 24) / 4 * 3 - 16;
     }
 
+    public boolean writeEnabled() {
+        return writeEnabled;
+    }
+
     public String write(String value) {
         if (value == null) {
             return null;

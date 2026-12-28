@@ -1,5 +1,7 @@
 package com.stonewu.fusion.controller.supervision.phase2b;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeReviewService;
+import com.stonewu.fusion.service.generation.audio.DialogueAuditions;
 import com.stonewu.fusion.mapper.supervision.BlindLabelMapper;
 import com.stonewu.fusion.service.supervision.BoundedSelfHealService;
 import com.stonewu.fusion.entity.supervision.SelfHealCandidate;
@@ -91,6 +93,23 @@ public class Phase2bSupervisionController {
     private final ProductionRunRuntimeService runRuntimeService;
     private final RunEpochService epochs;
     private final ChargeLedgerService charges;
+    private final DialogueAuditions auditions;
+    private final ChargeReviewService reviews;
+
+    @GetMapping("/charges/{submissionKey}/review")
+    public CommonResult<ChargeReviewService.Detail> review(@PathVariable Long projectId, @PathVariable String submissionKey) {
+        return CommonResult.success(reviews.detail(projectId, submissionKey));
+    }
+
+    @PostMapping("/charges/{submissionKey}/verify")
+    public CommonResult<ChargeLedgerService.Bill> verify(@PathVariable Long projectId, @PathVariable String submissionKey) {
+        return CommonResult.success(reviews.verify(projectId, submissionKey));
+    }
+
+    @PostMapping("/tts/auditions")
+    public CommonResult<Long> approveVoice(@PathVariable Long projectId, @RequestBody DialogueAuditions.Approval request) {
+        return CommonResult.success(auditions.approve(projectId, request));
+    }
     private final ReactiveEventOutboxService eventOutboxService;
     private final TrajectoryLedgerService trajectoryLedgerService;
     private final ShotRecipeFlywheelService recipeFlywheelService;

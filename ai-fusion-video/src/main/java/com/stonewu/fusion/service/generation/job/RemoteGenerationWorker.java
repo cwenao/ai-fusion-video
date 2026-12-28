@@ -1,5 +1,10 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.generation.transport.GenerationHttpClients;
+import com.stonewu.fusion.service.ai.comfyui.ComfyUiTiming;
+import com.stonewu.fusion.service.ai.comfyui.ComfyUiWorkflowService;
+import com.stonewu.fusion.service.supervision.phase5a.ProviderTraffic;
+import java.time.Instant;
 import com.stonewu.fusion.service.supervision.kernel.ProviderBilling;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -140,12 +145,23 @@ public class RemoteGenerationWorker {
                 return;
             }
             ApiConfig api = models.forExecution(submission);
+            var timing = ComfyUiWorkflowService.PLATFORM.equals(api.getPlatform())
+                    ? ComfyUiTiming.of(submission.model()) : null;
+            if (timing != null && !job.phase().equals("INGESTING")
+                    && timing.remaining(job.createdAt(), jobs.now()) <= 0) {
+                if (!preparing && job.projectId() != null) {
+                    billing.verify(api, submission.model().getConfig(), job.id(), true);
+                }
+                lifecycle.fail(claim, preparing ? "FAILED" : "UNKNOWN_SUBMISSION", "COMFY_TIMEOUT",
+                        "ComfyUI 工作流已超时，请核对原任务");
+                return;
+            }
             if (preparing) {
                 production.beforeSend(submission);
                 submit(job, submission, api);
                 job = jobs.get(job.id());
                 if (job.phase().equals("POLLING")) {
-                    jobs.waitForNextPoll(claim, 2, "POLLING", null, null);
+                    waitPending(initial, timing, 2);
                     return;
                 }
             } else if (job.phase().equals("SUBMITTING")) {
@@ -165,7 +181,7 @@ public class RemoteGenerationWorker {
                     attempts.acknowledge(attempt.id(), GenerationProviderReceipt.accepted(attempt.providerTaskId()));
                     job = attempts.applyReceipt(claim);
                     if (result.state() == RemoteGenerationResult.State.PENDING) {
-                        jobs.waitForNextPoll(claim, result.nextPollSeconds(), "POLLING", null, null);
+                        waitPending(initial, timing, result.nextPollSeconds());
                         return;
                     }
                     jobs.remoteResult(claim, result);
@@ -180,7 +196,7 @@ public class RemoteGenerationWorker {
                 }
                 var result = query(job, submission, api);
                 if (result.state() == RemoteGenerationResult.State.PENDING) {
-                    jobs.waitForNextPoll(claim, result.nextPollSeconds(), "POLLING", null, null);
+                    waitPending(initial, timing, result.nextPollSeconds());
                     return;
                 }
                 jobs.remoteResult(claim, result);
@@ -210,6 +226,14 @@ public class RemoteGenerationWorker {
         }
     }
 
+    private void waitPending(RemoteGenerationJob job, ComfyUiTiming timing, int seconds) {
+        if (timing != null) {
+            long remaining = timing.remaining(job.createdAt(), jobs.now());
+            seconds = (int) Math.clamp(Math.ceilDiv(remaining, 1000), 1, timing.seconds());
+        }
+        jobs.waitForNextPoll(job.claim(), seconds, "POLLING", null, null);
+    }
+
     private void submit(RemoteGenerationJob job, GenerationSubmission submission, ApiConfig api) {
         log.debug("生成请求开始准备: jobId={}, kind={}, model={}, protocol={}", job.id(), submission.kind(),
                 submission.model().getCode(), submission.model().getModelProtocol());
@@ -227,19 +251,24 @@ public class RemoteGenerationWorker {
         }
         try (prepared) {
             verifyBeforeSubmission(job, submission);
+            paidDispatch.acquire(submission, job.input().path("prompt").asText());
             var attempt = paidDispatch.beginSubmission(submission, job, prepared.intent());
             log.debug("生成请求开始提交: jobId={}, attemptId={}", job.id(), attempt.id());
             GenerationProviderReceipt receipt;
             try {
-                receipt = job.projectId() == null ? prepared.submit()
-                        : ProviderBilling.submit(api, job.id(), prepared::submit);
+                var submitting = job;
+                receipt = GenerationHttpClients.scheduled(() -> submitting.projectId() == null ? prepared.submit()
+                        : ProviderBilling.submit(api, submitting.id(), prepared::submit));
             } catch (RuntimeException failure) {
+                paidDispatch.outcome(submission, failure);
                 // 配置已核验且确实进入传输才查单。预分配任务号由原轮询协议确认。
                 if (job.projectId() != null && attempt.providerTaskId() == null) {
                     billing.verify(api, submission.model().getConfig(), job.id(), true);
                 }
                 throw failure;
             }
+            boolean rejected = receipt.result() != null && receipt.result().state() == RemoteGenerationResult.State.FAILED;
+            paidDispatch.outcome(submission, rejected ? new IllegalStateException("供应商拒绝请求") : null);
             log.debug("生成请求已收到响应: jobId={}, attemptId={}, responseType={}", job.id(), attempt.id(),
                     receipt.result() == null ? "异步受理" : "同步结果");
             attempts.acknowledge(attempt.id(), receipt);
@@ -263,6 +292,18 @@ public class RemoteGenerationWorker {
     }
 
     private RemoteGenerationResult query(RemoteGenerationJob job, GenerationSubmission submission, ApiConfig api) {
+        paidDispatch.acquire(submission, "");
+        try {
+            var result = GenerationHttpClients.scheduled(() -> queryRemote(job, submission, api));
+            paidDispatch.outcome(submission, null);
+            return result;
+        } catch (RuntimeException failure) {
+            paidDispatch.outcome(submission, failure);
+            throw failure;
+        }
+    }
+
+    private RemoteGenerationResult queryRemote(RemoteGenerationJob job, GenerationSubmission submission, ApiConfig api) {
         log.debug("查询生成进度: jobId={}, phase={}, pollAttempts={}", job.id(), job.phase(), job.pollAttempts());
         if (submission.kind() == GenerationKind.IMAGE) {
             return imageProtocols.resolve(submission.model(), api)
@@ -284,6 +325,13 @@ public class RemoteGenerationWorker {
     private void handleFailure(RemoteGenerationJob.Claim claim, Exception failure) {
         try {
             var current = jobs.get(claim.id());
+            int retry = failure instanceof ProviderTraffic.Deferred deferred
+                    ? deferred.seconds : ProviderTraffic.retrySeconds(failure, Instant.now());
+            if (retry > 0) {
+                // SUBMITTING 仍只恢复原回执或查单，绝不回到准备阶段。
+                jobs.waitForNextPoll(claim, retry, current.phase(), "PROVIDER_BACKOFF", "渠道繁忙，已延后查询");
+                return;
+            }
             String code = switch (failure) {
                 case GenerationJobException known -> known.getErrorCode();
                 case MediaException media -> media.getErrorCode();

@@ -93,10 +93,14 @@ public class ApiConfigService {
             throw new BusinessException(400, "清空凭据时不能同时填写新值");
         }
         ApiConfig original = apiConfigMapper.selectById(id);
-        ApiConfig config = decode(original);
-        if (config == null) {
+        if (original == null) {
             throw new BusinessException(404, "API配置不存在");
         }
+        // 显式替换的列无需解密旧值。其余列仍必须通过解密和渠道校验。
+        ApiConfig config = decode(original.toBuilder()
+                .apiKey(apiKey != null || clearApiKey ? null : original.getApiKey())
+                .appSecret(appSecret != null || clearAppSecret ? null : original.getAppSecret())
+                .proxyPassword(proxyPassword != null || clearProxyPassword ? null : original.getProxyPassword()).build());
         String effectivePlatform = platform != null ? platform : config.getPlatform();
         if (name != null) {
             config.setName(name);
@@ -163,10 +167,13 @@ public class ApiConfigService {
         validateConnection(config);
         config.setApiUrl(normalizeApiUrl(effectivePlatform, config.getApiUrl()));
         CodexLocalAgent.validateConfig(config);
-        // 留空列不进入 SET，避免并发修改名称时覆盖另一位管理员刚更新的密钥。
-        config.setApiKey(apiKey == null ? null : cipher.write(config.getApiKey()));
-        config.setAppSecret(appSecret == null ? null : cipher.write(config.getAppSecret()));
-        config.setProxyPassword(proxyPassword == null ? null : cipher.write(config.getProxyPassword()));
+        // 只回填明文，锁内比对完整快照，避免覆盖并发更新。
+        config.setApiKey(apiKey == null
+                ? retained(original.getApiKey(), "API 密钥", 512) : cipher.write(config.getApiKey()));
+        config.setAppSecret(appSecret == null
+                ? retained(original.getAppSecret(), "应用密钥", 65535) : cipher.write(config.getAppSecret()));
+        config.setProxyPassword(dropProxyPassword ? null : proxyPassword == null
+                ? retained(original.getProxyPassword(), "代理密码", 255) : cipher.write(config.getProxyPassword()));
         new TransactionTemplate(transactions).executeWithoutResult(statusValue -> {
             if (!original.equals(apiConfigMapper.selectByIdForUpdate(id))) {
                 throw new BusinessException(409, "API 配置已变化，请重新加载后保存");
@@ -192,6 +199,10 @@ public class ApiConfigService {
                 .set(ApiConfig::getProviderSetupKey, null));
         apiConfigMapper.deleteById(id);
         evictModelCaches();
+    }
+
+    private String retained(String value, String label, int capacity) {
+        return value == null || value.startsWith("enc:") ? null : ConfigSecrets.retain(cipher, value, label, capacity);
     }
 
     public ApiConfig getById(Long id) {

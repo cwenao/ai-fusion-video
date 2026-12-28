@@ -1,7 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
 import com.stonewu.fusion.service.supervision.ComplianceLexicon;
-import com.stonewu.fusion.service.ai.google.GoogleAudioProtocol;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import com.stonewu.fusion.service.generation.job.PaidDispatchService;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
@@ -10,7 +9,6 @@ import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import cn.hutool.core.bean.BeanUtil;
 import com.stonewu.fusion.common.BusinessException;
-import com.stonewu.fusion.service.ai.google.GoogleModelFamily;
 import com.stonewu.fusion.entity.generation.AudioTask;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
@@ -117,7 +115,7 @@ public class AudioTaskService {
         task.setModelName(model.getName());
         var snapshot = BeanUtil.copyProperties(model, AiModel.class);
         var config = capabilities.getMergedModelConfig(model);
-        GoogleAudioProtocol.requireVoiceReference(model, request.input(), config);
+        DialogueTtsProvider.validate(api, model, request.input(), config);
         snapshot.setConfig(config.toString());
         snapshot.setCapabilityPresetCode(null);
         task.setModelSnapshotJson(json.write(snapshot));
@@ -157,13 +155,10 @@ public class AudioTaskService {
             throw new BusinessException("请选择已启用的模型");
         }
         var api = configs.getById(model.getApiConfigId());
-        if (api == null || !Integer.valueOf(1).equals(api.getStatus()) || !GoogleModelFamily.googlePlatform(api.getPlatform())) {
-            throw new BusinessException("请选择已启用的 Google 渠道");
+        if (api == null || !Integer.valueOf(1).equals(api.getStatus())) {
+            throw new BusinessException("请选择已启用的配音渠道");
         }
-        Integer type = GoogleModelFamily.type(model.getCode());
-        if (!Integer.valueOf(4).equals(type) || !type.equals(model.getModelType())) {
-            throw new BusinessException("请选择音频生成模型");
-        }
+        DialogueTtsProvider.requireModel(api, model);
         return new Channel(model, api);
     }
 

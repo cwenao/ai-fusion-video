@@ -98,9 +98,8 @@ public class GoogleNativeApi {
             String body = response.body() == null ? "" : response.body().string();
             if (!response.isSuccessful()) {
                 var failure = GenerationProviderFailure.http(response.code(), body);
-                String diagnostic = failure.reason().replaceAll("AIza[A-Za-z0-9_-]+|AQ\\.[A-Za-z0-9_.-]+", "[凭据已隐藏]");
-                log.warn("Google 请求失败: status={}, reason={}", response.code(), diagnostic);
-                throw GenerationProviderFailure.http(response.code(), GoogleRequestErrors.message(response.code(), failure.reason()));
+                log.warn("Google 请求失败: status={}", response.code());
+                throw GenerationProviderFailure.http(response.code(), GoogleRequestErrors.message(response.code(), failure.reason()), response.header("Retry-After"));
             }
             if (!JSONUtil.isTypeJSONObject(body)) {
                 throw new BusinessException("Google 返回的结果无法读取，请重试");

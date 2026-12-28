@@ -1,5 +1,11 @@
 package com.stonewu.fusion.service.supervision.kernel;
 
+import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.entity.ai.AiModel;
+import java.math.BigDecimal;
+import com.stonewu.fusion.service.supervision.kernel.AuthoritativePricingService.Quote;
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
 import java.util.List;
 import java.util.Collections;
 import java.util.HashSet;
@@ -32,6 +38,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class ChargeLedgerService {
     public static final String UNKNOWN = "FROZEN_UNKNOWN_CHARGE";
+    private final AuthoritativePricingService pricing;
     private final ChargeReservationMapper ledger;
     private final ChargeReconciliationMapper reconciliations;
     private final ExecutionCoordinationMapper coordination;
@@ -42,10 +49,15 @@ public class ChargeLedgerService {
     private final ProjectBudgetMapper pools;
     private final ComputeLedgerMapper credits;
     private final ObjectProvider<UserService> users;
+    private final ObjectProvider<CanvasAccessPolicy> access;
     private final CanvasJson json;
 
     public record Intent(long projectId, Long runId, Long runEpoch, String submissionKey, String targetKey,
-                         String modality, Integer quoteUpperBound, long actorId) {
+                         String modality, Integer quoteUpperBound, long actorId, Quote quote) {
+        public Intent(long projectId, Long runId, Long runEpoch, String submissionKey, String targetKey,
+                      String modality, Integer quoteUpperBound, long actorId) {
+            this(projectId, runId, runEpoch, submissionKey, targetKey, modality, quoteUpperBound, actorId, null);
+        }
     }
 
     public record Bill(String externalBillingId, int actualUnits, String terminalState) {
@@ -159,7 +171,11 @@ public class ChargeLedgerService {
                     || !Objects.equals(existing.getRunId(), intent.runId())
                     || !Objects.equals(existing.getRunEpoch(), intent.runEpoch())
                     || !existing.getModality().equals(intent.modality())
-                    || !existing.getQuoteUpperBound().equals(intent.quoteUpperBound())) {
+                    || (intent.quote() == null && !existing.getQuoteUpperBound().equals(intent.quoteUpperBound()))
+                    || (intent.quote() != null && existing.getProviderCode() != null
+                    && (!existing.getProviderCode().equals(intent.quote().provider())
+                    || !existing.getSpecKey().equals(intent.quote().spec())
+                    || existing.getPricingQuantity().compareTo(intent.quote().quantity()) != 0))) {
                 throw frozen();
             }
             return existing;
@@ -201,6 +217,12 @@ public class ChargeLedgerService {
         }
         row.setModality(intent.modality());
         row.setQuoteUpperBound(quote);
+        if (intent.quote() != null) {
+            row.setProviderCode(intent.quote().provider());
+            row.setSpecKey(intent.quote().spec());
+            row.setBaseUnitPrice(intent.quote().base());
+            row.setPricingQuantity(intent.quote().quantity());
+        }
         row.setAmountUpperBoundProven(true);
         row.setPrepaidRun(used > 0 ? prepaidRun : null);
         row.setPrepaidUnits(used);
@@ -316,10 +338,11 @@ public class ChargeLedgerService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ChargeReservation reconcile(long project, String key, Reconciliation audit, ExecutionPrincipal principal) {
         lockDispatch();
-        if (principal.credentialId() != null || SecurityUtils.requireCurrentUserId() != principal.userId()
+        if (PrincipalScope.current() != null || principal.credentialId() != null || SecurityUtils.requireCurrentUserId() != principal.userId()
                 || !users.getObject().isAdmin(principal.userId())) {
             throw new SupervisionException(403, "ACCESS_DENIED", "请联系管理员核账", Map.of());
         }
+        access.getObject().requireProject(project, new CanvasActor(principal.userId(), principal.teamId()));
         if (audit == null || audit.evidence() == null || audit.evidence().isBlank() || audit.evidence().length() > 512
                 || audit.note() == null || audit.note().isBlank() || audit.note().length() > 512) {
             throw SupervisionException.invalid("请填写核账凭据与备注");
@@ -387,6 +410,7 @@ public class ChargeLedgerService {
         row.setUpdatedAt(LocalDateTime.now());
         ledger.updateById(row);
         update(pool, total);
+        pricing.observe(row);
         return row;
     }
 
@@ -406,11 +430,24 @@ public class ChargeLedgerService {
         row.setReviewedBy(actor);
     }
 
+    public Intent audioIntent(long project, String key, String target, long actor, Long runId, Long epoch,
+                              AiModel model, Integer base) {
+        var quote = pricing.quote(model, "AUDIO", "request", BigDecimal.valueOf(base == null ? 0 : base), BigDecimal.ONE);
+        return new Intent(project, runId, epoch, key, target, "AUDIO", quote.upperBound(), actor, quote);
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
     public void startAudio(long project, String key, String target, long actor, Long runId, Long epoch) {
         lockDispatch();
         var pool = pools.ensurePool(project);
         reserveAndBegin(new Intent(project, runId, epoch, key, target, "AUDIO", pool.getAudioQuoteUpperBound(), actor), null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
+    public void startAudio(long project, String key, String target, long actor, Long runId, Long epoch, AiModel model) {
+        lockDispatch();
+        var pool = pools.ensurePool(project);
+        reserveAndBegin(audioIntent(project, key, target, actor, runId, epoch, model, pool.getAudioQuoteUpperBound()), null);
     }
 
     public List<ChargeReservation> recent(long project, Long beforeId) {

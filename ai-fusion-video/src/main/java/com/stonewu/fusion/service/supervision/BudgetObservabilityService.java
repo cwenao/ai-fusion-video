@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.service.supervision.kernel.AuthoritativePricingService;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -52,7 +53,7 @@ import java.util.function.Supplier;
 @Service
 @RequiredArgsConstructor
 public class BudgetObservabilityService {
-    public static final int DEFAULT_IMAGE_COST = 10;
+    public static final int DEFAULT_IMAGE_COST = AuthoritativePricingService.IMAGE;
     @Autowired
     private ApprovalDependencyDigestService dependencies;
 
@@ -110,6 +111,7 @@ public class BudgetObservabilityService {
 
     @Transactional(rollbackFor = Exception.class)
     public ProjectBudgetEntity getOrCreateBudget(Long projectId) {
+        charges.lockDispatch();
         ProjectBudgetEntity existing = budgetMapper.selectOne(
                 Wrappers.<ProjectBudgetEntity>lambdaQuery().eq(ProjectBudgetEntity::getProjectId, projectId));
         if (existing != null) {
@@ -121,7 +123,7 @@ public class BudgetObservabilityService {
                 .warningThresholdPct(80)
                 .consumedUnits(0)
                 .imageUnitCost(DEFAULT_IMAGE_COST)
-                .videoUnitCost(50)
+                .videoUnitCost(AuthoritativePricingService.VIDEO)
                 .imageRuns(0)
                 .videoRuns(0)
                 .hardStopEnabled(1)
@@ -173,7 +175,12 @@ public class BudgetObservabilityService {
     }
 
     public BudgetStatus getBudgetStatus(Long projectId) {
-        ProjectBudgetEntity budget = getOrCreateBudget(projectId);
+        // 已存在的预算快照只读，首次建池走独立的短事务，避免内部调用绕过事务代理。
+        ProjectBudgetEntity budget = budgetMapper.selectOne(
+                Wrappers.<ProjectBudgetEntity>lambdaQuery().eq(ProjectBudgetEntity::getProjectId, projectId));
+        if (budget == null) {
+            budget = new TransactionTemplate(transactionManager).execute(status -> getOrCreateBudget(projectId));
+        }
         List<ComputeLedgerEntity> recent = ledgerMapper.selectList(
                 Wrappers.<ComputeLedgerEntity>lambdaQuery()
                         .eq(ComputeLedgerEntity::getProjectId, projectId)
@@ -185,6 +192,7 @@ public class BudgetObservabilityService {
     @Transactional(rollbackFor = Exception.class)
     public BudgetStatus updateBudgetConfig(Long projectId, Integer maxComputeUnits, Integer warningThresholdPct,
                                            Integer imageUnitCost, Integer videoUnitCost, Boolean hardStopEnabled) {
+        charges.lockDispatch();
         return updateBudgetConfig(projectId, maxComputeUnits, warningThresholdPct, imageUnitCost,
                 videoUnitCost, hardStopEnabled, null);
     }
@@ -192,6 +200,7 @@ public class BudgetObservabilityService {
     @Transactional(rollbackFor = Exception.class)
     public BudgetStatus updateBudgetConfig(Long projectId, Integer maxComputeUnits, Integer warningThresholdPct,
             Integer imageUnitCost, Integer videoUnitCost, Boolean hardStopEnabled, Integer audioQuoteUpperBound) {
+        charges.lockDispatch();
         ProjectBudgetEntity budget = lockBudgetForUpdate(projectId);
         if (audioQuoteUpperBound != null) {
             if (audioQuoteUpperBound <= 0) {
@@ -228,6 +237,7 @@ public class BudgetObservabilityService {
 
     @Transactional(rollbackFor = Exception.class)
     public BudgetStatus approveTopUp(Long projectId, int additionalUnits, Long actorId, String note) {
+        charges.lockDispatch();
         if (additionalUnits <= 0) {
             throw SupervisionException.invalid("追加算力单元数必须大于 0");
         }
@@ -275,7 +285,7 @@ public class BudgetObservabilityService {
         }
         charges.requireAvailable(budget, targets);
         int unitCost = "STORYBOARD_VIDEO".equalsIgnoreCase(operationType)
-                ? (budget.getVideoUnitCost() == null ? 50 : budget.getVideoUnitCost())
+                ? (budget.getVideoUnitCost() == null ? AuthoritativePricingService.VIDEO : budget.getVideoUnitCost())
                 : (budget.getImageUnitCost() == null ? DEFAULT_IMAGE_COST : budget.getImageUnitCost());
         int required = Math.multiplyExact(safeCount, unitCost);
         int consumed = budget.getConsumedUnits() == null ? 0 : budget.getConsumedUnits();
@@ -514,7 +524,7 @@ public class BudgetObservabilityService {
                 remaining,
                 pct,
                 budget.getImageUnitCost() == null ? DEFAULT_IMAGE_COST : budget.getImageUnitCost(),
-                budget.getVideoUnitCost() == null ? 50 : budget.getVideoUnitCost(),
+                budget.getVideoUnitCost() == null ? AuthoritativePricingService.VIDEO : budget.getVideoUnitCost(),
                 budget.getImageRuns() == null ? 0 : budget.getImageRuns(),
                 budget.getVideoRuns() == null ? 0 : budget.getVideoRuns(),
                 hardStop,

@@ -76,7 +76,12 @@ public class ProviderBilling {
         }
     }
 
-    private ChargeLedgerService.Bill lookup(ApiConfig api, String key) throws IOException {
+    void confirm(long project, String key, ChargeLedgerService.Bill bill) {
+        charges.settle(project, key, bill);
+    }
+
+    public ChargeLedgerService.Bill lookup(ApiConfig api, String key) throws IOException {
+        GenerationHttpClients.requireNoTransaction();
         var url = HttpUrl.get(api.getApiUrl()).newBuilder().addPathSegments("billing/submissions")
                 .addPathSegment(key).build();
         var request = new Request.Builder().url(url).header("Authorization", "Bearer " + api.getApiKey()).build();

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.entity.supervision;
 
+import java.math.BigDecimal;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -19,6 +20,10 @@ public class ChargeReservation {
     private String targetKey;
     private String coveredTargetsJson;
     private String modality;
+    private String providerCode;
+    private String specKey;
+    private BigDecimal pricingQuantity;
+    private BigDecimal baseUnitPrice;
     private Integer quoteUpperBound;
     private Integer actualUnits;
     private Boolean amountUpperBoundProven;

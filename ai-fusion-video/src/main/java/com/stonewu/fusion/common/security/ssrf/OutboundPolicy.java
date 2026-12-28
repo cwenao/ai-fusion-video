@@ -44,6 +44,16 @@ public final class OutboundPolicy {
     private final List<Network> networks = new ArrayList<>();
     private final List<Endpoint> endpoints = new ArrayList<>();
 
+    public static OutboundPolicy configured(String allowlist, String hosts) {
+        if (hosts.isBlank()) {
+            return new OutboundPolicy(allowlist);
+        }
+        if (hosts.contains("/")) {
+            throw new Denied();
+        }
+        return new OutboundPolicy(allowlist.isBlank() ? hosts : allowlist + "," + hosts);
+    }
+
     public OutboundPolicy(String allowlist) {
         this(allowlist, name -> List.of(InetAddress.getAllByName(name)));
     }

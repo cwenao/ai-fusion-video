@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.supervision.phase5a.ProviderTraffic;
+import java.time.Instant;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.common.BusinessException;
@@ -63,12 +65,17 @@ public class AudioTaskWorker {
 
     private void execute(AudioTask task) {
         try {
-            if (task.getOutputJson() != null) {
+            if ("VERIFYING".equals(task.getState())) {
+                runner.recover(task);
+                tasks.finish(task, "UNKNOWN", null, "未收到音频，请核对渠道账单");
+            } else if (task.getOutputJson() != null) {
                 tasks.finish(task, "COMPLETED", runner.save(task), null);
             } else {
                 dispatchGuard.requireOpen();
                 tasks.received(task, runner.submit(task));
             }
+        } catch (ProviderTraffic.Deferred deferred) {
+            tasks.defer(task, deferred.seconds, false);
         } catch (GoogleAudioProtocol.InvalidOutput failure) {
             tasks.finish(task, "NO_OUTPUT", null, failure.getMessage());
         } catch (GoogleRequestUncertainException failure) {
@@ -77,13 +84,18 @@ public class AudioTaskWorker {
             tasks.finish(task, "FAILED", null, task.getOutputJson() != null
                     ? "结果保存失败，可重试保存" : "参考素材无法读取，请重新选择");
         } catch (RuntimeException failure) {
+            int retry = ProviderTraffic.retrySeconds(failure, Instant.now());
+            if (retry > 0 && task.getOutputJson() == null && !"VERIFYING".equals(task.getState())) {
+                tasks.defer(task, retry, true);
+                return;
+            }
             var providerFailure = GenerationProviderFailure.find(failure);
             String message = providerFailure == null
                     ? failure instanceof BusinessException ? failure.getMessage()
                             : task.getOutputJson() != null ? "结果保存失败，可重试保存" : "音频生成未完成，请稍后重试"
                     : providerFailure.reason();
             tasks.finish(task, "FAILED", null, message);
-            log.warn("Google 音频生成失败: task={}, type={}", task.getId(), failure.getClass().getSimpleName());
+            log.warn("音频生成失败: task={}, type={}", task.getId(), failure.getClass().getSimpleName());
         } finally {
             active.remove(task.getId());
             slots.release();
