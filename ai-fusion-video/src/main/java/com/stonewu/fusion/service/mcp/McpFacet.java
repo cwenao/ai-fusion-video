@@ -14,12 +14,15 @@ record McpFacet(String profile, String role, String stage, List<String> active) 
     private static final Set<McpProjectTool> GUIDE = Set.of(WORK_CLAIM, WORK_SUBMIT, WORK_SUBSCRIBE,
             WORK_HANDOVER, TOOL_CATALOG, WORKSPACE_GET, GENERATION_GET, DECISION_LIST);
     private static final Set<McpProjectTool> COMMON = Set.of(GOVERNANCE_LEASE_RENEW,
-            GOVERNANCE_LEASE_RELEASE, WORKBENCH_COMMIT_STAGE, WORKBENCH_CHECKOUT);
+            GOVERNANCE_LEASE_RELEASE, WORKBENCH_COMMIT_STAGE, WORKBENCH_CHECKOUT, SEASON_DAG_NODE_COMPLETE,
+            MEDIA_GET);
+    private static final Set<String> UPLOAD_STAGES = Set.of("ASSET_ANCHOR", "VIDEO_PROMPT", "MASTER_RELEASE");
     private static final Set<McpProjectTool> DELEGATES = Set.of(GOVERNANCE_LEASE_ACQUIRE, WORKBENCH_CHECKOUT,
             EVENT_OUTBOX_PULL, EVENT_CURSOR_ACK, EVENT_SUBSCRIPTION_UPSERT, SEASON_DAG_CLAIM_NEXT, GOVERNANCE_LEASE_RENEW);
     private static final Map<String, String> ROLES = Map.of("WRITER", "SCRIPT", "ARTIST", "ASSET_ANCHOR",
             "STORYBOARD", "SHOT_PLAN", "PROMPTER", "VIDEO_PROMPT", "PRODUCER", "VIDEO_SUBMIT",
-            "REPAIR", "SURGICAL_REPAIR", "EDITOR", "MASTER_RELEASE");
+            "REPAIR", "SURGICAL_REPAIR", "EDITOR", "MASTER_RELEASE",
+            "ART", "ASSET_ANCHOR", "QC", "SURGICAL_REPAIR", "EDIT", "MASTER_RELEASE");
 
     static McpFacet parse(HttpServletRequest request, List<String> sessions) {
         var header = norm(request.getHeader("X-Fusion-Profile"));
@@ -61,7 +64,8 @@ record McpFacet(String profile, String role, String stage, List<String> active) 
 
     private static boolean stageAllows(String code, McpProjectTool tool) {
         return code.isEmpty() || STAGE_CURATED_TOOLS.containsKey(code)
-                && (GUIDE.contains(tool) || COMMON.contains(tool) || STAGE_CURATED_TOOLS.get(code).contains(tool.toolName()));
+                && (GUIDE.contains(tool) || COMMON.contains(tool) || tool == MEDIA_TRANSFER && UPLOAD_STAGES.contains(code)
+                || STAGE_CURATED_TOOLS.get(code).contains(tool.toolName()));
     }
 
     void require(Grant grant, McpProjectTool tool, String checkout) {

@@ -38,6 +38,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -261,6 +262,8 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
             assertThat(ticket.required("receiptDigest").asText()).hasSize(64);
             assertThat(data(call(second, j.project, "generation_get", Map.of("jobId", job)))
                     .at("/mediaResourceIds/0").asText()).isEqualTo(media);
+            assertThat(data(call(second, j.project, "media_get", Map.of("mediaResourceId", media)))
+                    .required("sha256").asText()).isEqualTo(Wave71bJourney.sha(Files.readAllBytes(frame)));
             denied(call(second, project(), "generation_get", Map.of("jobId", job)));
             denied(call(third, j.project, "generation_get", Map.of("jobId", job)));
             handovers.update(Wrappers.<AgentHandover>lambdaUpdate().eq(AgentHandover::getHandoverCode, code)

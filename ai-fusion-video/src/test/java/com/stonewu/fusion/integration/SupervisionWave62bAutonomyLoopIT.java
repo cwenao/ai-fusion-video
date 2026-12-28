@@ -586,6 +586,13 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
             var other = mcpCredentials.issue(Long.toString(project), actor, "另一凭证", McpProjectCredentials.READ_WRITE, 3600);
             assertThat(tool(other.token(), "fusion_generation_get", query).path("ok").asBoolean()).isFalse();
             assertThat(provenance.purpose(MediaReference.id(media))).isEqualTo(args.get("purpose"));
+            // 受理和生成是独立事实。两个不同的执行器都须在生成事务提交时投递真实产物。
+            var terminal = events.pullEvents(project, 0L, List.of("MEDIA_GENERATION_TERMINAL"), runId, null, 100)
+                    .events().stream().filter(event -> job.equals(event.payload().get("jobId"))).toList();
+            assertThat(terminal).singleElement().satisfies(event -> assertThat(event.payload())
+                    .containsEntry("terminalStatus", "SUCCEEDED")
+                    .containsEntry("modality", args == frame ? "IMAGE" : "AUDIO")
+                    .containsEntry("mediaResourceIds", List.of(MediaReference.id(media))));
             assertThatThrownBy(() -> provenance.requireFinal(media)).isInstanceOf(SupervisionException.class);
             assertThat(tool(all, operation, args).at("/data/jobId").asText()).isEqualTo(job);
             assertThat(accepted.path("nextAction").asText()).isEqualTo("WAIT_ASYNC");

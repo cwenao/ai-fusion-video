@@ -48,7 +48,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 
 #### 分块媒资和异步协作
 
-- 用 `profile=MEDIA` 发现 `fusion_media_transfer`。UPLOAD_INIT 提交 fileName、mimeType、totalBytes、sha256，按返回的 chunkSize 对原件分块。UPLOAD_CHUNK 按 transferId、从零起的 chunkIndex、Base64 data 上传。UPLOAD_COMPLETE 按 transferId 核验并登记。每个操作使用独立 requestId，同块重传内容须相同。单文件最多 95 MiB，会话一小时有效。
+- 用 `profile=MEDIA` 发现 `fusion_media_transfer`。在工作台中，资产、视频提示词、母带工序可分块上传，各工序均可读取托管媒体。UPLOAD_INIT 提交 fileName、mimeType、totalBytes、sha256，按返回的 chunkSize 对原件分块。UPLOAD_CHUNK 按 transferId、从零起的 chunkIndex、Base64 data 上传。UPLOAD_COMPLETE 按 transferId 核验并登记。每个操作使用独立 requestId，同块重传内容须相同。单文件最多 95 MiB，会话一小时有效。
 - 用 `fusion_media_get` 获取 byteSize、chunkCount、sha256。按 chunkIndex 或 `fusion://projects/{projectId}/media/{mediaResourceId}/chunks/{chunkIndex}` 取回全部字节，在上下文外拼装，复算 SHA-256 并用 ffprobe 验收。
 - `fusion_work_subscribe` 包装 `fusion_event_outbox_pull` 时可传 afterCursor、waitMs（最多 25000）。DISPATCH_PLAN_SETTLED 只表示派发结果，`MEDIA_GENERATION_TERMINAL` 记录媒体终态和产物，GENERATION_COMPLETED 是质检结论。按 agentRunId 关联派发回执，stage=GENERATION 表示生成结束，stage=WRITEBACK 表示已回填镜头或资产。游标过期后按 snapshot.generations 恢复任务，从 watermarkEventId 续读。
 - `fusion_work_claim` 包装 `fusion_season_dag_claim_next` 时可按 roleQueue 筛选。续期传 action=RENEW、nodeId、workerId、attempt、leaseEpoch、runEpoch 和顶层 leaseToken。交接使用 `fusion_work_handover` 的 CREATE、ACCEPT、GET、CANCEL，创建时带 taskRef、toRole、evidenceVersion、摘要字段与批次代次，可选 toPrincipalKey 和 ttlSeconds。其他动作传 handoverCode。接收方须在目标对应的工作台签收，签收后仅可在有效期内查询该任务。

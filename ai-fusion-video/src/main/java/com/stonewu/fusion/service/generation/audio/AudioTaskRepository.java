@@ -191,7 +191,6 @@ public class AudioTaskRepository {
         if (task.getProjectId() != null) {
             charges.accepted(task.getId());
         }
-        snapshots.audio(task, "INGESTING", null);
         var now = coordination.now();
         if (tasks.update(null, active(task).set(AudioTask::getState, "INGESTING")
                 .set(AudioTask::getOutputJson, json.write(output)).set(AudioTask::getNextPollAt, now)
@@ -199,6 +198,7 @@ public class AudioTaskRepository {
                 .set(AudioTask::getUpdateTime, now)) != 1) {
             throw new BusinessException(409, "音频任务租约已失效");
         }
+        snapshots.audio(task, "INGESTING", null);
     }
 
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
@@ -240,7 +240,11 @@ public class AudioTaskRepository {
                 .set(AudioTask::getResultJson, result == null ? null : json.write(result))
                 .set(AudioTask::getErrorMessage, error).set(AudioTask::getLeaseOwner, null)
                 .set(AudioTask::getLeaseUntil, null).set(AudioTask::getUpdateTime, coordination.now())) != 1) {
-            throw new BusinessException(409, "音频任务租约已失效");
+            // 独立任务失效回调沿用原有丢弃语义。项目任务须回滚同事务内的隔离与账务操作。
+            if (task.getProjectId() != null) {
+                throw new BusinessException(409, "音频任务租约已失效");
+            }
+            return;
         }
         snapshots.audio(task, state, result);
     }
