@@ -9,7 +9,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.AestheticMemoryEntity;
 import com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity;
-import com.stonewu.fusion.entity.supervision.phase2a.VlmCriticReportEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.ShotRecipeEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.AutonomyGovernancePolicyEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.ShotReferencePackEntity;
@@ -22,7 +21,6 @@ import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.supervision.AestheticMemoryMapper;
 import com.stonewu.fusion.mapper.supervision.TargetGovernanceMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper;
-import com.stonewu.fusion.mapper.supervision.phase2a.VlmCriticReportMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ShotRecipeMapper;
 import com.stonewu.fusion.mapper.supervision.phase3b.AutonomyGovernancePolicyMapper;
 import com.stonewu.fusion.mapper.supervision.phase4a.ShotReferencePackMapper;
@@ -35,6 +33,8 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.CanonicalTargetKey;
+import com.stonewu.fusion.service.supervision.ContinuityDecisionService;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.SupervisionPrincipalResolver;
@@ -81,6 +81,14 @@ import javax.imageio.ImageIO;
 public class AgentWorkbenchAndWorldContinuityService {
     @Autowired
     private WorkbenchEvidence stageEvidence;
+
+    private final CharacterDrift characterDrift;
+
+    @Autowired
+    private ChargeLedgerService charges;
+
+    @Autowired
+    private ContinuityDecisionService decisions;
 
     @Autowired
     private ApprovalDependencyDigestService dependencies;
@@ -158,6 +166,8 @@ public class AgentWorkbenchAndWorldContinuityService {
                     "fusion_autonomy_gate_evaluate"),
             "SURGICAL_REPAIR", List.of(
                     "fusion_self_heal",
+                    "fusion_critique_rule_query",
+                    "fusion_critique_rule_draft",
                     "fusion_attention_triage_build",
                     "fusion_canvas_redline_to_prescription",
                     "fusion_repair_annotate_and_compile",
@@ -205,7 +215,6 @@ public class AgentWorkbenchAndWorldContinuityService {
     private final BibleCharacterVariantMapper bibleVariantMapper;
     private final ShotRecipeMapper shotRecipeMapper;
     private final AestheticMemoryMapper aestheticMemoryMapper;
-    private final VlmCriticReportMapper vlmCriticMapper;
     private final StoryboardItemMapper storyboardItemMapper;
     private final ShotReferencePackMapper shotRefPackMapper;
     private final TableReadSessionMapper tableReadSessionMapper;
@@ -231,7 +240,7 @@ public class AgentWorkbenchAndWorldContinuityService {
             ObjectProvider<BibleCharacterVariantMapper> bibleVariantMapperProvider,
             ObjectProvider<ShotRecipeMapper> shotRecipeMapperProvider,
             ObjectProvider<AestheticMemoryMapper> aestheticMemoryMapperProvider,
-            ObjectProvider<VlmCriticReportMapper> vlmCriticMapperProvider,
+            CharacterDrift characterDrift,
             ObjectProvider<StoryboardItemMapper> storyboardItemMapperProvider,
             ObjectProvider<ShotReferencePackMapper> shotRefPackMapperProvider,
             ObjectProvider<TableReadSessionMapper> tableReadSessionMapperProvider,
@@ -254,7 +263,7 @@ public class AgentWorkbenchAndWorldContinuityService {
         this.bibleVariantMapper = getIfAvailable(bibleVariantMapperProvider);
         this.shotRecipeMapper = getIfAvailable(shotRecipeMapperProvider);
         this.aestheticMemoryMapper = getIfAvailable(aestheticMemoryMapperProvider);
-        this.vlmCriticMapper = getIfAvailable(vlmCriticMapperProvider);
+        this.characterDrift = characterDrift;
         this.storyboardItemMapper = getIfAvailable(storyboardItemMapperProvider);
         this.shotRefPackMapper = getIfAvailable(shotRefPackMapperProvider);
         this.tableReadSessionMapper = getIfAvailable(tableReadSessionMapperProvider);
@@ -403,7 +412,13 @@ public class AgentWorkbenchAndWorldContinuityService {
             List<String> dialogueLines,
             List<String> forbiddenPhrases,
             Double circuitTripThreshold,
-            Boolean haltAutopilotOnTrip) {
+            Boolean haltAutopilotOnTrip, Long episodeId, Long characterId) {
+        public EvaluateGoldenDriftRequest(Integer episodeNo, Integer baselineEpisodeNo, String baselineMediaId,
+                                          String candidateMediaId, Double identityFeatureDrift, List<String> dialogueLines,
+                                          List<String> forbiddenPhrases, Double circuitTripThreshold, Boolean haltAutopilotOnTrip) {
+            this(episodeNo, baselineEpisodeNo, baselineMediaId, candidateMediaId, identityFeatureDrift, dialogueLines,
+                    forbiddenPhrases, circuitTripThreshold, haltAutopilotOnTrip, null, null);
+        }
     }
 
     public record GoldenDriftAuditView(
@@ -858,6 +873,7 @@ public class AgentWorkbenchAndWorldContinuityService {
         if (req == null || req.episodeNo() == null || req.episodeNo() <= 0) {
             throw SupervisionException.invalid("episodeNo 必须为正整数");
         }
+        MediaIoBoundary.requireOutsideTransaction();
         int episodeNo = req.episodeNo();
         int baselineEp = req.baselineEpisodeNo() == null || req.baselineEpisodeNo() <= 0
                 ? 1
@@ -879,54 +895,44 @@ public class AgentWorkbenchAndWorldContinuityService {
         String baselineMediaId = ownershipHelper.validateOptionalMedia(projectId, req.baselineMediaId());
         String candidateMediaId = ownershipHelper.validateOptionalMedia(projectId, req.candidateMediaId());
         if (baselineMediaId != null && candidateMediaId != null) {
-            MediaIoBoundary.requireOutsideTransaction();
-            Path workDir = null;
-            Path baseTemp = null;
-            Path candTemp = null;
-            try {
-                workDir = Files.createTempDirectory("afv-p4b-drift-");
-                baseTemp = mediaHelper.copyManagedMediaToTemp(projectId, baselineMediaId, actor, "afv-p4b-base-", ".bin");
-                candTemp = mediaHelper.copyManagedMediaToTemp(projectId, candidateMediaId, actor, "afv-p4b-cand-", ".bin");
-                BufferedImage baseImg = loadStillOrVideoFrame(baseTemp, workDir.resolve("base"));
-                BufferedImage candImg = loadStillOrVideoFrame(candTemp, workDir.resolve("cand"));
-                Phase4bSafeZoneAndRetentionHelper.PaletteDriftMetrics metrics =
-                        safeZoneHelper.computePaletteHistogramDrift(baseImg, candImg);
-                paletteDrift = metrics.paletteHistogramDrift();
-                mediaEvaluated = true;
-                diagnosis.put("rgbL1Distance", metrics.rgbL1Distance());
-                diagnosis.put("lumaWasserstein", metrics.lumaWasserstein());
-                diagnosis.put("saturationL1Distance", metrics.saturationL1Distance());
-            } catch (IOException ex) {
-                throw new SupervisionException(422, "DRIFT_MEDIA_IO_ERROR",
-                        "黄金基准帧对比失败: " + ex.getMessage(), Map.of());
-            } finally {
-                mediaHelper.deleteQuietly(baseTemp);
-                mediaHelper.deleteQuietly(candTemp);
-                deleteDirectoryQuietly(workDir);
-            }
+            paletteDrift = compare(projectId, baselineMediaId, candidateMediaId, actor, diagnosis);
+            mediaEvaluated = true;
         }
-        diagnosis.put("mediaEvaluated", mediaEvaluated);
 
-        double identityDrift;
+        double identityDrift = 0;
         if (req.identityFeatureDrift() != null) {
             identityDrift = Phase4bSafeZoneAndRetentionHelper.requireFinite(
                     req.identityFeatureDrift(), "identityFeatureDrift");
             if (identityDrift < 0.0 || identityDrift > 1.0) {
                 throw SupervisionException.invalid("identityFeatureDrift 必须在 [0.0, 1.0] 范围内");
             }
-        } else {
-            identityDrift = deriveIdentityDriftFromCriticReports(projectId);
         }
-
+        var measured = new LinkedHashMap<List<String>, Double>();
+        var audits = characterDrift.inspect(projectId, episodeNo, req.episodeId(), req.characterId(), (base, candidate) ->
+                measured.computeIfAbsent(List.of(base, candidate), key ->
+                        compare(projectId, base, candidate, actor, new LinkedHashMap<>())));
+        diagnosis.put("characterAudits", audits);
+        diagnosis.put("episodeId", req.episodeId());
+        diagnosis.put("mediaEvaluated", mediaEvaluated || !measured.isEmpty());
+        boolean hardRisk = audits.stream().anyMatch(a -> !a.risks().isEmpty());
         double personaDrift = computePersonaSpeechDrift(req.dialogueLines(), req.forbiddenPhrases(), diagnosis);
         double composite = Phase4bSafeZoneAndRetentionHelper.clamp01(
                 0.45 * paletteDrift + 0.35 * identityDrift + 0.20 * personaDrift);
+        double suppliedPalette = paletteDrift;
+        for (var audit : audits) {
+            double visual = audit.identityDrift() == null ? 0 : audit.identityDrift();
+            double color = audit.paletteDrift() == null ? 0 : audit.paletteDrift();
+            identityDrift = Math.max(identityDrift, visual);
+            paletteDrift = Math.max(paletteDrift, color);
+            composite = Math.max(composite, Math.max(audit.composite(), 0.45 * (mediaEvaluated ? suppliedPalette : color)
+                    + 0.35 * visual + 0.20 * personaDrift));
+        }
 
         String alertLevel;
         boolean haltAutopilot = false;
-        if (composite >= tripThreshold) {
+        if (hardRisk || composite >= tripThreshold) {
             alertLevel = "CIRCUIT_TRIP";
-            haltAutopilot = req.haltAutopilotOnTrip() == null || req.haltAutopilotOnTrip();
+            haltAutopilot = true;
         } else if (composite >= warnThreshold) {
             alertLevel = "WARN";
         } else {
@@ -952,7 +958,16 @@ public class AgentWorkbenchAndWorldContinuityService {
         }
 
         return runInTransaction(() -> {
+            charges.lockDispatch();
             GoldenDriftAuditEntity locked = goldenDriftMapper.selectForUpdate(projectId, episodeNo);
+            if (baselineMediaId == null && locked.getDiagnosisJson() != null) {
+                var previous = readMap(locked.getDiagnosisJson());
+                for (String key : List.of("baselineMediaId", "baselineHistogram", "sourceAuditId")) {
+                    if (previous.containsKey(key)) {
+                        diagnosis.put(key, previous.get(key));
+                    }
+                }
+            }
             locked.setBaselineEpisodeNo(baselineEp);
             locked.setPaletteHistogramDrift(Phase4bSafeZoneAndRetentionHelper.bd4(finalPalette));
             locked.setIdentityFeatureDrift(Phase4bSafeZoneAndRetentionHelper.bd4(finalIdentity));
@@ -983,6 +998,8 @@ public class AgentWorkbenchAndWorldContinuityService {
                 payload.put("personaSpeechDrift", Phase4bSafeZoneAndRetentionHelper.round4(finalPersona));
                 payload.put("compositeDriftScore", Phase4bSafeZoneAndRetentionHelper.round4(finalComposite));
                 payload.put("autopilotHalted", finalHalt);
+                payload.put("characterAudits", audits);
+                decisions.submit(projectId, "分集连续性高风险", "请核对角色知情权、声线和道具后重新质检", payload, actorId);
                 payload.put("actorId", actorId);
                 eventOutboxService.publishEvent(
                         projectId, null, Phase2bEventTypes.GOLDEN_DRIFT_CIRCUIT_TRIPPED,
@@ -1279,27 +1296,42 @@ public class AgentWorkbenchAndWorldContinuityService {
         return safeZoneHelper.extractKeyframesFromVideo(file, duration, 1, subDir).getFirst().image();
     }
 
-    private double deriveIdentityDriftFromCriticReports(Long projectId) {
-        if (vlmCriticMapper == null) {
-            return 0.0;
+    private double compare(long projectId, String baselineMediaId, String candidateMediaId,
+                           CanvasActor actor, Map<String, Object> diagnosis) {
+        MediaIoBoundary.requireOutsideTransaction();
+        Path workDir = null;
+        Path baseTemp = null;
+        Path candTemp = null;
+        try {
+            workDir = Files.createTempDirectory("afv-p4b-drift-");
+            baseTemp = mediaHelper.copyManagedMediaToTemp(projectId, baselineMediaId, actor, "afv-p4b-base-", ".bin");
+            candTemp = mediaHelper.copyManagedMediaToTemp(projectId, candidateMediaId, actor, "afv-p4b-cand-", ".bin");
+            BufferedImage baseImg = loadStillOrVideoFrame(baseTemp, workDir.resolve("base"));
+            BufferedImage candImg = loadStillOrVideoFrame(candTemp, workDir.resolve("cand"));
+            Phase4bSafeZoneAndRetentionHelper.PaletteDriftMetrics metrics =
+                    safeZoneHelper.computePaletteHistogramDrift(baseImg, candImg);
+            diagnosis.put("rgbL1Distance", metrics.rgbL1Distance());
+            diagnosis.put("lumaWasserstein", metrics.lumaWasserstein());
+            diagnosis.put("saturationL1Distance", metrics.saturationL1Distance());
+            return metrics.paletteHistogramDrift();
+        } catch (IOException ex) {
+            throw new SupervisionException(422, "DRIFT_MEDIA_IO_ERROR",
+                    "黄金基准帧对比失败: " + ex.getMessage(), Map.of());
+        } finally {
+            mediaHelper.deleteQuietly(baseTemp);
+            mediaHelper.deleteQuietly(candTemp);
+            deleteDirectoryQuietly(workDir);
         }
-        List<VlmCriticReportEntity> reports = vlmCriticMapper.selectList(
-                Wrappers.<VlmCriticReportEntity>lambdaQuery()
-                        .eq(VlmCriticReportEntity::getProjectId, projectId)
-                        .orderByDesc(VlmCriticReportEntity::getCreateTime)
-                        .last("LIMIT 10"));
-        if (reports == null || reports.isEmpty()) {
-            return 0.0;
+    }
+
+    public void requireEpisodeContinuity(long project, long episode, CanvasActor actor) {
+        var row = ownershipHelper.requireOwnedStoryboardEpisode(project, episode);
+        var result = evaluateGoldenDrift(project, new EvaluateGoldenDriftRequest(row.getEpisodeNumber(),
+                1, null, null, null, List.of(), List.of(), null, true, episode, null), actor);
+        if (result.autopilotHalted()) {
+            throw new SupervisionException(409, "GOLDEN_DRIFT_BLOCKED", "本集连续性检查未通过，请先处理待决事项",
+                    Map.of("episodeId", episode, "auditId", result.id()));
         }
-        double sum = 0.0;
-        int count = 0;
-        for (VlmCriticReportEntity r : reports) {
-            if (r.getCharacterConsistencyScore() != null) {
-                sum += Math.max(0.0, (100.0 - r.getCharacterConsistencyScore()) / 100.0);
-                count++;
-            }
-        }
-        return count == 0 ? 0.0 : Phase4bSafeZoneAndRetentionHelper.clamp01(sum / count);
     }
 
     private double computePersonaSpeechDrift(List<String> dialogueLines, List<String> forbiddenPhrases,

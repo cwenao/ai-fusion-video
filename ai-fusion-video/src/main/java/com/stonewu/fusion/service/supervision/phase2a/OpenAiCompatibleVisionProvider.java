@@ -2,6 +2,10 @@ package com.stonewu.fusion.service.supervision.phase2a;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
+import com.stonewu.fusion.service.supervision.TargetKinds;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -36,6 +40,9 @@ import javax.imageio.ImageIO;
 @Slf4j
 @Component
 public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider {
+    @Autowired
+    @Lazy
+    private ShotExecutionCompiler compiler;
     private final ObjectMapper objectMapper;
     private final String endpoint;
     private final String apiKey;
@@ -113,6 +120,10 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
             throw new IllegalStateException("远程多模态视觉模型端点未配置");
         }
         policy.resolve(selected.url());
+        if (TargetKinds.SHOT.equals(input.targetKind()) && !compiler.directives(input.projectId(), input.targetId())
+                .equals(input.taboos().stream().filter(rule -> rule.ruleId() != null).toList())) {
+            throw new IllegalStateException("导演约束已变更，请重新复检");
+        }
         var client = AiProxySupport.providerBuilder(selected.config())
                 .callTimeout(Duration.ofSeconds(60)).retryOnConnectionFailure(false).build();
         try {
@@ -311,7 +322,7 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
             sb.append("逐字核对对白原文 ").append(input.plan().dialogue());
         }
         if (!input.taboos().isEmpty()) {
-            sb.append("逐项观察实际画面，返回 tabooChecks 数组，原样填写 code、label，verdict 为 PASS/FAIL/UNKNOWN，")
+            sb.append("逐项核对画面和声音，RULE_ 按约束及正反例判定，遵循为 PASS，违例为 FAIL，证据不足为 UNKNOWN。返回 tabooChecks 数组，原样填写 code、label，verdict 为 PASS/FAIL/UNKNOWN，")
                     .append("evidenceTimestampSec 为本窗证据秒数。").append(objectMapper.valueToTree(input.taboos()).toString());
         }
         return sb.toString();

@@ -83,6 +83,9 @@ public final class GoogleAudioProtocol {
 
     private static String speech(AudioTaskData.Input input) {
         var instructions = new ArrayList<String>();
+        if (input.directorInstructions() != null) {
+            instructions.addAll(input.directorInstructions());
+        }
         if (input.speechRate() != null) {
             instructions.add("语速倍率 " + input.speechRate());
         }

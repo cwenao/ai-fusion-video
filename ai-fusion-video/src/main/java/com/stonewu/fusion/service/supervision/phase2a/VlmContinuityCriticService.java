@@ -27,7 +27,6 @@ import com.stonewu.fusion.service.supervision.phase3b.AutonomyPolicyAndScreening
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
-import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -69,8 +68,6 @@ public class VlmContinuityCriticService {
     @Autowired
     private ShotExecutionCompiler executionCompiler;
 
-    @Autowired
-    private CritiqueRulePromotionService critiqueRules;
     @Autowired
     private ApprovalDependencyDigestService dependencies;
 
@@ -332,10 +329,6 @@ public class VlmContinuityCriticService {
             List<String> avoidanceRules = aesthetic.avoidanceRules().stream()
                     .map(r -> r.getTitle() + "：" + r.getContent()).toList();
 
-            if (TargetKinds.SHOT.equals(normalizedKind)) {
-                avoidanceRules = new ArrayList<>(avoidanceRules);
-                avoidanceRules.addAll(critiqueRules.constraints(projectId, req.targetId()));
-            }
             var plan = ModalityCheckPlan.plan(isVideo, probe.hasAudio(), history.dialogue(projectId, normalizedKind, req.targetId()));
             var hard = precheck.screen(tempSource, projectId, plan, isVideo);
             var input = new VisionEvaluationInput(projectId, normalizedKind, req.targetId(), isVideo,
@@ -364,11 +357,15 @@ public class VlmContinuityCriticService {
             evaluation = withMetrics(evaluation, metrics, violations);
 
             String finalTailMediaId = tailFrameMediaId;
-            return persistEvaluationTransaction(
+            var report = persistEvaluationTransaction(
                     projectId, normalizedKind, req.targetId(), verifiedMediaId,
                     contactSheetMediaId, finalTailMediaId, maxSelfHeal, minOverall, minDim,
                     evaluation, actor.userId(),
                     req.autoEvaluateAutonomy(), req.tasteTags(), req.shotTier(), req.milestoneCategory(), reviewed);
+            if (compiled != null) {
+                executionCompiler.review(compiled, "REVIEW", evaluation.signalMetrics());
+            }
+            return report;
         } catch (IOException ioError) {
             throw SupervisionException.invalid("视觉连续性预审媒体处理失败: " + ioError.getMessage());
         } finally {
@@ -785,11 +782,20 @@ public class VlmContinuityCriticService {
             var references = loadReferenceImages(project, compiled.images(), actor, files);
             String instruction = "复验故障 " + fault + "，时间 " + start + " 至 " + end + " 毫秒，区域 " + region
                     + "。返回 originalCheck、previous、next，逐项填 PASS、FAIL 或 UNKNOWN，并将画面字幕逐字填入 ocr，ocrConfidence 填 0 至 1 的识别置信度。";
-            return deep(new VisionEvaluationInput(project,
+            var directives = executionCompiler.directives(project, shot);
+            if (!directives.equals(compiled.constraints().stream().filter(c -> c.ruleId() != null).toList())) {
+                throw ApprovalDependencyDigestService.stale();
+            }
+            var result = deep(new VisionEvaluationInput(project,
                     TargetKinds.SHOT, shot, true, probe.durationSec(), probe.width(), probe.height(), sheet,
                     frames, references, null, List.of(instruction), null, List.of(), List.of(),
                     ModalityCheckPlan.plan(true, true, history.dialogue(project, TargetKinds.SHOT, shot)), 0),
                     candidate, true, compiled, actor, files, previous != null, next != null);
+            if (!compiled.compiledDigest().equals(executionCompiler.compile(project, shot, false).compiledDigest())) {
+                throw ApprovalDependencyDigestService.stale();
+            }
+            executionCompiler.review(compiled, "CANDIDATE", result.signalMetrics());
+            return result;
         } finally {
             files.forEach(mediaHelper::deleteQuietly);
         }

@@ -13,6 +13,7 @@ import com.stonewu.fusion.entity.supervision.phase2a.BibleCharacterVariantEntity
 import com.stonewu.fusion.entity.supervision.phase2a.BibleSceneRigEntity;
 import com.stonewu.fusion.entity.supervision.phase4b.*;
 import com.stonewu.fusion.mapper.asset.AssetMapper;
+import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardSceneMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.BibleCharacterVariantMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.BibleSceneRigMapper;
@@ -37,6 +38,7 @@ import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
 @Component
 @RequiredArgsConstructor
 class SeasonCanon {
+    private final SeriesInheritance inheritance;
     private final Phase4bOwnershipHelper boards;
     private final BibleCharacterVariantMapper variants;
     private final BibleSceneRigMapper rigs;
@@ -44,16 +46,17 @@ class SeasonCanon {
     private final GoldenDriftAuditMapper audits;
     private final DeadEndMemoryMapper deadEnds;
     private final AssetMapper assets;
+    private final AssetItemMapper items;
     private final StoryboardSceneMapper scenes;
     private final CanvasJson json;
     private final ObjectMapper mapper;
 
     record Source(List<BibleCharacterVariantEntity> characters, List<BibleSceneRigEntity> locations,
                   List<WorldStateSnapshotEntity> exits, List<DeadEndMemoryEntity> blacklist,
-                  GoldenDriftAuditEntity golden) {
+                  GoldenDriftAuditEntity golden, SeriesInheritance.Source series) {
     }
 
-    private record Destination(long project, StudioOwner owner, long creator) {
+    record Destination(long project, StudioOwner owner, long creator) {
     }
 
     record Prepared(Source data, String digest, Map<String, String> bindings, Set<Key> keys, ObjectNode golden) {
@@ -85,10 +88,14 @@ class SeasonCanon {
         var blacklist = deadEnds.selectList(Wrappers.<DeadEndMemoryEntity>lambdaQuery()
                 .eq(DeadEndMemoryEntity::getProjectId, source).eq(DeadEndMemoryEntity::getActive, 1)
                 .orderByAsc(DeadEndMemoryEntity::getId));
-        var golden = audits.selectOne(Wrappers.<GoldenDriftAuditEntity>lambdaQuery()
+        var golden = audits.selectList(Wrappers.<GoldenDriftAuditEntity>lambdaQuery()
                 .eq(GoldenDriftAuditEntity::getProjectId, source).eq(GoldenDriftAuditEntity::getBaselineEpisodeNo, 1)
-                .orderByAsc(GoldenDriftAuditEntity::getEpisodeNo).last("LIMIT 1"));
-        return new Source(characters, locations, exits, blacklist, golden);
+                .isNotNull(GoldenDriftAuditEntity::getDiagnosisJson)
+                .orderByAsc(GoldenDriftAuditEntity::getEpisodeNo)).stream().filter(row -> {
+                    var diagnosis = json.read(row.getDiagnosisJson(), ObjectNode.class);
+                    return !diagnosis.has("characterAudits") || diagnosis.hasNonNull("baselineMediaId");
+                }).findFirst().orElse(null);
+        return new Source(characters, locations, exits, blacklist, golden, inheritance.load(source, characters));
     }
 
     Prepared prepare(long target, Handover req, StoryboardEpisode last, StoryboardEpisode entry,
@@ -96,6 +103,7 @@ class SeasonCanon {
         long source = req.sourceProjectId();
         var data = load(source, last.getEpisodeNumber());
         String digest = json.hash(data);
+        inheritance.prepare(data.series(), copies);
         Map<String, String> bindings = new LinkedHashMap<>();
         Set<Key> keys = new HashSet<>();
         keys.add(new Key(source, TargetKinds.STORYBOARD_EPISODE, last.getId()));
@@ -116,6 +124,25 @@ class SeasonCanon {
                 }
                 keys.add(new Key(source, from.targetKind(), from.targetId()));
                 keys.add(new Key(target, to.targetKind(), to.targetId()));
+            }
+        }
+        // 条目绑定也决定其父资产，确保声线、知情权和规则不会被分配给两个角色。
+        for (var pair : Map.copyOf(bindings).entrySet()) {
+            if (pair.getKey().startsWith("ASSET_ITEM:")) {
+                var from = items.selectById(CanonicalTargetKey.parse(pair.getKey()).targetId());
+                var to = items.selectById(CanonicalTargetKey.parse(pair.getValue()).targetId());
+                if (from == null || to == null) {
+                    throw denied();
+                }
+                String original = "ASSET:" + from.getAssetId();
+                String mapped = "ASSET:" + to.getAssetId();
+                if (!bindings.containsKey(original) && bindings.containsValue(mapped)
+                        || !mapped.equals(bindings.getOrDefault(original, mapped))) {
+                    throw conflict("请核对角色条目与所属资产的对应关系");
+                }
+                bindings.put(original, mapped);
+                keys.add(new Key(source, TargetKinds.ASSET, from.getAssetId()));
+                keys.add(new Key(target, TargetKinds.ASSET, to.getAssetId()));
             }
         }
         for (var exit : data.exits()) {
@@ -181,6 +208,9 @@ class SeasonCanon {
         var destination = new Destination(target, owner, actor.userId());
         var data = prepared.data();
         var now = LocalDateTime.now();
+        var transfer = new SeriesInheritance.Transfer(source, target, actor.userId(), last.getEpisodeNumber(), entry,
+                boards.listProjectEpisodes(target).stream().mapToInt(StoryboardEpisode::getEpisodeNumber).max().orElseThrow(),
+                bindings, id -> asset(source, destination, id, bindings));
         // 先建目标资产，再回填变体、空间规则和离场状态引用，避免跨季沿用旧主键。
         for (var variant : data.characters()) {
             long oldId = variant.getId();
@@ -188,7 +218,9 @@ class SeasonCanon {
             variant.setProjectId(target);
             variant.setCharacterAssetId(asset(source, destination, variant.getCharacterAssetId(), bindings));
             variant.setPropAssetIdsJson(props(source, destination, variant.getPropAssetIdsJson(), bindings));
-            variant.setFromEpisode(1);
+            variant.setFromEpisode(entry.getEpisodeNumber());
+            variant.setToEpisode(transfer.end());
+            variant.setToScene(9999);
             variant.setFromScene(1);
             variant.setVersion(0);
             variant.setCreatedBy(actor.userId());
@@ -225,6 +257,7 @@ class SeasonCanon {
             rigs.insert(rig);
             bindings.put("SCENE_RIG:" + oldId, "SCENE_RIG:" + rig.getId());
         }
+        var inherited = inheritance.apply(data.series(), transfer);
         for (var exit : data.exits()) {
             resolve(source, destination, exit.getEntityKey(), bindings);
             for (String item : inventory(exit)) {
@@ -292,7 +325,7 @@ class SeasonCanon {
         }
         return Map.of("bindings", bindings, "variants", data.characters().size(), "sceneRigs", data.locations().size(),
                 "entryStates", data.exits().size(), "deadEnds", data.blacklist().size(),
-                "goldenMaster", prepared.golden() != null, "sourceDigest", prepared.digest());
+                "goldenMaster", prepared.golden() != null, "sourceDigest", prepared.digest(), "inherited", inherited);
     }
 
     private Map<Long, String> characterVariants(String raw) {
@@ -332,7 +365,7 @@ class SeasonCanon {
         asset(source, destination, ref.targetId(), bindings);
     }
 
-    private String props(long source, Destination destination, String raw, Map<String, String> bindings) {
+    String props(long source, Destination destination, String raw, Map<String, String> bindings) {
         if (raw == null) {
             return null;
         }

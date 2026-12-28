@@ -83,6 +83,8 @@ final class McpProjectPhase4bSchemas {
                 required(params, required, "toEpisodeNo", integer(2, 1000));
             }
             case GOLDEN_DRIFT_EVALUATE -> {
+                params.put("episodeId", ID);
+                params.put("characterId", ID);
                 required(params, required, "episodeNo", integer(1, 1000));
                 params.put("baselineEpisodeNo", integer(1, 1000));
                 params.put("baselineMediaId", MEDIA_ID);

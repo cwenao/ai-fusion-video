@@ -146,7 +146,7 @@ class Phase3bSupervisionServicesTests {
         ReflectionTestUtils.setField(router, "policy", mock(LayeredModelDefaultPolicyService.class));
         // 换模型重编译时仍须带上当前生效的导演约束，并将约束快照纳入报价签名。
         var critique = mock(CritiqueRulePromotionService.class);
-        when(critique.constraints(10L, 55L)).thenReturn(List.of("保持轴线方向"));
+        when(critique.instructions(10L, 55L)).thenReturn(List.of("保持轴线方向"));
         ReflectionTestUtils.setField(router, "critiqueRules", critique);
         when(ownershipHelper.findOwnedShot(10L, 55L)).thenReturn(StoryboardItem.builder().id(55L).version(7).duration(BigDecimal.valueOf(4)).build());
         PromptShotSpecEntity spec = PromptShotSpecEntity.builder()

@@ -102,7 +102,9 @@ class McpProjectPhase4bSupervision {
                         readStringList(args.get("dialogueLines")),
                         readStringList(args.get("forbiddenPhrases")),
                         args.hasNonNull("circuitTripThreshold") ? args.path("circuitTripThreshold").doubleValue() : null,
-                        args.hasNonNull("haltAutopilotOnTrip") ? args.path("haltAutopilotOnTrip").asBoolean() : Boolean.TRUE);
+                        args.hasNonNull("haltAutopilotOnTrip") ? args.path("haltAutopilotOnTrip").asBoolean() : Boolean.TRUE,
+                        args.hasNonNull("episodeId") ? id(args, "episodeId") : null,
+                        args.hasNonNull("characterId") ? id(args, "characterId") : null);
                 return json.object(Map.of("audit", workbenchService.evaluateGoldenDrift(projectId, req, grant.actor())));
             });
             case DEAD_END_MEMORY_RECORD_OR_LIST -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {

@@ -21,6 +21,10 @@ public class CritiqueRule {
     private String sceneIdsJson;
     private Integer effectiveFromEpisode;
     private Integer effectiveToEpisode;
+    private String priorityTier;
+    private Integer priorityWeight;
+    private String conflictGroupKey;
+    private Long inheritedFromRuleId;
     private String status;
     private Integer version;
     private LocalDateTime createdAt;

@@ -17,17 +17,26 @@ class McpProjectPhase5bSupervisionTests {
     private final McpProjectToolSchemas schemas = new McpProjectToolSchemas(new CanvasMcpSchemas(), json);
 
     @Test
-    void exposesExactlySevenToolsAndOnlyOverviewWithoutAWriteRequest() {
+    void exposesNineToolsAndAllowsOnlyQueriesAndOverviewWithoutAWriteRequest() {
         var tools = Arrays.stream(McpProjectTool.values()).filter(McpProjectPhase5bSchemas::handles).toList();
         assertThat(tools).extracting(McpProjectTool::toolName).containsExactlyInAnyOrder(
                 "fusion_attention_triage_build", "fusion_attention_triage_decide", "fusion_canvas_redline_to_prescription",
                 "fusion_studio_ip_vault_promote", "fusion_studio_ip_vault_fork", "fusion_season_canon_handover",
-                "fusion_phase5b_overview_get");
+                "fusion_phase5b_overview_get", "fusion_critique_rule_query", "fusion_critique_rule_draft");
         for (var tool : tools) {
             var contract = schemas.contract(tool);
-            boolean read = tool == McpProjectTool.PHASE5B_OVERVIEW_GET;
+            boolean query = tool == McpProjectTool.CRITIQUE_RULE_QUERY;
+            boolean read = query || tool == McpProjectTool.PHASE5B_OVERVIEW_GET;
             assertThat(tool.write).isEqualTo(!read);
-            assertThat(contract.validator().validate(json.object(Map.of("projectId", "123"))).isEmpty()).isEqualTo(read);
+            var args = json.object(Map.of("projectId", "123"));
+            if (query) {
+                assertThat(contract.validator().validate(args)).isNotEmpty();
+                for (var action : List.of("ACTIVATE", "REVOKE")) {
+                    assertThat(contract.validator().validate(args.deepCopy().put("action", action))).isNotEmpty();
+                }
+                args.put("action", "LIST");
+            }
+            assertThat(contract.validator().validate(args).isEmpty()).isEqualTo(read);
         }
         assertThat(Phase2bEventTypes.ALL).contains("ATTENTION_TRIAGE_DECIDED", "SEASON_CANON_HANDOVER_COMPLETED");
     }

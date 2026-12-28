@@ -29,6 +29,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
@@ -39,6 +40,8 @@ class VaultSnapshots {
     @Autowired
     private ArtifactProvenance provenance;
 
+    private final SeasonCanon canon;
+    private final Phase5bOwnershipHelper ownership;
     private final BibleCharacterVariantMapper variants;
     private final VisualAnchorMatrixMapper anchors;
     private final VoiceCastBindingMapper casts;
@@ -315,8 +318,7 @@ class VaultSnapshots {
         variant.setId(null);
         variant.setCharacterAssetId(target.target());
         variant.setReferenceMediaIdsJson(copies.copyList(variant.getReferenceMediaIdsJson()));
-        // 随身道具由目标项目重新装配，不保留源项目的资产外键。
-        variant.setPropAssetIdsJson("[]");
+        String propIds = variant.getPropAssetIdsJson();
         variant.setVersion(0);
         variant.setCreatedBy(actor.userId());
         variant.setCreateTime(now);
@@ -362,6 +364,8 @@ class VaultSnapshots {
             }
         }
         return () -> {
+            var destination = new SeasonCanon.Destination(project, ownership.ownerOf(project), actor.userId());
+            variant.setPropAssetIdsJson(canon.props(snapshot.source().project(), destination, propIds, new LinkedHashMap<>()));
             variants.insert(variant);
             matrix.setTargetId(variant.getId());
             anchors.insert(matrix);

@@ -15,6 +15,8 @@ import com.stonewu.fusion.mapper.supervision.phase3b.ScreeningRoomNoteMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +27,10 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class CritiqueRulePromotionService {
+    private final ChargeLedgerService charges;
+    private final CritiqueRuleResolver resolver;
+    private final ContinuityDecisionService decisions;
+    private final ApplicationEventPublisher events;
     private final CritiqueRuleMapper rules;
     private final CritiqueReplayMapper replays;
     private final RepairPinpointAnnotationMapper annotations;
@@ -39,7 +45,14 @@ public class CritiqueRulePromotionService {
 
     public record Draft(String sourceKind, long sourceId, String constraintText, List<String> positiveExamples,
                         List<String> negativeExamples, List<Long> characterIds, List<Long> sceneIds,
-                        int effectiveFromEpisode, int effectiveToEpisode) {
+                        int effectiveFromEpisode, int effectiveToEpisode, CritiqueRuleResolver.Tier priorityTier,
+                        Integer priorityWeight, String conflictGroupKey) {
+        public Draft(String sourceKind, long sourceId, String constraintText, List<String> positiveExamples,
+                     List<String> negativeExamples, List<Long> characterIds, List<Long> sceneIds,
+                     int effectiveFromEpisode, int effectiveToEpisode) {
+            this(sourceKind, sourceId, constraintText, positiveExamples, negativeExamples, characterIds, sceneIds,
+                    effectiveFromEpisode, effectiveToEpisode, null, null, null);
+        }
     }
 
     public record Impact(Long shotId, String shotNumber, String lockState, int targetVersion, String reason) {
@@ -134,6 +147,10 @@ public class CritiqueRulePromotionService {
 
     @Transactional
     public View draft(long project, Draft input, long actor) {
+        charges.lockDispatch();
+        if (input.conflictGroupKey() != null && !input.conflictGroupKey().matches("[A-Za-z0-9_.-]{1,96}")) {
+            throw SupervisionException.invalid("请填写有效的互斥域");
+        }
         if (input.characterIds() == null || input.sceneIds() == null
                 || input.effectiveFromEpisode() < 1 || input.effectiveToEpisode() < input.effectiveFromEpisode()) {
             throw SupervisionException.invalid("请填写约束、正反例、角色场景和有效集数");
@@ -168,6 +185,9 @@ public class CritiqueRulePromotionService {
         rule.setSceneIdsJson(json.write(input.sceneIds()));
         rule.setEffectiveFromEpisode(input.effectiveFromEpisode());
         rule.setEffectiveToEpisode(input.effectiveToEpisode());
+        rule.setPriorityTier(Objects.requireNonNullElse(input.priorityTier(), CritiqueRuleResolver.Tier.STYLE_PREFERENCE).name());
+        rule.setPriorityWeight(Objects.requireNonNullElse(input.priorityWeight(), 0));
+        rule.setConflictGroupKey(input.conflictGroupKey());
         rule.setStatus("DRAFT_REPLAYED");
         rule.setVersion(0);
         rule.setCreatedAt(LocalDateTime.now());
@@ -190,6 +210,14 @@ public class CritiqueRulePromotionService {
     }
 
     public List<String> constraints(long project, long id) {
+        return effective(project, id).stream().map(CritiqueRule::getConstraintText).toList();
+    }
+
+    public List<String> instructions(long project, long id) {
+        return effective(project, id).stream().map(CritiqueRuleResolver::instruction).toList();
+    }
+
+    public List<CritiqueRule> effective(long project, long id) {
         var active = list(project, "ACTIVE");
         if (active.isEmpty()) {
             return List.of();
@@ -198,7 +226,99 @@ public class CritiqueRulePromotionService {
         if (shot == null) {
             throw SupervisionException.notFound("镜头不存在，请刷新");
         }
-        return active.stream().filter(r -> matches(r, scope(r), shot)).map(CritiqueRule::getConstraintText).toList();
+        return resolve(project, active, shot, null, true);
+    }
+
+    private List<CritiqueRule> resolve(long project, List<CritiqueRule> active, StoryboardItem shot,
+                                       Long actor, boolean executing) {
+        var cast = shot.getCharacterIds() == null ? List.<Long>of() : ids(shot.getCharacterIds(), "出场角色");
+        var applicable = active.stream().filter(r -> matches(r, scope(r), shot)).toList();
+        var selected = new TreeSet<>(CritiqueRuleResolver.ORDER);
+        for (Long character : cast.isEmpty() ? Collections.<Long>singletonList(null) : cast) {
+            var resolution = resolver.resolve(applicable.stream().filter(rule -> {
+                var characters = scope(rule).characters();
+                return characters.isEmpty() || characters.contains(character);
+            }).toList());
+            selected.addAll(resolution.effective());
+            for (var group : resolution.conflicts()) {
+                var conflict = new ContinuityDecisionService.Conflict(project, group, List.of(shot.getId()));
+                if (executing) {
+                    events.publishEvent(conflict);
+                    throw new SupervisionException(409, "CRITIQUE_RULE_CONFLICT", "导演规则冲突，请先裁决",
+                            Map.of("shotId", shot.getId()));
+                }
+                decisions.conflict(conflict, actor);
+            }
+        }
+        return List.copyOf(selected);
+    }
+
+    public record AssetScope(Long episode, Long shot, CritiqueRule rule) {
+    }
+
+    public List<AssetScope> forAsset(long project, long item) {
+        var active = list(project, "ACTIVE");
+        if (active.isEmpty()) {
+            return List.of();
+        }
+        ownership.validateExistingTargetOwnership(project, TargetKinds.ASSET_ITEM, item);
+        boolean referenced = false;
+        var result = new ArrayList<AssetScope>();
+        for (var shot : shots.projectShots(project)) {
+            if (ShotExecutionCompiler.assetIds(shot.getCharacterIds()).contains(item)
+                    || ShotExecutionCompiler.assetIds(shot.getPropIds()).contains(item)
+                    || Objects.equals(shot.getSceneAssetItemId(), item)) {
+                referenced = true;
+                for (var rule : resolve(project, active, shot, null, true)) {
+                    var characters = scope(rule).characters();
+                    if (characters.isEmpty() || characters.contains(item)) {
+                        result.add(new AssetScope(shot.getStoryboardEpisodeId(), shot.getId(), rule));
+                    }
+                }
+            }
+        }
+        if (referenced) {
+            return result;
+        }
+        // 尚无镜头引用的独立资产，仅下发无场景限制且明确适用于该资产的约束。
+        var applicable = active.stream().filter(r -> scope(r).scenes().isEmpty()
+                && (scope(r).characters().isEmpty() || scope(r).characters().contains(item))).toList();
+        for (var start : applicable.stream().map(CritiqueRule::getEffectiveFromEpisode).distinct().toList()) {
+            var resolution = resolver.resolve(applicable.stream().filter(r -> start >= r.getEffectiveFromEpisode()
+                    && start <= r.getEffectiveToEpisode()).toList());
+            for (var group : resolution.conflicts()) {
+                events.publishEvent(new ContinuityDecisionService.Conflict(project, group, List.of()));
+                throw new SupervisionException(409, "CRITIQUE_RULE_CONFLICT", "导演规则冲突，请先裁决", Map.of());
+            }
+            resolution.effective().forEach(r -> result.add(new AssetScope(null, null, r)));
+        }
+        return result.stream().distinct().toList();
+    }
+
+    public View replay(long project, long id) {
+        var saved = get(project, id);
+        return new View(saved.rule(), saved.replayDigest(), replay(saved.rule()));
+    }
+
+    public void captureInheritedReplay(long project, long id) {
+        var rule = rules.selectById(id);
+        if (rule == null || rule.getProjectId() != project || rule.getInheritedFromRuleId() == null) {
+            throw SupervisionException.notFound("继承规则不存在");
+        }
+        var impacts = replay(rule);
+        if (rule.getConflictGroupKey() != null) {
+            var active = list(project, "ACTIVE");
+            for (var impact : impacts) {
+                resolve(project, active, shots.selectById(impact.shotId()), null, false);
+            }
+        }
+        var check = new CritiqueReplay();
+        check.setProjectId(rule.getProjectId());
+        check.setRuleId(rule.getId());
+        check.setImpactsJson(json.write(impacts));
+        check.setReplayDigest(json.hash(List.of(rule, impacts)));
+        check.setCreatedAt(LocalDateTime.now());
+        replays.insert(check);
     }
 
     public String replayDigest(long project, long ruleId) {
@@ -236,8 +356,10 @@ public class CritiqueRulePromotionService {
 
     @Transactional
     public View change(long project, long id, Confirmation confirm, boolean activate) {
+        charges.lockDispatch();
+        SupervisionApproval.requireManager(PrincipalScope.current() == null);
         var actor = principals.require(project, true);
-        SupervisionApproval.requireManager(PrincipalScope.current() == null && principals.canForceRelease(project, actor));
+        SupervisionApproval.requireManager(principals.canForceRelease(project, actor));
         var rule = rules.selectOne(Wrappers.<CritiqueRule>lambdaQuery().eq(CritiqueRule::getProjectId, project)
                 .eq(CritiqueRule::getId, id).last("FOR UPDATE"));
         if (rule == null) {
@@ -252,6 +374,14 @@ public class CritiqueRulePromotionService {
         rule.setStatus(activate ? "ACTIVE" : "REVOKED");
         rule.setVersion(rule.getVersion() + 1);
         rules.updateById(rule);
+        if (rule.getConflictGroupKey() != null) {
+            var active = list(project, "ACTIVE");
+            for (var shot : shots.projectShots(project)) {
+                if (matches(rule, scope(rule), shot)) {
+                    resolve(project, active, shot, actor.userId(), false);
+                }
+            }
+        }
         audit.append(project, id, "RULE_" + rule.getStatus(), actor.userId(), rule.getVersion());
         return saved;
     }

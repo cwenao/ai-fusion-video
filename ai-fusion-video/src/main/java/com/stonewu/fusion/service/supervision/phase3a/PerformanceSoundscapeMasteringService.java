@@ -29,6 +29,8 @@ import com.stonewu.fusion.mapper.supervision.phase3a.SoundscapeEpisodeMixPlanMap
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
+import com.stonewu.fusion.service.supervision.phase4b.AgentWorkbenchAndWorldContinuityService;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.media.model.MediaResource;
 import com.stonewu.fusion.service.supervision.SupervisionException;
@@ -80,6 +82,12 @@ public class PerformanceSoundscapeMasteringService {
 
     @Autowired
     private RecheckEvidence history;
+
+    @Autowired
+    private AgentWorkbenchAndWorldContinuityService continuity;
+
+    @Autowired
+    private ChargeLedgerService charges;
 
     @Autowired
     private ArtifactProvenance provenance;
@@ -906,6 +914,7 @@ public class PerformanceSoundscapeMasteringService {
         ownership.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
 
         var frozen = delivery.master(projectId, req.episodeId());
+        continuity.requireEpisodeContinuity(projectId, req.episodeId(), actor);
         var ticket = frozen.ticket();
         var mixPlan = frozen.mix();
         if (req.mixPlanId() != null && (mixPlan == null || !req.mixPlanId().equals(mixPlan.getId()))) {
@@ -1166,6 +1175,7 @@ public class PerformanceSoundscapeMasteringService {
             TransactionTemplate tx = new TransactionTemplate(transactionManager);
             tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
             MasteredEpisodeJobView published = tx.execute(status -> {
+                charges.lockDispatch();
                 if (!delivery.publish(projectId, req.episodeId(), ticket, null, ingested.id())) {
                     return null;
                 }

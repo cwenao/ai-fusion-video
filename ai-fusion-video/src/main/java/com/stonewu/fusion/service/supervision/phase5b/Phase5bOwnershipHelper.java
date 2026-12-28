@@ -17,6 +17,7 @@ import com.stonewu.fusion.service.supervision.TargetGovernanceState;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bOwnershipValidator;
 import com.stonewu.fusion.service.supervision.TargetLeaseService;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import lombok.RequiredArgsConstructor;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.stereotype.Component;
@@ -39,6 +40,7 @@ import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
 @Component
 @RequiredArgsConstructor
 public class Phase5bOwnershipHelper {
+    private final ChargeLedgerService charges;
     private final ProjectMapper projects;
     private final CanvasAccessPolicy access;
     private final CanvasAccessRepository references;
@@ -161,6 +163,7 @@ public class Phase5bOwnershipHelper {
         var tx = new TransactionTemplate(transactions);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return tx.execute(status -> {
+            charges.lockDispatch();
             var rows = new LinkedHashMap<Key, TargetGovernanceEntity>();
             for (Key key : ordered) {
                 rows.put(key, governance.selectForUpdate(key.project(), key.kind(), key.target()));

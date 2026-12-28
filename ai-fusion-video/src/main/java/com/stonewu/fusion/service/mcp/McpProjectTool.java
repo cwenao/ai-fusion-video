@@ -220,6 +220,8 @@ enum McpProjectTool {
     CANVAS_REDLINE_TO_PRESCRIPTION(true, "将原片上的时空框选编译为亚镜头计划或漫剧动效层"),
     STUDIO_IP_VAULT_PROMOTE(true, "将已签收或留存验证的资产晋升到工作室金库"),
     STUDIO_IP_VAULT_FORK(true, "将同一所有者的金库快照独立克隆到当前项目"),
+    CRITIQUE_RULE_QUERY(false, "查询导演规则、回放或遵循率"),
+    CRITIQUE_RULE_DRAFT(true, "从批注起草导演规则，签署限站内"),
     SEASON_CANON_HANDOVER(true, "将上季锁稿正史继承到当前项目首集"),
     PHASE5B_OVERVIEW_GET(false, "读取分集审片、可访问的金库资产和继承记录"),
     NARRATIVE_GATE_COMMIT(true, "按集次和契约版本提交叙事门禁"),

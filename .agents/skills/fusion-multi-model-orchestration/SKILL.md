@@ -1,6 +1,6 @@
 ---
 name: fusion-multi-model-orchestration
-description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、多视角定妆锚点与机位感知参考包、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、前置 Table Read 听审与 2D Animatic 预演、审美校准 VLM 预审、L1.5 亚镜头微创与漫剧原生分格动效、多轨声景 -14 LUFS 母带、跨集世界状态防漂移雷达、10 秒拍板简报与全局导演手令、多端安全区发行包到观众留存时间码归因飞轮的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（135 个监督与 AI-Native 工具，全仓 211 个 MCP 工具）协同的项目。
+description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、多视角定妆锚点与机位感知参考包、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、前置 Table Read 听审与 2D Animatic 预演、审美校准 VLM 预审、L1.5 亚镜头微创与漫剧原生分格动效、多轨声景 -14 LUFS 母带、跨集世界状态防漂移雷达、10 秒拍板简报与全局导演手令、多端安全区发行包到观众留存时间码归因飞轮的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（137 个监督与 AI-Native 工具，全仓 213 个 MCP 工具）协同的项目。
 ---
 
 ## 角色分工表
@@ -59,10 +59,12 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - 只有申请、续期与工作台检出成功时才会返回租约令牌及编号。使用同一主体、持有者与令牌续期、自释或写入。REST 写入通过 `X-Fusion-Holder-Id` 和 `X-Fusion-Lease-Token` 提交，多枚令牌用逗号分隔。工作台提交或中止时回传检出的令牌列表，查询会话须指定 `holderId`。
 - 租约列表和目标治理快照只读回 `leaseId`、`targetKey`、`holderId`、用途、状态、到期时间和归属等公开摘要。工作台列表只返回当前主体及执行者的会话和 `leaseIds`。仅项目管理员可在 Web 按 `leaseId` 强制释放。私密回执仅由执行者保管，禁止写入任务书、提示词、日志或 Git。
 - 幂等键由项目、授权主体、操作与 `requestId` 组成。重试保留原编号及业务参数，`projectId`、`requestId`、`holderId`、`dispatchId`、`overrideToken` 不参与业务指纹。租约及工作台回执仍绑定原执行者。相同请求处理中返回 `REQUEST_IN_PROGRESS`，稍后原样重试。已受理时重放回执，明确拒绝后按原请求重试，资金意图结果未知时先查单。参数冲突返回 `IDEMPOTENCY_CONFLICT`，更改业务参数应换新编号。生成任务须使用提交它的凭证查询。
-- 七个工作台工序使用服务端白名单，全仓 211 个唯一工具，其中监督工具 135 个，Outbox 共 29 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
+- 七个工作台工序使用服务端白名单，全仓 213 个唯一工具，其中监督工具 137 个，Outbox 共 29 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
 
 ### 2. 跨集世界状态防漂移、多视角定妆锚点与上下文聚合
-- **跨集 `World-State` 连续性硬门禁与 `Golden Drift` 熔断雷达**：每集开工与收官必须调用 `fusion_world_state_delta_apply` 登记位置/变体/伤势/道具/关系张力变更并确定性结算 `EXIT` 快照与 SHA-256 指纹；跨集切换前强制通过 `fusion_world_state_continuity_gate` 校验 `Ep(N).EXIT` 与 `Ep(N+1).ENTRY`，硬拦截 `PROP_RESURRECTED`、`INJURY_RESET`、`LOCATION_TELEPORT` 与 `VARIANT_MISMATCH`。每集渲染完成后调用 `fusion_golden_drift_evaluate` 在事务外对比第 1 集黄金基准帧的 RGB/亮度/饱和度直方图漂移、外观特征偏离与口癖违规率，超阈时自动停用自动驾驶并发布 `GOLDEN_DRIFT_CIRCUIT_TRIPPED` 事件。
+- **跨集 `World-State` 连续性硬门禁与 `Golden Drift` 熔断雷达**：每集开工与收官必须调用 `fusion_world_state_delta_apply` 登记位置/变体/伤势/道具/关系张力变更并确定性结算 `EXIT` 快照与 SHA-256 指纹；跨集切换前强制通过 `fusion_world_state_continuity_gate` 校验 `Ep(N).EXIT` 与 `Ep(N+1).ENTRY`，硬拦截 `PROP_RESURRECTED`、`INJURY_RESET`、`LOCATION_TELEPORT` 与 `VARIANT_MISMATCH`。母带渲染前自动核对身份、色盘、声线、道具和知情权。手动调用 `fusion_golden_drift_evaluate` 可指定 `episodeId` 与角色资产 `characterId`。泄密、换声、缺失道具或综合漂移超阈值时，停止自治并发布 `GOLDEN_DRIFT_CIRCUIT_TRIPPED`。
+- 续季交接使用 `fusion_season_canon_handover`，核对正史清单中的知情权、伏笔、锚点、声线、规则和配方映射。规则角色使用资产条目编号。
+- 在 SURGICAL_REPAIR 用 `fusion_critique_rule_draft` 从画框批注或看片批注起草规则，填写正反例、集数、角色、场景和互斥域。用 `fusion_critique_rule_query` 执行 LIST、GET、REPLAY 或 COMPLIANCE_STATS。未验证记录不计入遵循率。冲突时暂停执行，交由项目管理员在站内独立签署或停用规则。
 - **死胡同避坑记忆库**：每次 Gate 驳回、预审失败或返修踩坑时调用 `fusion_dead_end_memory_record_or_list` 按作用域与失败签名去重累加踩坑次数，避坑指令将自动注入后续 `fusion_workbench_checkout` 上下文包。
 - **多视角定妆完备度门禁与机位感知参考包（闭环 I）**：关键角色变体与道具必须调用 `fusion_anchor_matrix_upsert` 登记正视/3/4 侧视/背视/表情九宫格/道具细节托管媒体 ID 与真实 `heightCm`，通过写工具 `fusion_anchor_matrix_completeness_gate`（受 `requestId`、租约与治理保护，支持可选 `holderId` / `dispatchId` / `overrideToken`）按机位方位角、景别与镜头分级校验并落库门禁结果，并用 `fusion_scale_lineup_compose` 在事务外由 Java2D 合成角色身高比例尺标定板。分镜参考装配统一调用 `fusion_view_aware_ref_pack_compile`（未显式强制覆盖变体/道具时自动读取本集 `World-State` `ENTRY` 或最新已结算 `EXIT` 的 `activeVariantId` 与 `propInventory` 优选定妆槽位，合成防串脸首尾锚定板），读回使用 `fusion_view_aware_ref_pack_get`。
 - 提取、分镜、提示词和返修工序禁止手工拼凑零散上下文，统一调用 `fusion_context_pack_get`（可设 `tokenBudgetChars` 自动裁剪），一次拉齐剧本片段、角色变体、场次 `SceneRig`、邻镜尾帧接力契约、项目审美记忆、未解决缺陷、Top-K 高胜率 `ShotRecipe`、`narrativeEpistemicSlice` 与 `stageBlockingSummary`。
@@ -152,7 +154,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | 局部镜头缺陷 | 优先使用 `L1` 时间线微调或 `L1.5` 亚镜头微创缝合 / `Manga-FX` 遮罩挽救（免整镜重生成）；仅整体光影/动作崩溃时升级 `L2`/`L3`。 |
 | 跨集批量修订撞锁 | `fusion_director_directive_dry_run` 显示撞锁数 > 0 时禁止静默覆盖，必须人类显式传 `confirmBreakLocks: true` 签发统一 `batchOverrideToken`。 |
 | 评审限流、原会话不可复用或回执丢失 | 暂停并报告，保留原 Run 与评审会话锁，禁止自动另开评审会话。 |
-| 预算池超限或工具契约不匹配 | 启动前核实 Fusion MCP **135 个监督与 AI-Native 工具（全仓 211 个 MCP 工具）** 与目标模型可用性；超限走 `BUDGET_EXCEEDED` 决策单等待提额。 |
+| 预算池超限或工具契约不匹配 | 启动前核实 Fusion MCP **137 个监督与 AI-Native 工具（全仓 213 个 MCP 工具）** 与目标模型可用性；超限走 `BUDGET_EXCEEDED` 决策单等待提额。 |
 
 ## 护栏
 
@@ -375,6 +377,8 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | `fusion_canvas_redline_to_prescription` | 写 | 将原片上的时空框选编译为亚镜头计划或漫剧动效层 |
 | `fusion_studio_ip_vault_promote` | 写 | 将已签收或留存验证的资产晋升到工作室金库 |
 | `fusion_studio_ip_vault_fork` | 写 | 将同一所有者的金库快照独立克隆到当前项目 |
+| `fusion_critique_rule_query` | 读 | 查询导演规则、回放或遵循率 |
+| `fusion_critique_rule_draft` | 写 | 从批注起草导演规则，签署限站内 |
 | `fusion_season_canon_handover` | 写 | 将上季锁稿正史继承到当前项目首集 |
 | `fusion_phase5b_overview_get` | 读 | 读取分集审片、可访问的金库资产和继承记录 |
 | `fusion_narrative_gate_commit` | 写 | 按集次和契约版本提交叙事门禁 |

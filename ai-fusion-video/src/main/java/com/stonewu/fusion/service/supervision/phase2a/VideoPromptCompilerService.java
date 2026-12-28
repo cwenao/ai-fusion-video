@@ -577,7 +577,7 @@ public class VideoPromptCompilerService {
         }
 
         String compiledPrompt = renderDeterministicPrompt(profileCode, durationSec, resolvedSlots, orderedRefs);
-        for (String rule : critiqueRules.constraints(projectId, req.shotId())) {
+        for (String rule : critiqueRules.instructions(projectId, req.shotId())) {
             compiledPrompt += "\n导演约束：" + rule;
         }
         String snapshotHash = sha256(json.write(Map.of(

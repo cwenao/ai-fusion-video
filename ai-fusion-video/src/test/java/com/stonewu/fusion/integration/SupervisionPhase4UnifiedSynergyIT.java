@@ -107,7 +107,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * 第四轮阶段二统一协同全栈真实容器 IT：
  * MySQL 8.4.6（Flyway V1.1.4.4.8..14 共 70 张监督表）+ Redis 7.4.5 + 真实 FFmpeg/FFprobe + Java2D
- * 端到端验证四大闭环 I/J/K/L、207 个 MCP 工具线上暴露、跨项目 IDOR 403 与 4 线程并发无死锁。
+ * 端到端验证四大闭环 I/J/K/L、210 个 MCP 工具线上暴露、跨项目 IDOR 403 与 4 线程并发无死锁。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
@@ -341,13 +341,13 @@ class SupervisionPhase4UnifiedSynergyIT {
                 .sortOrder(2).version(0).build();
         storyboardItemMapper.insert(shot2);
 
-        // 0. 线上 Fusion MCP tools/list 精确返回 207 个工具
+        // 0. 线上 Fusion MCP tools/list 精确返回 210 个工具
         String mcpToken = mcpCredentials.issue(
                 projectId.toString(), actor, "p4u-rw", McpProjectCredentials.READ_WRITE, 3600).token();
         JsonNode listedTools = callMcpRpc(mcpToken, "tools/list", Map.of()).path("tools");
         // BEGIN PHASE 5A
         // BEGIN PHASE 5B
-        assertThat(listedTools.size()).isEqualTo(208);
+        assertThat(listedTools.size()).isEqualTo(210);
         // END PHASE 5B
         // END PHASE 5A
 
