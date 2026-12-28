@@ -1,6 +1,11 @@
 package com.stonewu.fusion.service.mcp;
 
 import io.modelcontextprotocol.spec.McpSchema.*;
+import io.modelcontextprotocol.spec.McpStatelessServerTransport;
+import io.modelcontextprotocol.server.McpStatelessServerHandler;
+import reactor.core.publisher.Mono;
+import java.util.Arrays;
+import java.util.stream.Collectors;
 import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema.JSONRPCResponse.JSONRPCError;
 import io.modelcontextprotocol.server.McpStatelessServerFeatures.*;
@@ -45,14 +50,56 @@ class McpProjectEndpoint {
             "fusion_prompt_retake_resume", "核对切代来源、已确认游标与血缘标脏范围，列出补拍目标和重新领取步骤。未知扣费交人工核账。",
             "fusion_prompt_self_heal_review", "汇总原缺陷与邻镜复验、模型分级、跨分支轮数和同码熔断，生成待人工裁决简报。");
 
+    // SDK 的工具注册表为进程共享，按请求裁剪发现结果，绝不改写全局注册。
+    private record FilteredTransport(HttpServletStatelessServerTransport delegate) implements McpStatelessServerTransport {
+        @Override
+        public void setMcpHandler(McpStatelessServerHandler handler) {
+            delegate.setMcpHandler(new McpStatelessServerHandler() {
+                @Override
+                public Mono<JSONRPCResponse> handleRequest(McpTransportContext context, JSONRPCRequest request) {
+                    var result = handler.handleRequest(context, request);
+                    if (!"tools/list".equals(request.method())) {
+                        return result;
+                    }
+                    var facet = (McpFacet) context.get("facet");
+                    var grant = (Grant) context.get(GRANT_KEY);
+                    var names = Arrays.stream(McpProjectTool.values()).filter(t -> facet.allows(grant, t))
+                            .map(McpProjectTool::toolName).collect(Collectors.toSet());
+                    return result.map(response -> {
+                        if (response.result() instanceof ListToolsResult list) {
+                            var filtered = list.tools().stream().filter(t -> names.contains(t.name())).toList();
+                            return new JSONRPCResponse(response.jsonrpc(), response.id(),
+                                    new ListToolsResult(filtered, list.nextCursor(), list.meta()), null);
+                        }
+                        return response;
+                    });
+                }
+
+                @Override
+                public Mono<Void> handleNotification(McpTransportContext context, JSONRPCNotification notification) {
+                    return handler.handleNotification(context, notification);
+                }
+            });
+        }
+
+        @Override
+        public Mono<Void> closeGracefully() {
+            return delegate.closeGracefully();
+        }
+    }
+
     McpProjectEndpoint(McpProjectTools tools, McpProjectToolSchemas schemas) {
         var mapper = McpJsonDefaults.getMapper();
         transport = HttpServletStatelessServerTransport.builder().jsonMapper(mapper)
                 .messageEndpoint(McpProjectSecurity.ENDPOINT)
-                .contextExtractor(request -> McpTransportContext.create(Map.of(GRANT_KEY, McpProjectSecurity.grant(request),
-                        "compact", "compact".equals(request.getHeader("X-Fusion-Envelope")))))
+                .contextExtractor(request -> {
+                    var grant = McpProjectSecurity.grant(request);
+                    return McpTransportContext.create(Map.of(GRANT_KEY, grant,
+                            "facet", McpFacet.parse(request, tools.activeStages(grant)),
+                            "compact", "compact".equals(request.getHeader("X-Fusion-Envelope"))));
+                })
                 .build();
-        var specification = McpServer.sync(transport).jsonMapper(mapper).serverInfo("fusion-project-mcp", "1.0.0")
+        var specification = McpServer.sync(new FilteredTransport(transport)).jsonMapper(mapper).serverInfo("fusion-project-mcp", "1.0.0")
                 .uriTemplateManagerFactory(QueryTemplate::new)
                 .capabilities(ServerCapabilities.builder().tools(false).resources(false, false).prompts(false).build())
                 .requestTimeout(Duration.ofSeconds(30));
@@ -74,14 +121,8 @@ class McpProjectEndpoint {
                     .annotations(new ToolAnnotations(null, !operation.write, operation.canReplaceContent(), true, false, false))
                     .build();
             specification.toolCall(contract,
-                    (context, request) -> {
-                        var result = tools.call(operation, (Grant) context.get(GRANT_KEY), request.arguments());
-                        if (Boolean.TRUE.equals(context.get("compact"))) {
-                            return CallToolResult.builder().isError(result.isError()).structuredContent(result.structuredContent())
-                                    .content(List.of()).build();
-                        }
-                        return result;
-                    });
+                    (context, request) -> tools.call(operation, (Grant) context.get(GRANT_KEY), request.arguments(),
+                            (McpFacet) context.get("facet"), Boolean.TRUE.equals(context.get("compact"))));
         }
         server = specification.build();
     }

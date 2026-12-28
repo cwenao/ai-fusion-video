@@ -103,6 +103,7 @@ import com.stonewu.fusion.service.storage.ObjectStorageConfigResolver;
 import com.stonewu.fusion.service.storage.S3ClientFactory;
 import org.junit.jupiter.api.BeforeAll;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpEntity;
@@ -196,6 +197,7 @@ class CanvasAgentWiringIT {
     @Autowired AgentConfirmationService confirmations;
     @Autowired DurableAgentWaitingStateService waitingStates;
     @Autowired AgentMessageAllocator messageAllocator;
+    @Autowired ApplicationContext application;
     @MockitoBean AiProviderService providers;
     record Fixture(long user, long project, String canvas, CanvasAgentScope scope, String runId) { }
 
@@ -1306,6 +1308,12 @@ class CanvasAgentWiringIT {
                 approval.setReplyId(jdbc.queryForObject("SELECT waiting_reply_id FROM afv_agent_run WHERE run_id=?", String.class, started.runId()));
                 var pending = waitingStates.getPendingConfirmationAuthorized(started.runId(), f.user(), approval.getReplyId()).block(Duration.ofSeconds(10));
                 assertThat(pending.decisionIds()).containsExactly("selected-step-" + step);
+                if (step == 8) {
+                    // 两镜修改完成后以新修订送审，签收后才允许创建付费节点。
+                    var gates = new FormalShootFixture(application);
+                    gates.prepare(f.project(), f.project(), f.user(), videoModel, List.of(f.project(), second), "雨夜灯塔");
+                    gates.openForWriteback(f.project(), f.project(), f.user());
+                }
                 var decision = new ToolConfirmationReqVO.DecisionVO(); decision.setToolCallId("selected-step-" + step); decision.setApproved(true);
                 approval.setDecisions(List.of(decision)); confirmations.respond(approval, f.user()).block(Duration.ofSeconds(10));
             }
@@ -1731,6 +1739,11 @@ class CanvasAgentWiringIT {
                     """, imageModel, video ? "sora-2" : "gpt-image-2", video ? 3 : 2, imageModel, video ? "{}" : mapper.writeValueAsString(Map.of(
                             "defaultWidth", 1024, "defaultHeight", 1024,
                             "supportsReferenceImages", true, "supportDataUriInput", true)));
+            if (video) {
+                var gates = new FormalShootFixture(application);
+                gates.prepare(f.project(), f.project(), f.user(), imageModel, List.of(f.project()), "雨夜灯塔");
+                gates.openForWriteback(f.project(), f.project(), f.user());
+            }
             var steps = new AtomicInteger(); var parentSteps = new AtomicInteger(); var reference = new AtomicReference<String>();
             String writeTool = frame.equals("asset") ? "update_asset_image" : video ? "update_storyboard_item_video" : "update_storyboard_item_frame";
             String generateTool = video ? "generate_video" : "generate_image";
@@ -1755,7 +1768,8 @@ class CanvasAgentWiringIT {
                                 tool = generateTool;
                                 id = "business-generate";
                                 if (video) {
-                                    args = Map.of("prompt", "雨夜灯塔", "duration", 4);
+                                    args = Map.of("prompt", "雨夜灯塔", "duration", 4,
+                                            "shotId", f.project(), "expectedVersion", 0);
                                 } else if (frameImage) {
                                     args = Map.of("prompt", "雨夜灯塔 " + frame, "reviewTargetId", f.project(),
                                             "expectedVersion", 0, "expectedSceneAssetVersion", 0, "frameType", frame);

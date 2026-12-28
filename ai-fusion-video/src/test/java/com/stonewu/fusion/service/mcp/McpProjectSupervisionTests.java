@@ -197,7 +197,7 @@ class McpProjectSupervisionTests {
                 "imageModelId", "6",
                 "regenerate", true));
         assertThat(lockedGen.at("/error/code").asText()).isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
-        verify(budgetService, never()).checkAndConsume(anyLong(), anyString(), anyInt(), any(), any(), any());
+        verify(budgetService, never()).checkAndConsume(anyLong(), anyString(), anyInt(), any(), any(), any(), any());
 
         // 3. P0-2 用例 B: 跨项目非法目标在参数校验阶段失败，绝不提前扣除预算或消费 SINGLE_USE 令牌
         when(resources.get(CanvasValueType.ASSET_ITEM, 999L, actor)).thenReturn(new ResourceSnapshot(
@@ -213,13 +213,13 @@ class McpProjectSupervisionTests {
         assertThat(foreignTarget.at("/ok").asBoolean()).isFalse();
         assertThat(foreignTarget.at("/error/code").asText()).isEqualTo("RESOURCE_NOT_FOUND");
         verify(governanceService, never()).requireWritable(eq(PROJECT), eq("assetItem"), eq(999L), anyBoolean(), anyBoolean(), any(), anyBoolean());
-        verify(budgetService, never()).checkAndConsume(eq(PROJECT), anyString(), anyInt(), any(), eq("gen-foreign-1"), any());
+        verify(budgetService, never()).checkAndConsume(eq(PROJECT), anyString(), anyInt(), any(), eq("gen-foreign-1"), any(), any());
 
         // 4. BUDGET_EXCEEDED on valid in-project target
         when(resources.get(CanvasValueType.ASSET_ITEM, 56L, actor)).thenReturn(new ResourceSnapshot(
                 new ResourceHeader(CanvasValueType.ASSET_ITEM, 56L, PROJECT, 1, false),
                 json.object(Map.of("id", 56, "assetId", 10))));
-        when(budgetService.checkAndConsume(eq(PROJECT), eq("ASSET_IMAGE"), eq(1), anyString(), eq("gen-budget-1"), eq(8L)))
+        when(budgetService.checkAndConsume(eq(PROJECT), eq("ASSET_IMAGE"), eq(1), anyString(), eq("gen-budget-1"), eq(8L), any()))
                 .thenThrow(SupervisionException.budgetExceeded(PROJECT, 990, 1000, 50, 77L));
         var budgetBlocked = call(writer, "fusion_asset_image_generate", Map.of(
                 "projectId", "11",

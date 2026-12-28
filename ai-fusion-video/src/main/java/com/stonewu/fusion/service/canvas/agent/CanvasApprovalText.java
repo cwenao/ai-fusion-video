@@ -69,6 +69,7 @@ public class CanvasApprovalText {
             Map.entry("cameraAngle", "角度"),
             Map.entry("cameraEquipment", "设备"),
             Map.entry("cameraFixed", "固定镜头"),
+            Map.entry("shotId", "目标镜头编号"),
             Map.entry("cameraMovement", "运镜"),
             Map.entry("canvasId", "画布编号"),
             Map.entry("canvasRunId", "画布运行编号"),

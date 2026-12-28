@@ -471,7 +471,7 @@ public class TargetGovernanceService {
         if (!protectedByState && !protectedByFinalMedia) {
             return;
         }
-        requireValidOverrideRow(projectId, normalized, targetId, state.name(), overrideToken);
+        requireValidOverrideRow(projectId, normalized, targetId, state.name(), overrideToken, null);
     }
 
     /**
@@ -482,13 +482,19 @@ public class TargetGovernanceService {
     public void requireWritable(Long projectId, String targetKind, Long targetId,
                                 boolean hasFinalizedMedia, boolean regenerateRequested,
                                 String overrideToken, boolean humanOverride) {
+        requireMutationWritable(projectId, targetKind, targetId, overrideToken, humanOverride, null);
+    }
+
+    void requireMutationWritable(Long projectId, String targetKind, Long targetId, String overrideToken,
+                                 boolean humanOverride, Integer previousVersion) {
         TargetGovernanceEntity locked = lockRowForUpdate(projectId, targetKind, targetId);
         TargetGovernanceState state = TargetGovernanceState.parse(locked.getState());
         if (humanOverride || !state.isProtected()) {
             return;
         }
         String normalized = locked.getTargetKind();
-        consumeOverrideOrThrow(projectId, normalized, targetId, state.name(), overrideToken);
+        consumeGrant(projectId, normalized, targetId, state.name(), overrideToken, previousVersion);
+        syncShotVideoLock(projectId, normalized, targetId, false);
     }
 
     /**
@@ -527,7 +533,7 @@ public class TargetGovernanceService {
         if (auth == null) {
             throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", message, Map.of());
         }
-        verifyBinding(auth, action);
+        verifyBinding(auth, action, null);
         if (consume && !TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("覆写必须与目标一起提交");
         }
@@ -544,7 +550,7 @@ public class TargetGovernanceService {
         }
     }
 
-    private void verifyBinding(OverrideAuthorizationEntity grant, String action) {
+    private void verifyBinding(OverrideAuthorizationEntity grant, String action, Integer previousVersion) {
         if (grant.getApproverPrincipal() == null || grant.getApproverPrincipal() <= 0
                 || !grant.getApproverPrincipal().equals(grant.getGrantedBy()) || grant.getLockVersion() == null
                 || grant.getDecisionId() != null && grant.getTargetVersion() == null) {
@@ -556,8 +562,10 @@ public class TargetGovernanceService {
             var caller = principals.require(project, true);
             SupervisionApproval.requireManager(caller.userId() == grant.getApproverPrincipal()
                     && principals.canForceRelease(project, caller));
-            if (!grant.getTargetVersion().equals(dependencies.target(project, grant.getTargetKind(),
-                    grant.getTargetId()).targetVersion())) {
+            int approvedInput = previousVersion == null
+                    ? dependencies.target(project, grant.getTargetKind(), grant.getTargetId()).targetVersion()
+                    : previousVersion;
+            if (grant.getTargetVersion() != approvedInput) {
                 throw ApprovalDependencyDigestService.stale();
             }
         }
@@ -567,7 +575,7 @@ public class TargetGovernanceService {
     }
 
     private OverrideAuthorizationEntity requireValidOverrideRow(Long projectId, String targetKind, Long targetId,
-                                                                String state, String overrideToken) {
+                                                                String state, String overrideToken, Integer previousVersion) {
         if (overrideToken == null || overrideToken.isBlank()) {
             throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
         }
@@ -584,7 +592,7 @@ public class TargetGovernanceService {
                 || auth.getRemainingUses() <= 0) {
             throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
         }
-        verifyBinding(auth, "TARGET_WRITE");
+        verifyBinding(auth, "TARGET_WRITE", previousVersion);
         return auth;
     }
 
@@ -607,7 +615,7 @@ public class TargetGovernanceService {
         var lock = new RenderLock(Boolean.TRUE.equals(shot.getVideoLocked()),
                 TargetGovernanceState.parse(snapshot.state()), snapshot.version());
         if (lock.needsGrant(humanOverride)) {
-            requireValidOverrideRow(projectId, TargetKinds.SHOT, shot.getId(), lock.state().name(), token);
+            requireValidOverrideRow(projectId, TargetKinds.SHOT, shot.getId(), lock.state().name(), token, null);
         }
         return lock;
     }
@@ -635,7 +643,13 @@ public class TargetGovernanceService {
 
     private void consumeGrant(Long projectId, String targetKind, Long targetId,
                               String state, String overrideToken) {
-        OverrideAuthorizationEntity auth = requireValidOverrideRow(projectId, targetKind, targetId, state, overrideToken);
+        consumeGrant(projectId, targetKind, targetId, state, overrideToken, null);
+    }
+
+    private void consumeGrant(Long projectId, String targetKind, Long targetId,
+                              String state, String overrideToken, Integer previousVersion) {
+        OverrideAuthorizationEntity auth = requireValidOverrideRow(projectId, targetKind, targetId, state,
+                overrideToken, previousVersion);
         LocalDateTime now = LocalDateTime.now();
         int nextUses = auth.getRemainingUses() - 1;
         int updated = overrideMapper.update(null,

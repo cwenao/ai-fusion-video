@@ -103,6 +103,8 @@ public class GenerateVideoToolExecutor implements ToolExecutor {
                                 .set("type", "string")
                                 .set("description",
                                         "视频生成提示词；是否允许仅使用素材由模型 videoRules.promptRequired 决定"))
+                        .set("shotId", JSONUtil.createObj().set("type", "integer")
+                                .set("description", "画布正式生成对应的项目镜头编号"))
                         .set("reviewTargetId", JSONUtil.createObj().set("type", "integer")
                                 .set("description", "为项目镜头生成时填写本次生成对应的分镜镜头 ID"))
                         .set("expectedVersion", JSONUtil.createObj().set("type", "integer")
@@ -209,8 +211,8 @@ public class GenerateVideoToolExecutor implements ToolExecutor {
 
             // 构建生视频任务
             VideoTask task = VideoTask.builder()
-                    .shotId(target == null ? params.getLong("shotId") : target.header().resourceId())
-                    .targetVersion(target == null ? params.getInt("expectedVersion") : target.header().version())
+                    .shotId(target == null ? params.getLong("shotId") : Long.valueOf(target.header().resourceId()))
+                    .targetVersion(target == null ? params.getInt("expectedVersion") : Integer.valueOf(target.header().version()))
                     .prompt(prompt)
                     .generateMode(generateMode)
                     .firstFrameImageUrl(firstFrameImageUrl)

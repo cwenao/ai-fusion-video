@@ -2,6 +2,7 @@ package com.stonewu.fusion.service.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.supervision.BusinessIntentLedger;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.canvas.run.mcp.CanvasMcpSchemas;
 import com.stonewu.fusion.service.generation.ProjectGenerationScope;
@@ -89,7 +90,23 @@ class McpProjectToolSchemas {
         this.json = json;
         fields();
         for (var tool : McpProjectTool.values()) {
-            tools.put(tool, compile(tool(tool)));
+            var definition = new LinkedHashMap<>(tool(tool));
+            if (tool.write) {
+                var fields = new LinkedHashMap<String, Object>();
+                ((Map<?, ?>) definition.get("properties")).forEach((name, field) -> fields.put(name.toString(), field));
+                fields.putIfAbsent("holderId", SHORT_TOKEN);
+                if (tool.retake != null || tool == McpProjectTool.ASSET_BATCH_CREATE || tool == McpProjectTool.ASSET_BATCH_DELETE) {
+                    fields.putIfAbsent("leaseToken", SHORT_TOKEN);
+                    fields.putIfAbsent("leaseTokens", array(SHORT_TOKEN, 0, 500));
+                    fields.putIfAbsent("dispatchId", SHORT_TOKEN);
+                    fields.putIfAbsent("overrideToken", SHORT_TOKEN);
+                }
+                if (McpWorkRoutes.submittable(tool) || BusinessIntentLedger.paid(tool.toolName())) {
+                    fields.put("businessIntentKey", pattern(REQUEST_PATTERN));
+                }
+                definition.put("properties", fields);
+            }
+            tools.put(tool, compile(definition));
         }
     }
 
@@ -412,6 +429,46 @@ class McpProjectToolSchemas {
             case ASSET_BATCH_GET -> batchGet(params, required, ASSET_KIND);
             case ASSET_CREATE -> create(params, required, ASSET_KIND, false,
                     forms(create, ASSET, ASSET_ITEM));
+            case TOOL_CATALOG -> params.putAll(textFields("role", "stage", "keyword"));
+            case WORK_CLAIM, WORK_SUBMIT, WORK_SUBSCRIBE -> {
+                required(params, required, "tool", SHORT_TOKEN);
+                required(params, required, "arguments", Map.of("type", "object"));
+                if (tool == McpProjectTool.WORK_SUBMIT) {
+                    params.put("businessIntentKey", pattern(REQUEST_PATTERN));
+                }
+            }
+            case WORK_HANDOVER -> {
+                required(params, required, "runId", ID);
+                required(params, required, "runEpoch", integer(1, Integer.MAX_VALUE));
+                required(params, required, "summary", Map.of("type", "string", "maxLength", 2048, "pattern", "\\S"));
+                required(params, required, "summaryDigest", pattern("^[0-9a-f]{64}$"));
+            }
+            case NARRATIVE_GATE_COMMIT -> {
+                required(params, required, "episodeNumber", integer(1, Integer.MAX_VALUE));
+                required(params, required, "episodeId", ID);
+                required(params, required, "expectedVersion", VERSION);
+            }
+            case TABLE_READ_REQUEST, ANIMATIC_REQUEST -> {
+                required(params, required, "runId", ID);
+                required(params, required, tool == McpProjectTool.TABLE_READ_REQUEST ? "episodeId" : "manifestId", ID);
+                required(params, required, "expectedVersion", VERSION);
+            }
+            case SELF_HEAL -> {
+                required(params, required, "runId", ID);
+                required(params, required, "runEpoch", integer(1, Integer.MAX_VALUE));
+                required(params, required, "shotId", ID);
+                required(params, required, "expectedVersion", VERSION);
+                required(params, required, "faultCode", SHORT_TOKEN);
+                required(params, required, "timecodeStartMs", integer(0, 90000));
+                required(params, required, "timecodeEndMs", integer(1, 90000));
+                var ratio = Map.of("type", "number", "minimum", 0, "maximum", 1);
+                required(params, required, "region", object(properties("x", ratio, "y", ratio, "w", ratio, "h", ratio),
+                        "x", "y", "w", "h"));
+                params.put("audioShiftMs", integer(-1000, 1000));
+                required(params, required, "modelTiers", array(SHORT_TOKEN, 1, 8));
+                required(params, required, "holderId", SHORT_TOKEN);
+                required(params, required, "leaseToken", SHORT_TOKEN);
+            }
             case ASSET_BATCH_CREATE -> {
                 batchCreate(params, required, ASSET_KIND, false, forms(create, ASSET, ASSET_ITEM));
                 return assetParentSchema(params, required);

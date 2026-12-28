@@ -332,8 +332,9 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(mcpCall(second.token(), "fusion_governance_state_transition", transition)
                 .at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
         transition.remove("leaseToken");
+        // 激活 VIDEO_PROMPT 后，越界状态流转在进入租约层之前即被拒绝。
         assertThat(mcpCall(first.token(), "fusion_governance_state_transition", transition)
-                .at("/error/code").asText()).isEqualTo("LEASE_CONFLICT");
+                .at("/error/code").asText()).isEqualTo("ACCESS_DENIED");
         var commit = Map.<String, Object>of("projectId", id, "requestId", "abort", "holderId", "worker-1",
                 "sessionId", session.path("id").asText(), "abort", true, "leaseTokens", List.of(proof));
         assertThat(mcpCall(second.token(), "fusion_workbench_commit_stage", commit)
@@ -823,7 +824,9 @@ class SupervisionFiveCapabilitiesIT {
         var queriedDecision = mcpCall(mcpToken, "fusion_decision_get", Map.of(
                 "projectId", projectId.toString(),
                 "decisionId", Long.toString(overrideDecisionId)));
-        assertThat(queriedDecision.at("/data/decision/overrideToken").asText()).isEqualTo(overrideToken);
+        // 站内批准人独占授权令牌，项目凭证只能读回裁决状态。
+        assertThat(queriedDecision.at("/data/decision/status").asText()).isEqualTo("OVERRIDE_GRANTED");
+        assertThat(queriedDecision.toString()).doesNotContain(overrideToken);
 
         // =========================================================================
         // 能力四：全链路血缘同步、批量局部签收、上游变更级联标脏、最小重跑清单
@@ -860,12 +863,12 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(diff.at("/data/revisions")).isNotEmpty();
         assertThat(diff.at("/data/governance/state").asText()).isEqualTo("REJECTED");
 
-        SupervisionRequestContext.runWith(
+        SupervisionTestActor.as(user.getId(), () -> SupervisionRequestContext.runWith(
                 new SupervisionRequestContext.Scope("worker-A", "d-3", overrideToken, false),
                 () -> resourceCommandService.patch(
                         new ResourcePatchCommand("patch-with-override", CanvasValueType.ASSET_ITEM, heroItem.getId(),
                                 0, json.object(Map.of("name", "林舟-雨夜风衣v2")), 0),
-                        ResourceCommandContext.user(actor, null)));
+                        ResourceCommandContext.user(actor, null))));
 
         var shot3Gov = governanceService.getSnapshot(projectId, TargetKinds.SHOT, shot3Dependent.getId());
         var shot1Gov = governanceService.getSnapshot(projectId, TargetKinds.SHOT, shot1Independent.getId());
@@ -1236,23 +1239,27 @@ class SupervisionFiveCapabilitiesIT {
         assertThat(granted.at("/data/overrideTokensByTarget/" + shotA.getId()).asText()).isEqualTo(sharedToken);
         assertThat(granted.at("/data/overrideTokensByTarget/" + shotB.getId()).asText()).isEqualTo(sharedToken);
 
-        // shotA 与 shotB 均可凭同一 sharedToken 执行受控覆写
-        governanceService.requireWritable(projectId, TargetKinds.SHOT, shotA.getId(), true, true, sharedToken, false);
-        governanceService.requireWritable(projectId, TargetKinds.SHOT, shotB.getId(), true, true, sharedToken, false);
+        SupervisionTestActor.as(user.getId(), () -> {
+            // shotA 与 shotB 均可凭同一 sharedToken 执行受控覆写
+            governanceService.requireWritable(projectId, TargetKinds.SHOT, shotA.getId(), true, true, sharedToken, false);
+            governanceService.requireWritable(projectId, TargetKinds.SHOT, shotB.getId(), true, true, sharedToken, false);
 
-        // 未授权的 shotC 被确定性拒绝
-        assertThatThrownBy(() -> governanceService.requireWritable(
-                projectId, TargetKinds.SHOT, shotC.getId(), true, true, sharedToken, false))
-                .isInstanceOf(SupervisionException.class)
-                .extracting(ex -> ((SupervisionException) ex).getErrorCode())
-                .isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+            // 未授权的 shotC 被确定性拒绝
+            assertThatThrownBy(() -> governanceService.requireWritable(
+                    projectId, TargetKinds.SHOT, shotC.getId(), true, true, sharedToken, false))
+                    .isInstanceOf(SupervisionException.class)
+                    .extracting(ex -> ((SupervisionException) ex).getErrorCode())
+                    .isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
 
-        // shotA 已被消费 1 次，再次复用被确定性拒绝
-        assertThatThrownBy(() -> governanceService.requireWritable(
-                projectId, TargetKinds.SHOT, shotA.getId(), true, true, sharedToken, false))
-                .isInstanceOf(SupervisionException.class)
-                .extracting(ex -> ((SupervisionException) ex).getErrorCode())
-                .isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+            // shotA 已被消费 1 次，再次复用被确定性拒绝
+            assertThatThrownBy(() -> governanceService.requireWritable(
+                    projectId, TargetKinds.SHOT, shotA.getId(), true, true, sharedToken, false))
+                    .isInstanceOf(SupervisionException.class)
+                    .extracting(ex -> ((SupervisionException) ex).getErrorCode())
+                    .isEqualTo("LOCKED_OVERWRITE_FORBIDDEN");
+
+            return null;
+        });
 
         // 显式解锁 shotC 时同步 videoLocked = false
         governanceService.transition(projectId, TargetKinds.SHOT, shotC.getId(), null, TargetGovernanceState.DRAFT, user.getId(), "解锁C", null, true);

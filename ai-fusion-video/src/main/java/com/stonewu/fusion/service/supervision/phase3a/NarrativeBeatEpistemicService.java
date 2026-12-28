@@ -700,6 +700,26 @@ public class NarrativeBeatEpistemicService {
                 .toList();
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public NarrativeGateReport commitGate(long project, long episode, int number, int version) {
+        var kind = ownership.resolveEpisodeTargetKind(project, episode);
+        boolean sameEpisode = "storyboardEpisode".equals(kind)
+                ? ownership.findProjectStoryboardEpisodes(project, number).stream().anyMatch(row -> row.getId() == episode)
+                : ownership.findProjectScriptEpisodes(project, number).stream().anyMatch(row -> row.getId() == episode);
+        if (!sameEpisode) {
+            throw SupervisionException.invalid("请核对目标集次");
+        }
+        ownership.requireControlledWriteAllowed(project, kind, episode, false, false, null, null, false);
+        var contract = contractMapper.selectForUpdate(project, number);
+        if (contract == null || !Long.valueOf(episode).equals(contract.getEpisodeId())) {
+            throw SupervisionException.invalid("请核对集次与绑定的叙事契约");
+        }
+        if (contract.getVersion() != version) {
+            throw SupervisionException.versionConflict("narrativeContract", contract.getId(), version, contract.getVersion());
+        }
+        return evaluateNarrativeGate(project, number, true);
+    }
+
     public NarrativeGateReport evaluateNarrativeGate(Long projectId, int episodeNumber) {
         return evaluateNarrativeGate(projectId, episodeNumber, false);
     }

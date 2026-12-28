@@ -183,7 +183,9 @@ class McpProjectPhase4bSupervisionTests {
         Set<String> uniqueNames = new LinkedHashSet<>(listedNames);
         assertThat(uniqueNames).hasSameSizeAs(listedNames);
         assertThat(PHASE4B_TOOLS).hasSize(16);
-        assertThat(uniqueNames).containsAll(PHASE4B_TOOLS);
+        assertThat(uniqueNames).containsAll(PHASE4B_TOOLS.stream()
+                .filter(name -> !name.equals("fusion_executive_brief_choose_option")).toList())
+                .doesNotContain("fusion_executive_brief_choose_option");
         assertThat(uniqueNames).hasSizeGreaterThanOrEqualTo(169);
 
         for (McpProjectTool tool : McpProjectTool.values()) {

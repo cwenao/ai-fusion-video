@@ -73,6 +73,8 @@ class AgentStreamingAcceptanceIT {
     private static final long ID = 730001;
 
     @DynamicPropertySource static void properties(DynamicPropertyRegistry properties) {
+        // 流式供应商是本用例独占的回环 HTTP 服务。
+        properties.add("afv.security.outbound.allowlist", () -> "127.0.0.1");
         properties.add("spring.datasource.url", MYSQL::getJdbcUrl);
         properties.add("spring.datasource.username", MYSQL::getUsername);
         properties.add("spring.datasource.password", MYSQL::getPassword);

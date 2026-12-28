@@ -91,7 +91,7 @@ enum McpProjectTool {
     MEDIA_PRECHECK_GET(false, "读取指定目标最近一次媒体技术预检报告"),
     DECISION_SUBMIT(true, "向人类监督决策台提交里程碑锁稿（MILESTONE_LOCK）或异常升级（EXCEPTION_ESCALATION）待决事项"),
     DECISION_LIST(false, "分页或按状态查询项目监督决策台待决与已决事项"),
-    DECISION_GET(false, "按 decisionId 查询人类裁决结果及已签发的受控覆写授权令牌"),
+    DECISION_GET(false, "按 decisionId 查询人类裁决结果和版本依据"),
     LINEAGE_SYNC(true, "同步或登记项目全链路创作血缘图（剧本场次 -> 资产 -> 分镜镜头 -> 视频）"),
     LINEAGE_MANIFEST_GET(false, "获取最小重跑清单（Minimal Re-run Manifest），精准列出 REJECTED/DIRTY/PRECHECK_FAILED 目标及原因"),
     AESTHETIC_CONTEXT_GET(false, "拉取项目级人类审美与连续性约束上下文（正向标杆、高频缺陷规避与导演指令）供生成注入"),
@@ -184,7 +184,7 @@ enum McpProjectTool {
     SCENE_ACOUSTIC_RIG_UPSERT(true, "新增或更新场次声学空间预设（混响干湿比、高/低通滤波与距离衰减）"),
     VOCAL_PROSODY_EMOTION_GATE(true, "事务外真实解码 PCM 测算 RMS 与动态范围，拦截情绪能量错位台词"),
     TABLE_READ_RENDER(true, "事务外执行声学滤波与 -250ms 抢白叠音混音，渲染整集 Table Read 音轨与轻量预览"),
-    TABLE_READ_APPROVE_OR_GET(true, "查询整集 Table Read 会话或由人类总导演审批锁定对白节奏"),
+    TABLE_READ_APPROVE_OR_GET(true, "读取 Table Read 会话，签收请通过站内真人审批"),
     // === END PHASE 4A ===
     // === BEGIN PHASE 4B ===
     WORKBENCH_CHECKOUT(true, "检出指定工序精简 MCP 工具白名单工作台、申请目标租约并聚合裁剪上下文包"),
@@ -220,7 +220,16 @@ enum McpProjectTool {
     STUDIO_IP_VAULT_PROMOTE(true, "将已签收或留存验证的资产晋升到工作室金库"),
     STUDIO_IP_VAULT_FORK(true, "将同一所有者的金库快照独立克隆到当前项目"),
     SEASON_CANON_HANDOVER(true, "将上季锁稿正史继承到当前项目首集"),
-    PHASE5B_OVERVIEW_GET(false, "读取分集审片、可访问的金库资产和继承记录");
+    PHASE5B_OVERVIEW_GET(false, "读取分集审片、可访问的金库资产和继承记录"),
+    NARRATIVE_GATE_COMMIT(true, "按集次和契约版本提交叙事门禁"),
+    TABLE_READ_REQUEST(true, "提交本集听审待签，等待真人回签"),
+    ANIMATIC_REQUEST(true, "提交预演清单待签，等待真人锁稿"),
+    SELF_HEAL(true, "按镜头执行受限自愈并提交复审"),
+    WORK_CLAIM(true, "领取目标租约或检出工作台"),
+    WORK_SUBMIT(true, "按原工具名和参数提交生产意图"),
+    WORK_SUBSCRIBE(true, "注册事件订阅、拉取或确认游标"),
+    WORK_HANDOVER(true, "校验交接摘要和批次代次"),
+    TOOL_CATALOG(false, "按角色、工序与关键词查询可用工具");
     // END PHASE 5B
 
     final boolean write;

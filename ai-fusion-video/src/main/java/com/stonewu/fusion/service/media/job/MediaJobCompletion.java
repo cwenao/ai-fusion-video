@@ -64,6 +64,7 @@ public class MediaJobCompletion {
         if (!Set.of("SUCCEEDED", "FAILED", "CANCELLED", "CONFLICT", "UNKNOWN_SUBMISSION").contains(status)) {
             throw MediaException.invalid("无效的媒体终态");
         }
+        charges.lockDispatch();
         mediaJobs.lock(claim.id());
         var unresolved = audio.unresolved(claim.id());
         if (!unresolved.isEmpty() && !status.equals("UNKNOWN_SUBMISSION")) {

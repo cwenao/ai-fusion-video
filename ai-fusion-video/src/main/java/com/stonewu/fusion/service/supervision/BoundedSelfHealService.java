@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.LocalDateTime;
 import com.stonewu.fusion.entity.media.MediaResourceEntity;
@@ -126,6 +128,7 @@ public class BoundedSelfHealService {
     private Work prepare(long project, Request req, CanvasActor actor) {
         var shot = admission.owned(project, req.shotId());
         long episode = admission.episode(project, shot).getId();
+        charges.requireRepairBudget(project, req.shotId());
         lockEpisode(episode);
         var history = candidates.selectList(Wrappers.<SelfHealCandidate>lambdaQuery()
                 .eq(SelfHealCandidate::getProjectId, project).eq(SelfHealCandidate::getShotId, req.shotId())
@@ -147,7 +150,7 @@ public class BoundedSelfHealService {
         if (req.expectedVersion() != shot.getVersion()) {
             throw ApprovalDependencyDigestService.stale();
         }
-        leases.requireWriteAllowed(project, TargetKinds.SHOT, req.shotId(), SupervisionRequestContext.current().holderId());
+        requireLease(project, req.shotId());
         if (history.stream().anyMatch(item -> "REVIEWING".equals(item.getStatus()))) {
             throw new SupervisionException(409, "REQUEST_IN_PROGRESS", "镜头正在复验", Map.of());
         }
@@ -183,7 +186,7 @@ public class BoundedSelfHealService {
             stop = "HALTED";
         } else if (!routing.permitsLocalRepair(project, shot.getId(), req.modelTiers())) {
             stop = "TIER_BLOCKED";
-        } else if (allowed.isEmpty() || locked == null || source == null || charges.frozenForRun(project, req.runId())) {
+        } else if (allowed.isEmpty() || locked == null || source == null) {
             stop = "HUMAN_REVIEW";
         }
         if (stop != null) {
@@ -193,6 +196,14 @@ public class BoundedSelfHealService {
         row.setAttempt(count + 1);
         candidates.updateById(row);
         return new Work(row, window, source, locked);
+    }
+
+    private void requireLease(long project, long shot) {
+        if (PrincipalScope.current() != null) {
+            leases.requireActiveOwner(project, TargetKinds.SHOT, shot);
+        } else {
+            leases.requireWriteAllowed(project, TargetKinds.SHOT, shot, SupervisionRequestContext.current().holderId());
+        }
     }
 
     private void lockEpisode(long episode) {
@@ -300,6 +311,7 @@ public class BoundedSelfHealService {
     }
 
     private SelfHealCandidate finish(Work work, Request req, Review review, CanvasActor actor) {
+        charges.requireRepairBudget(work.row().getProjectId(), req.shotId());
         lockEpisode(work.row().getEpisodeId());
         var row = candidates.selectById(work.row().getId());
         if (!"REVIEWING".equals(row.getStatus())) {
@@ -352,11 +364,11 @@ public class BoundedSelfHealService {
         var recorded = json.read(row.getDependenciesJson(), JsonNode.class);
         if (!recorded.equals(json.read(dependencies(project, current), JsonNode.class))
                 || !routing.permitsLocalRepair(project, req.shotId(), req.modelTiers())
-                || !calibration.qualified(strata, project) || charges.frozenForRun(project, req.runId())
+                || !calibration.qualified(strata, project)
                 || !work.locked().isEmpty() && !work.locked().equals(lockedLine(project, row.getEpisodeId(), req.shotId()))) {
             return escalate(row, "HUMAN_REVIEW", actor);
         }
-        leases.requireWriteAllowed(project, TargetKinds.SHOT, req.shotId(), SupervisionRequestContext.current().holderId());
+        requireLease(project, req.shotId());
         governance.requireWritable(project, TargetKinds.SHOT, req.shotId(), true, true, null, false);
         int promoted = resources.update(null, Wrappers.<MediaResourceEntity>lambdaUpdate()
                 .eq(MediaResourceEntity::getProjectId, project).eq(MediaResourceEntity::getId, review.candidate())

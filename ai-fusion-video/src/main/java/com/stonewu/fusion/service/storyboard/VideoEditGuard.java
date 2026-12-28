@@ -38,10 +38,10 @@ public class VideoEditGuard {
 
     public void requireEditableShots(List<Long> shotIds) {
         requireUnlockedSelections(shotIds);
-        var locked = shots.selectList(Wrappers.<StoryboardItem>lambdaQuery().select(StoryboardItem::getId)
+        var locked = shots.selectList(Wrappers.<StoryboardItem>lambdaQuery().select(StoryboardItem::getId, StoryboardItem::getVersion)
                 .in(StoryboardItem::getId, shotIds).eq(StoryboardItem::getVideoLocked, true));
         if (!locked.isEmpty()) {
-            throw ShotVideoState.locked(locked.getFirst().getId());
+            throw ShotVideoState.locked(locked.getFirst().getId(), locked.getFirst().getVersion());
         }
     }
 

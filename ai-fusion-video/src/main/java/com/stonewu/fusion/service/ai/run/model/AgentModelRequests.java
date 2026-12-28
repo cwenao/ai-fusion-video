@@ -65,6 +65,8 @@ public class AgentModelRequests {
         if (context == null || user == null || !Objects.equals(runtime.getUserId(), user.userId().toString())) {
             throw inactive();
         }
+        // 与跨实例核对共用全局槽，避免新受理先锁运行、回收任务先锁请求的反向等待。
+        coordination.lockGenerationDispatch();
         var run = runs.selectByRunIdForUpdate(context.runId());
         var now = runs.selectDatabaseNow();
         if (run == null || !Objects.equals(run.getUserId(), user.userId()) || !"RUNNING".equals(run.getStatus())
@@ -98,7 +100,6 @@ public class AgentModelRequests {
                 providers.agentScopeModelFingerprint(currentModel))) {
             throw new BusinessException(409, "模型或供应商配置在执行期间变化，已停止新增调用，请重新确认运行");
         }
-        coordination.lockGenerationDispatch();
         var configured = models.selectOne(
                 new LambdaQueryWrapper<AiModel>().select(AiModel::getId, AiModel::getMaxConcurrency)
                         .eq(AiModel::getId, model.getId()).eq(AiModel::getStatus, 1));
@@ -162,8 +163,10 @@ public class AgentModelRequests {
     }
 
     @Scheduled(fixedDelay = 5000)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void reconcile() {
         try {
+            coordination.lockGenerationDispatch();
             requests.reconcile();
         } catch (RuntimeException failure) {
             log.warn("智能体模型调用核对暂未完成: {}", failure.getClass().getSimpleName());

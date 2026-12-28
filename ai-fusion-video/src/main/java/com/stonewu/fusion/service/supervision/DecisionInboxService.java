@@ -1,5 +1,11 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.mapper.supervision.phase2a.TimelineManifestMapper;
+import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
+import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticService;
+import com.stonewu.fusion.service.supervision.phase4a.Phase4aOwnershipHelper;
+import com.stonewu.fusion.service.system.UserService;
+import com.stonewu.fusion.security.SecurityUtils;
 import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -38,6 +44,16 @@ import java.util.Set;
 public class DecisionInboxService {
     @Autowired
     private ApprovalDependencyDigestService dependencies;
+    @Autowired
+    private TimelineManifestMapper manifests;
+    @Autowired
+    private ProductionRunMapper reviewRuns;
+    @Autowired
+    private Phase4aOwnershipHelper reviewOwnership;
+    @Autowired
+    private ObjectProvider<VocalProsodyAndAcousticService> vocals;
+    @Autowired
+    private ObjectProvider<UserService> users;
 
     public static final Set<String> DECISION_TYPES = Set.of("MILESTONE_LOCK", "EXCEPTION_ESCALATION");
     public static final Set<String> CATEGORIES = Set.of(
@@ -113,7 +129,12 @@ public class DecisionInboxService {
             Integer overrideTtlMinutes,
             Integer approvedBudgetUnits,
             Integer expectedVersion,
-            String allowedAction, Long winnerCandidateId) {
+            String allowedAction, Long winnerCandidateId, Integer targetVersion, String dependencyDigest) {
+        public DecideRequest(String action, String note, List<String> tags, String mode,
+                             Integer ttl, Integer units, Integer version, String allowedAction, Long winner) {
+            this(action, note, tags, mode, ttl, units, version, allowedAction, winner, null, null);
+        }
+
         public DecideRequest(String action, String note, List<String> tags, String mode,
                              Integer ttl, Integer units, Integer version) {
             this(action, note, tags, mode, ttl, units, version, null, null);
@@ -148,12 +169,53 @@ public class DecisionInboxService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public DecisionView submit(Long projectId, SubmitDecisionRequest req, Long actorId) {
+        return submit(projectId, req, actorId, null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public DecisionView requestReview(long project, long runId, boolean audio, long objectId, int version, long actor) {
+        var run = reviewRuns.selectByIdForUpdate(runId);
+        if (run == null || run.getProjectId() != project) {
+            throw SupervisionException.notFound("生产批次不存在");
+        }
+        var manifest = audio ? null : manifests.selectForUpdateById(project, objectId);
+        if (!audio && (manifest == null || manifest.getAnimaticMediaId() == null)) {
+            throw SupervisionException.invalid("请先渲染预演");
+        }
+        boolean scene = !audio && manifest.getSceneId() != null;
+        String kind = audio ? reviewOwnership.requireOwnedEpisodeAndResolveTargetKind(project, objectId)
+                : scene ? TargetKinds.STORYBOARD_SCENE : TargetKinds.STORYBOARD_EPISODE;
+        long target = audio ? objectId : scene ? manifest.getSceneId() : manifest.getEpisodeId();
+        reviewOwnership.requireControlledWriteAllowed(project, kind, target, false, false, null, null, false);
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        evidence.put("runId", runId);
+        if (!audio) {
+            evidence.put("manifestId", objectId);
+            evidence.put("animaticMediaId", manifest.getAnimaticMediaId());
+        }
+        var request = new SubmitDecisionRequest("MILESTONE_LOCK", audio ? "TABLE_READ" : "ANIMATIC_PRE_VIZ",
+                audio ? "请确认听审节奏" : "请审阅预演并锁稿", null, kind, target, List.of(target), evidence,
+                "AGENT", null, false);
+        var result = submit(project, request, actor, runId);
+        int current = (Integer) result.evidence().get("targetVersion");
+        if (current != version) {
+            throw SupervisionException.versionConflict(request.category(), objectId, version, current);
+        }
+        if (!audio) {
+            manifest.setAnimaticDecisionId(result.id());
+            manifest.setAnimaticApproved(0);
+            manifests.updateById(manifest);
+        }
+        return result;
+    }
+
+    private DecisionView submit(Long projectId, SubmitDecisionRequest req, Long actorId, Long reviewRun) {
         String type = req.decisionType() == null ? "" : req.decisionType().trim().toUpperCase();
         if (!DECISION_TYPES.contains(type)) {
             throw SupervisionException.invalid("不支持的决策事项类型: " + req.decisionType());
         }
         String category = req.category() == null ? "" : req.category().trim().toUpperCase();
-        if (!CATEGORIES.contains(category)) {
+        if (!CATEGORIES.contains(category) && !(reviewRun != null && "TABLE_READ".equals(category))) {
             throw SupervisionException.invalid("不支持的决策细类: " + req.category());
         }
         if (req.title() == null || req.title().isBlank()) {
@@ -191,6 +253,7 @@ public class DecisionInboxService {
         LocalDateTime now = LocalDateTime.now();
         DecisionInboxEntity entity = DecisionInboxEntity.builder()
                 .projectId(projectId)
+                .reviewRunId(reviewRun)
                 .decisionType(type)
                 .category(category)
                 .title(req.title().trim())
@@ -322,6 +385,29 @@ public class DecisionInboxService {
         if (affectedIds.isEmpty() && "APPROVE_AND_LOCK".equals(action)) {
             throw ApprovalDependencyDigestService.stale();
         }
+        boolean audio = "TABLE_READ".equals(entity.getCategory());
+        if (entity.getReviewRunId() != null) {
+            if (!external) {
+                SupervisionApproval.requireManager(actorId.equals(SecurityUtils.requireCurrentUserId())
+                        && users.getObject().isAdmin(actorId));
+            }
+            if (req.expectedVersion() == null || !entity.getTargetVersion().equals(req.targetVersion())
+                    || !entity.getDependencyDigest().equals(req.dependencyDigest())
+                    || !Set.of("APPROVE_AND_LOCK", "REJECT_WITH_INSTRUCTIONS").contains(action)) {
+                throw ApprovalDependencyDigestService.stale();
+            }
+            if (!audio) {
+                long manifestId = json.read(entity.getEvidenceJson(), JsonNode.class).required("manifestId").asLong();
+                var manifest = manifests.selectForUpdateById(projectId, manifestId);
+                if (manifest == null || !decisionId.equals(manifest.getAnimaticDecisionId())) {
+                    throw ApprovalDependencyDigestService.stale();
+                }
+                if ("APPROVE_AND_LOCK".equals(action)) {
+                    manifest.setAnimaticApproved(1);
+                    manifests.updateById(manifest);
+                }
+            }
+        }
         dependencies.verify(entity, affectedIds);
         boolean review = "APPROVE_AND_LOCK".equals(action) || "REJECT_WITH_INSTRUCTIONS".equals(action);
         if (external && ("GRANT_OVERRIDE".equals(action) || "UNLOCK".equals(action))) {
@@ -372,7 +458,11 @@ public class DecisionInboxService {
             }
             case "APPROVE_AND_LOCK" -> {
                 nextStatus = "APPROVED_LOCKED";
-                if (entity.getTargetKind() != null) {
+                if (audio) {
+                    vocals.getObject().approveOrGetTableRead(projectId,
+                            new VocalProsodyAndAcousticService.TableReadActionRequest(entity.getTargetId(),
+                                    "APPROVE", note, null, null), actorId, true);
+                } else if (entity.getTargetKind() != null) {
                     for (Long targetId : affectedIds) {
                         governanceService.transition(
                                 projectId, entity.getTargetKind(), targetId,
@@ -450,6 +540,9 @@ public class DecisionInboxService {
         // 跨阶段闭环 B：人类完成拍板后在同一事务发布 DECISION_RESOLVED，零轮询唤醒下游 Agent
         if (eventOutboxService != null) {
             Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("projectId", projectId);
+            payload.put("runId", entity.getReviewRunId());
+            payload.put("targetVersion", entity.getTargetVersion());
             payload.put("decisionId", entity.getId());
             payload.put("decisionType", entity.getDecisionType());
             payload.put("category", entity.getCategory());
@@ -463,7 +556,7 @@ public class DecisionInboxService {
             payload.put("decidedBy", actorId);
             payload.put("hasOverrideToken", overrideToken != null && !overrideToken.isBlank());
             eventOutboxService.publishEvent(
-                    projectId, null, Phase2bEventTypes.DECISION_RESOLVED, "decision", entity.getId(), payload);
+                    projectId, entity.getReviewRunId(), Phase2bEventTypes.DECISION_RESOLVED, "decision", entity.getId(), payload);
         }
 
         entity.setOverrideToken(overrideToken);

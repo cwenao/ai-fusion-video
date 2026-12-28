@@ -368,7 +368,8 @@ public class OrcaApprovalBridge {
             return new Receipt("ALREADY_DECIDED", id, decision.getStatus(), decision.getVersion(), link(project, id));
         }
         var request = new DecisionInboxService.DecideRequest(input.action(), "外部审批确认", List.of(),
-                null, null, decision.getRequestedBudgetUnits(), input.decisionVersion(), null, input.winnerCandidateId());
+                null, null, decision.getRequestedBudgetUnits(), input.decisionVersion(), null, input.winnerCandidateId(),
+                input.targetVersion(), input.dependencyDigest());
         var result = inbox.decideFromOrca(project, id, request, identity.getUserId());
         audit.append(project, id, "ORCA_DECIDED", identity.getUserId(), result.version());
         return new Receipt("APPLIED", id, result.status(), result.version(), link(project, id));

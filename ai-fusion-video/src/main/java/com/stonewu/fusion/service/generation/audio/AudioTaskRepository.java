@@ -144,6 +144,7 @@ public class AudioTaskRepository {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
     public void beginDialogue(AudioTask task, AudioTaskData.Input input) {
+        charges.lockDispatch();
         guard.requireOpen();
         credentials.getObject().recheckPrincipal(task.getMcpCredentialId(), task.getProjectId(),
                 new CanvasActor(task.getUserId(), task.getTeamId()), true);
@@ -176,15 +177,18 @@ public class AudioTaskRepository {
     }
 
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void received(AudioTask task, AudioTaskData.Received output) {
         if (task.getProjectId() != null) {
             charges.accepted(task.getId());
         }
         var now = coordination.now();
-        tasks.update(null, active(task).set(AudioTask::getState, "INGESTING")
+        if (tasks.update(null, active(task).set(AudioTask::getState, "INGESTING")
                 .set(AudioTask::getOutputJson, json.write(output)).set(AudioTask::getNextPollAt, now)
                 .set(AudioTask::getLeaseOwner, null).set(AudioTask::getLeaseUntil, null)
-                .set(AudioTask::getUpdateTime, now));
+                .set(AudioTask::getUpdateTime, now)) != 1) {
+            throw new BusinessException(409, "音频任务租约已失效");
+        }
     }
 
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
@@ -204,6 +208,7 @@ public class AudioTaskRepository {
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void finish(AudioTask task, String state, AudioTaskData.Result result, String error) {
+        charges.lockDispatch();
         boolean isolated = task.getProductionRunId() != null && result != null && charges.isolate(task.getId(), result);
         if (isolated) {
             state = "FAILED";

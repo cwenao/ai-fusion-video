@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.storyboard.Storyboard;
@@ -104,6 +107,10 @@ class Phase4aSupervisionServicesTests {
 
     @BeforeEach
     void setup() {
+        // 单独运行时也要加载受控更新所需的列元数据，不能依赖其他用例启动 Spring 的顺序。
+        var assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, MangaFxLayerSpecEntity.class);
+        TableInfoHelper.initTableInfo(assistant, VocalActingScoreEntity.class);
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
         json = new CanvasJson(mapper);
         anchorMapper = mock(VisualAnchorMatrixMapper.class);

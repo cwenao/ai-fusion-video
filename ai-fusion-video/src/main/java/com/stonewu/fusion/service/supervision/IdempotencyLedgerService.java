@@ -29,6 +29,7 @@ import static com.stonewu.fusion.service.supervision.runtime.IdempotencyExecutio
 @RequiredArgsConstructor
 public class IdempotencyLedgerService {
     private final IdempotencyLedgerMapper ledgerMapper;
+    private final BusinessIntentLedger intents;
     private final CanvasJson json;
     private final SupervisionPrincipalResolver principals;
     private final PlatformTransactionManager transactions;
@@ -50,13 +51,29 @@ public class IdempotencyLedgerService {
         if (principal.userId() != actorId) {
             throw new SupervisionException(403, "ACTOR_MISMATCH", "当前身份无权操作此请求", Map.of());
         }
+        if (BusinessIntentLedger.paid(operationCode)) {
+            var receipt = intents.execute(projectId, principal.key(), operationCode, requestId, json.object(fingerprintPayload),
+                    () -> {
+                        var accepted = executeRequest(projectId, actorId, operationCode, requestId,
+                                fingerprintPayload, action, principal.key());
+                        return json.object(Map.of("receipt", accepted.receipt()))
+                                .put("runId", accepted.runId()).put("replayed", accepted.replayed());
+                    });
+            return new LedgerResult(receipt.path("runId").asText(null), (ObjectNode) receipt.get("receipt"),
+                    receipt.path("replayed").asBoolean());
+        }
+        return executeRequest(projectId, actorId, operationCode, requestId, fingerprintPayload, action, principal.key());
+    }
+
+    private LedgerResult executeRequest(Long projectId, Long actorId, String operationCode, String requestId,
+                                        Object fingerprintPayload, Supplier<LedgerResult> action, String principalKey) {
         var tx = new TransactionTemplate(transactions);
         tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         String fingerprint = json.hash(fingerprintPayload);
         var binding = PrincipalScope.current();
         String holder = binding == null ? null : binding.receiptHolder();
-        Reservation reservation = tx.execute(status -> reserve(projectId, principal.key(), actorId,
+        Reservation reservation = tx.execute(status -> reserve(projectId, principalKey, actorId,
                 operationCode, requestId.trim(), fingerprint, holder));
         if (reservation.replay() != null) {
             return reservation.replay();

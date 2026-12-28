@@ -118,7 +118,7 @@ public class McpProjectSecurity {
                 if (path.startsWith(MEDIA_PREFIX)) {
                     service.requireProject(grant, mediaProjectId(path), "POST".equals(request.getMethod()));
                 } else {
-                    service.requireConnection(grant);
+                    grant = service.requireConnection(grant);
                 }
             } catch (McpProjectFailure failure) {
                 if (failure.getCode() == 401) {
@@ -153,7 +153,12 @@ public class McpProjectSecurity {
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             response.setCharacterEncoding(StandardCharsets.UTF_8.name());
             response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+            boolean retryable = status == 429;
+            long delay = retryable ? Long.parseLong(response.getHeader(HttpHeaders.RETRY_AFTER)) * 1000 : 0;
             json.writeValue(response.getWriter(), Map.of("ok", false,
+                    "status", retryable ? "RETRYABLE" : "FAILED", "reason", code,
+                    "nextAction", retryable ? "WAIT_ASYNC" : "ABORT", "retryable", retryable,
+                    "retryAfterMs", delay, "evidenceRefs", List.of(),
                     "error", Map.of("code", code, "message", message, "details", Map.of())));
         }
     }

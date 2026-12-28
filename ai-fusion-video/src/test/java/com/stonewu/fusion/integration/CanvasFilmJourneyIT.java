@@ -2,6 +2,9 @@ package com.stonewu.fusion.integration;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stonewu.fusion.service.supervision.FormalAdmissionService;
+import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
+import org.springframework.context.ApplicationContext;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.security.TokenService;
 import com.stonewu.fusion.service.ai.agentscope.kernel.AgentKernelKey;
@@ -56,6 +59,7 @@ class CanvasFilmJourneyIT {
     static final long PROJECT = 610000;
     static final long TEXT_MODEL = 610001, IMAGE_MODEL = 610002, VIDEO_MODEL = 610003, AUDIO_API = 610004;
     @DynamicPropertySource static void properties(DynamicPropertyRegistry properties) {
+        properties.add("afv.security.outbound.allowlist", () -> "127.0.0.1");
         properties.add("spring.datasource.url", MYSQL::getJdbcUrl);
         properties.add("spring.datasource.username", MYSQL::getUsername);
         properties.add("spring.datasource.password", MYSQL::getPassword);
@@ -65,6 +69,7 @@ class CanvasFilmJourneyIT {
         properties.add("app.storage.local-base-path", FILES::toString);
         properties.add("app.agent-workspace.local-base-path", () -> FILES.resolve("workspace").toString());
     }
+    @Autowired ApplicationContext context;
     @Autowired TestRestTemplate http;
     @Autowired TokenService tokens;
     @Autowired JdbcTemplate jdbc;
@@ -128,11 +133,18 @@ class CanvasFilmJourneyIT {
                 assertThat(row.get("version")).isEqualTo(3);
             }
 
+            // 真实受理需通过项目开拍门禁、逐镜冻结路由与音频报价，供应商限定在本机沙盒。
+            var admission = context.getBean(FormalAdmissionService.class);
+            var firstShot = admission.owned(PROJECT, model.shots().getFirst());
+            long episodeId = admission.episode(PROJECT, firstShot).getId();
+            new FormalShootFixture(context).prepare(PROJECT, episodeId, PROJECT, VIDEO_MODEL, model.shots(), "雨夜灯塔");
+            context.getBean(BudgetObservabilityService.class).updateBudgetConfig(PROJECT, 1000, 80, 10, 50, true, 10);
             var generate = List.of(id(), id());
             var videoNodes = new ArrayList<Map<String, Object>>();
             var videoEdges = new ArrayList<Map<String, Object>>();
             for (int index = 0; index < 2; index++) {
-                videoNodes.add(node(generate.get(index), "videoGeneration", Map.of("modelId", VIDEO_MODEL, "duration", 4,
+                videoNodes.add(node(generate.get(index), "videoGeneration", Map.of("modelId", VIDEO_MODEL,
+                        "shotId", model.shots().get(index), "duration", 4,
                         "count", 1, "ratio", "16:9", "resolution", "1280x720")));
                 videoEdges.add(edge(shotNodes.get(index), "prompt", generate.get(index), "prompt", 0));
                 videoEdges.add(edge(shotNodes.get(index), "firstFrame", generate.get(index), "firstFrame", 0));
@@ -140,6 +152,7 @@ class CanvasFilmJourneyIT {
             create(videoNodes, videoEdges);
             String videoRun = start(generate, Map.of(), 0, 8);
             var videoDone = awaitState(videoRun, "SUCCEEDED");
+            new FormalShootFixture(context).openForWriteback(PROJECT, episodeId, PROJECT);
             var videoMedia = new ArrayList<String>();
             var reuse = new HashMap<String, String>();
             for (int index = 0; index < 2; index++) {

@@ -17,9 +17,14 @@ public class ChargeReservation {
     private Long runEpoch;
     private String submissionKey;
     private String targetKey;
+    private String coveredTargetsJson;
     private String modality;
     private Integer quoteUpperBound;
     private Integer actualUnits;
+    private Boolean amountUpperBoundProven;
+    private Boolean lateChargeExceeded;
+    private String prepaidRun;
+    private Integer prepaidUnits;
     private String status;
     private String externalBillingId;
     private String evidence;

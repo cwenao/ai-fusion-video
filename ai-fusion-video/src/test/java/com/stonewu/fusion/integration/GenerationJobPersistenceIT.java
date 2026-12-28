@@ -1,6 +1,7 @@
 package com.stonewu.fusion.integration;
 
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.DispatchGuard;
 import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.stonewu.fusion.service.supervision.kernel.EpisodeScheduleCircuitBreakerService;
 import com.stonewu.fusion.service.production.DeviceGroups;
@@ -126,7 +127,8 @@ class GenerationJobPersistenceIT {
         context.registerBean(PlatformTransactionManager.class, () -> manager);
         context.registerBean(TransactionTemplate.class, () -> transactions);
         context.registerBean(ObjectMapper.class, () -> new ObjectMapper().findAndRegisterModules());
-        context.register(ChargeLedgerService.class, RunEpochService.class, EpisodeScheduleCircuitBreakerService.class);
+        context.register(DispatchGuard.class, ChargeLedgerService.class, RunEpochService.class,
+                EpisodeScheduleCircuitBreakerService.class);
         context.register(Transactions.class, CanvasJson.class, DeviceGroups.class, GenerationJobRepository.class,
                 GenerationAttemptRepository.class, GenerationOutbox.class);
         context.refresh();

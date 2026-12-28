@@ -68,6 +68,7 @@ public class GenerationJobLifecycle {
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = StaleResult.class)
     public void succeed(RemoteGenerationJob.Claim claim, List<RemoteGenerationResult.Output> outputs) {
         var submission = jobs.submission(jobs.get(claim.id()).submissionId());
+        charges.lockDispatch();
         contexts.running(submission.kind(), submission.taskId());
         var job = jobs.leased(claim, false);
         if (!job.phase().equals("INGESTING") || job.result() == null) {
@@ -135,6 +136,7 @@ public class GenerationJobLifecycle {
             throw GenerationJobException.invalid("无效的任务结束状态");
         }
         var submission = jobs.submission(jobs.get(claim.id()).submissionId());
+        charges.lockDispatch();
         // 清理已失去业务权限的运行只写自身任务，不发布业务内容。
         lockTask(submission);
         var job = jobs.leased(claim, true);

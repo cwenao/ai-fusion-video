@@ -41,18 +41,23 @@ public class ProviderBilling {
 
     public static <T> T submit(ApiConfig api, String key, Supplier<T> action) {
         GenerationHttpClients.requireNoTransaction();
+        var previous = CURRENT.get();
         CURRENT.set(new Submission(HttpUrl.get(api.getApiUrl()), key));
         try {
             return action.get();
         } finally {
-            CURRENT.remove();
+            if (previous == null) {
+                CURRENT.remove();
+            } else {
+                CURRENT.set(previous);
+            }
         }
     }
 
     public void verify(ApiConfig api, String config, String key, boolean uncertain) {
         GenerationHttpClients.requireNoTransaction();
         var row = charges.find(key);
-        if (row == null || "SETTLED".equals(row.getStatus()) || ChargeLedgerService.UNKNOWN.equals(row.getStatus())) {
+        if (row == null || !("SUBMITTING".equals(row.getStatus()) || "ACCEPTED".equals(row.getStatus()))) {
             return;
         }
         try {
@@ -77,10 +82,14 @@ public class ProviderBilling {
         var request = new Request.Builder().url(url).header("Authorization", "Bearer " + api.getApiKey()).build();
         var client = GenerationHttpClients.singleRequestBuilder().callTimeout(5, TimeUnit.SECONDS).build();
         try (var response = AiProxySupport.okHttpClient(client, api).newCall(request).execute()) {
-            if (!response.isSuccessful() || response.body() == null) {
+            if (response.code() != 200 || response.body() == null) {
                 return null;
             }
-            var data = json.read(response.peekBody(16384).string(), JsonNode.class);
+            var body = response.peekBody(16385);
+            if (body.contentLength() > 16384) {
+                return null;
+            }
+            var data = json.read(body.string(), JsonNode.class);
             var units = data.path("actualUnits");
             if (!key.equals(data.path("submissionKey").textValue()) || !units.isIntegralNumber()
                     || !units.canConvertToInt() || !data.path("terminal").isBoolean() || !data.path("terminal").asBoolean()) {

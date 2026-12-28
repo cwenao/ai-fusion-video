@@ -273,7 +273,7 @@ class SupervisionPhase4bCapabilitiesIT {
         assertThat(sessions.at("/0/leaseIds")).isEqualTo(checkout.at("/data/leaseIds"));
         assertThat(sessions.findValue("leaseTokens")).isNull();
         assertThat(restGet(jwt, sessionsPath + "worker-b").path("data").size()).isZero();
-        assertThat(checkout.path("data").path("curatedToolNames").size()).isBetween(6, 10);
+        assertThat(checkout.path("data").path("curatedToolNames").size()).isBetween(10, 18);
         assertThat(checkout.path("data").path("compressedContext").path("deadEndAvoidances").size()).isGreaterThan(0);
 
         // 另一 Worker 争抢同一目标租约必须冲突

@@ -169,6 +169,7 @@ class McpProjectGeneration {
             try {
                 return tx.execute(status -> {
                     dispatchGuard.requireOpen();
+                    charges.lockDispatch();
                     budgets.ensurePool(project);
                     budgets.selectByProjectIdForUpdate(project);
                     paid.verifyRun(project, run, epoch);
@@ -330,10 +331,15 @@ class McpProjectGeneration {
         }
         String opType = scope.pipeline() == ProjectMediaPipeline.ASSET ? "ASSET_IMAGE" : "STORYBOARD_VIDEO";
         try {
+            var targets = new LinkedHashSet<String>();
+            for (long targetId : scope.targetIds()) {
+                targets.add(targetKind + "Id:" + json.hash(targetId));
+            }
             budgetService.checkAndConsume(grant.projectId(), opType, scope.targetIds().size(), runId,
-                    rawRequestId, grant.actor().userId());
+                    rawRequestId, grant.actor().userId(), targets);
         } catch (SupervisionException failure) {
-            if (scope.productionRunId() != null && "BUDGET_EXCEEDED".equals(failure.getErrorCode())) {
+            if (scope.productionRunId() != null && "BUDGET_EXCEEDED".equals(failure.getErrorCode())
+                    && failure.getDetails().containsKey("decisionId")) {
                 epochs.pauseForBudget(grant.projectId(), scope.productionRunId(), scope.runEpoch(),
                         Long.parseLong(failure.getDetails().get("decisionId").toString()));
             }
