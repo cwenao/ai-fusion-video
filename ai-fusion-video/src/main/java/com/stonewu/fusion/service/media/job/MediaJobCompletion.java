@@ -32,6 +32,7 @@ public class MediaJobCompletion {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void complete(MediaJob.Claim claim) {
+        charges.lockDispatch();
         var job = jobs.get(claim.id());
         fence.require(claim, job.context(), false);
         commands.execute(new ComposeWritebackCommand("compose:" + job.id() + ":complete", job.targetId(), job.id(),

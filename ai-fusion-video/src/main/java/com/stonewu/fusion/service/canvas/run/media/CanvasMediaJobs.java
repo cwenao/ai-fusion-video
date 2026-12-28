@@ -194,6 +194,7 @@ public class CanvasMediaJobs {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @CacheEvict(value = "canvasMediaJob", key = "#claim.id()")
     public void finish(MediaJob.Claim claim, String status, String message, Ports output, boolean holdPermit) {
+        charges.lockDispatch();
         var job = jobs.get(claim.id());
         if (output != null) {
             check(claim, false);

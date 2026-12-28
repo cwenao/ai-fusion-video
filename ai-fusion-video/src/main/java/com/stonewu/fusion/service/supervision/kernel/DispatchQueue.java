@@ -122,6 +122,7 @@ public class DispatchQueue {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void finish(DispatchPlan plan, String result) {
+        charges.lockDispatch();
         String status = result == null ? "FAILED" : "ACCEPTED";
         int written = plans.update(null, Wrappers.<DispatchPlan>lambdaUpdate()
                 .eq(DispatchPlan::getId, plan.getId()).eq(DispatchPlan::getClaimToken, plan.getClaimToken())

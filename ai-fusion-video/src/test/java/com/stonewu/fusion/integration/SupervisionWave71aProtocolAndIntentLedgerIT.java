@@ -5,6 +5,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
+import com.stonewu.fusion.entity.project.ProjectMember;
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.mcp.McpProjectCredentials;
+import com.stonewu.fusion.service.supervision.OrcaApprovalBridge;
+import com.stonewu.fusion.service.supervision.phase2b.WebhookUrlValidator;
+import java.time.Instant;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import com.stonewu.fusion.entity.supervision.*;
 import com.stonewu.fusion.entity.supervision.phase2a.TimelineManifestEntity;
 import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
@@ -48,6 +56,15 @@ class SupervisionWave71aProtocolAndIntentLedgerIT extends Wave71aSupport {
     @Autowired BudgetObservabilityService budgets;
     @Autowired ChargeReservationMapper reservations;
     @Autowired ProviderBilling billing;
+
+    @DynamicPropertySource
+    static void orcaProperties(DynamicPropertyRegistry properties) {
+        String key = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
+        properties.add("afv.security.config-encryption.master-key", () -> key);
+        properties.add("afv.security.config-encryption.write-enabled", () -> true);
+        properties.add("afv.security.outbound.allowlist", () -> "127.0.0.1");
+        properties.add("app.supervision.orca.poll-ms", () -> 3600000);
+    }
 
     private JsonNode rpc(String query, String profile, String method, Map<String, ?> parameters) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/mcp" + query))
@@ -111,6 +128,64 @@ class SupervisionWave71aProtocolAndIntentLedgerIT extends Wave71aSupport {
         assertThat(ack.at("/data/cursor/lastEventId").asLong()).isEqualTo(cursor);
         assertThat(call("event_outbox_pull", Map.of("consumerId", "director"))
                 .at("/data/acknowledgedCursor").asLong()).isEqualTo(cursor);
+    }
+
+    @Test
+    void allProjectsCredentialUsesOnlyTheRequestedProjectsActiveWorkbench() throws Exception {
+        token = mcpCredentials.issue("all", new CanvasActor(owner.getId(), null), "多项目",
+                McpProjectCredentials.READ_WRITE, 3600).token();
+        var other = fixture(owner, 2);
+        var third = fixture(owner, 3);
+        checkout(f, "SCRIPT");
+        checkout(other, "ASSET_ANCHOR");
+        checkout(third, "SHOT_PLAN");
+        var catalog = call("tool_catalog", Map.of());
+        assertThat(catalog.at("/data/tools").findValuesAsText("name"))
+                .contains("fusion_script_create").doesNotContain("fusion_asset_create", "fusion_storyboard_create");
+        var assets = projectCall(other, "tool_catalog", Map.of());
+        assertThat(assets.at("/data/tools").findValuesAsText("name"))
+                .contains("fusion_asset_create").doesNotContain("fusion_script_create");
+        assertThat(projectCall(other, "asset_list", Map.of("kind", "asset")).path("ok").asBoolean()).isTrue();
+        assertThat(projectCall(third, "storyboard_get", Map.of("kind", "storyboard", "id", Long.toString(third.board())))
+                .path("ok").asBoolean()).isTrue();
+        assertThat(call("asset_list", Map.of("kind", "asset")).path("reason").asText()).isEqualTo("ACCESS_DENIED");
+        var list = rpc("", "", "tools/list", Map.of());
+        assertThat(list.required("tools").findValuesAsText("name"))
+                .contains("fusion_script_create", "fusion_asset_create", "fusion_storyboard_create");
+    }
+
+    private void checkout(Fixture project, String stage) throws Exception {
+        var response = projectCall(project, "work_claim", Map.of("tool", "fusion_workbench_checkout",
+                "holderId", "worker", "requestId", "checkout-" + stage, "arguments",
+                Map.of("scopeTargetKey", "SHOT:" + emptyShot(project).getId(), "stageCode", stage)));
+        assertThat(response.at("/data/session/stageCode").asText()).as(response.path("error").toString()).isEqualTo(stage);
+    }
+
+    private JsonNode projectCall(Fixture project, String tool, Map<String, ?> parameters) throws Exception {
+        var args = new HashMap<String, Object>(parameters);
+        args.put("projectId", Long.toString(project.project()));
+        return callMcpRpc(token, "tools/call", Map.of("name", "fusion_" + tool, "arguments", args))
+                .required("structuredContent");
+    }
+
+    @Test
+    void chargeListFindsFrozenSceneByAnyCoveredShotWithoutIgnoringOtherFilters() throws Exception {
+        charges.reserveAndBegin(intent("group-order", "whole", 50), null, Set.of("shot:7", "shot:8"));
+        charges.freezeUnknown("group-order");
+        charges.reserve(intent("unrelated-order", "shot:70", 5), null);
+        String path = "/api/projects/" + f.project() + "/supervision/phase2b/charges?targetKey=";
+        var admin = admin();
+        for (String target : List.of("shot:7", "shot:8", "whole")) {
+            var result = rawRequest(admin, "GET", path + target + "&status=FROZEN_UNKNOWN_CHARGE", Map.of());
+            assertThat(result.statusCode()).isEqualTo(200);
+            var rows = mapper.readTree(result.body()).required("data");
+            assertThat(rows.findValuesAsText("submissionKey")).containsExactly("group-order");
+        }
+        for (String filter : List.of("shot:7&status=RESERVED", "shot:7&beforeId=" + charges.find("group-order").getId(),
+                "shot:9", "shot:")) {
+            var result = rawRequest(admin, "GET", path + filter, Map.of());
+            assertThat(mapper.readTree(result.body()).required("data")).isEmpty();
+        }
     }
 
     private Intent intent(String key, String target, int units) {
@@ -295,6 +370,55 @@ class SupervisionWave71aProtocolAndIntentLedgerIT extends Wave71aSupport {
 
     @Test
     void realRenderedEvidenceRequiresIndependentSignatureAndWakesTheBoundRun() throws Exception {
+        signRenderedEvidence(null);
+    }
+
+    @Test
+    void signedOrcaReviewRequiresCurrentSystemAdminAndTheDeliveredEvidence() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String secret = UUID.randomUUID().toString();
+        server.createContext("/review", exchange -> {
+            try (exchange) {
+                String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                var signature = exchange.getRequestHeaders().getFirst("X-Fusion-Signature");
+                boolean signed = WebhookUrlValidator.signHmacSha256(secret, raw).equals(signature);
+                exchange.sendResponseHeaders(signed ? 200 : 403, -1);
+            }
+        });
+        server.start();
+        try {
+            String path = "/api/supervision/projects/" + f.project() + "/external-approvals/";
+            String admin = admin();
+            var manager = user();
+            projectMemberMapper.insert(ProjectMember.builder().projectId(f.project()).userId(manager.getId()).role(2).build());
+            assertThat(rawRequest(admin, "PUT", path + "channel", Map.of("enabled", true, "secretKey", secret,
+                    "targetUrl", "http://127.0.0.1:" + server.getAddress().getPort() + "/review")).statusCode()).isEqualTo(200);
+            var binding = Map.of("externalId", "director", "userId", owner.getId(), "enabled", true);
+            assertThat(rawRequest(jwt(manager), "PUT", path + "bindings", binding).statusCode()).isEqualTo(403);
+            assertThat(rawRequest(admin, "PUT", path + "bindings", binding).statusCode()).isEqualTo(200);
+            assertThat(rawRequest(admin, "PUT", path + "bindings", Map.of("enabled", true, "externalId", "manager",
+                    "userId", manager.getId())).statusCode()).isEqualTo(200);
+            signRenderedEvidence(secret);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private HttpResponse<String> callback(String secret, String external, JsonNode data, int decisionOffset,
+                                          int targetOffset, String digest) throws Exception {
+        var body = mapper.writeValueAsString(new OrcaApprovalBridge.Callback(UUID.randomUUID().toString(),
+                Instant.now().getEpochSecond(), external, data.required("decisionId").asLong(),
+                data.required("decisionVersion").asInt() + decisionOffset, data.required("targetVersion").asInt() + targetOffset,
+                digest, "APPROVE_AND_LOCK", null));
+        String path = "/api/supervision/projects/" + f.project() + "/external-approvals/callback";
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Content-Type", "application/json")
+                .header("X-Fusion-Signature", WebhookUrlValidator.signHmacSha256(secret, f.project() + "." + body))
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void signRenderedEvidence(String secret) throws Exception {
         var shot = emptyShot(f);
         new FormalShootFixture(labelContext).prepare(f.project(), f.episode(), owner.getId(), null,
                 List.of(shot.getId()), "街角", true, false);
@@ -313,7 +437,14 @@ class SupervisionWave71aProtocolAndIntentLedgerIT extends Wave71aSupport {
         var manifests = labelContext.getBean(TimelineManifestMapper.class);
         var manifest = manifests.selectOne(Wrappers.<TimelineManifestEntity>lambdaQuery()
                 .eq(TimelineManifestEntity::getProjectId, f.project()));
-        var admin = admin();
+        var admin = secret == null ? admin() : jwt(owner);
+        var member = user();
+        var manager = user();
+        projectMemberMapper.insert(ProjectMember.builder().projectId(f.project()).userId(manager.getId()).role(2).build());
+        var foreign = user();
+        fixture(foreign, 1);
+        projectMemberMapper.insert(ProjectMember.builder().projectId(f.project()).userId(member.getId()).role(3).build());
+        var expected = new HashMap<Long, JsonNode>();
         for (boolean audio : List.of(true, false)) {
             var tool = audio ? "table_read_request" : "animatic_request";
             var response = call(tool, Map.of("requestId", tool, "runId", Long.toString(run),
@@ -326,14 +457,36 @@ class SupervisionWave71aProtocolAndIntentLedgerIT extends Wave71aSupport {
                     "targetVersion", data.required("targetVersion").intValue(), "dependencyDigest", "stale"));
             assertThat(rawPost(admin, path, body).statusCode()).isEqualTo(409);
             body.put("dependencyDigest", data.required("dependencyDigest").asText());
-            restPost(admin, path, body);
+            assertThat(rawPost(jwt(member), path, body).statusCode()).isEqualTo(403);
+            assertThat(rawPost(jwt(manager), path, body).statusCode()).isEqualTo(403);
+            assertThat(rawPost(jwt(foreign), path, body).statusCode()).isEqualTo(403);
+            expected.put(data.required("decisionId").asLong(), data);
+            if (secret == null) {
+                restPost(admin, path, body);
+            } else {
+                labelContext.getBean(OrcaApprovalBridge.class).dispatch();
+                String digest = data.required("dependencyDigest").asText();
+                assertThat(callback(secret, "manager", data, 0, 0, digest).statusCode()).isEqualTo(403);
+                assertThat(callback(secret, "director", data, 1, 0, digest).statusCode()).isEqualTo(403);
+                assertThat(callback(secret, "director", data, 0, 1, digest).statusCode()).isEqualTo(409);
+                assertThat(callback(secret, "director", data, 0, 0, "stale").statusCode()).isEqualTo(409);
+                assertThat(callback(secret, "director", data, 0, 0, digest).body()).contains("APPLIED");
+            }
         }
         assertThat(reads.selectById(read.getId()).getHumanApproved()).isOne();
         assertThat(manifests.selectById(manifest.getId()).getAnimaticApproved()).isOne();
         labelContext.getBean(FormalAdmissionService.class).require(f.project(), shot.getId());
         assertThat(eventOutboxMapper.selectList(Wrappers.<EventOutboxEntity>lambdaQuery()
                 .eq(EventOutboxEntity::getRunId, run).eq(EventOutboxEntity::getEventType, "DECISION_RESOLVED")))
-                .hasSize(2).allSatisfy(event -> assertThat(event.getPayloadJson()).contains("projectId", "runId",
-                        "decisionId", "targetKind", "targetId", "targetVersion"));
+                .hasSize(2).allSatisfy(event -> {
+                    var payload = mapper.readTree(event.getPayloadJson());
+                    var decision = expected.remove(payload.required("decisionId").asLong());
+                    assertThat(decision).isNotNull();
+                    assertThat(payload.required("projectId").asLong()).isEqualTo(f.project());
+                    assertThat(payload.required("decidedBy").asLong()).isEqualTo(owner.getId());
+                    for (String field : List.of("runId", "targetKind", "targetId", "targetVersion")) {
+                        assertThat(payload.required(field).asText()).isEqualTo(decision.required(field).asText());
+                    }
+                });
     }
 }

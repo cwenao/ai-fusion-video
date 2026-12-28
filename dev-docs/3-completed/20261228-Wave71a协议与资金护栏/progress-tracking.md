@@ -57,3 +57,11 @@ chmod u+x mvnw
 chmod u-x mvnw
 bash mvnw -o -Dtest='*IT' -Dtest.minio.image=afv-wave71a-minio:test -Dtest.ffmpeg=true -Djava.awt.headless=true -Dsurefire.runOrder=alphabetical -DforkCount=6 -DargLine='-XX:ActiveProcessorCount=4 -Xmx2200m' -Dspring.test.context.cache.maxSize=1 test
 ```
+
+## R1 盲审修订
+
+- 复查资金变更入口，项目媒体回填、画布媒体终结、制作队列取源、派发队列退款和合成成功的内部终结调用均先取全局槽。自愈准备及回填先锁项目预算和运行，再锁分集。两笔并发事务以 NOWAIT 验证等待全局槽时运行行仍可写、等待运行时分集仍可写。
+- 站内和 Orca 审批按当前系统管理员身份裁决，非管理员不能为管理员启用外部身份绑定。已签名回调仍校验投递记录、决策版本、目标版本、摘要和项目管理权。独立测试覆盖两类真人签收及事件载荷。
+- 全项目凭证在无目标的工具发现时仅应用显式分面，调用时按目标项目读取活动工序。统一入口把同一分面传递给原工具，单项目凭证继续按原项目检索。
+- 以真实数据库故障注入验证首插失败后的等待者返回可重试冲突。查账列表在同一项目、状态和分页范围内查主目标或整场覆盖目标。沿用原列及索引，不变更迁移。
+- 上文数字为首次交付记录。修订的并发用例位于 Wave71aConcurrencyTest，协议及审批集成场景扩充至 10 项。回归命令和容器设置沿用上文。

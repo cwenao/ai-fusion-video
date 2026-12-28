@@ -110,6 +110,10 @@ public class BusinessIntentLedger {
                               boolean retry, Supplier<ObjectNode> submit) {
         var row = rows.selectOne(Wrappers.<BusinessIntent>lambdaQuery().eq(BusinessIntent::getProjectId, key.project())
                 .eq(BusinessIntent::getBusinessIntentKey, key.intent()));
+        // 并发首插可能在事务提交前失败，等待者此时尚无可重放的持久化回执。
+        if (row == null) {
+            throw busy();
+        }
         if (!row.getParamDigest().equals(digest)) {
             String code = key.intent().startsWith("derived/") ? "IDEMPOTENCY_PARAM_DRIFT" : "BUSINESS_INTENT_CONFLICT";
             throw new SupervisionException(409, code, "业务意图参数已变化，请核对原提交", Map.of());

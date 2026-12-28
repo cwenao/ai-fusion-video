@@ -387,10 +387,8 @@ public class DecisionInboxService {
         }
         boolean audio = "TABLE_READ".equals(entity.getCategory());
         if (entity.getReviewRunId() != null) {
-            if (!external) {
-                SupervisionApproval.requireManager(actorId.equals(SecurityUtils.requireCurrentUserId())
-                        && users.getObject().isAdmin(actorId));
-            }
+            SupervisionApproval.requireManager(users.getObject().isAdmin(actorId)
+                    && (external || actorId.equals(SecurityUtils.requireCurrentUserId())));
             if (req.expectedVersion() == null || !entity.getTargetVersion().equals(req.targetVersion())
                     || !entity.getDependencyDigest().equals(req.dependencyDigest())
                     || !Set.of("APPROVE_AND_LOCK", "REJECT_WITH_INSTRUCTIONS").contains(action)) {

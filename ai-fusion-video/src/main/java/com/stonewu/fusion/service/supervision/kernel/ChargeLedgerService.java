@@ -278,11 +278,11 @@ public class ChargeLedgerService {
     // 与结果采纳共用短事务。隔离提交后再向调用者反馈过期，不能因抛出异常撤销隔离。
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean isolate(String key, Object media) {
+        lockDispatch();
         var row = find(key);
         if (row == null || row.getRunId() == null) {
             return false;
         }
-        lockDispatch();
         pools.selectByProjectIdForUpdate(row.getProjectId());
         var current = runs.selectByIdForUpdate(row.getRunId());
         if (RunEpochService.epoch(current) == row.getRunEpoch()) {
@@ -405,12 +405,7 @@ public class ChargeLedgerService {
     }
 
     public List<ChargeReservation> recent(long project, Long beforeId, String status, String target) {
-        return ledger.selectList(Wrappers.<ChargeReservation>lambdaQuery()
-                .eq(ChargeReservation::getProjectId, project)
-                .eq(status != null, ChargeReservation::getStatus, status)
-                .eq(target != null, ChargeReservation::getTargetKey, target)
-                .lt(beforeId != null, ChargeReservation::getId, beforeId)
-                .orderByDesc(ChargeReservation::getId).last("LIMIT 100"));
+        return ledger.recent(project, beforeId, status, target);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)

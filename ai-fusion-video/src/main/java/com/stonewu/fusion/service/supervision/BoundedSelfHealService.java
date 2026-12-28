@@ -129,6 +129,7 @@ public class BoundedSelfHealService {
         var shot = admission.owned(project, req.shotId());
         long episode = admission.episode(project, shot).getId();
         charges.requireRepairBudget(project, req.shotId());
+        var run = epochs.lock(project, req.runId(), req.runEpoch());
         lockEpisode(episode);
         var history = candidates.selectList(Wrappers.<SelfHealCandidate>lambdaQuery()
                 .eq(SelfHealCandidate::getProjectId, project).eq(SelfHealCandidate::getShotId, req.shotId())
@@ -146,7 +147,7 @@ public class BoundedSelfHealService {
             }
         }
         guard.requireOpen();
-        epochs.requireOpen(epochs.lock(project, req.runId(), req.runEpoch()));
+        epochs.requireOpen(run);
         if (req.expectedVersion() != shot.getVersion()) {
             throw ApprovalDependencyDigestService.stale();
         }
@@ -311,14 +312,15 @@ public class BoundedSelfHealService {
     }
 
     private SelfHealCandidate finish(Work work, Request req, Review review, CanvasActor actor) {
-        charges.requireRepairBudget(work.row().getProjectId(), req.shotId());
+        long project = work.row().getProjectId();
+        charges.requireRepairBudget(project, req.shotId());
+        var run = epochs.lock(project, req.runId(), req.runEpoch());
         lockEpisode(work.row().getEpisodeId());
         var row = candidates.selectById(work.row().getId());
         if (!"REVIEWING".equals(row.getStatus())) {
             return row;
         }
-        long project = row.getProjectId();
-        epochs.requireOpen(epochs.lock(project, req.runId(), req.runEpoch()));
+        epochs.requireOpen(run);
         var sequence = ownership.findShotsByEpisode(project, row.getEpisodeId());
         var after = review.after();
         var metrics = after.signalMetrics();

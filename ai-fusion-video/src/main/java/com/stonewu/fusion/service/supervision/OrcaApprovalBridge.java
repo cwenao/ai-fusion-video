@@ -19,6 +19,8 @@ import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.phase2b.WebhookUrlValidator;
 import com.stonewu.fusion.service.system.ConfigSecrets;
+import com.stonewu.fusion.service.system.UserService;
+import org.springframework.beans.factory.ObjectProvider;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
@@ -55,6 +57,7 @@ public class OrcaApprovalBridge {
     private final WebhookUrlValidator urls;
     private final CredentialCipher cipher;
     private final CanvasAccessPolicy access;
+    private final ObjectProvider<UserService> users;
     private final ObjectMapper mapper;
     private final CanvasJson json;
     private final DirectorAuditLog audit;
@@ -128,6 +131,11 @@ public class OrcaApprovalBridge {
         }
         if (input.enabled()) {
             access.requireProjectManager(project, new CanvasActor(input.userId(), null));
+            // 项目经理不能把自己控制的外部身份绑定到系统管理员。
+            if (input.userId() != actor && users.getObject().isAdmin(input.userId())
+                    && !users.getObject().isAdmin(actor)) {
+                throw denied(project, null);
+            }
         }
         var row = binding(project, input.externalId());
         if (row == null) {
@@ -336,6 +344,10 @@ public class OrcaApprovalBridge {
             throw denied(project, id);
         }
         var decision = inbox.lockDecision(project, id);
+        // 绑定后可能被撤权，重放回执前也必须按当前身份校验。
+        if (decision.getReviewRunId() != null && !users.getObject().isAdmin(identity.getUserId())) {
+            throw denied(project, id);
+        }
         if (input.decisionVersion() == null || level(decision) == null || input.action() == null || !options(decision).contains(input.action())
                 || "RETURN_TO_SITE".equals(input.action()) || !deliveries.exists(Wrappers.<ExternalDelivery>lambdaQuery()
                 .eq(ExternalDelivery::getProjectId, project).eq(ExternalDelivery::getDecisionId, id)

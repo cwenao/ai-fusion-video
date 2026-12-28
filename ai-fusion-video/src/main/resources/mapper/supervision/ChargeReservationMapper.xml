@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.ChargeReservationMapper">
+    <select id="recent" resultType="com.stonewu.fusion.entity.supervision.ChargeReservation">
+        SELECT * FROM afv_charge_reservation
+        WHERE project_id = #{project}
+        <if test="status != null">AND status = #{status}</if>
+        <if test="target != null">
+            AND (target_key = #{target} OR JSON_CONTAINS(covered_targets_json, JSON_QUOTE(#{target})))
+        </if>
+        <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+        ORDER BY id DESC LIMIT 100
+    </select>
+</mapper>

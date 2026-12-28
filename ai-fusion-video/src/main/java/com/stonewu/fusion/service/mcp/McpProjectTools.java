@@ -280,7 +280,7 @@ class McpProjectTools {
     }
 
     List<String> activeStages(Grant grant) {
-        return credentials.activeStages(grant, grant.projectId());
+        return grant.projectId() == 0 ? List.of() : credentials.activeStages(grant, grant.projectId());
     }
 
     CallToolResult call(McpProjectTool tool, Grant grant, Map<String, Object> arguments, McpFacet facet, boolean compact) {
@@ -300,6 +300,12 @@ class McpProjectTools {
                 McpSupervisionArguments.omitOptionalNulls(args, contract.definition());
             }
             McpProjectToolSchemas.validate(contract.validator(), args, "arguments");
+            if (tool != McpProjectTool.PROJECT_CREATE) {
+                projectId = id(args, "projectId");
+                if (grant.projectId() == 0 && !submitted) {
+                    facet = facet.withActiveStages(credentials.activeStages(grant, projectId));
+                }
+            }
             facet.require(grant, tool, McpFacet.norm(args.path("stageCode").asText()), submitted);
             if (tool == McpProjectTool.WORK_CLAIM || tool == McpProjectTool.WORK_SUBMIT
                     || tool == McpProjectTool.WORK_SUBSCRIBE) {
@@ -325,7 +331,6 @@ class McpProjectTools {
                 return McpEnvelope.build(json, tool, json.object(Map.of("ok", true, "data", data, "requestId", requestId,
                         "commandId", receipt.commandId())), false, compact, args);
             }
-            projectId = id(args, "projectId");
             var target = credentials.authorizeProject(grant, projectId, tool.write);
             if (tool == McpProjectTool.TOOL_CATALOG) {
                 var filter = new McpFacet("", McpFacet.norm(args.path("role").asText()),

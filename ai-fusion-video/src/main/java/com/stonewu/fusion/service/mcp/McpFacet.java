@@ -31,6 +31,10 @@ record McpFacet(String profile, String role, String stage, List<String> active) 
         return new McpFacet(profile, norm(request.getParameter("role")), norm(request.getParameter("stage")), sessions);
     }
 
+    McpFacet withActiveStages(List<String> sessions) {
+        return new McpFacet(profile, role, stage, sessions);
+    }
+
     static String norm(String value) {
         return value == null ? "" : value.strip().toUpperCase(Locale.ROOT);
     }

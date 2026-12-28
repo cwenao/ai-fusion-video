@@ -168,8 +168,8 @@ class McpProjectGeneration {
                     ? prepareVoice(grant, args, shotId, run, epoch, request, purpose) : null;
             try {
                 return tx.execute(status -> {
-                    dispatchGuard.requireOpen();
                     charges.lockDispatch();
+                    dispatchGuard.requireOpen();
                     budgets.ensurePool(project);
                     budgets.selectByProjectIdForUpdate(project);
                     paid.verifyRun(project, run, epoch);
@@ -212,8 +212,13 @@ class McpProjectGeneration {
                 });
             } catch (RunEpochService.Held hold) {
                 // 入队、预算和一次性授权一并回滚后，再在同一代次持久化停机裁决。
-                throw tx.execute(status -> epochs.suspend(project, epochs.lock(project, run, epoch),
-                        hold.getErrorCode(), grant.actor().userId()));
+                throw tx.execute(status -> {
+                    charges.lockDispatch();
+                    budgets.ensurePool(project);
+                    budgets.selectByProjectIdForUpdate(project);
+                    return epochs.suspend(project, epochs.lock(project, run, epoch),
+                            hold.getErrorCode(), grant.actor().userId());
+                });
             }
         });
     }
