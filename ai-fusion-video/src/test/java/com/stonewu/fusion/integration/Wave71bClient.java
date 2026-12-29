@@ -64,7 +64,7 @@ abstract class Wave71bClient implements AutoCloseable {
         return codec.readTree(read.at("/contents/0/text").asText());
     }
 
-    static final class Jdk extends Wave71bClient {
+    static class Jdk extends Wave71bClient {
         private final HttpClient client = HttpClient.newHttpClient();
 
         Jdk(int port, String credential) {

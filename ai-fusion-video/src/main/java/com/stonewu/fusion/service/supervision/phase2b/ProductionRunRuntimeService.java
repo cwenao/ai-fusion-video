@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2b;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.supervision.phase2b.ProductionRunEntity;
@@ -51,6 +52,7 @@ public class ProductionRunRuntimeService {
             new StageDefinition(11, "FINAL_REVIEW_DELIVERY", "终审定稿交付"));
 
     private final RunEpochService epochs;
+    private final ChargeLedgerService charges;
     private final ProductionRunMapper runMapper;
     private final ProductionStageStateMapper stageMapper;
     private final DecisionInboxService decisionInboxService;
@@ -244,6 +246,11 @@ public class ProductionRunRuntimeService {
             throw SupervisionException.invalid("不支持的工序推进动作: " + req.action());
         }
 
+        String stageCode = req.stageCode().trim().toUpperCase();
+        if ("FORCE_RELEASE".equals(action) || "APPROVE".equals(action)
+                && STANDARD_STAGES.getLast().code().equals(stageCode)) {
+            charges.lockForRelease(projectId);
+        }
         epochs.preparePool(projectId);
         ProductionRunEntity run = runMapper.selectByIdForUpdate(runId);
         if (run == null) {
@@ -260,7 +267,6 @@ public class ProductionRunRuntimeService {
             throw RunEpochService.stale();
         }
         epochs.checkSchedule(run);
-        String stageCode = req.stageCode().trim().toUpperCase();
         ProductionStageStateEntity stage = stageMapper.selectByRunAndStageForUpdate(runId, stageCode);
         if (stage == null) {
             throw SupervisionException.invalid("工序编码不属于标准 11 道工序: " + stageCode);

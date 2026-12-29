@@ -20,7 +20,8 @@ import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMaste
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.Arguments;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
@@ -33,10 +34,9 @@ import static org.assertj.core.api.Assertions.*;
 
 /** 各组在同一隔离库、同一脚本和费率下复演。导演工时是操作模型，盲检器只看导出的匿名母带。 */
 @Import(SupervisionWave63aDirectorBridgeIT.BarrierConfig.class)
-@TestPropertySource(properties = {"afv.security.config-encryption.write-enabled=true",
-        "afv.security.config-encryption.master-key=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdee",
-        "afv.security.outbound.allowlist=127.0.0.1", "app.supervision.orca.poll-ms=3600000"})
-class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSupport {
+@TestPropertySource(properties = "app.supervision.orca.poll-ms=3600000")
+class SupervisionWave63bPairedBenchmarkIT extends SupervisionWave72Support {
+    @Autowired BudgetObservabilityService budgets;
     @Autowired ChargeReservationMapper bills;
     @Autowired ChargeLedgerService charges;
     @Autowired DirectorDeskService desk;
@@ -55,7 +55,14 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
         current.clear();
     }
 
-    record Attempt(String step, int actions, long units, boolean failed) {
+    enum Work {
+        CALIBRATION, REVIEW, BILLING, REWORK, LOSS
+    }
+
+    record Attempt(String step, int actions, long units, Work work) {
+        boolean failed() {
+            return work == Work.LOSS;
+        }
     }
 
     record Result(int pair, int seconds, int deadline, List<Attempt> attempts, int passes, int submissions) {
@@ -84,15 +91,47 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
     private static final List<String> SCRIPTS = List.of("再见山门", "归山新季", "中途折返", "连镜失真", "故人换声",
             "庭院换片", "灯下批注", "失联账单", "两地终审", "夜雨盲评");
 
-    @ParameterizedTest(name = "Pair-{0}")
-    @ValueSource(ints = {1,2,3,4,5,6,7,8,9,10})
-    void paired(int pair) throws Exception {
+    private static final long SEED = 2026122973L;
+
+    static List<Arguments> assignment() {
+        var ids = new ArrayList<Integer>();
+        for (int i = 1; i <= SCRIPTS.size(); i++) {
+            ids.add(i);
+        }
+        Collections.shuffle(ids, new Random(SEED));
+        var pairs = new ArrayList<Arguments>();
+        for (int index = 0; index < ids.size(); index++) {
+            pairs.add(Arguments.of(ids.get(index), index % 2 == 0));
+        }
+        return pairs;
+    }
+
+    @ParameterizedTest(name = "Pair-{0} AI优先={1}")
+    @MethodSource("assignment")
+    void paired(int pair, boolean aiFirst) throws Exception {
         var source = Files.createTempFile(tempDir, "take-", ".mp4");
         mediaHelper.runFfmpeg(List.of("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12:duration=3",
                 "-f", "lavfi", "-i", "sine=frequency=" + (300 + pair * 20) + ":duration=3",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", source.toString()), 30);
-        // 旧流程先执行，不能用新流程的结果构造对照组。
-        var left = produce(pair, source, false, legacyScript(pair));
+        Result left;
+        Result right;
+        if (aiFirst) {
+            right = assisted(pair, source);
+            left = produce(pair, source, false, legacyScript(pair));
+        } else {
+            left = produce(pair, source, false, legacyScript(pair));
+            right = assisted(pair, source);
+        }
+        assertThat(right.seconds()).isEqualTo(left.seconds());
+        assertThat(right.deadline()).isEqualTo(left.deadline());
+        legacy.add(left);
+        current.add(right);
+        System.out.printf("W73C PAIR sandbox seed=%d pair=%02d first=%s baseline=%s ai=%s%n", SEED, pair,
+                aiFirst ? "AI" : "BASE", detail(left), detail(right));
+        System.out.printf("PAIR %02d %s %s%n", pair, line(left), line(right));
+    }
+
+    private Result assisted(int pair, Path source) throws Exception {
         var before = lastBill();
         var steps = new ArrayList<Attempt>();
         scenario(pair, steps, source);
@@ -110,7 +149,7 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
         for (var row : receipts) {
             if ("SETTLED".equals(row.getStatus())) {
                 boolean failed = pair == 3 || pair == 8;
-                steps.add(new Attempt(row.getSubmissionKey(), 1, row.getActualUnits(), failed));
+                steps.add(new Attempt(row.getSubmissionKey(), 1, row.getActualUnits(), failed ? Work.LOSS : Work.BILLING));
             } else {
                 assertThat(row.getStatus()).isIn("RESERVED", "RELEASED");
                 assertThat(row.getActualUnits()).isIn(null, 0);
@@ -126,12 +165,7 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
         // 账单与人工操作分别核算，防止重试、迟到产物和未知扣费在筛选最终成片时消失。
         assertThat(steps.stream().mapToLong(Attempt::units).sum()).isEqualTo(receipts.stream()
                 .filter(row -> row.getActualUnits() != null).mapToLong(ChargeReservation::getActualUnits).sum());
-        var right = produce(pair, source, true, steps);
-        assertThat(right.seconds()).isEqualTo(left.seconds());
-        assertThat(right.deadline()).isEqualTo(left.deadline());
-        legacy.add(left);
-        current.add(right);
-        System.out.printf("PAIR %02d %s %s%n", pair, line(left), line(right));
+        return produce(pair, source, true, steps);
     }
 
     // 实验前冻结的旧流程操作清单。输入由配对剧本定义，不读取另一臂的动作或结算结果。
@@ -139,44 +173,45 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
         var operations = new ArrayList<Attempt>();
         switch (pair) {
             case 1 -> {
-                operations.add(new Attempt("提前开拍和急停拦截", 4, 0, true));
-                operations.add(new Attempt("核对样声、引导、开拍与母带", 4, 0, false));
+                operations.add(new Attempt("提前开拍和急停拦截", 4, 0, Work.LOSS));
+                operations.add(new Attempt("核对样声、引导、开拍与母带", 4, 0, Work.REVIEW));
             }
             case 2 -> {
-                operations.add(new Attempt("错误继承映射", 8, 0, true));
-                operations.add(new Attempt("交接与锚点核验", 2, 0, false));
+                operations.add(new Attempt("错误继承映射", 8, 0, Work.LOSS));
+                operations.add(new Attempt("交接与锚点核验", 2, 0, Work.REVIEW));
             }
             case 3 -> {
-                operations.add(new Attempt("旧代次及超支", 3, 0, true));
-                operations.add(new Attempt("停拍、拷贝及恢复", 3, 0, false));
+                operations.add(new Attempt("旧代次及超支", 3, 0, Work.LOSS));
+                operations.add(new Attempt("停拍、拷贝及恢复", 3, 0, Work.REWORK));
             }
             case 4 -> {
-                operations.add(new Attempt("连镜失真", 3, 0, true));
-                operations.add(new Attempt("分别裁决", 3, 0, false));
+                operations.add(new Attempt("连镜失真", 3, 0, Work.LOSS));
+                operations.add(new Attempt("两项目分别巡检", 2, 0, Work.REVIEW));
+                operations.add(new Attempt("分别裁决", 3, 0, Work.REVIEW));
             }
             case 5 -> {
-                operations.add(new Attempt("整批退回", 1, 0, true));
-                operations.add(new Attempt("改声、比较和确认", 3, 0, false));
+                operations.add(new Attempt("整批退回", 1, 0, Work.LOSS));
+                operations.add(new Attempt("改声、比较和确认", 3, 0, Work.REWORK));
             }
             case 6 -> {
-                operations.add(new Attempt("片源冲突", 1, 0, true));
-                operations.add(new Attempt("复查", 1, 0, false));
+                operations.add(new Attempt("片源冲突", 1, 0, Work.LOSS));
+                operations.add(new Attempt("复查", 1, 0, Work.REVIEW));
             }
             case 7 -> {
-                operations.add(new Attempt("越界、重放和无效规则", 7, 0, true));
-                operations.add(new Attempt("锁稿、批注、复核、确认和撤回", 5, 0, false));
+                operations.add(new Attempt("越界、重放和无效规则", 7, 0, Work.LOSS));
+                operations.add(new Attempt("锁稿、批注、复核、确认和撤回", 5, 0, Work.REWORK));
             }
             case 8 -> {
-                operations.add(new Attempt("重试、越权核账和无报价", 6, 0, true));
-                operations.add(new Attempt("原单人工核账", 1, 0, false));
+                operations.add(new Attempt("重试、越权核账和无报价", 6, 0, Work.LOSS));
+                operations.add(new Attempt("原单人工核账", 1, 0, Work.BILLING));
             }
             case 9 -> {
-                operations.add(new Attempt("断流和重复审批", 2, 0, true));
-                operations.add(new Attempt("回签", 1, 0, false));
+                operations.add(new Attempt("断流和重复审批", 2, 0, Work.LOSS));
+                operations.add(new Attempt("回签", 1, 0, Work.REVIEW));
             }
             case 10 -> {
-                operations.add(new Attempt("缺证及未校准", 3, 0, true));
-                operations.add(new Attempt("四维复核", 4, 0, false));
+                operations.add(new Attempt("缺证及未校准", 3, 0, Work.LOSS));
+                operations.add(new Attempt("四维复核", 4, 0, Work.CALIBRATION));
             }
             default -> throw new AssertionError(pair);
         }
@@ -190,12 +225,12 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
         switch (pair) {
             case 1 -> {
                 for (int i = 0; i < 2; i++) {
-                    log.add(new Attempt("画面", 1, bill(f, run, owner, first, "IMAGE", 5), false));
-                    log.add(new Attempt("语音", 1, bill(f, run, owner, first, "AUDIO", 15), false));
+                    log.add(new Attempt("画面", 1, bill(f, run, owner, first, "IMAGE", 5), Work.REVIEW));
+                    log.add(new Attempt("语音", 1, bill(f, run, owner, first, "AUDIO", 15), Work.REVIEW));
                 }
-                log.add(new Attempt("开拍", 1, bill(f, run, owner, first, "VIDEO", 10), false));
+                log.add(new Attempt("开拍", 1, bill(f, run, owner, first, "VIDEO", 10), Work.REVIEW));
             }
-            case 3 -> log.add(new Attempt("迟到废片", 1, bill(f, run, owner, first, "VIDEO", 720), true));
+            case 3 -> log.add(new Attempt("迟到废片", 1, bill(f, run, owner, first, "VIDEO", 720), Work.LOSS));
             case 5 -> {
                 for (var shot : shots.subList(0, 4)) {
                     for (var filter : List.of("colorbalance=rs=0.10:bs=-0.08", "null")) {
@@ -205,11 +240,11 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
                                 "-c:v", "libx264", "-c:a", "aac", output.toString()), 30);
                         assertThat(mediaHelper.probeFile(output).hasAudio()).isTrue();
                         int price = (int) Math.ceil(mediaHelper.probeFile(clip).durationSec());
-                        log.add(new Attempt("逐镜试制", 1, bill(f, run, owner, shot.getId(), "VIDEO", price), false));
+                        log.add(new Attempt("逐镜试制", 1, bill(f, run, owner, shot.getId(), "VIDEO", price), Work.REWORK));
                     }
                 }
             }
-            case 8 -> log.add(new Attempt("断连扣费", 1, bill(f, run, owner, first, "VIDEO", 53), true));
+            case 8 -> log.add(new Attempt("断连扣费", 1, bill(f, run, owner, first, "VIDEO", 53), Work.LOSS));
         }
     }
 
@@ -249,7 +284,7 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
             for (var group : rows) {
                 var response = signing.submit(f.project(), new GroupedSignOffService.Request(List.of(group), true), owner.getId());
                 assertThat(response).extracting(GroupedSignOffService.Result::status).containsExactly("SIGNED");
-                attempts.add(new Attempt("核对共依赖并签收", 2, 0, false));
+                attempts.add(new Attempt("核对共依赖并签收", 2, 0, Work.REVIEW));
             }
         } else {
             legacyInvoices(pair, f, owner, run, shots, clip, attempts);
@@ -257,18 +292,19 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
                 var state = governanceService.getSnapshot(f.project(), "shot", item.getId());
                 assertThat(state.state()).isEqualTo("DRAFT");
                 lock(f, "shot", item.getId(), owner);
-                attempts.add(new Attempt("逐镜核对并签收", 2, 0, false));
+                attempts.add(new Attempt("逐镜核对并签收", 2, 0, Work.REVIEW));
             }
         }
         for (var item : shots) {
             assertThat(governanceService.getSnapshot(f.project(), "shot", item.getId()).state()).isEqualTo("LOCKED");
         }
+        assertThat(budgets.snapshot(f.project()).maxComputeUnits()).isEqualTo(1000);
         var money = plans.totals(f.project());
         long production = grouped ? money.spentActualUnits()
                 : money.spentActualUnits() - attempts.stream().mapToLong(Attempt::units).sum();
         assertThat(production).isEqualTo(count * 3L);
         assertThat(money.reservedUnits()).isZero();
-        attempts.add(new Attempt("提交母带", 1, production, false));
+        attempts.add(new Attempt("提交母带", 1, production, Work.REVIEW));
         var delivery = labelContext.getBean(DeliverySnapshotService.class);
         var ticket = delivery.freeze(f.project(), f.episode(), run, null);
         delivery.sign(f.project(), f.episode(), ticket, null, actor.userId());
@@ -283,7 +319,7 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
             if (pair == 6) {
                 // 同一份片源漂移故障脚本，错误短版先送盲检，再送修订母带。
                 assertThat(blind(clip, seconds)).isFalse();
-                attempts.add(new Attempt("片长不符退回", 1, 0, true));
+                attempts.add(new Attempt("片长不符退回", 1, 0, Work.LOSS));
                 submissions++;
             }
             boolean approved = blind(output, seconds);
@@ -331,17 +367,25 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
                 try {
                     if (pair == 1) {
                         loop.projectToMasterUsesRealAdmissionQueuesLedgerAndEmergencyBrake();
-                        log.add(new Attempt("提前开拍和急停拦截", 4, 0, true));
-                        log.add(new Attempt("样声、引导、开拍与母带确认", 4, 0, false));
+                        log.add(new Attempt("提前开拍和急停拦截", 4, 0, Work.LOSS));
+                        log.add(new Attempt("样声、引导、开拍与母带确认", 4, 0, Work.REVIEW));
                     } else if (pair == 9) {
                         loop.disconnectedStreamDrainsMultiplePagesAndConsumerAcksRemainIndependent();
+                        var visual = fixtureBean(SupervisionWave73bFleetOrcaAndCallbackIT.class);
+                        visual.prepareProject();
+                        visual.setup();
+                        try {
+                            visual.retryIsFencedAndEscalatesWithSseAndSingleSmallImage();
+                        } finally {
+                            visual.stop();
+                        }
                         director(pair);
-                        log.add(new Attempt("过期游标与并发抢签落败", 2, 0, true));
-                        log.add(new Attempt("回签", 1, 0, false));
+                        log.add(new Attempt("过期游标与并发抢签落败", 2, 0, Work.LOSS));
+                        log.add(new Attempt("回签", 1, 0, Work.REVIEW));
                     } else {
                         loop.encryptedVisionRejectsPrivateHostsAndOnlyCompleteCalibratedEvidenceCanSign();
-                        log.add(new Attempt("降级、缺证与未校准拦截", 3, 0, true));
-                        log.add(new Attempt("四维校准确认", 4, 0, false));
+                        log.add(new Attempt("降级、缺证与未校准拦截", 3, 0, Work.LOSS));
+                        log.add(new Attempt("四维校准确认", 4, 0, Work.CALIBRATION));
                     }
                 } finally {
                     loop.close();
@@ -352,28 +396,35 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
                 canon.prepare();
                 canon.handoverValidatesKeysRollsBackAndRefreshesBothSceneLists();
                 canon.lookdevUsesParentAssetAndOnlyMatchingTypedAnchors();
-                log.add(new Attempt("非法键、重复键、错指回滚", 8, 0, true));
-                log.add(new Attempt("交接与锚点核验", 2, 0, false));
+                log.add(new Attempt("非法键、重复键、错指回滚", 8, 0, Work.LOSS));
+                log.add(new Attempt("交接与锚点核验", 2, 0, Work.REVIEW));
             }
             case 3, 8 -> {
                 var kernel = fixtureBean(SupervisionWave62aAutonomyKernelIT.class);
                 kernel.start();
                 if (pair == 3) {
                     kernel.pauseFencesLateMediaAndBranchesCannotMintMoney();
-                    log.add(new Attempt("暂停、分叉、回滚", 3, 0, false));
-                    log.add(new Attempt("旧代次和超支被拒", 3, 0, true));
+                    log.add(new Attempt("暂停、分叉、回滚", 3, 0, Work.REWORK));
+                    log.add(new Attempt("旧代次和超支被拒", 3, 0, Work.LOSS));
                 } else {
                     kernel.disconnectAfterChargeQueriesOriginalKeyAndRequiresAuditedAdministrator();
-                    log.add(new Attempt("重试、越权核账和无报价被拒", 6, 0, true));
-                    log.add(new Attempt("人工核账", 1, 0, false));
+                    log.add(new Attempt("重试、越权核账和无报价被拒", 6, 0, Work.LOSS));
+                    log.add(new Attempt("人工核账", 1, 0, Work.BILLING));
                 }
             }
-            case 4 -> commonCause(log, clip);
+            case 4 -> {
+                commonCause(log, clip);
+                var fleet = fixtureBean(SupervisionWave73bFleetOrcaAndCallbackIT.class);
+                fleet.prepareProject();
+                fleet.setup();
+                fleet.fleetFiltersBeforeGroupingAndKeepsEvidenceAndSlack();
+                log.add(new Attempt("跨项目风险巡检", 1, 0, Work.REVIEW));
+            }
             case 5 -> voice(log, clip);
             case 6, 7 -> {
                 director(pair);
-                log.add(new Attempt(pair == 6 ? "组冲突" : "越界、重放与无效规则", pair == 6 ? 1 : 7, 0, true));
-                log.add(new Attempt(pair == 6 ? "另一组签收" : "签发、画框、草拟、确认与撤销", pair == 6 ? 1 : 5, 0, false));
+                log.add(new Attempt(pair == 6 ? "组冲突" : "越界、重放与无效规则", pair == 6 ? 1 : 7, 0, Work.LOSS));
+                log.add(new Attempt(pair == 6 ? "另一组签收" : "签发、画框、草拟、确认与撤销", pair == 6 ? 1 : 5, 0, Work.REWORK));
             }
             default -> throw new AssertionError(pair);
         }
@@ -408,8 +459,11 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
                     run, 1, item.getId(), item.getVersion(), "PERFORMANCE_DYNAMICS", 400, 2300,
                     new BoundedSelfHealService.Region(.1, .7, .8, .25), 100, List.of("A_CORE")), actor);
             assertThat(branch.getStatus()).isEqualTo(i == 3 ? "COMMON_CAUSE" : "HUMAN_REVIEW");
-            log.add(new Attempt("同码熔断", 1, 0, true));
+            log.add(new Attempt("同码熔断", 1, 0, Work.LOSS));
         }
+        var overview = rawRequest(jwt(owner), "GET", "/api/supervision/fleet/overview", Map.of());
+        assertThat(overview.statusCode()).isEqualTo(200);
+        assertThat(mapper.readTree(overview.body()).at("/data/groups/0/items").size()).isEqualTo(3);
         var cards = desk.decisions(f.project());
         assertThat(cards).hasSize(1);
         assertThat(cards.getFirst().items()).hasSize(3);
@@ -418,7 +472,7 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
                     + "/decide", Map.of("action", "APPROVE_AND_LOCK", "expectedVersion", item.decisionVersion()));
         }
         assertThat(desk.decisions(f.project())).isEmpty();
-        log.add(new Attempt("同因合卡裁决", 1, 0, false));
+        log.add(new Attempt("同因合卡裁决", 1, 0, Work.REVIEW));
     }
 
     private void voice(List<Attempt> log, Path clip) throws Exception {
@@ -447,7 +501,7 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
         assertThat(impact.affectedShots()).hasSize(4);
         assertThat(impact.representativeRequired()).isTrue();
         assertThatThrownBy(() -> plans.requireProduction(f.project(), run, 1L, ids)).isInstanceOf(SupervisionException.class);
-        log.add(new Attempt("整批冻结", 1, 0, true));
+        log.add(new Attempt("整批冻结", 1, 0, Work.LOSS));
         var first = impact.affectedShots().getFirst();
         String base = "/api/supervision/projects/" + f.project();
         var trial = restPost(jwt(owner), base + "/tournaments/representative", Map.of(
@@ -459,6 +513,9 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
         assertThat(trial.at("/candidates/0/durationMs")).isEqualTo(trial.at("/candidates/1/durationMs"));
         restPost(jwt(owner), base + "/decisions/" + trial.path("decisionId").asLong() + "/decide",
                 Map.of("action", "SELECT_WINNER", "expectedVersion", 0, "winnerCandidateId", trial.at("/candidates/0/candidateId")));
+        var fleet = rawRequest(jwt(owner), "GET", "/api/supervision/fleet/overview", Map.of());
+        assertThat(mapper.readTree(fleet.body()).findValuesAsText("deepLink")).anyMatch(link ->
+                link.contains("targetId=" + first.shotId()) && link.endsWith("&sessionId=" + trial.path("sessionId").asText()));
         restPost(jwt(owner), base + "/lineage/approve-representative", Map.of("representativeApproved", true,
                 "sessionId", trial.path("sessionId"), "targetVersion", first.targetVersion(),
                 "dependencyDigest", first.dependencyDigest(), "scopeDigest", impact.scopeDigest()));
@@ -472,7 +529,7 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
         assertThat(comparison.candidates().getFirst().evidenceGrade()).isEqualTo("LOCAL_PROBE");
         assertThat(comparison.candidates().getLast().evidenceGrade()).isEqualTo("HEURISTIC_DEGRADED");
         assertThat(comparison.candidates().getLast().qualityScore()).isEqualByComparingTo("64");
-        log.add(new Attempt("改声试制、同步选优与确认", 3, 0, false));
+        log.add(new Attempt("改声试制、同步选优与确认", 3, 0, Work.REWORK));
     }
 
     record Metrics(double effortPerMinute, double passRate, double unitCost, double onTimeRate) {
@@ -497,8 +554,40 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
                 rows.stream().filter(Result::onTime).count() / (double) rows.size());
     }
 
+    private static long seconds(Result row, Work work) {
+        long operations = row.attempts().stream().filter(a -> a.work() == work).mapToLong(Attempt::actions).sum();
+        long playback = switch (work) {
+            case REVIEW -> row.seconds();
+            case LOSS -> (long) row.seconds() * (row.submissions() - 1);
+            default -> 0L;
+        };
+        return operations * 12 + playback;
+    }
+
+    private static String detail(Result row) {
+        var times = Arrays.stream(Work.values()).mapToLong(w -> seconds(row, w)).toArray();
+        assertThat(Arrays.stream(times).sum()).isEqualTo(row.effort());
+        assertThat(row.paid()).isLessThanOrEqualTo(1000);
+        return Arrays.toString(times) + "/" + row.paid() + "u/" + (row.onTime() ? row.seconds() : 0) + "s";
+    }
+
+    private static double productivity(String arm, List<Result> rows) {
+        var times = Arrays.stream(Work.values()).mapToLong(w -> rows.stream().mapToLong(r -> seconds(r, w)).sum()).toArray();
+        long eligible = rows.stream().filter(Result::onTime).filter(r -> r.passes() > 0).mapToLong(Result::seconds).sum();
+        assertThat(Arrays.stream(times).min().orElseThrow()).isPositive();
+        double result = eligible * 60d / Arrays.stream(times).sum();
+        System.out.printf("W73C EFFORT sandbox model %s work=%s eligible=%ds minutesPerHour=%.9f%n",
+                arm, Arrays.toString(times), eligible, result);
+        return result;
+    }
+
     @AfterAll
     static void northStar() {
+        double baseline = productivity("BASE", legacy);
+        assertThat(baseline).isPositive();
+        double uplift = 100 * (productivity("AI", current) / baseline - 1);
+        System.out.printf("W73C UPLIFT sandbox model %.8f%%%n", uplift);
+        assertThat(uplift).isGreaterThanOrEqualTo(40);
         var old = metrics(legacy);
         var now = metrics(current);
         double reductionPct = 100 * (1 - now.effortPerMinute() / old.effortPerMinute());

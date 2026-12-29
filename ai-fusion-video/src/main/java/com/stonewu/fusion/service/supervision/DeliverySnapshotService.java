@@ -273,7 +273,7 @@ public class DeliverySnapshotService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
     public MasterInput master(long project, long episode) {
-        charges.lockDispatch();
+        charges.lockForRelease(project);
         var row = verified(project, episode, null, null, true);
         var body = json.read(row.getShotTargetsJson(), JsonNode.class);
         var ordered = new ArrayList<StoryboardItem>();
@@ -321,7 +321,7 @@ public class DeliverySnapshotService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
     public Release release(long project, long episode, String mediaId, Ticket expected) {
-        charges.lockDispatch();
+        charges.lockForRelease(project);
         var row = verified(project, episode, expected, null, true);
         var job = masters.selectOne(Wrappers.<MasteredEpisodeJobEntity>query()
                 .eq("project_id", project).eq("episode_id", episode).eq("mastered_video_media_id", mediaId)
@@ -362,7 +362,7 @@ public class DeliverySnapshotService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Ticket freeze(long project, long episode, Long run, Object manifest) {
-        charges.lockDispatch();
+        charges.lockForRelease(project);
         project(project, episode);
         var prior = latest(project, episode);
         var row = capture(project, episode, run, prior == null ? 1 : prior.getSnapshotVersion() + 1,
@@ -411,7 +411,7 @@ public class DeliverySnapshotService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
     public Ticket sign(long project, long episode, Ticket expected, String manifest, long actor) {
-        charges.lockDispatch();
+        charges.lockForRelease(project);
         SupervisionApproval.requireManager(PrincipalScope.current() == null);
         if (expected == null || expected.deliverySnapshotId() <= 0 || expected.snapshotDigest() == null
                 || !expected.snapshotDigest().matches("[0-9a-f]{64}")) {
@@ -435,13 +435,13 @@ public class DeliverySnapshotService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
     public Ticket require(long project, long episode, Ticket expected, String manifest) {
-        charges.lockDispatch();
+        charges.lockForRelease(project);
         return ticket(verified(project, episode, expected, manifest, true));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean publish(long project, long episode, Ticket expected, String manifest, String mediaId) {
-        charges.lockDispatch();
+        charges.lockForRelease(project);
         if (expected == null) {
             throw new Stale();
         }

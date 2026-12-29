@@ -44,6 +44,6 @@ public class SnapshotApprovals {
                 .eq(category != null, DecisionInboxEntity::getCategory, category)
                 .set(DecisionInboxEntity::getStatus, action).set(DecisionInboxEntity::getDecisionAction, action)
                 .set(DecisionInboxEntity::getDecidedBy, actor).set(DecisionInboxEntity::getDecidedAt, LocalDateTime.now())
-                .set(DecisionInboxEntity::getVersion, 1));
+                .setIncrBy(DecisionInboxEntity::getVersion, 1));
     }
 }

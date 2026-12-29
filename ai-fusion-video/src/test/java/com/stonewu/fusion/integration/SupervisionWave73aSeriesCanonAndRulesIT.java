@@ -360,10 +360,17 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
         var sequel = observations.stats(second.project(), inherited.getId(), null, nextPart);
         assertThat(sequel.compliantCount()).isEqualTo(2);
         assertThat(sequel.evaluatedCount()).isEqualTo(2);
-        assertThat((first.compliantCount() + sequel.compliantCount()) / 14d).isGreaterThanOrEqualTo(0.9);
+        long passed = first.compliantCount() + sequel.compliantCount();
+        long evaluated = first.evaluatedCount() + sequel.evaluatedCount();
+        assertThat(passed * 10).isGreaterThanOrEqualTo(evaluated * 9);
+        // 批注产生在首集，额外排除首集，单独核算后续集次。
+        assertThat((passed - 1) * 10).isGreaterThanOrEqualTo((evaluated - 1) * 9);
         assertThat(requestsSeen).hasSize(14);
         assertThat(decisions.selectCount(Wrappers.<DecisionInboxEntity>query().in("project_id", f.project(), second.project())
                 .eq("title", "分集连续性高风险").eq("status", "PENDING"))).isEqualTo(3);
+        System.out.printf("W73C SERIES sandbox blocked=3/3 EPISTEMIC_LEAK VOICE_SWAP(VOICE_DRIFT) PROP_MISMATCH "
+                + "compliant=%d/%d %.6f%% subsequent=%d/%d %.6f%%%n",
+                passed, evaluated, 100d * passed / evaluated, passed - 1, evaluated - 1, 100d * (passed - 1) / (evaluated - 1));
         // 恢复道具后只改变候选色盘，验证新建分集仍能用继承锚点独立判定视觉漂移。
         var blueId = mediaHelper.ingestGuide(last.project(), blue, "blue.mp4", "video/mp4", "palette", actor,
                 ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO).id();
