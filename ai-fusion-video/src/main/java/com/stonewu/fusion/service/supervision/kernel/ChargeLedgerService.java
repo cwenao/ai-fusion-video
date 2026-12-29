@@ -251,6 +251,16 @@ public class ChargeLedgerService {
         pools.updateById(pool);
     }
 
+    /** 与冻结及核销共用派单锁，避免检查通过后、结案提交前插入未知扣费。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockForRelease(long project) {
+        lockDispatch();
+        if (ledger.exists(Wrappers.<ChargeReservation>lambdaQuery()
+                .eq(ChargeReservation::getProjectId, project).eq(ChargeReservation::getStatus, UNKNOWN))) {
+            throw frozen();
+        }
+    }
+
     private SupervisionException frozen() {
         return new SupervisionException(409, UNKNOWN, "请先核实原任务的扣费情况", Map.of("retryable", false));
     }

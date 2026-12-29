@@ -31,7 +31,6 @@ import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
 import okhttp3.Request;
 import okhttp3.RequestBody;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -46,6 +45,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import static com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService.*;
 
@@ -533,7 +533,18 @@ public class OrcaApprovalBridge {
         String bodyDigest = json.hash(raw);
         var tx = new TransactionTemplate(transactions);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-        return tx.execute(status -> apply(project, channel, input, bodyDigest));
+        // 换稿导致的失效标记必须先提交，再向外部返回冲突。失效请求不占用回调号。
+        Supplier<Receipt> result = tx.execute(status -> {
+            try {
+                var receipt = apply(project, channel, input, bodyDigest);
+                return () -> receipt;
+            } catch (DeliverySnapshotService.Stale stale) {
+                return () -> {
+                    throw stale;
+                };
+            }
+        });
+        return result.get();
     }
 
     private Receipt apply(long project, OrcaChannel verified, Callback input, String bodyDigest) {
@@ -585,17 +596,22 @@ public class OrcaApprovalBridge {
         record.setUserId(identity.getUserId());
         record.setBodyDigest(bodyDigest);
         record.setCreatedAt(LocalDateTime.now());
-        try {
-            callbacks.insert(record);
-        } catch (DuplicateKeyException replay) {
-            var old = callbacks.selectOne(Wrappers.<ExternalCallback>lambdaQuery()
-                    .eq(ExternalCallback::getProjectId, project).eq(ExternalCallback::getCallbackId, input.callbackId()));
-            if (!old.getBodyDigest().equals(record.getBodyDigest()) || !old.getUserId().equals(identity.getUserId())) {
-                throw denied(project, id);
-            }
+        // 全局派单锁与待办行锁已串行化所有回签，相同回调号只能绑定一份正文。
+        var old = callbacks.selectOne(Wrappers.<ExternalCallback>lambdaQuery()
+                .eq(ExternalCallback::getProjectId, project).eq(ExternalCallback::getCallbackId, input.callbackId()));
+        if (old != null && (!old.getBodyDigest().equals(record.getBodyDigest()) || !old.getUserId().equals(identity.getUserId()))) {
+            throw denied(project, id);
+        }
+        if ("SNAPSHOT_SIGNOFF".equals(decision.getDecisionType()) && !"PENDING".equals(decision.getStatus())
+                && !"VETO".equals(input.action())) {
+            snapshots.validateApproval(snapshotsForSignature(project, decision));
+        }
+        if (old != null) {
             return new Receipt("REPLAY", id, decision.getStatus(), decision.getVersion(), link(project, id));
         }
         if (!"PENDING".equals(decision.getStatus())) {
+            // 浏览器抢先完成时也要消费本次回调号，后续同号仍返回 REPLAY。
+            callbacks.insert(record);
             return new Receipt("ALREADY_DECIDED", id, decision.getStatus(), decision.getVersion(), link(project, id));
         }
         if ("SNAPSHOT_SIGNOFF".equals(decision.getDecisionType())) {
@@ -611,6 +627,7 @@ public class OrcaApprovalBridge {
                         new DeliverySnapshotService.Ticket(snapshot.getId(), input.dependencyDigest()),
                         snapshot.getManifestDigest(), identity.getUserId());
             }
+            callbacks.insert(record);
             var updated = pending.selectById(id);
             audit.append(project, id, "ORCA_DECIDED", identity.getUserId(), updated.getVersion());
             return new Receipt("APPLIED", id, updated.getStatus(), updated.getVersion(), link(project, id));
@@ -619,6 +636,7 @@ public class OrcaApprovalBridge {
                 null, null, decision.getRequestedBudgetUnits(), input.decisionVersion(), null, input.winnerCandidateId(),
                 input.targetVersion(), input.dependencyDigest());
         var result = inbox.decideFromOrca(project, id, request, identity.getUserId());
+        callbacks.insert(record);
         audit.append(project, id, "ORCA_DECIDED", identity.getUserId(), result.version());
         return new Receipt("APPLIED", id, result.status(), result.version(), link(project, id));
     }

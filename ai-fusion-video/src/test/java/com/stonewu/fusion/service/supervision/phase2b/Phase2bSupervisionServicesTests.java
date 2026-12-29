@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase2b;
 
 import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.common.security.crypto.CredentialCipher;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -286,7 +287,8 @@ class Phase2bSupervisionServicesTests {
         Phase2bOwnershipValidator ownership = new Phase2bOwnershipValidator(null, null, null, null, null);
         ReactiveEventOutboxService outbox = mock(ReactiveEventOutboxService.class);
 
-        var service = new ProductionRunRuntimeService(mock(RunEpochService.class), runMapper, stageMapper, decisionService, ownership, outbox);
+        var service = new ProductionRunRuntimeService(mock(RunEpochService.class), mock(ChargeLedgerService.class),
+                runMapper, stageMapper, decisionService, ownership, outbox);
 
         ProductionRunEntity run = ProductionRunEntity.builder()
                 .id(100L).projectId(9L).runCode("RUN-01").reviewerSessionId("reviewer-locked-A")

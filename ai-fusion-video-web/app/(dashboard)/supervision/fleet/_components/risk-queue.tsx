@@ -17,6 +17,14 @@ export function BudgetLine({ pool }: { pool: Pool }) {
   </div>;
 }
 
+type ExceptionItem = Fleet["groups"][number]["items"][number];
+
+export function riskKey({ projectId, decision }: ExceptionItem, causeGroupKey: string) {
+  const scopeDigest = causeGroupKey.startsWith("TRIAL:") ? causeGroupKey.slice(6) : decision.dependencyDigest;
+  const targetKey = [decision.targetKind, decision.targetId, decision.targetVersion];
+  return JSON.stringify([projectId, decision.decisionId, decision.sessionId, scopeDigest, targetKey]);
+}
+
 export function RiskQueue({ groups }: Pick<Fleet, "groups">) {
   return <section className="flex min-w-0 flex-col gap-3">
     <h2 className="text-lg font-semibold">待决例外</h2>
@@ -29,11 +37,11 @@ export function RiskQueue({ groups }: Pick<Fleet, "groups">) {
           风险 {group.risk.costImpact} 点 · 影响 {group.risk.affectedCount} 镜 · {slack(group.risk.slackSeconds)}
         </span>
       </summary>
-      {group.items.map(({ decision, deepLink, projectName }) =>
-        <Link key={deepLink} href={deepLink}
+      {group.items.map(item =>
+        <Link key={riskKey(item, group.causeGroupKey)} href={item.deepLink}
           className="flex flex-col gap-1 break-words border-t border-border/20 py-3 text-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring">
-          <strong>{projectName} · {decision.targetKind} #{decision.targetId} · 进入总导演台</strong>
-          {decision.summary ?? decision.title}
+          <strong>{item.projectName} · {item.decision.targetKind} #{item.decision.targetId} · 进入总导演台</strong>
+          {item.decision.summary ?? item.decision.title}
         </Link>)}
     </details>)}
   </section>;

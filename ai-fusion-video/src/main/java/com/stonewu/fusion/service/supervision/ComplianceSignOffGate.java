@@ -115,6 +115,7 @@ public class ComplianceSignOffGate {
             throw new DeliverySnapshotService.Stale();
         }
         if (request.decision() == Decision.APPROVE) {
+            charges.lockForRelease(project);
             delivery.getObject().validateApproval(row);
         }
         if (prior != null) {

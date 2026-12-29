@@ -89,6 +89,9 @@ public class FleetService {
                     if (item.decisionId() != null) {
                         link += "&decisionId=" + item.decisionId();
                     }
+                    if (item.sessionId() != null) {
+                        link += "&sessionId=" + item.sessionId();
+                    }
                     groups.computeIfAbsent(card.causeGroupKey(), k -> new ArrayList<>())
                             .add(new ExceptionItem(id, project.getName(), item, link));
                 }

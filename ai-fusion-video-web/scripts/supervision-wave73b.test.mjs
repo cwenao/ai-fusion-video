@@ -112,3 +112,15 @@ test("审批渠道探测只使用已保存配置，密钥留空不覆盖，角�
     [base + "/channel/test"], [base + "/bindings", binding],
   ]);
 });
+
+test("同一跳转地址的代表镜按会话和影响范围区分，文案变化不重建行", () => {
+  const { riskKey } = load(fleet + "_components/risk-queue.tsx", { "next/link": { default: "a" } });
+  const item = { projectId: 7, deepLink: "/same", decision: {
+    targetKind: "shot", targetId: 1, sessionId: 4, decisionId: null, title: "原稿",
+  } };
+  const key = (changes, group = "TRIAL:abc") => riskKey({ ...item, decision: { ...item.decision, ...changes } }, group);
+  const keys = [key({}), key({ sessionId: 5 }), key({ targetId: 2 }), key({ decisionId: 7 }),
+    key({}, "TRIAL:def"), riskKey({ ...item, projectId: 8 }, "TRIAL:abc")];
+  assert.equal(new Set(keys).size, keys.length);
+  assert.equal(key({ title: "换文案" }), keys[0]);
+});
