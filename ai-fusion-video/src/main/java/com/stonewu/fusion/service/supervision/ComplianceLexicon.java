@@ -119,7 +119,16 @@ public class ComplianceLexicon implements L1ComplianceCheck {
         return lines;
     }
 
+    enum AuditMode {
+        RECORD, READ_ONLY
+    }
+
     public List<String> scan(long project, ComplianceRulePack pack, String point, String kind, long id, List<String> lines) {
+        return scan(project, pack, point, kind, id, lines, AuditMode.RECORD);
+    }
+
+    List<String> scan(long project, ComplianceRulePack pack, String point, String kind, long id,
+                      List<String> lines, AuditMode mode) {
         if (pack == null) {
             return List.of();
         }
@@ -172,13 +181,15 @@ public class ComplianceLexicon implements L1ComplianceCheck {
                     entries.add(entry(project, pack, point, kind, id, index, line, null, null));
                 }
                 if (entries.size() >= 500) {
-                    audit.append(entries);
+                    if (mode == AuditMode.RECORD) {
+                        audit.append(entries);
+                    }
                     entries.clear();
                 }
                 index++;
             }
         }
-        if (!entries.isEmpty()) {
+        if (mode == AuditMode.RECORD && !entries.isEmpty()) {
             audit.append(entries);
         }
         return List.copyOf(hits);

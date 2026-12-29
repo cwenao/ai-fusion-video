@@ -9,6 +9,7 @@ import com.stonewu.fusion.entity.supervision.phase2a.VlmCriticReportEntity;
 import com.stonewu.fusion.mapper.supervision.MediaPrecheckMapper;
 import com.stonewu.fusion.mapper.supervision.phase2a.VlmCriticReportMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.supervision.ComplianceLexicon.AuditMode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -27,6 +28,10 @@ public class SnapshotCompliance {
     private final CanvasJson json;
 
     public void bind(DeliverySnapshot row, List<Map<String, Object>> targets) {
+        bind(row, targets, AuditMode.RECORD);
+    }
+
+    void bind(DeliverySnapshot row, List<Map<String, Object>> targets, AuditMode mode) {
         long project = row.getProjectId();
         var profile = lexicon.profile(project);
         var pack = lexicon.active(project);
@@ -53,20 +58,20 @@ public class SnapshotCompliance {
         var tags = json.read(pack.getPolicyTagsJson(), new TypeReference<List<String>>() {
         });
         if (ai) {
-            verify(project, row, pack, GB, tags.contains(GB)
+            verify(project, row, pack, mode, GB, tags.contains(GB)
                     && page.path("explicitNoticeVerified").booleanValue()
                     && page.path("publishDeclarationVerified").booleanValue()
                     && page.path("contentProducer").asText("").matches("[A-Za-z0-9._-]{1,64}"));
         }
         if (page.path("liveAiHuman").booleanValue()) {
-            verify(project, row, pack, LIVE, tags.contains(LIVE)
+            verify(project, row, pack, mode, LIVE, tags.contains(LIVE)
                     && page.path("continuousNoticeVerified").booleanValue());
         }
         var evidence = new TreeMap<Long, Object>();
         for (var target : targets) {
             var item = (StoryboardItem) target.get("shot");
             if (ProductionProfile.COMMERCIAL_SHORT.name().equals(profile.getProductionProfile())) {
-                var missing = admission.beforeFreeze(project, item);
+                var missing = admission.beforeFreeze(project, item, mode);
                 if (!missing.isEmpty()) {
                     throw blocked(missing.getFirst());
                 }
@@ -97,13 +102,16 @@ public class SnapshotCompliance {
         row.setComplianceRulePackSha(pack.getRuleGitCommitSha());
         row.setPublishPageContextJson(pack.getPageContextJson());
         row.setRequiredSignoffsJson(json.write(List.of("SHOWRUNNER", pack.getRoleCode())));
-        if (!lexicon.scan(project, pack, "FINAL_COPY", "EPISODE", row.getEpisodeId(), lexicon.copy(row)).isEmpty()) {
+        if (!lexicon.scan(project, pack, "FINAL_COPY", "EPISODE", row.getEpisodeId(), lexicon.copy(row), mode).isEmpty()) {
             throw blocked("COMPLIANCE_LEXICON_BLOCKED");
         }
     }
 
-    private void verify(long project, DeliverySnapshot row, ComplianceRulePack pack, String code, boolean passed) {
-        lexicon.policy(project, row.getEpisodeId(), pack, code, passed);
+    private void verify(long project, DeliverySnapshot row, ComplianceRulePack pack,
+                        AuditMode mode, String code, boolean passed) {
+        if (mode == AuditMode.RECORD) {
+            lexicon.policy(project, row.getEpisodeId(), pack, code, passed);
+        }
         if (!passed) {
             throw blocked(code + "_NOTICE_REQUIRED");
         }

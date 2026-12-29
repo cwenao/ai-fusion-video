@@ -1,0 +1,22 @@
+{
+  "demo-ceo": {
+    "role": "CEO",
+    "person": "test-a",
+    "spki": "302a300506032b65700321006c2f07cbee70c43004bdd8c4515d712d87885e11a58e150ed7196b35a18def3d"
+  },
+  "demo-cso": {
+    "role": "BIOFOOD_CSO",
+    "person": "test-b",
+    "spki": "302a300506032b657003210038caedd67b85e409828ce106576e3db74c7d37ee6e2c0221b7c6a2af529b5950"
+  },
+  "demo-alias": {
+    "role": "BIOFOOD_CSO",
+    "person": "test-a",
+    "spki": "302a300506032b657003210025dbdd877a889504da99771f77c2877b3417ba83bc3ce486d8380cfb38738875"
+  },
+  "demo-service": {
+    "role": "SERVICE",
+    "person": "test-machine",
+    "testSecret": "1fa7324e46754a919fe5ebb37e97e18896d3aa49b71aed90e3a4fc67ee633579"
+  }
+}

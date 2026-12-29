@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yinghuo.example/schemas/v1/dual-sign-policy-v1.schema.json",
+  "type": "object",
+  "properties": {
+    "context": {
+      "type": "object",
+      "properties": {
+        "purpose": {
+          "const": "human_signoff"
+        },
+        "audience": {
+          "enum": [
+            "mp-tietu",
+            "ai-fusion-video",
+            "yinghuo-audit"
+          ]
+        },
+        "subjectDigest": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$(?![\\s\\S])"
+            },
+            {
+              "$ref": "delivery-evidence-v1.schema.json"
+            }
+          ]
+        },
+        "policyRef": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "minimum": {
+              "const": "ORTHOGONAL_DUAL_HUMAN"
+            },
+            "requiredRoles": {
+              "const": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ]
+            },
+            "distinctPersons": {
+              "const": true
+            },
+            "veto": {
+              "const": "ANY"
+            }
+          },
+          "required": [
+            "version",
+            "minimum",
+            "requiredRoles",
+            "distinctPersons",
+            "veto"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "purpose",
+        "audience",
+        "subjectDigest",
+        "policyRef"
+      ],
+      "additionalProperties": false
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "envelope": {
+            "allOf": [
+              {
+                "$ref": "signoff-envelope-v1.schema.json"
+              },
+              {
+                "properties": {
+                  "purpose": {
+                    "const": "human_signoff"
+                  },
+                  "policyRef": {
+                    "properties": {
+                      "minimum": {
+                        "enum": [
+                          "ORTHOGONAL_DUAL_HUMAN"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "now": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "expect": {
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "enum": [
+                  "APPLIED",
+                  "REPLAY",
+                  "ALREADY_DECIDED",
+                  "REJECTED_STALE",
+                  "REJECTED_CONFLICT",
+                  "REJECTED_FORBIDDEN"
+                ]
+              },
+              "state": {
+                "enum": [
+                  "PENDING",
+                  "PARTIALLY_APPROVED",
+                  "APPROVED",
+                  "IN_FLIGHT",
+                  "CONSUMED",
+                  "PENDING_RECONCILE",
+                  "VETOED",
+                  "INVALIDATED",
+                  "REVOKED"
+                ]
+              },
+              "callbacks": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "invalidations": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "outcome",
+              "state",
+              "callbacks",
+              "invalidations"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "envelope",
+          "now",
+          "stale",
+          "expect"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "context",
+    "steps"
+  ],
+  "additionalProperties": false,
+  "description": "外部可信目录按 kid 绑定角色及自然人。仅两名不同自然人分别签齐 CEO 和 BIOFOOD_CSO 才批准，任一合规否决立即关闭。"
+}

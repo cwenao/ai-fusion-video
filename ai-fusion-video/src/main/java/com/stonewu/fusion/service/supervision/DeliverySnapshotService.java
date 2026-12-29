@@ -28,6 +28,9 @@ import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
+import com.stonewu.fusion.service.supervision.ComplianceLexicon.AuditMode;
+import com.stonewu.fusion.substrate.v1.DeliveryEvidenceV1;
+import com.stonewu.fusion.substrate.v1.SignOffV1.MachineSigning;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -41,6 +44,7 @@ import java.util.*;
 public class DeliverySnapshotService {
     private final ChargeLedgerService charges;
     private final SnapshotApprovals approvals;
+    private final DeliveryEvidenceExporter exporter;
     private final ResourceReadRepository resources;
     private final ProductionRunMapper runs;
     private final StoryboardItemMapper shots;
@@ -129,7 +133,7 @@ public class DeliverySnapshotService {
         }
     }
 
-    private DeliverySnapshot capture(long project, long episode, Long run, int version, JsonNode manifest) {
+    private DeliverySnapshot capture(long project, long episode, Long run, int version, JsonNode manifest, AuditMode mode) {
         Long current = epoch(project, run);
         var items = shots.episodeShots(episode);
         if (items.isEmpty()) {
@@ -260,7 +264,7 @@ public class DeliverySnapshotService {
                 "taboos", taboos.selectList(this.<PhysicalTaboo>ordered(project)
                         .and(q -> q.isNull("shot_id").or().in("shot_id", keys))))));
         row.setRequiredSignoffsJson(json.write(List.of("SHOWRUNNER")));
-        compliance.bind(row, targets);
+        compliance.bind(row, targets, mode);
         row.setSnapshotDigest(digest(row));
         row.setStatus("FROZEN");
         return row;
@@ -366,7 +370,7 @@ public class DeliverySnapshotService {
         project(project, episode);
         var prior = latest(project, episode);
         var row = capture(project, episode, run, prior == null ? 1 : prior.getSnapshotVersion() + 1,
-                json.read(json.write(manifest), JsonNode.class));
+                json.read(json.write(manifest), JsonNode.class), AuditMode.RECORD);
         if (prior != null && !"INVALIDATED".equals(prior.getStatus())) {
             transition(prior, "SUPERSEDED", "NEW_VERSION");
         }
@@ -379,7 +383,26 @@ public class DeliverySnapshotService {
         verified(row.getProjectId(), row.getEpisodeId(), ticket(row), row.getManifestDigest(), false);
     }
 
+    public DeliveryEvidenceV1.Export exportEvidenceV1(long project, long episode, Ticket expected, MachineSigning signing) {
+        return exporter.export(project, signing, () -> committedEvidence(project, episode, expected));
+    }
+
+    DeliveryEvidenceV1 committedEvidence(long project, long episode, Ticket expected) {
+        if (expected == null) {
+            throw SupervisionException.invalid("请提供已签署的快照编号与摘要");
+        }
+        var source = inspect(project, episode, expected.deliverySnapshotId());
+        var row = verified(project, episode, expected, source.getManifestDigest(), true, AuditMode.READ_ONLY);
+        return new DeliveryEvidenceV1("project:" + project + ":episode:" + episode + ":snapshot:" + row.getId(),
+                row.getSnapshotVersion().toString(), row.getSnapshotDigest());
+    }
+
     private DeliverySnapshot verified(long project, long episode, Ticket expected, String manifestDigest, boolean signed) {
+        return verified(project, episode, expected, manifestDigest, signed, AuditMode.RECORD);
+    }
+
+    private DeliverySnapshot verified(long project, long episode, Ticket expected, String manifestDigest,
+                                      boolean signed, AuditMode mode) {
         project(project, episode);
         var row = latest(project, episode);
         if (row == null || !Set.of("FROZEN", "DELIVERED").contains(row.getStatus())
@@ -388,12 +411,14 @@ public class DeliverySnapshotService {
         }
         try {
             var manifest = json.read(row.getShotTargetsJson(), JsonNode.class).required("manifest");
-            var current = capture(project, episode, row.getProductionRunId(), row.getSnapshotVersion(), manifest);
+            var current = capture(project, episode, row.getProductionRunId(), row.getSnapshotVersion(), manifest, mode);
             if (!row.getSnapshotDigest().equals(digest(row)) || !row.getSnapshotDigest().equals(current.getSnapshotDigest())) {
                 throw new Stale();
             }
         } catch (SupervisionException stale) {
-            transition(row, "INVALIDATED", "INPUT_OR_EPOCH_CHANGED");
+            if (mode == AuditMode.RECORD) {
+                transition(row, "INVALIDATED", "INPUT_OR_EPOCH_CHANGED");
+            }
             throw new Stale();
         }
         if (signed) {

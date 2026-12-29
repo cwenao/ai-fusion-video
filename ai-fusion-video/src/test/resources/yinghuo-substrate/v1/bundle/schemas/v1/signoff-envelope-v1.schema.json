@@ -1,0 +1,301 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yinghuo.example/schemas/v1/signoff-envelope-v1.schema.json",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "purpose": {
+      "enum": [
+        "delivery_evidence_export",
+        "machine_callback",
+        "human_signoff",
+        "reconcile"
+      ]
+    },
+    "audience": {
+      "enum": [
+        "mp-tietu",
+        "ai-fusion-video",
+        "yinghuo-audit"
+      ]
+    },
+    "subjectDigest": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$(?![\\s\\S])"
+        },
+        {
+          "$ref": "delivery-evidence-v1.schema.json"
+        }
+      ]
+    },
+    "policyRef": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "minimum": {
+              "const": "ORTHOGONAL_DUAL_HUMAN"
+            },
+            "requiredRoles": {
+              "const": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ]
+            },
+            "distinctPersons": {
+              "const": true
+            },
+            "veto": {
+              "const": "ANY"
+            }
+          },
+          "required": [
+            "version",
+            "minimum",
+            "requiredRoles",
+            "distinctPersons",
+            "veto"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "minimum": {
+              "enum": [
+                "SINGLE_HUMAN",
+                "MACHINE_ONLY"
+              ]
+            }
+          },
+          "required": [
+            "version",
+            "minimum"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "decision": {
+      "enum": [
+        "APPROVE",
+        "VETO",
+        "EXPORT_ONLY",
+        "CONFIRM_UNWRITTEN"
+      ]
+    },
+    "nonce": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{8,128}$(?![\\s\\S])"
+    },
+    "alg": {
+      "enum": [
+        "Ed25519",
+        "HMAC-SHA256"
+      ]
+    },
+    "kid": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$(?![\\s\\S])"
+    },
+    "issuedAt": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "expiresAt": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64,128}$(?![\\s\\S])"
+    }
+  },
+  "required": [
+    "version",
+    "purpose",
+    "audience",
+    "subjectDigest",
+    "policyRef",
+    "decision",
+    "nonce",
+    "alg",
+    "kid",
+    "issuedAt",
+    "expiresAt",
+    "signature"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "alg": {
+            "const": "Ed25519"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "signature": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{128}$(?![\\s\\S])"
+          },
+          "policyRef": {
+            "properties": {
+              "minimum": {
+                "enum": [
+                  "SINGLE_HUMAN",
+                  "ORTHOGONAL_DUAL_HUMAN"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "alg": {
+            "const": "HMAC-SHA256"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "signature": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+          },
+          "policyRef": {
+            "properties": {
+              "minimum": {
+                "enum": [
+                  "MACHINE_ONLY"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "purpose": {
+            "const": "human_signoff"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "APPROVE",
+              "VETO"
+            ]
+          },
+          "policyRef": {
+            "properties": {
+              "minimum": {
+                "enum": [
+                  "SINGLE_HUMAN",
+                  "ORTHOGONAL_DUAL_HUMAN"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "purpose": {
+            "const": "machine_callback"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "const": "APPROVE"
+          },
+          "policyRef": {
+            "properties": {
+              "minimum": {
+                "enum": [
+                  "MACHINE_ONLY"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "purpose": {
+            "const": "delivery_evidence_export"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "const": "EXPORT_ONLY"
+          },
+          "policyRef": {
+            "properties": {
+              "minimum": {
+                "enum": [
+                  "MACHINE_ONLY"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "purpose": {
+            "const": "reconcile"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "const": "CONFIRM_UNWRITTEN"
+          },
+          "policyRef": {
+            "properties": {
+              "minimum": {
+                "enum": [
+                  "SINGLE_HUMAN"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "description": "先执行严格词法解析，再校验结构、可信上下文、时间窗与签名。跨字段时间比较由验证器执行。"
+}
