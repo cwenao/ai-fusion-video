@@ -157,7 +157,7 @@ async function setup(t, query, narrow = false, manage = true, admin = false) {
       assert.deepEqual(payload.target, state.preview);
       data = { overrideToken: "ovr-browser-fixture" };
     } else if (path.endsWith("/history")) {
-      data = [{ id: 1, attempt: 1, faultCode: "LOW", strategy: ["RECOLOR"], status: "LIMIT_REACHED",
+      data = [{ id: 1, attempt: 1, timecodeStartMs: 10, timecodeEndMs: 100, faultCode: "LOW", strategy: ["RECOLOR"], status: "LIMIT_REACHED",
         comparison: { checks: { previous: "PASS", next: "FAIL" } }, costUnits: 0, cumulativeUnits: 0 }];
     } else if (path.endsWith("/signoff/groups")) {
       state.sign.push(payload);
@@ -245,7 +245,11 @@ test("默认待办、同因整组决策、游标断流补拉和明暗键盘焦�
   await page.getByText(/游标 22 \/ 22/).waitFor();
   await page.waitForFunction(() => document.body.innerText.includes("2 秒后重连"));
   assert.deepEqual(state.streams.slice(0, 2), ["0", "22"]);
+  assert.equal(state.calls.filter(path => path.endsWith("/director/bootstrap")).length, state.reads);
   assert.ok(state.reads >= 2);
+  await page.reload();
+  await page.waitForFunction(() => document.body.innerText.includes("游标 22 / 22"));
+  assert.equal(state.streams.at(-1), "22");
   for (const dark of [false, true]) {
     await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
     await button(page, "看进度").focus();
@@ -394,6 +398,8 @@ test("扣费核销只向系统管理员开放，重查后核对账单并刷新�
   assert.equal(manager.state.filter, undefined);
   assert.equal(await button(manager.page, "实扣核销").count(), 0);
   const { page, state } = await setup(t, "?task=decide", false, true, true);
+  assert.equal(state.filter, undefined);
+  await button(page, "打开核销台").click();
   const desk = page.getByRole("region", { name: "扣费核销" });
   await page.getByText("内部双签不替代法定广告审查").waitFor();
   await desk.getByLabel("目标标识").fill("dialogue:5");
@@ -448,7 +454,7 @@ test("组合台同因逐镜定位、项目审批配置、测试和成员入口�
   await page.getByText(/shot #1 · 进入总导演台/).click();
   await page.locator("article[data-selected=true]").waitFor();
   await page.goto(origin + "/supervision/fleet");
-  await page.getByRole("link", { name: "审批渠道" }).click();
+  await button(page, "审批渠道").click();
   for (const width of [390, 1366]) {
     await page.setViewportSize({ width, height: 820 });
     for (const dark of [true, false]) {
@@ -486,6 +492,8 @@ test("组合台同因逐镜定位、项目审批配置、测试和成员入口�
 test("补签沿用已入账金额，各行只展示对应审计快照", async t => {
   const { page, state } = await setup(t, "?task=decide", false, true, true);
   state.supplement = true;
+  assert.equal(state.filter, undefined);
+  await button(page, "打开核销台").click();
   const desk = page.getByRole("region", { name: "扣费核销" });
   await button(desk, "查询").click();
   await button(desk, "详情").click();

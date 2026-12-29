@@ -51,6 +51,7 @@ export function DecisionEvidence({ project, row }: { project: number; row: Decis
               className="flex min-w-0 flex-col gap-2 break-all border-b border-border/20 pb-3">
               <strong>{r.attempt ? "第 " + r.attempt + " 轮" : "尝试前检查"} · {reasons[r.status] ?? r.status}</strong>
               <p>缺陷 {r.faultCode} · {r.evidenceGrade}</p>
+              <p>缺陷区间 {r.timecodeStartMs}–{r.timecodeEndMs} 毫秒</p>
               <p>参数调整 {JSON.stringify(r.strategy)}</p>
               <p>前镜 {r.comparison.checks?.previous ?? "—"} · 后镜 {r.comparison.checks?.next ?? "—"}</p>
               <p>复验 {r.comparison.beforeScore ?? "—"} → {r.comparison.afterScore ?? "—"}</p>

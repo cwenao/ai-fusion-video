@@ -12,6 +12,7 @@ import { canReconcile, chargeError, chargeStates, receipt, type Bill } from "@/l
 interface Props {
   projectId: number;
   manage: boolean;
+  expanded?: boolean;
   reload: () => Promise<void>;
 }
 
@@ -126,11 +127,17 @@ function ReceiptForm({ api, order, saved }: {
 }
 
 export function ChargeReconciliationPanel(props: Props) {
+  const [open, setOpen] = useState(Boolean(props.expanded));
   const roles = useAuthStore(state => state.user?.roles);
   if (!props.manage || !roles?.includes("admin")) {
     return <p className="text-sm text-muted-foreground">扣费核销仅限有项目管理权限的系统管理员操作。</p>;
   }
-  return <ChargeDesk {...props} roles={roles} />;
+  return <div className="flex min-w-0 flex-col gap-3">
+    <Button variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {open ? "收起核销台" : "打开核销台"}
+    </Button>
+    {open && <ChargeDesk {...props} roles={roles} />}
+  </div>;
 }
 
 function ChargeDesk({ projectId, reload, roles }: Props & { roles: string[] }) {

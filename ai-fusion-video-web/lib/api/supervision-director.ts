@@ -150,6 +150,9 @@ export interface Round {
   id: number;
   attempt: number | null;
   status: string;
+  timecodeStartMs: number;
+  timecodeEndMs: number;
+  decisionId: number | null;
   faultCode: string;
   strategy: object;
   evidenceGrade: string;

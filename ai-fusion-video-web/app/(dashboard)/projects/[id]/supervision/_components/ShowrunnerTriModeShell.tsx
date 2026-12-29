@@ -115,8 +115,7 @@ export function ShowrunnerTriModeShell(props: Props) {
         const previous = resolved.current;
         const selected = previous?.route === route ? previous.episode : episode;
         const location = new URLSearchParams(route);
-        const locate = location.get("task") === "review" || !route ? location : undefined;
-        const snapshot = await directorApi(projectId).snapshot(selected, runId, locate);
+        const snapshot = await directorApi(projectId).snapshot(selected, runId, location);
         resolved.current = { route, episode: snapshot.episode };
         setLanding(current => current ?? initialTask(snapshot, new URLSearchParams()));
         setData(snapshot);
@@ -193,7 +192,8 @@ export function ShowrunnerTriModeShell(props: Props) {
           {task === "decide" && <Decisions key={highlighted} projectId={projectId} data={data} query={query}
             navigate={navigate} reload={reload} />}
           {task === "decide" && (
-            <ChargeReconciliationPanel key={projectId} projectId={projectId} manage={data.overview.canManage} reload={reload} />
+            <ChargeReconciliationPanel key={query.get("targetKind") ?? projectId} projectId={projectId}
+              expanded={query.get("targetKind") === "charge"} manage={data.overview.canManage} reload={reload} />
           )}
           {task === "review" && <ReviewPanel key={highlighted} projectId={projectId} data={data} query={query}
             navigate={navigate} reload={reload} />}
