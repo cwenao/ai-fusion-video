@@ -8,6 +8,8 @@ import java.util.Set;
  * Phase 2B 事务级 Event Outbox 标准事件类型常量
  */
 public final class Phase2bEventTypes {
+    public static final String EXTERNAL_DELIVERY_STATUS_CHANGED = "EXTERNAL_DELIVERY_STATUS_CHANGED";
+    public static final String EXTERNAL_DELIVERY_ESCALATED = "EXTERNAL_DELIVERY_ESCALATED";
     public static final String RUN_STAGE_UPDATED = "RUN_STAGE_UPDATED";
     public static final String REVIEW_REQUESTED = "REVIEW_REQUESTED";
     public static final String GENERATION_COMPLETED = "GENERATION_COMPLETED";
@@ -54,6 +56,8 @@ public final class Phase2bEventTypes {
     public static final Set<String> ALL = Set.of(
             DISPATCH_PLAN_SETTLED, MEDIA_GENERATION_TERMINAL,
             RUN_STAGE_UPDATED,
+            EXTERNAL_DELIVERY_STATUS_CHANGED,
+            EXTERNAL_DELIVERY_ESCALATED,
             REVIEW_REQUESTED,
             GENERATION_COMPLETED,
             CRITIC_SELF_HEAL_REQUIRED,

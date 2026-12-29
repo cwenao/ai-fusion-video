@@ -9,6 +9,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.DirectorDeskService;
+import com.stonewu.fusion.service.supervision.DirectorWorkspace;
+import com.stonewu.fusion.service.supervision.OverridePreviewService;
+import com.stonewu.fusion.service.supervision.FleetAuthority;
 import com.stonewu.fusion.service.supervision.OrcaApprovalBridge;
 import com.stonewu.fusion.service.supervision.RepresentativeTrialService;
 import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
@@ -83,6 +86,33 @@ public class SupervisionController {
         return errors.handleSupervisionException(SupervisionException.invalid("请检查请求中的编号、列表和字段格式"));
     }
 
+    private final DirectorWorkspace workspace;
+    private final OverridePreviewService previews;
+
+    @PostMapping("/overrides/preview")
+    public CommonResult<OverridePreviewService.Preview> preview(@PathVariable long projectId,
+            @RequestBody OverridePreviewService.Target target) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(previews.preview(projectId, target));
+    }
+
+    @PostMapping("/overrides/confirm")
+    public CommonResult<DecisionInboxService.DecisionView> confirm(@PathVariable long projectId,
+            @RequestBody OverridePreviewService.Confirmation input) {
+        return CommonResult.success(previews.confirm(projectId, input, manager(projectId).userId()));
+    }
+
+    public record ScopeConfirmation(ReshootPlanService.Source source, String scopeDigest) {
+    }
+
+    @PostMapping("/lineage/confirm-scope")
+    public CommonResult<ReshootPlanService.Impact> confirmScope(@PathVariable long projectId,
+            @RequestBody ScopeConfirmation input) {
+        manager(projectId);
+        return CommonResult.success(plans.commitScope(projectId, input.source(), input.scopeDigest()));
+    }
+
+    private final FleetAuthority authority;
     private final DirectorDeskService desk;
     private final OrcaApprovalBridge bridge;
     private final RepresentativeTrialService trials;
@@ -538,6 +568,22 @@ public class SupervisionController {
         return actor;
     }
 
+    @GetMapping("/director/bootstrap")
+    public CommonResult<DirectorWorkspace.Bootstrap> bootstrap(@PathVariable long projectId,
+            @RequestParam(required = false) Long episodeId, @RequestParam(required = false) Long runId,
+            @RequestParam(required = false) String group, @RequestParam(required = false) Long targetId,
+            @RequestParam(required = false) String targetKind, @RequestParam(defaultValue = "false") boolean auto) {
+        var actor = actors.current();
+        access.requireProject(projectId, actor);
+        return CommonResult.success(workspace.load(projectId, episodeId, runId, group, targetId, targetKind, auto, actor));
+    }
+
+    @GetMapping("/self-heal/candidates/{targetKey}/history")
+    public CommonResult<List<DirectorWorkspace.Round>> history(@PathVariable long projectId, @PathVariable String targetKey) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(workspace.history(projectId, targetKey));
+    }
+
     @GetMapping("/director/progress")
     public CommonResult<DirectorDeskService.Progress> progress(@PathVariable long projectId,
             @RequestParam(required = false) Long runId) {
@@ -680,16 +726,42 @@ public class SupervisionController {
         return CommonResult.success(rules.change(projectId, ruleId, input, false));
     }
 
+    @GetMapping("/external-approvals/channel")
+    public CommonResult<OrcaApprovalBridge.Configuration> configuration(@PathVariable long projectId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(bridge.configuration(projectId));
+    }
+
+    @GetMapping("/external-approvals/bindings")
+    public CommonResult<List<OrcaApprovalBridge.Binding>> bindings(@PathVariable long projectId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(bridge.configuration(projectId).bindings());
+    }
+
+    @PostMapping("/external-approvals/channel/test")
+    public CommonResult<Boolean> probe(@PathVariable long projectId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(bridge.probe(projectId));
+    }
+
+    @PostMapping("/external-approvals/channel/clear")
+    public CommonResult<Boolean> clear(@PathVariable long projectId) {
+        access.requireProject(projectId, actors.current());
+        bridge.clear(projectId);
+        return CommonResult.success(true);
+    }
+
     @PutMapping("/external-approvals/channel")
     public CommonResult<Boolean> channel(@PathVariable long projectId, @RequestBody OrcaApprovalBridge.Channel input) {
-        manager(projectId);
+        access.requireProject(projectId, actors.current());
         bridge.configure(projectId, input);
         return CommonResult.success(true);
     }
 
     @PutMapping("/external-approvals/bindings")
     public CommonResult<Boolean> binding(@PathVariable long projectId, @RequestBody OrcaApprovalBridge.Binding input) {
-        bridge.bind(projectId, input, manager(projectId).userId());
+        access.requireProject(projectId, actors.current());
+        bridge.bind(projectId, input, authority.requireAdmin());
         return CommonResult.success(true);
     }
 

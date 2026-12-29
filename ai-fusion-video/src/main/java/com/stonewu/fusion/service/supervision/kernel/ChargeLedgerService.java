@@ -47,6 +47,7 @@ public class ChargeLedgerService {
     private final ProductionRunMapper runs;
     private final RunEpochService epochs;
     private final ProjectBudgetMapper pools;
+    private final GlobalBudgetPolicyMapper global;
     private final ComputeLedgerMapper credits;
     private final ObjectProvider<UserService> users;
     private final ObjectProvider<CanvasAccessPolicy> access;
@@ -69,6 +70,7 @@ public class ChargeLedgerService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockDispatch() {
         coordination.lockGenerationDispatch();
+        global.lockLimit();
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -144,6 +146,14 @@ public class ChargeLedgerService {
         return reserve(intent, prepaidRun, Set.of(intent.targetKey()));
     }
 
+    // 派单锁串行化资金写入，结算、补扣和释放直接反映在项目池合计中。
+    public void requireGlobalCapacity(long increment) {
+        Long limit = global.lockLimit();
+        if (increment > 0 && limit != null && increment > limit - global.consumed()) {
+            throw new SupervisionException(409, "GLOBAL_BUDGET_EXCEEDED", "全局预算不足，已停止接收新订单", Map.of());
+        }
+    }
+
     private ChargeReservation reserve(Intent intent, String prepaidRun, Set<String> targets) {
         dispatch.requireOpen();
         long project = intent.projectId();
@@ -191,6 +201,7 @@ public class ChargeLedgerService {
         // 每个 MCP 目标只替换一份入口预扣。真实上界较低时，同事务归还差额。
         int used = credit == null ? 0 : Math.min(credit.getUnitsDelta() / credit.getTargetCount(),
                 credit.getUnallocatedUnits());
+        requireGlobalCapacity((long) quote - used);
         long total = (long) pool.getConsumedUnits() + quote - used;
         if (total > pool.getMaxComputeUnits()) {
             throw epochs.suspend(project, run, "BUDGET_EXCEEDED", intent.actorId());

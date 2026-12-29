@@ -13,6 +13,10 @@ import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
 import com.stonewu.fusion.entity.supervision.phase2a.VlmCriticReportEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.ScreeningRoomNoteEntity;
 import com.stonewu.fusion.entity.system.User;
+import com.stonewu.fusion.entity.system.Role;
+import com.stonewu.fusion.entity.system.UserRole;
+import com.stonewu.fusion.mapper.system.RoleMapper;
+import com.stonewu.fusion.mapper.system.UserRoleMapper;
 import com.stonewu.fusion.mapper.ai.AiModelMapper;
 import com.stonewu.fusion.mapper.ai.ApiConfigMapper;
 import com.stonewu.fusion.mapper.supervision.director.DirectorAuditMapper;
@@ -83,6 +87,18 @@ import static org.assertj.core.api.Assertions.*;
         "afv.ops.readonly-token=31415926-abcd-4702-b3ea-8238dbaadb21",
         "afv.security.outbound.allowlist=127.0.0.1", "app.supervision.orca.poll-ms=3600000"})
 class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSupport {
+    @Autowired RoleMapper roles;
+    @Autowired UserRoleMapper memberships;
+
+    private void enableAdmin() {
+        var role = roles.selectOne(Wrappers.<Role>lambdaQuery().eq(Role::getCode, "admin"));
+        var membership = new UserRole();
+        membership.setRoleId(role.getId());
+        membership.setUserId(owner.getId());
+        memberships.insert(membership);
+        jwt = jwt(owner);
+    }
+
     @Autowired ImpactLineageService impacts;
     @Autowired PaidDispatchService paid;
     @Autowired VariantTournamentService tournaments;
@@ -361,6 +377,7 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
         var scope = new ProjectGenerationScope(f.project(), ProjectMediaPipeline.VIDEO, f.scene(), ids, true,
                 "request", "principal", Map.of(), run, 1L);
         assertThatThrownBy(() -> plans.requireBulk(scope)).isInstanceOf(SupervisionException.class);
+        post("/lineage/confirm-scope", Map.of("source", source, "scopeDigest", impact.path("scopeDigest")));
         // 同一冻结范围拆成两镜、单镜，甚至省略批次身份也不能逃逸。
         for (var id : ids) {
             assertThatThrownBy(() -> paid.video(VideoTask.builder().projectId(f.project()).shotId(id)
@@ -404,7 +421,9 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
             assertThat(candidate.path("evidenceGrade").asText()).isEqualTo("LOCAL_PROBE");
             total += candidate.path("actualUnits").asLong();
         }
-        assertThat(total).isPositive();
+        assertThat(trial.path("trialMode").asText()).isEqualTo("LOCAL_PREVIEW");
+        assertThat(total).isZero();
+        assertThat(plans.totals(f.project()).reservedUnits()).isZero();
         assertThat(post("/lineage/impact", source).path("spentActualUnits").asLong()).isEqualTo(total);
         var approval = Map.of("representativeApproved", true, "sessionId", trial.path("sessionId"),
                 "targetVersion", trial.path("targetVersion"), "dependencyDigest", trial.path("dependencyDigest"),
@@ -463,7 +482,18 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
         var request = Map.of("action", "GRANT_OVERRIDE", "allowedAction", action, "overrideTtlMinutes", 300);
         var path = "/decisions/" + id + "/decide";
         assertThat(rawPost(mcp, base + path, request).statusCode()).isIn(401, 403);
-        var token = post(path, request).path("overrideToken").asText();
+        String token;
+        if ("CANVAS_REDLINE".equals(action)) {
+            assertThat(rawPost(jwt, base + path, request).statusCode()).isEqualTo(409);
+            var decision = get("/decisions/" + id);
+            var target = Map.of("targetKind", "shot", "targetId", shot, "decisionId", id, "decisionVersion", 0,
+                    "targetVersion", decision.at("/evidence/targetVersion").asInt());
+            var preview = post("/overrides/preview", target);
+            token = post("/overrides/confirm", Map.of("target", target, "previewDigest",
+                    preview.path("previewDigest").asText())).path("overrideToken").asText();
+        } else {
+            token = post(path, request).path("overrideToken").asText();
+        }
         assertThat(token).startsWith("ovr-");
         var saved = overrides.selectOne(Wrappers.<OverrideAuthorizationEntity>lambdaQuery()
                 .eq(OverrideAuthorizationEntity::getDecisionId, id));
@@ -641,6 +671,7 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
     @ExtendWith(OutputCaptureExtension.class)
     void channelDeletedAfterScanDoesNotAttemptDelivery(CapturedOutput output) throws Exception {
         assertThat(OverrideRedaction.clean(null)).isNull();
+        enableAdmin();
         var path = base + "/external-approvals/channel";
         assertThat(rawRequest(jwt, "PUT", path, Map.of("enabled", true, "secretKey", secret,
                 "targetUrl", "http://127.0.0.1:1/review")).statusCode()).isEqualTo(200);
@@ -679,6 +710,7 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
             }
         });
         server.start();
+        enableAdmin();
         var path = base + "/external-approvals/";
         assertThat(rawRequest(jwt, "PUT", path + "channel", Map.of("enabled", true, "secretKey", secret,
                 "targetUrl", "http://127.0.0.1:" + server.getAddress().getPort() + "/review")).statusCode()).isEqualTo(200);

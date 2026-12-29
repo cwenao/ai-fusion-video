@@ -45,6 +45,7 @@ import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.ReshootPlanService;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.ReshootFreezeRegistry;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -82,6 +83,8 @@ import java.util.regex.Pattern;
 public class ExecutiveBriefAndDirectiveService {
     @Autowired
     private ReshootPlanService reshoots;
+    @Autowired
+    private ChargeLedgerService charges;
     @Autowired
     private ReshootFreezeRegistry freezes;
     @Autowired
@@ -321,7 +324,8 @@ public class ExecutiveBriefAndDirectiveService {
             String batchOverrideToken,
             Long executedBy,
             LocalDateTime executedAt,
-            LocalDateTime updatedAt) {
+            LocalDateTime updatedAt,
+            String previewDigest) {
     }
 
     public record ExecuteDirectiveRequest(
@@ -615,8 +619,28 @@ public class ExecutiveBriefAndDirectiveService {
                 .stream().map(this::toBriefView).toList();
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(readOnly = true)
     public DirectiveView dryRunDirectorDirective(Long projectId, DryRunDirectiveRequest req) {
+        return compileDirective(projectId, req, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public DirectiveView saveDirective(Long projectId, DryRunDirectiveRequest req) {
+        charges.lockDispatch();
+        return compileDirective(projectId, req, true);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public DirectiveView confirmDirective(Long projectId, DryRunDirectiveRequest req, String digest) {
+        charges.lockDispatch();
+        var preview = compileDirective(projectId, req, false);
+        if (!preview.previewDigest().equals(digest)) {
+            throw new SupervisionException(409, "DIRECTIVE_PREVIEW_STALE", "手令影响已变化，请重新试算", Map.of());
+        }
+        return compileDirective(projectId, req, true);
+    }
+
+    private DirectiveView compileDirective(Long projectId, DryRunDirectiveRequest req, boolean save) {
         if (req == null) {
             throw SupervisionException.invalid("导演手令参数不能为空");
         }
@@ -691,6 +715,7 @@ public class ExecutiveBriefAndDirectiveService {
         int lockBreakCount = 0;
         int totalCredits = 0;
         int totalDurationDeltaMs = 0;
+        int videoCost = budgetService.videoQuote(projectId);
 
         for (StoryboardItem shot : candidateShots) {
             if (!matchesSelector(shot, mergedSelector, routingByShot.get(shot.getId()))) {
@@ -730,8 +755,8 @@ public class ExecutiveBriefAndDirectiveService {
             int deltaMs = (int) Math.round((projDur - curDur) * 1000.0);
             totalDurationDeltaMs += deltaMs;
 
-            int shotCredits = estimateShotDirectiveCost(mergedActions, plan);
-            totalCredits += shotCredits;
+            int shotCredits = estimateShotDirectiveCost(mergedActions, plan, videoCost);
+            totalCredits = Math.addExact(totalCredits, shotCredits);
             StoryboardEpisode ep = epById.get(shot.getStoryboardEpisodeId());
             matched.add(new MatchedTargetItem(
                     CanonicalTargetKey.format(TargetKinds.SHOT, shot.getId()),
@@ -760,7 +785,7 @@ public class ExecutiveBriefAndDirectiveService {
             throw new SupervisionException(409, "DIRECTIVE_ALREADY_EXECUTED",
                     "手令 " + directiveCode + " 已执行，禁止重复 Dry-Run 覆盖", Map.of());
         }
-        if (existing != null) {
+        if (save && existing != null) {
             existing.setRawDirectiveText(rawText.isBlank() ? directiveCode : rawText);
             existing.setScopeSelectorJson(json.write(mergedSelector));
             existing.setPatchActionsJson(json.write(mergedActions));
@@ -789,8 +814,10 @@ public class ExecutiveBriefAndDirectiveService {
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
-        directiveMapper.insert(created);
-        freezes.register(projectId, "directive", created.getId(), matched.stream().map(MatchedTargetItem::shotId).toList());
+        if (save) {
+            directiveMapper.insert(created);
+            freezes.register(projectId, "directive", created.getId(), matched.stream().map(MatchedTargetItem::shotId).toList());
+        }
         return toDirectiveView(created);
     }
 
@@ -1448,28 +1475,14 @@ public class ExecutiveBriefAndDirectiveService {
         return true;
     }
 
-    private int estimateShotDirectiveCost(PatchActions actions, ShotTierRoutingPlanEntity plan) {
-        int cost = 0;
-        if (actions.appendNegativeGuard() != null && !actions.appendNegativeGuard().isBlank()) {
-            cost += 12;
+    private int estimateShotDirectiveCost(PatchActions actions, ShotTierRoutingPlanEntity plan, int videoCost) {
+        if (actions.appendNegativeGuard() == null && actions.setShotTier() == null && actions.motionPreset() == null) {
+            return 0;
         }
-        if (actions.setShotTier() != null && !actions.setShotTier().isBlank()) {
-            String target = actions.setShotTier().trim().toUpperCase(Locale.ROOT);
-            if ("S_HERO".equals(target)) {
-                cost += 35;
-            } else if ("A_CORE".equals(target)) {
-                cost += 18;
-            } else if ("B_TRANSITION".equals(target)) {
-                cost += 2;
-            }
+        if (plan != null && plan.getEstimatedComputeUnits() != null) {
+            return plan.getEstimatedComputeUnits().setScale(0, RoundingMode.CEILING).intValueExact();
         }
-        if (actions.lutPreset() != null && !actions.lutPreset().isBlank()) {
-            cost += 1;
-        }
-        if (plan != null && actions.maxDurationSec() != null && cost == 0) {
-            cost += 0;
-        }
-        return cost;
+        return videoCost;
     }
 
     private Map<Long, ShotTierRoutingPlanEntity> loadRoutingByShot(Long projectId) {
@@ -1601,7 +1614,10 @@ public class ExecutiveBriefAndDirectiveService {
         }
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-        return template.execute(status -> action.get());
+        return template.execute(status -> {
+            charges.lockDispatch();
+            return action.get();
+        });
     }
 
     private List<OptionCard> readOptionCards(String rawJson) {
@@ -1701,7 +1717,9 @@ public class ExecutiveBriefAndDirectiveService {
                 entity.getBatchOverrideToken(),
                 entity.getExecutedBy(),
                 entity.getExecutedAt(),
-                entity.getUpdatedAt());
+                entity.getUpdatedAt(),
+                json.hash(List.of(entity.getProjectId(), entity.getDirectiveCode(), entity.getScopeSelectorJson(),
+                        entity.getPatchActionsJson(), entity.getMatchedTargetsJson(), entity.getLockedTargetBreakCount())));
     }
 
     private String strVal(Object v) {

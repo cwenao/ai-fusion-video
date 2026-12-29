@@ -116,8 +116,18 @@ public class ReshootPlanService {
         policies.insertOrUpdate(value);
     }
 
+    @Transactional(readOnly = true)
     public Impact preview(long project, Source source) {
+        return evaluate(project, source);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Impact commitScope(long project, Source source, String digest) {
+        charges.lockDispatch();
         var impact = evaluate(project, source);
+        if (!impact.scopeDigest().equals(digest)) {
+            throw ApprovalDependencyDigestService.stale();
+        }
         if (impact.representativeRequired()) {
             freezes.register(project, source.sourceKind(), source.sourceId(),
                     impact.affectedShots().stream().map(Shot::shotId).toList());
@@ -175,7 +185,7 @@ public class ReshootPlanService {
         routes.selectList(Wrappers.<ShotTierRoutingPlanEntity>lambdaQuery()
                 .eq(ShotTierRoutingPlanEntity::getProjectId, project)).forEach(p -> plans.put(p.getShotId(), p));
         var affected = new ArrayList<Shot>();
-        long base = budgets.getBudgetStatus(project).videoUnitCost();
+        long base = budgets.snapshot(project).videoUnitCost();
         for (var shot : items) {
             if (directive != null && !selected.contains(shot.getId())) {
                 continue;
@@ -251,9 +261,32 @@ public class ReshootPlanService {
         return impact;
     }
 
+    // 标脏是已生效的变更。派单时从当前标脏来源判定拆单范围，试算无需创建冻结记录。
+    private List<ReshootFreeze> restricted(long project, List<Long> ids) {
+        var blocked = new ArrayList<>(freezes.intersecting(project, ids));
+        var dirty = new LinkedHashMap<TargetGovernanceService.TargetKey, List<Long>>();
+        for (var state : governance.listByProject(project, TargetKinds.SHOT, "DIRTY")) {
+            if (state.dirtySourceId() != null && state.dirtySourceKind() != null) {
+                var key = new TargetGovernanceService.TargetKey(state.dirtySourceKind(), state.dirtySourceId());
+                dirty.computeIfAbsent(key, k -> new ArrayList<>()).add(state.targetId());
+            }
+        }
+        int limit = freezes.limit(project);
+        dirty.forEach((key, targets) -> {
+            if (targets.size() > limit && !Collections.disjoint(ids, targets)) {
+                var block = new ReshootFreeze();
+                block.setSourceKind(key.targetKind());
+                block.setSourceId(key.targetId());
+                block.setShotIdsJson(json.write(targets));
+                blocked.add(block);
+            }
+        });
+        return blocked;
+    }
+
     public void requireDirective(long project, long id, List<Long> ids) {
         boolean large = ids.size() > freezes.limit(project);
-        var blocked = freezes.intersecting(project, ids);
+        var blocked = restricted(project, ids);
         if (!large && blocked.isEmpty()) {
             return;
         }
@@ -276,7 +309,7 @@ public class ReshootPlanService {
     }
 
     private void requireBulk(long project, Long run, Long epoch, List<Long> ids, boolean regenerate) {
-        var blocked = freezes.intersecting(project, ids);
+        var blocked = restricted(project, ids);
         boolean large = regenerate && ids.size() > freezes.limit(project);
         if (!large && blocked.isEmpty()) {
             if (regenerate && (run != null || epoch != null) && !executable(project, run, epoch)) {

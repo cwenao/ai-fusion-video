@@ -15,5 +15,6 @@ public class ExternalApproverBinding {
     private String externalId;
     private Long userId;
     private Boolean enabled;
+    private String roleCode;
     private LocalDateTime updatedAt;
 }

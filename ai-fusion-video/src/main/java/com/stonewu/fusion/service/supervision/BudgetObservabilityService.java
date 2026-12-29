@@ -117,19 +117,7 @@ public class BudgetObservabilityService {
         if (existing != null) {
             return existing;
         }
-        ProjectBudgetEntity created = ProjectBudgetEntity.builder()
-                .projectId(projectId)
-                .maxComputeUnits(1000)
-                .warningThresholdPct(80)
-                .consumedUnits(0)
-                .imageUnitCost(DEFAULT_IMAGE_COST)
-                .videoUnitCost(AuthoritativePricingService.VIDEO)
-                .imageRuns(0)
-                .videoRuns(0)
-                .hardStopEnabled(1)
-                .version(0)
-                .updateTime(LocalDateTime.now())
-                .build();
+        ProjectBudgetEntity created = initial(projectId);
         try {
             budgetMapper.insert(created);
             return created;
@@ -172,6 +160,32 @@ public class BudgetObservabilityService {
                 .eq(ComputeLedgerEntity::getRunId, runId.trim())
                 .ne(ComputeLedgerEntity::getOperationType, "BUDGET_TOPUP"));
         return count != null && count > 0;
+    }
+
+    private ProjectBudgetEntity initial(Long projectId) {
+        return ProjectBudgetEntity.builder()
+                .projectId(projectId)
+                .maxComputeUnits(1000)
+                .warningThresholdPct(80)
+                .consumedUnits(0)
+                .imageUnitCost(DEFAULT_IMAGE_COST)
+                .videoUnitCost(AuthoritativePricingService.VIDEO)
+                .imageRuns(0)
+                .videoRuns(0)
+                .hardStopEnabled(1)
+                .version(0)
+                .updateTime(LocalDateTime.now())
+                .build();
+    }
+
+    public int videoQuote(Long project) {
+        return snapshot(project).videoUnitCost();
+    }
+
+    public BudgetStatus snapshot(Long projectId) {
+        var row = budgetMapper.selectOne(Wrappers.<ProjectBudgetEntity>lambdaQuery()
+                .eq(ProjectBudgetEntity::getProjectId, projectId));
+        return toBudgetStatus(row == null ? initial(projectId) : row, List.of());
     }
 
     public BudgetStatus getBudgetStatus(Long projectId) {
@@ -288,6 +302,7 @@ public class BudgetObservabilityService {
                 ? (budget.getVideoUnitCost() == null ? AuthoritativePricingService.VIDEO : budget.getVideoUnitCost())
                 : (budget.getImageUnitCost() == null ? DEFAULT_IMAGE_COST : budget.getImageUnitCost());
         int required = Math.multiplyExact(safeCount, unitCost);
+        charges.requireGlobalCapacity(required);
         int consumed = budget.getConsumedUnits() == null ? 0 : budget.getConsumedUnits();
         int maxUnits = budget.getMaxComputeUnits() == null ? 1000 : budget.getMaxComputeUnits();
         boolean hardStop = budget.getHardStopEnabled() == null || budget.getHardStopEnabled() == 1;

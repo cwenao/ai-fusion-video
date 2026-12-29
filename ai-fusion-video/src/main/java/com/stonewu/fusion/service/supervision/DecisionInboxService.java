@@ -29,6 +29,7 @@ import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService
 import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -54,6 +55,8 @@ public class DecisionInboxService {
     private ProductionRunMapper reviewRuns;
     @Autowired
     private Phase4aOwnershipHelper reviewOwnership;
+    @Autowired
+    private ChargeLedgerService charges;
     @Autowired
     private ObjectProvider<VocalProsodyAndAcousticService> vocals;
     @Autowired
@@ -177,11 +180,13 @@ public class DecisionInboxService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public DecisionView submit(Long projectId, SubmitDecisionRequest req, Long actorId) {
+        charges.lockDispatch();
         return submit(projectId, req, actorId, null);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public DecisionView requestReview(long project, long runId, boolean audio, long objectId, int version, long actor) {
+        charges.lockDispatch();
         var run = reviewRuns.selectByIdForUpdate(runId);
         if (run == null || run.getProjectId() != project) {
             throw SupervisionException.notFound("生产批次不存在");
@@ -287,6 +292,7 @@ public class DecisionInboxService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Long requestSelection(long project, VariantTournamentService.TournamentSessionView session, long actor) {
+        charges.lockDispatch();
         var now = LocalDateTime.now();
         var row = DecisionInboxEntity.builder().projectId(project).decisionType("EXCEPTION_ESCALATION")
                 .category("TOURNAMENT_SELECTION").title("代表镜选优").status("PENDING").targetKind(TargetKinds.SHOT)
@@ -357,17 +363,30 @@ public class DecisionInboxService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public DecisionView decide(Long projectId, Long decisionId, DecideRequest req, Long actorId) {
+        charges.lockDispatch();
+        if ("CANVAS_REDLINE".equalsIgnoreCase(req.allowedAction())) {
+            throw new SupervisionException(409, "PREVIEW_REQUIRED", "请先试算画框修改的影响", Map.of());
+        }
         return resolve(projectId, decisionId, req, actorId, false);
+    }
+
+    DecisionView confirmRedline(long project, long decision, int version, long actor) {
+        return resolve(project, decision, new DecideRequest("GRANT_OVERRIDE", "确认画框影响", List.of(),
+                "SINGLE_USE", 5, null, version, "CANVAS_REDLINE", null), actor, false);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public DecisionView decideFromOrca(Long projectId, Long decisionId, DecideRequest req, Long actorId) {
+        charges.lockDispatch();
         return resolve(projectId, decisionId, req, actorId, true);
     }
 
     private DecisionView resolve(Long projectId, Long decisionId, DecideRequest req, Long actorId, boolean external) {
         SupervisionApproval.requireManager(PrincipalScope.current() == null);
         DecisionInboxEntity entity = lockDecision(projectId, decisionId);
+        if ("SNAPSHOT_SIGNOFF".equals(entity.getDecisionType())) {
+            throw SupervisionException.invalid("请在交付快照中按角色签署");
+        }
         if (!"PENDING".equals(entity.getStatus())) {
             throw new SupervisionException(409, "ALREADY_DECIDED", "该决策已处理，请刷新",
                     Map.of("status", entity.getStatus(), "version", entity.getVersion()));

@@ -37,7 +37,10 @@ public class RunEpochService {
     private final ProductionRunMapper runs;
     private final ProductionStageStateMapper stages;
     private final RunSnapshotMapper snapshots;
-    private final ChargeReservationMapper charges;
+    private final ChargeReservationMapper reservations;
+    @Autowired
+    @Lazy
+    private ChargeLedgerService charges;
     private final ShotTierRoutingPlanMapper routes;
     private final DecisionInboxMapper decisions;
     private final EpisodeScheduleCircuitBreakerService schedule;
@@ -169,6 +172,7 @@ public class RunEpochService {
     // 调用者已持有批次行锁。恢复、回滚和分叉都只能从本批次的指定快照派生。
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Held.class)
     public Receipt control(long project, long id, String action, Change change, long actor) {
+        charges.lockDispatch();
         var run = lock(project, id, change.runEpoch());
         if ("PAUSED_ESCALATED".equals(run.getStatus())) {
             throw SupervisionException.invalid("请先完成修订升级裁决");
@@ -231,7 +235,7 @@ public class RunEpochService {
             checkSchedule(run, source);
             advance(run, source);
         }
-        var active = charges.selectList(Wrappers.<ChargeReservation>lambdaQuery()
+        var active = reservations.selectList(Wrappers.<ChargeReservation>lambdaQuery()
                 .eq(ChargeReservation::getRunId, run.getId()).in(ChargeReservation::getStatus,
                         "RESERVED", "SUBMITTING", "ACCEPTED", "FROZEN_UNKNOWN_CHARGE"));
         return new Receipt(run.getId(), epoch(run), run.getSnapshotId(), run.getBudgetPoolId(), run.getStatus(),
@@ -343,6 +347,7 @@ public class RunEpochService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void pauseForBudget(long project, long runId, Long expected, long decisionId) {
+        charges.lockDispatch();
         var run = lock(project, runId, expected);
         if (!"RUNNING".equals(run.getStatus())) {
             throw stale();

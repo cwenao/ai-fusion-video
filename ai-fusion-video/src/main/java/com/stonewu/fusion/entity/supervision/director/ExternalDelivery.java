@@ -17,4 +17,10 @@ public class ExternalDelivery {
     private String channelKey;
     private String status;
     private LocalDateTime createdAt;
+    private Integer attemptCount;
+    private Integer maxAttempts;
+    private LocalDateTime nextRetryAt;
+    private LocalDateTime sendingStartedAt;
+    private String lastError;
+    private LocalDateTime escalatedAt;
 }

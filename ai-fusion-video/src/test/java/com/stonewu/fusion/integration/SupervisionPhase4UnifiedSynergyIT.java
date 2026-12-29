@@ -113,6 +113,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionPhase4UnifiedSynergyIT {
+    private JsonNode confirmedDraft(String jwt, long project, Object input) throws Exception {
+        String path = "/api/projects/" + project + "/supervision/phase4b/directives/";
+        var preview = restPost(jwt, path + "dry-run", input).required("data");
+        assertThat(preview.hasNonNull("id")).isFalse();
+        return restPost(jwt, path + "drafts", Map.of("request", input, "previewDigest", preview.required("previewDigest")));
+    }
+
 
     @Container
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.6")
@@ -530,7 +537,7 @@ class SupervisionPhase4UnifiedSynergyIT {
         // ==================== 闭环 K：全局导演手令跨阶段批量联动漫剧 LUT/动效 + 声学预设 ====================
         governanceService.transition(projectId, TargetKinds.SHOT, shot2.getId(),
                 null, TargetGovernanceState.LOCKED, user.getId(), "锁稿基线", null, true);
-        JsonNode dryRun = restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/dry-run",
+        JsonNode dryRun = confirmedDraft(jwt, projectId,
                 Map.of("directiveCode", "dir-shared-code",
                         "rawDirectiveText",
                         "第1集时长上限3.2秒；LUT:MEMORY_DESAT_COOL；分格:DUAL_DIAGONAL_CLASH；速度线:RADIAL_FOCUS；声学空间:GRAND_HALL"));
@@ -563,7 +570,7 @@ class SupervisionPhase4UnifiedSynergyIT {
         assertThat(dirEvents).isEqualTo(1);
 
         // 验证多项目同名 directiveCode 不触发 TooManyResultsException
-        restPost(jwt, "/api/projects/" + foreignProjectId + "/supervision/phase4b/directives/dry-run",
+        confirmedDraft(jwt, foreignProjectId,
                 Map.of("directiveCode", "dir-shared-code", "rawDirectiveText", "第1集时长上限2.8秒"));
         assertThat(rawPost(jwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/dry-run",
                 Map.of("directiveCode", "dir-shared-code", "rawDirectiveText", "第1集时长上限2.5秒")).statusCode())
@@ -753,7 +760,7 @@ class SupervisionPhase4UnifiedSynergyIT {
         assertThat(mcpChoose.path("content").get(0).path("text").asText()).contains("审批");
 
         // [P1-4] 干跑(0锁) -> 锁稿(TOCTOU) -> 实时重算拦截非管理员/MCP 403 与未确认破锁 409，并校验租约冲突 409
-        JsonNode dryUnlocked = restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/dry-run",
+        JsonNode dryUnlocked = confirmedDraft(ownerJwt, projectId,
                 Map.of("directiveCode", "dir-toctou",
                         "rawDirectiveText", "第1集时长上限3.0秒",
                         "scopeSelector", Map.of("explicitShotIds", List.of(shot1.getId()))));
@@ -791,13 +798,13 @@ class SupervisionPhase4UnifiedSynergyIT {
         // [P1-5] 多线程并发 executeDirectorDirective(propagateDirty=true) + lineageService.propagateDirty 零死锁
         lineageService.addEdge(projectId, TargetKinds.SHOT, shot1.getId(),
                 TargetKinds.SHOT, shot2.getId(), "DEPENDS_ON");
-        executiveService.dryRunDirectorDirective(projectId,
+        executiveService.saveDirective(projectId,
                 new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(
                         "dir-conc-a", "时长上限2.8秒",
                         new ExecutiveBriefAndDirectiveService.ScopeSelector(null, null, null, null, null,
                                 List.of(shot1.getId())),
                         null));
-        executiveService.dryRunDirectorDirective(projectId,
+        executiveService.saveDirective(projectId,
                 new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(
                         "dir-conc-b", "时长上限2.6秒",
                         new ExecutiveBriefAndDirectiveService.ScopeSelector(null, null, null, null, null,
@@ -1025,7 +1032,7 @@ class SupervisionPhase4UnifiedSynergyIT {
         mixPlanMapper.insert(untouchedMix);
 
         // 0 命中 bgmDuckingDb 手令执行后既有混音计划必须完全保持不变
-        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/dry-run",
+        confirmedDraft(ownerJwt, projectId,
                 Map.of("directiveCode", "dir-zero-mix", "rawDirectiveText", "第99集BGM闪避-3dB"));
         restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
                 Map.of("directiveCode", "dir-zero-mix", "confirmBreakLocks", false));
@@ -1036,7 +1043,7 @@ class SupervisionPhase4UnifiedSynergyIT {
         // 锁定父级分集 ep2（镜头仍 DRAFT）-> dryRun 检出 lockedTargetBreakCount=1，非管理员 403，未确认破锁 409
         governanceService.transition(projectId, TargetKinds.STORYBOARD_EPISODE, ep2.getId(),
                 null, TargetGovernanceState.LOCKED, owner.getId(), "锁集基线", null, true);
-        JsonNode epLockDry = restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/dry-run",
+        JsonNode epLockDry = confirmedDraft(ownerJwt, projectId,
                 Map.of("directiveCode", "dir-parent-ep", "rawDirectiveText", "第2集时长上限2.5秒"));
         assertThat(epLockDry.path("data").path("lockedTargetBreakCount").asInt()).isEqualTo(1);
         assertThat(rawPost(editorJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
@@ -1049,7 +1056,7 @@ class SupervisionPhase4UnifiedSynergyIT {
                 null, TargetGovernanceState.DRAFT, owner.getId(), "解锁分集", null, true);
         governanceService.transition(projectId, TargetKinds.STORYBOARD_SCENE, scene2.getId(),
                 null, TargetGovernanceState.LOCKED, owner.getId(), "锁场基线", null, true);
-        JsonNode sceneLockDry = restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/dry-run",
+        JsonNode sceneLockDry = confirmedDraft(ownerJwt, projectId,
                 Map.of("directiveCode", "dir-parent-scene", "rawDirectiveText", "第2集时长上限2.4秒"));
         assertThat(sceneLockDry.path("data").path("lockedTargetBreakCount").asInt()).isEqualTo(1);
         assertThat(rawPost(editorJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",

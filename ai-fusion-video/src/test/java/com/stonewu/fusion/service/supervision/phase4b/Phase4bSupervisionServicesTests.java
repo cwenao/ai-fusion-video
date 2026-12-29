@@ -37,6 +37,8 @@ import com.stonewu.fusion.mapper.supervision.phase4b.AgentWorkbenchSessionMapper
 import com.stonewu.fusion.mapper.supervision.phase4b.WorldStateSnapshotMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import static org.mockito.Mockito.never;
 import com.stonewu.fusion.service.supervision.DecisionInboxService;
 import com.stonewu.fusion.service.supervision.ImpactLineageService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
@@ -219,9 +221,8 @@ class Phase4bSupervisionServicesTests {
         // Zero side effects on StoryboardItem during dry-run
         assertThat(shot.getDuration()).isEqualByComparingTo("5.0");
         verify(itemMapper, org.mockito.Mockito.never()).updateById(any(StoryboardItem.class));
-        ArgumentCaptor<DirectorDirectiveEntity> cap = ArgumentCaptor.forClass(DirectorDirectiveEntity.class);
-        verify(directiveMapper).insert(cap.capture());
-        assertThat(cap.getValue().getLockedTargetBreakCount()).isEqualTo(1);
+        verify(directiveMapper, never()).insert(any(DirectorDirectiveEntity.class));
+        verify(directiveMapper, never()).updateById(any(DirectorDirectiveEntity.class));
         assertThat(EventOutboxEntity.class).isNotNull();
     }
 
@@ -416,7 +417,8 @@ class Phase4bSupervisionServicesTests {
         when(directiveMapper.selectOne(any())).thenAnswer(inv -> stored[0]);
         when(directiveMapper.selectByCodeForUpdate(eq(1L), any())).thenAnswer(inv -> stored[0]);
 
-        var dryEp = service.dryRunDirectorDirective(1L,
+        ReflectionTestUtils.setField(service, "charges", mock(ChargeLedgerService.class));
+        var dryEp = service.saveDirective(1L,
                 new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(
                         "dir-ep-lock", "第1集时长上限2.5秒", null, null));
         assertThat(dryEp.lockedTargetBreakCount()).isEqualTo(1);
@@ -443,7 +445,7 @@ class Phase4bSupervisionServicesTests {
         when(govMapper.selectList(any())).thenReturn(List.of(), List.of(lockedSceneGov), List.of());
         when(govService.lockRowForUpdate(1L, TargetKinds.STORYBOARD_SCENE, 200L)).thenReturn(lockedSceneGov);
         when(govService.lockRowForUpdate(1L, TargetKinds.STORYBOARD_EPISODE, 100L)).thenReturn(draftEpGov);
-        var dryScene = service.dryRunDirectorDirective(1L,
+        var dryScene = service.saveDirective(1L,
                 new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(
                         "dir-scene-lock", "第1集时长上限2.5秒", null, null));
         assertThat(dryScene.lockedTargetBreakCount()).isEqualTo(1);
@@ -461,7 +463,7 @@ class Phase4bSupervisionServicesTests {
         // 3) 0 命中 bgmDuckingDb 手令绝不触碰 SoundscapeEpisodeMixPlan
         stored[0] = null;
         when(govMapper.selectList(any())).thenReturn(List.of(), List.of(), List.of());
-        var dryZero = service.dryRunDirectorDirective(1L,
+        var dryZero = service.saveDirective(1L,
                 new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(
                         "dir-zero-bgm", "第99集BGM闪避-6dB", null, null));
         assertThat(dryZero.matchedTargets()).isEmpty();

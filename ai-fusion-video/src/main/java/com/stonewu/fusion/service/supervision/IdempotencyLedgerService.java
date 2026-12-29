@@ -96,6 +96,12 @@ public class IdempotencyLedgerService {
     }
 
     /** 在扣款前封存目标。先前失败或超时也不允许把同一请求迁移至新修订。 */
+    public ObjectNode directivePreview(long project, String code) {
+        var principal = principals.require(project, true);
+        String receipt = ledgerMapper.directivePreview(project, principal.key(), code);
+        return receipt == null ? null : json.read(receipt, ObjectNode.class);
+    }
+
     public void bindGeneration(long project, String action, String request, String run, Object targets) {
         var key = principals.require(project, true).key();
         var scope = Wrappers.<IdempotencyLedgerEntity>lambdaQuery()
