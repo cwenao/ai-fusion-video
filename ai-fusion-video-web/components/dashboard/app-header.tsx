@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import {
   LayoutDashboard,
+  PanelsTopLeft,
   FolderKanban,
   Images,
   Workflow,
@@ -44,6 +45,13 @@ const menuItems = [
     iconColor: "text-purple-500",
   },
   {
+    icon: PanelsTopLeft,
+    label: "组合监督台",
+    href: "/supervision/fleet",
+    gradient: "radial-gradient(circle, color-mix(in srgb, var(--primary) 15%, transparent) 0%, transparent 85%)",
+    iconColor: "text-primary",
+  },
+  {
     icon: Workflow,
     label: "画布",
     href: "/canvases",
@@ -81,6 +89,7 @@ const routeToLabel: Record<string, string> = {
   "/canvases": "画布",
   "/dashboard": "仪表盘",
   "/projects": "项目",
+  "/supervision/fleet": "组合监督台",
   "/assets": "资产",
   "/generate": "工具",
   "/settings": "系统设置",

@@ -28,6 +28,8 @@ export function ImpactTrial({ projectId, data, query, reload }: PanelProps) {
   const [source, setSource] = useState("");
   const [impact, setImpact] = useState<Impact>();
   const [representative, setRepresentative] = useState<number>();
+  const [real, setReal] = useState(false);
+  const [samples, setSamples] = useState([{ videoUrl: "", audioUrl: "" }, { videoUrl: "", audioUrl: "" }]);
   const [busy, setBusy] = useState(false);
   const [choice, setChoice] = useState(variants[0].value);
   const [comparison, setComparison] = useState<Comparison>();
@@ -65,7 +67,7 @@ export function ImpactTrial({ projectId, data, query, reload }: PanelProps) {
     return () => {
       active = false;
     };
-  }, [session, target, load, version, row?.targetId, data]);
+  }, [session, load, version, row?.targetId]);
   async function run(action: () => Promise<void>) {
     setBusy(true);
     try {
@@ -86,7 +88,7 @@ export function ImpactTrial({ projectId, data, query, reload }: PanelProps) {
     const body = {
       source: impact.source, representativeShotId: shot.shotId,
       targetVersion: shot.targetVersion, dependencyDigest: shot.dependencyDigest,
-      variants: choice.split(","),
+      ...(real ? { trialMode: "REAL_TRIAL", samples } : { trialMode: "LOCAL_PREVIEW", variants: choice.split(",") }),
     };
     const key = JSON.stringify(body);
     if (request.current?.key !== key) {
@@ -118,7 +120,7 @@ export function ImpactTrial({ projectId, data, query, reload }: PanelProps) {
             setSource(event.target.value);
             setImpact(undefined);
           }} />}
-        {overview.canEdit && <span className="text-sm text-muted-foreground">超出直拍上限时，预估将冻结整批重拍。</span>}
+        {overview.canEdit && <span className="text-sm text-muted-foreground">超出直拍上限时需先确认代表镜。</span>}
         <Button variant="outline" disabled={busy || !global && (!Number.isSafeInteger(+source) || +source < 1)}
           onClick={() => run(async () => {
             const result = await api.impact({ sourceKind: kind, sourceId: global ? projectId : +source,
@@ -133,7 +135,12 @@ export function ImpactTrial({ projectId, data, query, reload }: PanelProps) {
           –{impact.estimatedIncrementalMaxUnits} 单元（最坏上界）</p>
         <Schedule timing={impact} />
         {impact.representativeRequired && !(current?.status === "APPROVED" && current.scopeDigest === impact.scopeDigest) &&
-          <p role="alert" className="text-destructive">整批重拍已冻结。请先试制单个代表镜，选优并确认后再放量。</p>}
+          <p role="alert" className="text-destructive">请先选择代表镜，选优并确认后再放量。</p>}
+        {impact.representativeRequired && overview.canManage && <Button variant="outline" disabled={busy}
+          onClick={() => run(async () => {
+            await api.commitScope(impact);
+            await reload();
+          })}>确认范围并暂停整批重拍</Button>}
         <ul className="flex flex-wrap gap-2">
           {impact.affectedShots.map(item => <li key={item.shotId}>
             <Button variant="secondary" aria-pressed={representative === item.shotId} disabled={busy}
@@ -143,10 +150,19 @@ export function ImpactTrial({ projectId, data, query, reload }: PanelProps) {
           </li>)}
         </ul>
         {shot && overview.canEdit && <div className="flex flex-wrap items-center gap-2">
-          <StudioPicker label="试制方案" value={choice} disabled={busy} onChange={setChoice} items={variants} />
-          <span>每路按片长向上取整，每秒 1 单元。声线试制需音轨。</span>
+          <Button variant="secondary" aria-pressed={real} disabled={busy} onClick={() => setReal(!real)}>
+            {real ? "切换本地预演" : "使用真实小样"}
+          </Button>
+          {real ? samples.map((sample, index) => <div key={index} className="flex min-w-0 flex-wrap gap-2 p-1">
+            {(["videoUrl", "audioUrl"] as const).map(key => <label key={key} className="flex min-w-0 flex-col gap-2">
+              小样 {index + 1} · {key === "audioUrl" ? "独立音轨" : "视频"}素材编号
+              <Input value={sample[key]} disabled={busy} onChange={event =>
+                setSamples(samples.map((item, i) => i === index ? { ...item, [key]: event.target.value } : item))} />
+            </label>)}
+          </div>) : <StudioPicker label="试制方案" value={choice} disabled={busy} onChange={setChoice} items={variants} />}
+          <span>{real ? "复用已生成素材，不重复计费" : "本地预演 · 0 点"}</span>
           <Button disabled={busy || impact.source.runEpoch !== progress.runEpoch} onClick={() => run(trial)}>
-            {busy ? "处理中…" : "提交计费试制"}
+            {busy ? "处理中…" : real ? "对比真实小样" : "本地预演"}
           </Button>
         </div>}
       </div>}

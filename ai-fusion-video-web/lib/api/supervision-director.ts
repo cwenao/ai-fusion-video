@@ -1,5 +1,5 @@
 import { http } from "./client";
-import { supervisionPhase5bApi, type Overview } from "./supervision-phase5b";
+import type { Overview } from "./supervision-phase5b";
 
 export interface Timing {
   projectedCompletionAt: string | null;
@@ -18,7 +18,20 @@ export interface Target {
   targetKind: string;
   targetVersion: number | null;
 }
+export interface Risk {
+  tier: number;
+  costImpact: number;
+  affectedCount: number;
+  slackSeconds: number | null;
+}
 export interface DecisionLink extends Target {
+  summary?: string;
+  evidence?: Record<string, unknown>;
+  risk?: Risk;
+  evidenceGrade?: string;
+  thumbnailUrl?: string;
+  recommendedTab?: string;
+  overrides?: Review["overrides"];
   title: string;
   decisionId: number | null;
   decisionVersion: number | null;
@@ -75,6 +88,7 @@ export interface Candidate {
   candidateId: number;
   branchLabel: string;
   videoUrl: string;
+  audioUrl: string | null;
   durationMs: number;
   actualUnits: number;
   quoteUpperBound: number;
@@ -90,6 +104,7 @@ export interface Candidate {
   promptDiff: string;
 }
 export interface Comparison {
+  trialMode: "REAL_TRIAL" | "LOCAL_PREVIEW" | null;
   sessionId: number;
   decisionId: number | null;
   representativeShotId: number;
@@ -122,6 +137,27 @@ export interface Snapshot {
   rules: Rule[];
 }
 
+export interface ImpactPreview {
+  previewDigest: string;
+  dependencyDigest: string;
+  affectedShots: { shotId: number; units: number }[];
+  invalidatedSignatures: string[];
+  incrementalUnits: number;
+  projectedCompletionAt: string | null;
+}
+
+export interface Round {
+  id: number;
+  attempt: number | null;
+  status: string;
+  faultCode: string;
+  strategy: object;
+  evidenceGrade: string;
+  comparison: { checks?: { previous?: string; next?: string }; beforeScore?: number; afterScore?: number };
+  costUnits: number;
+  cumulativeUnits: number;
+}
+
 export function directorApi(id: number) {
   const base = `/api/supervision/projects/${id}`;
   const get = <T>(path: string) => http.get<never, T>(base + path);
@@ -137,68 +173,28 @@ export function directorApi(id: number) {
   return {
     requestOverride,
     async snapshot(selected?: number, runId?: number, locate?: URLSearchParams): Promise<Snapshot> {
-      const [progress, cards, overview, rules] = await Promise.all([
-        get<Progress>("/director/progress" + (runId ? `?runId=${runId}` : "")),
-        get<Card[]>("/director/decisions"),
-        supervisionPhase5bApi.overview(id, selected),
-        get<Rule[]>("/critique-rules"),
-      ]);
-      const episode = selected ?? overview.episodes[0]?.id;
-      const read = (value: number) => get<Review>(`/director/review?episodeId=${value}`);
-      const review = episode ? await read(episode) : null;
-      const atEpisode = async (next: number | undefined, detail: Review | null) => ({
-        progress, cards, rules, episode: next, review: detail,
-        overview: next === selected ? overview : await supervisionPhase5bApi.overview(id, next),
-      });
-      if (selected || !episode || !locate || overview.episodes.length === 1 || locate.has("sessionId")) {
-        return atEpisode(episode, review);
+      const query = new URLSearchParams();
+      if (selected) {
+        query.set("episodeId", String(selected));
       }
-      const group = locate.get("group");
-      const target = locate.get("targetId");
-      const looking = group || target;
-      if (!looking && (cards.length || locate.has("task"))) {
-        return atEpisode(episode, review);
+      if (runId) {
+        query.set("runId", String(runId));
       }
-      // 有明确目标时只接受所在集。自动进入时找首个有待办的分集。
-      for (const entry of overview.episodes) {
-        const candidate = entry.id === episode ? review! : await read(entry.id);
-        const colors = candidate.triage;
-        if (!looking && (candidate.groups.length || colors?.amber || colors?.red || (colors?.green && !colors.greenSigned))) {
-          return atEpisode(entry.id, candidate);
-        }
-        if (looking && candidate.groups.some(g => (!group || g.groupKey === group)
-          && (!target || g.shots.some(shot => String(shot.targetId) === target)))) {
-          return atEpisode(entry.id, candidate);
-        }
-        if (target && colors?.red) {
-          const triage = await supervisionPhase5bApi.overview(id, entry.id);
-          if (Object.values(triage.redlineProtection!.targetsByShot).flat().some(t =>
-            t.targetKind === locate.get("targetKind") && String(t.targetId) === target)) {
-            return { progress, cards, rules, episode: entry.id, review: candidate, overview: triage };
-          }
+      for (const key of ["group", "targetKind", "targetId"]) {
+        const value = locate?.get(key);
+        if (value) {
+          query.set(key, value);
         }
       }
-      return atEpisode(episode, review);
+      query.set("auto", String(!locate?.has("task") && !locate?.has("sessionId")));
+      return get<Snapshot>(`/director/bootstrap?${query}`);
     },
     decide,
-    async issue(target: Target, existing?: DecisionLink) {
-      let pending;
-      if (existing) {
-        pending = { id: existing.decisionId!, version: existing.decisionVersion! };
-      } else {
-        pending = await requestOverride(target);
-        if (pending.evidence.targetVersion !== target.targetVersion) {
-          throw new Error("锁稿版本已变化，请刷新后重新核对");
-        }
-      }
-      const grant = await decide(pending.id, pending.version, "GRANT_OVERRIDE", {
-        grantMode: "SINGLE_USE", overrideTtlMinutes: 5, allowedAction: "CANVAS_REDLINE",
-      });
-      if (!grant.overrideToken) {
-        throw new Error("未取得覆写令，请刷新目标后重试");
-      }
-      return grant.overrideToken;
-    },
+    history: (id: number) => get<Round[]>(`/self-heal/candidates/shot:${id}/history`),
+    preview: (target: Target) => post<ImpactPreview>("/overrides/preview", target),
+    confirm: (target: Target, previewDigest: string) =>
+      post<{ overrideToken: string }>("/overrides/confirm", { target, previewDigest }),
+    commitScope: ({ source, scopeDigest }: Impact) => post<Impact>("/lineage/confirm-scope", { source, scopeDigest }),
     sign: (groups: Group[]) => post<SignResult[]>("/signoff/groups", { groups, lockApproved: true }),
     impact: (source: Source) => post<Impact>("/lineage/impact", source),
     trial: (data: object) => post<Comparison>("/tournaments/representative", data),

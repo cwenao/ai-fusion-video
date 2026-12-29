@@ -4,6 +4,9 @@ export const tasks = { progress: "看进度", decide: "做决定", review: "验�
 export type Task = keyof typeof tasks;
 
 export function initialTask(data: Snapshot, query: URLSearchParams): Task {
+  if (query.has("compareTarget") && selectedItem(data.cards, query)?.sessionId) {
+    return "review";
+  }
   const task = query.get("task");
   if (task === "progress" || task === "decide" || task === "review") {
     return task;
@@ -43,7 +46,7 @@ export function currentGroups(groups: Group[], results: SignResult[]) {
     && r.shots.every(s => group.shots.some(t => t.targetId === s.targetId && t.dependencyDigest === s.dependencyDigest))));
 }
 
-export function align(players: HTMLVideoElement[], time: number, tolerance = 0) {
+export function align(players: HTMLMediaElement[], time: number, tolerance = 0) {
   for (const player of players) {
     if (Math.abs(player.currentTime - time) > tolerance) {
       player.currentTime = time;
@@ -51,7 +54,7 @@ export function align(players: HTMLVideoElement[], time: number, tolerance = 0) 
   }
 }
 
-export function listen(players: HTMLVideoElement[], index: number) {
+export function listen(players: HTMLMediaElement[], index: number) {
   for (const player of players) {
     player.muted = true;
   }
@@ -110,4 +113,17 @@ export async function consumeEvents(body: ReadableStream<Uint8Array>, cursor: st
   } finally {
     await reader.cancel();
   }
+}
+
+export function projectCursor(storage: Pick<Storage, "getItem" | "setItem">, project: number) {
+  const key = "supervision:cursor:" + project;
+  return {
+    read() {
+      const saved = storage.getItem(key);
+      return saved && /^\d+$/.test(saved) ? saved : "0";
+    },
+    commit(next: string) {
+      storage.setItem(key, next);
+    },
+  };
 }

@@ -155,6 +155,7 @@ export interface MatchedTargetItem {
 }
 
 export interface DirectiveView {
+  previewDigest: string;
   id: number;
   projectId: number;
   directiveCode: string;
@@ -408,6 +409,10 @@ export const supervisionPhase4bApi = {
     },
   ) {
     return http.post<never, DirectiveView>(`${base(projectId)}/directives/dry-run`, body);
+  },
+
+  saveDirective(projectId: number, request: { directiveCode: string; rawDirectiveText: string }, previewDigest: string) {
+    return http.post<never, DirectiveView>(`${base(projectId)}/directives/drafts`, { request, previewDigest });
   },
 
   executeDirective(

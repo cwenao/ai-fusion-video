@@ -83,7 +83,6 @@ import { KinematicHitStopGatewayPanel } from "./_components/KinematicHitStopGate
 // END PHASE 5A
 
 // BEGIN PHASE 5B
-import { AttentionTriageCanvasRedlinePanel } from "./_components/AttentionTriageCanvasRedlinePanel";
 import { StudioIpVaultCanonHandoverPanel } from "./_components/StudioIpVaultCanonHandoverPanel";
 // END PHASE 5B
 
@@ -173,51 +172,44 @@ export default function ProjectSupervisionPage() {
   const [aestheticRules, setAestheticRules] = useState<AestheticMemoryRule[]>([]);
   const [aestheticContext, setAestheticContext] = useState<AestheticContext | null>(null);
 
-  const loadAll = useCallback(async () => {
+  const loadTab = useCallback(async () => {
     if (!projectId || Number.isNaN(projectId)) {
       return;
     }
     try {
       setLoading(true);
-      const [
-        decisionList,
-        targetList,
-        tagList,
-        edgeList,
-        rerunManifest,
-        precheckList,
-        leaseList,
-        funnelData,
-        ruleList,
-        contextData,
-      ] = await Promise.all([
-        supervisionApi.listDecisions(projectId),
-        supervisionApi.listGovernanceTargets(projectId),
-        supervisionApi.listDefectTags(projectId),
-        supervisionApi.listLineageEdges(projectId),
-        supervisionApi.getRerunManifest(projectId),
-        supervisionApi.listPrechecks(projectId, 30),
-        supervisionApi.listLeases(projectId),
-        supervisionApi.getPipelineFunnel(projectId),
-        supervisionApi.listAestheticMemory(projectId),
-        supervisionApi.getAestheticContext(projectId),
-      ]);
-      setDecisions(decisionList);
-      setTargets(targetList);
-      setDefectTags(tagList);
-      setEdges(edgeList);
-      setManifest(rerunManifest);
-      setPrechecks(precheckList);
-      setLeases(leaseList);
-      setFunnel(funnelData);
-      setAestheticRules(ruleList);
-      setAestheticContext(contextData);
+      if (activeTab === "decisions") {
+        setDecisions(await supervisionApi.listDecisions(projectId));
+      } else if (activeTab === "signoff") {
+        const [rows, tags, lineage, plan] = await Promise.all([
+          supervisionApi.listGovernanceTargets(projectId), supervisionApi.listDefectTags(projectId),
+          supervisionApi.listLineageEdges(projectId), supervisionApi.getRerunManifest(projectId),
+        ]);
+        setTargets(rows);
+        setDefectTags(tags);
+        setEdges(lineage);
+        setManifest(plan);
+      } else if (activeTab === "gates") {
+        const [reports, locks] = await Promise.all([
+          supervisionApi.listPrechecks(projectId, 30), supervisionApi.listLeases(projectId),
+        ]);
+        setPrechecks(reports);
+        setLeases(locks);
+      } else if (activeTab === "observability") {
+        const [pipeline, memory, context] = await Promise.all([
+          supervisionApi.getPipelineFunnel(projectId), supervisionApi.listAestheticMemory(projectId),
+          supervisionApi.getAestheticContext(projectId),
+        ]);
+        setFunnel(pipeline);
+        setAestheticRules(memory);
+        setAestheticContext(context);
+      }
     } catch (error) {
       toastApiError(error, "加载监督决策工作台数据失败");
     } finally {
       setLoading(false);
     }
-  }, [projectId]);
+  }, [projectId, activeTab]);
 
   const handleGroupSelect = (groupKey: SupervisionGroupKey) => {
     setActiveGroup(groupKey);
@@ -244,13 +236,13 @@ export default function ProjectSupervisionPage() {
           activeGroup={activeGroup}
           onSelectTab={handleTabChange}
           onSelectGroup={handleGroupSelect}
-          loadTools={loadAll}
+          loadTools={loadTab}
         >
-          <div className="flex justify-end">
-            <Button variant="outline" onClick={loadAll} disabled={loading}>
+          {["decisions", "signoff", "gates", "observability"].includes(activeTab) && <div className="flex justify-end">
+            <Button variant="outline" onClick={loadTab} disabled={loading}>
               <RefreshCw />刷新工具
             </Button>
-          </div>
+          </div>}
           {loading && <Loader2 role="status" aria-label="正在加载工具" className="size-5 animate-spin" />}
           <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4">
             <TabsList className="sr-only">
@@ -265,7 +257,7 @@ export default function ProjectSupervisionPage() {
                 projectId={projectId}
                 decisions={decisions}
                 loading={loading}
-                onRefresh={loadAll}
+                onRefresh={loadTab}
               />
             </TabsContent>
 
@@ -276,7 +268,7 @@ export default function ProjectSupervisionPage() {
                 defectTags={defectTags}
                 edges={edges}
                 manifest={manifest}
-                onRefresh={loadAll}
+                onRefresh={loadTab}
               />
             </TabsContent>
 
@@ -287,7 +279,7 @@ export default function ProjectSupervisionPage() {
                 prechecks={prechecks}
                 leases={leases}
                 onGateReportChange={setGateReport}
-                onRefresh={loadAll}
+                onRefresh={loadTab}
               />
             </TabsContent>
 
@@ -297,7 +289,7 @@ export default function ProjectSupervisionPage() {
                 funnel={funnel}
                 aestheticRules={aestheticRules}
                 aestheticContext={aestheticContext}
-                onRefresh={loadAll}
+                onRefresh={loadTab}
               />
             </TabsContent>
 
@@ -368,7 +360,7 @@ export default function ProjectSupervisionPage() {
               <ExecutiveDirectiveCockpitPanel
                 projectId={projectId}
                 decisions={decisions}
-                onRefreshParent={loadAll}
+                onRefreshParent={loadTab}
               />
             </TabsContent>
 
@@ -389,9 +381,6 @@ export default function ProjectSupervisionPage() {
             </TabsContent>
             {/* // END PHASE 5A */}
             {/* BEGIN PHASE 5B */}
-            <TabsContent value="phase5b-attention-triage">
-              <AttentionTriageCanvasRedlinePanel key={projectId} projectId={projectId} onDecision={loadAll} />
-            </TabsContent>
             <TabsContent value="phase5b-studio-vault">
               <StudioIpVaultCanonHandoverPanel key={projectId} projectId={projectId} />
             </TabsContent>

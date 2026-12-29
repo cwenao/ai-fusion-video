@@ -134,6 +134,9 @@ export function ExecutiveDirectiveCockpitPanel({ projectId, decisions = [], onRe
   const handleExecuteDirective = async (code: string) => {
     try {
       setSubmitting(true);
+      if (latestDryRun && !latestDryRun.id && latestDryRun.directiveCode === code) {
+        await supervisionPhase4bApi.saveDirective(projectId, { directiveCode: code, rawDirectiveText: latestDryRun.rawDirectiveText }, latestDryRun.previewDigest);
+      }
       const res = await supervisionPhase4bApi.executeDirective(projectId, {
         directiveCode: code,
         confirmBreakLocks,

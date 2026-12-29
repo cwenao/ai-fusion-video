@@ -35,7 +35,7 @@ test("Phase 4B TS API client matches every Phase4bSupervisionController endpoint
   while ((match = regex.exec(ctrlSource)) !== null) {
     endpoints.push(match[2]);
   }
-  assert.equal(endpoints.length, 23, "Phase4bSupervisionController should expose 23 REST endpoints");
+  assert.equal(endpoints.length, 24, "Phase4bSupervisionController should expose 24 REST endpoints");
   for (const endpoint of endpoints) {
     const escaped = endpoint
       .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")

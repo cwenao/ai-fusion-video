@@ -13,6 +13,8 @@ export interface Charge {
   externalBillingId: string | null;
   providerCode: string | null;
   specKey: string | null;
+  reviewedBy: number | null;
+  terminalState: Bill["terminalState"] | null;
   auditNote: string | null;
   evidence: string | null;
   lateChargeExceeded: boolean;
@@ -21,7 +23,7 @@ export interface Charge {
 export interface Review {
   order: Charge;
   price: { effectiveUnitPrice: number; sampleCount: number } | null;
-  audits: { id: number; actorId: number; createdAt: string }[];
+  audits: { id: number; actorId: number; createdAt: string; evidence: string | null; note: string | null }[];
 }
 
 export function chargeApi(project: number) {

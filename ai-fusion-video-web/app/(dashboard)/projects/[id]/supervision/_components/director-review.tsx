@@ -7,11 +7,12 @@ import { StudioPicker } from "./phase5b-controls";
 import { GroupedSignOff } from "./grouped-sign-off";
 import { AttentionTriageCanvasRedlinePanel } from "./AttentionTriageCanvasRedlinePanel";
 import { CritiqueRules } from "./rule-replay";
+import { ScreeningDrawer } from "./screening-drawer";
 import { ImpactTrial } from "./impact-trial";
 
 export function ReviewPanel(props: PanelProps) {
   const { projectId, data, query, navigate, reload } = props;
-  const [annotation, setAnnotation] = useState<number>();
+  const [annotation, setAnnotation] = useState<number | undefined>(Number(query.get("annotation")) || undefined);
   const item = selectedItem(data.cards, query);
   const redline = selectedItem(data.cards.filter(card => card.causeGroupKey.startsWith("LOCKED_OVERRIDE:")), query);
   const trialFirst = !!item?.sessionId || query.has("sessionId");
@@ -28,6 +29,7 @@ export function ReviewPanel(props: PanelProps) {
           绿灯 {data.review.triage.green} · 黄灯 {data.review.triage.amber} · 红灯 {data.review.triage.red}
         </p>}
       </div>}
+      {data.episode && <ScreeningDrawer key={data.episode} episode={data.episode} project={projectId} />}
       {trialFirst && <ImpactTrial {...props} />}
       {data.episode && <GroupedSignOff {...props} />}
       <AttentionTriageCanvasRedlinePanel key={`${data.episode}-${data.review?.triage?.greenSigned}`}

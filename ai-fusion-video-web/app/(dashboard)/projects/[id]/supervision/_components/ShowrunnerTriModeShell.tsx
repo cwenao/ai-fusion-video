@@ -14,6 +14,7 @@ import { useSupervisionEventStream } from "./use-supervision-event-stream";
 import { Decisions, ProgressPanel } from "./director-panels";
 import { ChargeReconciliationPanel } from "./charge-reconciliation-panel";
 import { ReviewPanel } from "./director-review";
+import { AttentionTriageCanvasRedlinePanel } from "./AttentionTriageCanvasRedlinePanel";
 import { PolicyCalibration } from "./policy-calibration";
 
 interface Props {
@@ -26,15 +27,21 @@ interface Props {
   children: ReactNode;
 }
 
-function Tools({ projectId, activeTab, activeGroup, onSelectTab, onSelectGroup, loadTools, children }: Props) {
+function Tools({ projectId, activeTab, activeGroup, onSelectTab, onSelectGroup, loadTools, children, data, reload, draft }: Props & {
+  data?: Snapshot;
+  reload: () => Promise<void>;
+  draft: (id: number) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [policy, setPolicy] = useState(false);
   function toggle(value: boolean) {
     setOpen(value);
-    if (value) {
+  }
+  useEffect(() => {
+    if (open && !policy) {
       void loadTools();
     }
-  }
+  }, [open, policy, loadTools]);
   return (
     <Sheet open={open} onOpenChange={toggle}>
       <Button variant="outline" onClick={() => toggle(true)} aria-expanded={open}>
@@ -73,7 +80,12 @@ function Tools({ projectId, activeTab, activeGroup, onSelectTab, onSelectGroup, 
             ))}
           </nav>
           <div className="flex min-w-0 flex-col gap-4 p-1">
-            {policy ? <PolicyCalibration projectId={projectId} /> : children}
+            {policy ? <PolicyCalibration projectId={projectId} /> : activeTab === "phase5b-attention-triage"
+              ? data && <AttentionTriageCanvasRedlinePanel projectId={projectId} overview={data.overview}
+                episodeId={data.episode} onDecision={reload} onDraft={id => {
+                  setOpen(false);
+                  draft(id);
+                }} /> : children}
           </div>
         </div>
       </SheetContent>
@@ -158,7 +170,7 @@ export function ShowrunnerTriModeShell(props: Props) {
           <Button aria-label="刷新导演台" size="icon" variant="outline" disabled={busy} onClick={refresh}>
             <RefreshCw className={busy ? "animate-spin" : ""} />
           </Button>
-          <Tools {...props} />
+          <Tools {...props} data={data} reload={reload} draft={id => navigate("review", { annotation: String(id) })} />
         </div>
       </header>
       <nav ref={bar} className="flex min-w-0 gap-2 overflow-x-auto p-1" aria-label="导演任务">
