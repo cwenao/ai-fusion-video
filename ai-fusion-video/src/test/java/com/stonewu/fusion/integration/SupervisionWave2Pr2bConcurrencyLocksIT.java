@@ -223,7 +223,7 @@ class SupervisionWave2Pr2bConcurrencyLocksIT extends SupervisionPhase5Integratio
         assertThat(high).isGreaterThanOrEqualTo(10L);
         List<Long> pair = List.of(high, low);
         for (int i = 0; i < 10; i++) {
-            var preview = directives.dryRunDirectorDirective(f.project(),
+            var preview = directives.saveDirective(f.project(),
                     new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(null, "绑定LUT：MEMORY_DESAT_COOL",
                             new ExecutiveBriefAndDirectiveService.ScopeSelector(null, null, null, null, null, pair), null));
             assertThat(preview.matchedTargets()).hasSize(2);
@@ -419,7 +419,7 @@ class SupervisionWave2Pr2bConcurrencyLocksIT extends SupervisionPhase5Integratio
     }
 
     private String directive() {
-        var preview = directives.dryRunDirectorDirective(f.project(),
+        var preview = directives.saveDirective(f.project(),
                 new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(null, "绑定LUT：MEMORY_DESAT_COOL",
                         null, null));
         assertThat(preview.matchedTargets()).isNotEmpty();
