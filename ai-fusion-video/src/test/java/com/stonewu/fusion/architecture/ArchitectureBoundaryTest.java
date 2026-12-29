@@ -1,8 +1,10 @@
 package com.stonewu.fusion.architecture;
 
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.MemberSelectTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.JavacTask;
 import com.sun.source.util.TreeScanner;
 import org.junit.jupiter.api.Test;
@@ -47,6 +49,8 @@ class ArchitectureBoundaryTest {
                     "团队成员查询仍注入持久层对象", LocalDate.parse("2027-03-31")),
             new Frozen(new Finding(TEAM, "mapper-use", TEAM_MAPPER), 1,
                     "团队成员查询的构造注入字段", LocalDate.parse("2027-03-31")),
+            new Frozen(new Finding(TEAM, "mapper-field", TEAM_MAPPER + ".selectCount"), 1,
+                    "列表统计沿用成员数量查询", LocalDate.parse("2027-03-31")),
             new Frozen(new Finding(CONTROLLER + "editor/EditorController.java", "mapper-import",
                     ROOT + "mapper.production.ProductionEntryMapper.TaskQuery"), 1,
                     "任务筛选沿用 Mapper 内嵌查询类型", LocalDate.parse("2027-03-31")),
@@ -98,6 +102,7 @@ class ArchitectureBoundaryTest {
         private final String pkg;
         private final Map<Finding, Integer> counts;
         private final Map<String, String> imported = new HashMap<>();
+        private final Map<String, String> fields = new HashMap<>();
 
         References(String path, CompilationUnitTree unit, Map<Finding, Integer> counts) {
             this.path = path;
@@ -118,6 +123,7 @@ class ArchitectureBoundaryTest {
                 var parts = pkg.substring(ROOT.length()).split("\\.");
                 int depth = parts[0].equals("substrate") ? 2 : 1;
                 if (!EXISTING_LAYERS.contains(parts[0]) && (parts.length < depth
+                        || depth == 2 && !parts[1].matches("v[1-9][0-9]*")
                         || parts.length > depth && !parts[depth].equals("internal"))) {
                     hit("module-outlet", pkg);
                 }
@@ -141,10 +147,6 @@ class ArchitectureBoundaryTest {
                     hit("raw-jdbc", part);
                 }
             }
-            if (declaration && Set.of("java.sql.*", "org.springframework.jdbc.core.*",
-                    "org.springframework.jdbc.core.namedparam.*").contains(name)) {
-                hit("raw-jdbc", name);
-            }
             if (("." + pkg + ".").contains(".controller.")) {
                 var mapper = MAPPER.matcher(name);
                 if (declaration && name.contains(".mapper.")) {
@@ -156,8 +158,26 @@ class ArchitectureBoundaryTest {
         }
 
         @Override
+        public Void visitClass(ClassTree node, Void unused) {
+            if (("." + pkg + ".").contains(".controller.")) {
+                for (var member : node.getMembers()) {
+                    if (member instanceof VariableTree field && field.getType() != null) {
+                        var type = imported.get(field.getType().toString());
+                        if (type != null && type.contains(".mapper.") && type.endsWith("Mapper")) {
+                            fields.put(field.getName().toString(), type);
+                        }
+                    }
+                }
+            }
+            return super.visitClass(node, unused);
+        }
+
+        @Override
         public Void visitIdentifier(IdentifierTree node, Void unused) {
             var name = node.getName().toString();
+            if (fields.containsKey(name)) {
+                hit("mapper-field", fields.get(name));
+            }
             check(imported.getOrDefault(name, name), false);
             return null;
         }
@@ -172,6 +192,12 @@ class ArchitectureBoundaryTest {
             if (root instanceof IdentifierTree id) {
                 var first = id.getName().toString();
                 var name = imported.getOrDefault(first, first) + node.toString().substring(first.length());
+                var access = name.replaceFirst("^this\\.", "");
+                int dot = access.indexOf('.');
+                var field = dot < 0 ? access : access.substring(0, dot);
+                if (fields.containsKey(field)) {
+                    hit("mapper-field", fields.get(field) + access.substring(field.length()));
+                }
                 check(name, false);
                 return null;
             }
@@ -206,6 +232,7 @@ class ArchitectureBoundaryTest {
         String prefix = "import " + TEAM_MAPPER + "; class C { TeamMemberMapper member; ";
         assertTrue(violations(TEAM, prefix + "}").isEmpty());
         assertFalse(violations(TEAM, prefix + "TeamMemberMapper another; }").isEmpty());
+        assertFalse(violations(TEAM, prefix + "void run() { this.member.insert(row); } }").isEmpty());
         assertFalse(violations(TEAM, prefix + "com.stonewu.fusion.mapper.TeamMapper other; }").isEmpty());
         assertTrue(violations(TEAM, "class C {}").isEmpty());
     }
