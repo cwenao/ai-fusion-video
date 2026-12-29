@@ -15,6 +15,7 @@ import com.stonewu.fusion.service.ai.model.AiModelMetadataResolver;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
+import com.stonewu.fusion.service.supervision.ComplianceLexicon.AuditMode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -40,14 +41,18 @@ public class CommercialAdmission {
     }
 
     public List<String> beforeShoot(long project, StoryboardItem shot) {
-        return evaluate(project, shot, false);
+        return evaluate(project, shot, false, AuditMode.RECORD);
     }
 
     public List<String> beforeFreeze(long project, StoryboardItem shot) {
-        return evaluate(project, shot, true);
+        return beforeFreeze(project, shot, AuditMode.RECORD);
     }
 
-    private List<String> evaluate(long project, StoryboardItem shot, boolean delivery) {
+    List<String> beforeFreeze(long project, StoryboardItem shot, AuditMode mode) {
+        return evaluate(project, shot, true, mode);
+    }
+
+    private List<String> evaluate(long project, StoryboardItem shot, boolean delivery, AuditMode mode) {
         var missing = new LinkedHashSet<String>();
         var pack = lexicon.active(project);
         var type = shot.getProvenanceType();
@@ -65,7 +70,7 @@ public class CommercialAdmission {
             }
         }
         if (!lexicon.scan(project, pack, "ADMISSION", "SHOT", shot.getId(),
-                Arrays.asList(shot.getContent(), shot.getDialogue(), shot.getVideoPrompt())).isEmpty()) {
+                Arrays.asList(shot.getContent(), shot.getDialogue(), shot.getVideoPrompt()), mode).isEmpty()) {
             missing.add("COMPLIANCE_LEXICON_PASS");
         }
         var bindings = packs.selectOne(Wrappers.<ShotReferencePackEntity>query().eq("project_id", project)

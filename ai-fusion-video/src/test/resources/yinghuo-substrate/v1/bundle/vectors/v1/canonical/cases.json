@@ -1,0 +1,248 @@
+[
+  {
+    "id": "utf16",
+    "kind": "canonical",
+    "input": "{\"\\uE000\":1,\"\\uD800\\uDC00\":2}",
+    "expect": {
+      "canonical": "{\"𐀀\":2,\"\":1}",
+      "sha256Hex": "9d4cdc71dda603c42f9b21d88d0c2ffc31a76cd1bd461d7359406cf169845f1e"
+    }
+  },
+  {
+    "id": "unicode",
+    "kind": "canonical",
+    "input": " {\"中文\":[null,true,false,\"é\",\"é\"],\"😀\":0} ",
+    "expect": {
+      "canonical": "{\"中文\":[null,true,false,\"é\",\"é\"],\"😀\":0}",
+      "sha256Hex": "e9a53ea4e9929a62b152f4f356850870a4d9749a992c3f2c89e26476b4b59045"
+    }
+  },
+  {
+    "id": "escaping",
+    "kind": "canonical",
+    "input": "\"\\/\\u0000\\u000f\\u0008\\u0009\\u000a\\u000c\\u000d\\u001F\\\"\\\\中文\"",
+    "expect": {
+      "canonical": "\"/\\u0000\\u000f\\b\\t\\n\\f\\r\\u001f\\\"\\\\中文\"",
+      "sha256Hex": "ce4a7b298e7de01364103e9a147b42bbb051088ff16f766a11a749a0a1d66848"
+    }
+  },
+  {
+    "id": "safe",
+    "kind": "canonical",
+    "input": "[9007199254740991,-9007199254740991,\"9223372036854775807\"]",
+    "expect": {
+      "canonical": "[9007199254740991,-9007199254740991,\"9223372036854775807\"]",
+      "sha256Hex": "7c935c564975cae17b109780d2778f8d2fc582956e7d9616f514882fadc8919f"
+    }
+  },
+  {
+    "id": "nested",
+    "kind": "canonical",
+    "input": "[ {\"b\":1, \"a\":{ \"z\":-1,\"a\":[]}},{} ]",
+    "expect": {
+      "canonical": "[{\"a\":{\"a\":[],\"z\":-1},\"b\":1},{}]",
+      "sha256Hex": "0ce1d43f2cb4efb283cb9775a2dec562e59f82f82f0f8c0d19e50f2135616249"
+    }
+  },
+  {
+    "id": "null",
+    "kind": "canonical",
+    "input": "null",
+    "expect": {
+      "canonical": "null",
+      "sha256Hex": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+    }
+  },
+  {
+    "id": "duplicate",
+    "kind": "canonical",
+    "input": "{\"a\":null,\"a\":0}",
+    "expect": null
+  },
+  {
+    "id": "escaped_duplicate",
+    "kind": "canonical",
+    "input": "{\"a\":1,\"\\u0061\":2}",
+    "expect": null
+  },
+  {
+    "id": "nested_duplicate",
+    "kind": "canonical",
+    "input": "[{\"😀\":0,\"\\ud83d\\ude00\":1}]",
+    "expect": null
+  },
+  {
+    "id": "high",
+    "kind": "canonical",
+    "input": "\"\\uD800\"",
+    "expect": null
+  },
+  {
+    "id": "low",
+    "kind": "canonical",
+    "input": "{\"\\udfff\":0}",
+    "expect": null
+  },
+  {
+    "id": "bad_pair",
+    "kind": "canonical",
+    "input": "\"\\ud800\\ud800\"",
+    "expect": null
+  },
+  {
+    "id": "float",
+    "kind": "canonical",
+    "input": "1.0",
+    "expect": null
+  },
+  {
+    "id": "negative_zero",
+    "kind": "canonical",
+    "input": "-0",
+    "expect": null
+  },
+  {
+    "id": "negative_float",
+    "kind": "canonical",
+    "input": "-0.0",
+    "expect": null
+  },
+  {
+    "id": "scientific",
+    "kind": "canonical",
+    "input": "1e5",
+    "expect": null
+  },
+  {
+    "id": "tiny",
+    "kind": "canonical",
+    "input": "1e-7",
+    "expect": null
+  },
+  {
+    "id": "exponent",
+    "kind": "canonical",
+    "input": "1E+5",
+    "expect": null
+  },
+  {
+    "id": "nan",
+    "kind": "canonical",
+    "input": "NaN",
+    "expect": null
+  },
+  {
+    "id": "inf",
+    "kind": "canonical",
+    "input": "Infinity",
+    "expect": null
+  },
+  {
+    "id": "negative_inf",
+    "kind": "canonical",
+    "input": "-Infinity",
+    "expect": null
+  },
+  {
+    "id": "unsafe",
+    "kind": "canonical",
+    "input": "9007199254740992",
+    "expect": null
+  },
+  {
+    "id": "underflow",
+    "kind": "canonical",
+    "input": "-9007199254740992",
+    "expect": null
+  },
+  {
+    "id": "int64",
+    "kind": "canonical",
+    "input": "9223372036854775807",
+    "expect": null
+  },
+  {
+    "id": "huge",
+    "kind": "canonical",
+    "input": "12345678901234567890123456",
+    "expect": null
+  },
+  {
+    "id": "junk",
+    "kind": "canonical",
+    "input": "{}x",
+    "expect": null
+  },
+  {
+    "id": "extra",
+    "kind": "canonical",
+    "input": "{}[]",
+    "expect": null
+  },
+  {
+    "id": "bom",
+    "kind": "canonical",
+    "input": "﻿null",
+    "expect": null
+  },
+  {
+    "id": "bad_ctrl",
+    "kind": "canonical",
+    "input": "\"a\nb\"",
+    "expect": null
+  },
+  {
+    "id": "bad_escape",
+    "kind": "canonical",
+    "input": "\"\\u+001\"",
+    "expect": null
+  },
+  {
+    "id": "leading_zero",
+    "kind": "canonical",
+    "input": "01",
+    "expect": null
+  },
+  {
+    "id": "trailing_comma",
+    "kind": "canonical",
+    "input": "[1,]",
+    "expect": null
+  },
+  {
+    "id": "incomplete",
+    "kind": "canonical",
+    "input": "{\"a\":",
+    "expect": null
+  },
+  {
+    "id": "empty",
+    "kind": "canonical",
+    "input": "",
+    "expect": null
+  },
+  {
+    "id": "bad_utf8",
+    "kind": "bytes",
+    "input": "22ff22",
+    "expect": null
+  },
+  {
+    "id": "overlong",
+    "kind": "bytes",
+    "input": "22c08022",
+    "expect": null
+  },
+  {
+    "id": "encoded_surrogate",
+    "kind": "bytes",
+    "input": "22eda08022",
+    "expect": null
+  },
+  {
+    "id": "bad_tail",
+    "kind": "bytes",
+    "input": "7b7d80",
+    "expect": null
+  }
+]

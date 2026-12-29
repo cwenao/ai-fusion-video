@@ -25,6 +25,8 @@ import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService
 import com.stonewu.fusion.service.supervision.phase2b.WebhookUrlValidator;
 import com.stonewu.fusion.service.system.ConfigSecrets;
 import com.stonewu.fusion.service.system.UserService;
+import com.stonewu.fusion.substrate.v1.DeliveryEvidenceV1;
+import com.stonewu.fusion.substrate.v1.SignOffV1.MachineSigning;
 import org.springframework.beans.factory.ObjectProvider;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -84,6 +86,8 @@ public class OrcaApprovalBridge {
     private final ObjectMapper mapper;
     private final CanvasJson json;
     private final DirectorAuditLog audit;
+    private final DirectorAuditMapper auditRows;
+    private final DeliveryEvidenceExporter exporter;
     private final PlatformTransactionManager transactions;
 
     public record Channel(String targetUrl, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String secretKey,
@@ -504,6 +508,75 @@ public class OrcaApprovalBridge {
     private SupervisionException denied(long project, Long id) {
         return new SupervisionException(403, "RETURN_TO_SITE", "请回站确认审批身份",
                 Map.of("deepLink", link(project, id)));
+    }
+
+    /** 按已验签并提交的原文取证。重查正文摘要，不重放回调或延长其五分钟接收窗口。 */
+    public DeliveryEvidenceV1.Export exportEvidenceV1(long project, String raw, DeliverySnapshotService.Ticket expected,
+                                                     MachineSigning signing) {
+        if (raw == null || expected == null) {
+            throw denied(project, null);
+        }
+        Callback input;
+        try {
+            input = mapper.readerFor(Callback.class).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(raw);
+        } catch (JsonProcessingException invalid) {
+            throw denied(project, null);
+        }
+        if (input == null || !validId(input.callbackId()) || input.decisionId() == null || input.decisionVersion() == null) {
+            throw denied(project, null);
+        }
+        String bodyDigest = json.hash(raw);
+        return exporter.export(project, signing, () -> {
+            var decision = committedSignoff(project, input, bodyDigest);
+            var snapshot = snapshotsForSignature(project, decision);
+            if (snapshot.getId() != expected.deliverySnapshotId()) {
+                throw new DeliverySnapshotService.Stale();
+            }
+            return snapshots.committedEvidence(project, snapshot.getEpisodeId(), expected);
+        });
+    }
+
+    private DecisionInboxEntity committedSignoff(long project, Callback input, String bodyDigest) {
+        var id = input.decisionId();
+        // apply 在派单锁内串行执行。只有首条回执且同版存在 ORCA_DECIDED 才可能是 APPLIED。
+        var receipt = callbacks.selectOne(Wrappers.<ExternalCallback>lambdaQuery()
+                .eq(ExternalCallback::getProjectId, project).eq(ExternalCallback::getDecisionId, id)
+                .orderByAsc(ExternalCallback::getId).last("LIMIT 1"));
+        if (receipt == null || !input.callbackId().equals(receipt.getCallbackId())
+                || !bodyDigest.equals(receipt.getBodyDigest())) {
+            throw denied(project, id);
+        }
+        var row = pending.selectById(id);
+        if (row == null || row.getProjectId() != project || !"SNAPSHOT_SIGNOFF".equals(row.getDecisionType())
+                || !"deliverySnapshot".equals(row.getTargetKind()) || !receipt.getUserId().equals(row.getDecidedBy())
+                || row.getDecidedAt() == null || !row.getStatus().equals(row.getDecisionAction())
+                || row.getVersion() != input.decisionVersion() + 1 || !row.getTargetVersion().equals(input.targetVersion())
+                || !row.getDependencyDigest().equals(input.dependencyDigest()) || level(row) == null) {
+            throw denied(project, id);
+        }
+        boolean director = "DELIVERY_SNAPSHOT".equals(row.getCategory()) && "SIGNED".equals(row.getStatus())
+                && "SIGN_DELIVERY".equals(input.action());
+        boolean officer = "COMPLIANCE_REVIEW".equals(row.getCategory()) && "APPROVE".equals(row.getStatus())
+                && "APPROVE_COMPLIANCE".equals(input.action());
+        if ((!director && !officer) || !auditRows.exists(Wrappers.<DirectorAudit>lambdaQuery()
+                .eq(DirectorAudit::getProjectId, project).eq(DirectorAudit::getSubjectId, id)
+                .eq(DirectorAudit::getOperation, "ORCA_DECIDED").eq(DirectorAudit::getActorId, receipt.getUserId())
+                .eq(DirectorAudit::getVersion, row.getVersion()))
+                || !deliveries.exists(Wrappers.<ExternalDelivery>lambdaQuery()
+                .eq(ExternalDelivery::getProjectId, project).eq(ExternalDelivery::getDecisionId, id)
+                .eq(ExternalDelivery::getDecisionVersion, input.decisionVersion()).eq(ExternalDelivery::getChannelKey, "ORCA")
+                .eq(ExternalDelivery::getStatus, "DELIVERED"))) {
+            throw denied(project, id);
+        }
+        var identity = binding(project, input.externalId());
+        if (identity == null || !Boolean.TRUE.equals(identity.getEnabled()) || !receipt.getUserId().equals(identity.getUserId())
+                || officer != "COMPLIANCE".equals(identity.getRoleCode())) {
+            throw denied(project, id);
+        }
+        if (director) {
+            access.requireProjectManager(project, new CanvasActor(receipt.getUserId(), null));
+        }
+        return row;
     }
 
     public Receipt callback(long project, String signature, String raw) {

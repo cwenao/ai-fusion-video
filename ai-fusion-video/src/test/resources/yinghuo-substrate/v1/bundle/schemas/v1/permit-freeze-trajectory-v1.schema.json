@@ -1,0 +1,304 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yinghuo.example/schemas/v1/permit-freeze-trajectory-v1.schema.json",
+  "type": "object",
+  "properties": {
+    "mode": {
+      "enum": [
+        "RECLAIMABLE_ON_EXPIRY",
+        "FREEZE_ON_UNKNOWN_OUTCOME"
+      ]
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$(?![\\s\\S])"
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "const": "claim"
+              },
+              "now": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "epoch": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "params": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{1,128}$(?![\\s\\S])"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "expect": {
+                "$ref": "#/$defs/snapshot"
+              }
+            },
+            "required": [
+              "op",
+              "now",
+              "epoch",
+              "params",
+              "until",
+              "expect"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "const": "accept"
+              },
+              "now": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "epoch": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "receipt": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{1,128}$(?![\\s\\S])"
+              },
+              "expect": {
+                "$ref": "#/$defs/snapshot"
+              }
+            },
+            "required": [
+              "op",
+              "now",
+              "epoch",
+              "receipt",
+              "expect"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "const": "consume"
+              },
+              "now": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "epoch": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "permit": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{1,145}$(?![\\s\\S])"
+              },
+              "expect": {
+                "$ref": "#/$defs/snapshot"
+              }
+            },
+            "required": [
+              "op",
+              "now",
+              "epoch",
+              "permit",
+              "expect"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "const": "confirm"
+              },
+              "now": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "epoch": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "envelope": {
+                "allOf": [
+                  {
+                    "$ref": "signoff-envelope-v1.schema.json"
+                  },
+                  {
+                    "properties": {
+                      "purpose": {
+                        "const": "reconcile"
+                      },
+                      "audience": {
+                        "const": "mp-tietu"
+                      }
+                    }
+                  }
+                ]
+              },
+              "expect": {
+                "$ref": "#/$defs/snapshot"
+              }
+            },
+            "required": [
+              "op",
+              "now",
+              "epoch",
+              "envelope",
+              "expect"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "enum": [
+                  "intent",
+                  "fail",
+                  "crash",
+                  "restart",
+                  "post",
+                  "remote_match",
+                  "5xx",
+                  "timeout",
+                  "unknown"
+                ]
+              },
+              "now": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "epoch": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "expect": {
+                "$ref": "#/$defs/snapshot"
+              }
+            },
+            "required": [
+              "op",
+              "now",
+              "epoch",
+              "expect"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "mode",
+    "key",
+    "steps"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "snapshot": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "enum": [
+            "REPLAY",
+            "CLAIMED",
+            "ACCEPTED",
+            "FAILED",
+            "CLOSED",
+            "FROZEN",
+            "BUSY",
+            "EXECUTION_SUPERSEDED",
+            "REGISTERED",
+            "CONSUMED",
+            "CRASHED",
+            "SENT",
+            "REJECTED_FORBIDDEN",
+            "REJECTED_CONFLICT"
+          ]
+        },
+        "state": {
+          "enum": [
+            "EMPTY",
+            "IN_PROGRESS",
+            "REGISTERED",
+            "CONSUMED",
+            "IN_FLIGHT",
+            "PENDING_RECONCILE",
+            "FAILED",
+            "ACCEPTED",
+            "CLOSED"
+          ]
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "posts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "receipt": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$(?![\\s\\S])"
+            }
+          ]
+        },
+        "permit": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,145}$(?![\\s\\S])"
+            }
+          ]
+        }
+      },
+      "required": [
+        "result",
+        "state",
+        "epoch",
+        "locked",
+        "posts",
+        "receipt",
+        "permit"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "description": "同一键下的一组串行输入与预期本地提交快照。remote_match 是已核对原单的受信事件。"
+}

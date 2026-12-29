@@ -1,0 +1,922 @@
+[
+  {
+    "id": "cas",
+    "kind": "permit",
+    "input": {
+      "mode": "RECLAIMABLE_ON_EXPIRY",
+      "key": "test-key",
+      "steps": [
+        {
+          "op": "claim",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "CLAIMED",
+            "state": "IN_PROGRESS",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 110
+        },
+        {
+          "op": "claim",
+          "epoch": 2,
+          "now": 109,
+          "expect": {
+            "result": "BUSY",
+            "state": "IN_PROGRESS",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 119
+        },
+        {
+          "op": "claim",
+          "epoch": 3,
+          "now": 110,
+          "expect": {
+            "result": "EXECUTION_SUPERSEDED",
+            "state": "IN_PROGRESS",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 120
+        },
+        {
+          "op": "claim",
+          "epoch": 2,
+          "now": 110,
+          "expect": {
+            "result": "CLAIMED",
+            "state": "IN_PROGRESS",
+            "epoch": 2,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 120
+        },
+        {
+          "op": "accept",
+          "epoch": 1,
+          "now": 111,
+          "expect": {
+            "result": "EXECUTION_SUPERSEDED",
+            "state": "IN_PROGRESS",
+            "epoch": 2,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "receipt": "test-late"
+        },
+        {
+          "op": "accept",
+          "epoch": 2,
+          "now": 112,
+          "expect": {
+            "result": "ACCEPTED",
+            "state": "ACCEPTED",
+            "epoch": 2,
+            "locked": false,
+            "posts": 0,
+            "receipt": "test-receipt",
+            "permit": null
+          },
+          "receipt": "test-receipt"
+        },
+        {
+          "op": "claim",
+          "epoch": 2,
+          "now": 113,
+          "expect": {
+            "result": "REPLAY",
+            "state": "ACCEPTED",
+            "epoch": 2,
+            "locked": false,
+            "posts": 0,
+            "receipt": "test-receipt",
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 123
+        },
+        {
+          "op": "claim",
+          "epoch": 2,
+          "now": 114,
+          "expect": {
+            "result": "REJECTED_CONFLICT",
+            "state": "ACCEPTED",
+            "epoch": 2,
+            "locked": false,
+            "posts": 0,
+            "receipt": "test-receipt",
+            "permit": null
+          },
+          "params": "test-other",
+          "until": 124
+        }
+      ]
+    }
+  },
+  {
+    "id": "failed",
+    "kind": "permit",
+    "input": {
+      "mode": "RECLAIMABLE_ON_EXPIRY",
+      "key": "test-key",
+      "steps": [
+        {
+          "op": "claim",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "CLAIMED",
+            "state": "IN_PROGRESS",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 110
+        },
+        {
+          "op": "fail",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "FAILED",
+            "state": "FAILED",
+            "epoch": 1,
+            "locked": false,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "claim",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "EXECUTION_SUPERSEDED",
+            "state": "FAILED",
+            "epoch": 1,
+            "locked": false,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 110
+        },
+        {
+          "op": "claim",
+          "epoch": 2,
+          "now": 100,
+          "expect": {
+            "result": "CLAIMED",
+            "state": "IN_PROGRESS",
+            "epoch": 2,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 110
+        },
+        {
+          "op": "fail",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "EXECUTION_SUPERSEDED",
+            "state": "IN_PROGRESS",
+            "epoch": 2,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "paid_timeout",
+    "kind": "permit",
+    "input": {
+      "mode": "FREEZE_ON_UNKNOWN_OUTCOME",
+      "key": "test-key",
+      "steps": [
+        {
+          "op": "claim",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "CLAIMED",
+            "state": "IN_PROGRESS",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 110
+        },
+        {
+          "op": "timeout",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "FROZEN",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "claim",
+          "epoch": 2,
+          "now": 200,
+          "expect": {
+            "result": "FROZEN",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 210
+        },
+        {
+          "op": "fail",
+          "epoch": 1,
+          "now": 201,
+          "expect": {
+            "result": "REJECTED_CONFLICT",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "remote_match",
+          "epoch": 1,
+          "now": 202,
+          "expect": {
+            "result": "CLOSED",
+            "state": "CLOSED",
+            "epoch": 1,
+            "locked": false,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "paid_5xx",
+    "kind": "permit",
+    "input": {
+      "mode": "FREEZE_ON_UNKNOWN_OUTCOME",
+      "key": "test-key",
+      "steps": [
+        {
+          "op": "claim",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "CLAIMED",
+            "state": "IN_PROGRESS",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 110
+        },
+        {
+          "op": "5xx",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "FROZEN",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "claim",
+          "epoch": 2,
+          "now": 200,
+          "expect": {
+            "result": "FROZEN",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 210
+        },
+        {
+          "op": "fail",
+          "epoch": 1,
+          "now": 201,
+          "expect": {
+            "result": "REJECTED_CONFLICT",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "remote_match",
+          "epoch": 1,
+          "now": 202,
+          "expect": {
+            "result": "CLOSED",
+            "state": "CLOSED",
+            "epoch": 1,
+            "locked": false,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "paid_unknown",
+    "kind": "permit",
+    "input": {
+      "mode": "FREEZE_ON_UNKNOWN_OUTCOME",
+      "key": "test-key",
+      "steps": [
+        {
+          "op": "claim",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "CLAIMED",
+            "state": "IN_PROGRESS",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 110
+        },
+        {
+          "op": "unknown",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "FROZEN",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "claim",
+          "epoch": 2,
+          "now": 200,
+          "expect": {
+            "result": "FROZEN",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 210
+        },
+        {
+          "op": "fail",
+          "epoch": 1,
+          "now": 201,
+          "expect": {
+            "result": "REJECTED_CONFLICT",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "remote_match",
+          "epoch": 1,
+          "now": 202,
+          "expect": {
+            "result": "CLOSED",
+            "state": "CLOSED",
+            "epoch": 1,
+            "locked": false,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "post_crash",
+    "kind": "permit",
+    "input": {
+      "mode": "FREEZE_ON_UNKNOWN_OUTCOME",
+      "key": "test-key",
+      "steps": [
+        {
+          "op": "claim",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "CLAIMED",
+            "state": "IN_PROGRESS",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 110
+        },
+        {
+          "op": "intent",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "REGISTERED",
+            "state": "REGISTERED",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": "test-key.1"
+          }
+        },
+        {
+          "op": "consume",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "REJECTED_CONFLICT",
+            "state": "REGISTERED",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": "test-key.1"
+          },
+          "permit": "test-other"
+        },
+        {
+          "op": "consume",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "CONSUMED",
+            "state": "CONSUMED",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "permit": "test-key.1"
+        },
+        {
+          "op": "crash",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "CRASHED",
+            "state": "CONSUMED",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "restart",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "FROZEN",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "post",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "REJECTED_CONFLICT",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "consume",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "REJECTED_CONFLICT",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "permit": "test-key.1"
+        },
+        {
+          "op": "claim",
+          "epoch": 2,
+          "now": 120,
+          "expect": {
+            "result": "FROZEN",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 130
+        },
+        {
+          "op": "confirm",
+          "epoch": 1,
+          "now": 121,
+          "expect": {
+            "result": "REJECTED_FORBIDDEN",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "envelope": {
+            "purpose": "reconcile",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:74dd54125ef2e010f54749ec144b4ed038bf489ba0d3a9b3dfdde83e133eb5d5",
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "SINGLE_HUMAN"
+            },
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "CONFIRM_UNWRITTEN",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+          }
+        },
+        {
+          "op": "confirm",
+          "epoch": 1,
+          "now": 122,
+          "expect": {
+            "result": "REJECTED_FORBIDDEN",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "envelope": {
+            "purpose": "reconcile",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:185ba68669b6274c6d16028e2e8a0e1854cc0ef1dd610478843d72ed9a3aacf4",
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "SINGLE_HUMAN"
+            },
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "CONFIRM_UNWRITTEN",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "238deefbc8e473e239f8b1d750eed9a934bbbec163bce2bf736b1c410d5a90294901890f6b9c2fa035e33d35595519e0b7be2a74f67ec89ed56ca2ab6b04cf07"
+          }
+        },
+        {
+          "op": "confirm",
+          "epoch": 1,
+          "now": 123,
+          "expect": {
+            "result": "CLOSED",
+            "state": "CLOSED",
+            "epoch": 1,
+            "locked": false,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "envelope": {
+            "purpose": "reconcile",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:74dd54125ef2e010f54749ec144b4ed038bf489ba0d3a9b3dfdde83e133eb5d5",
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "SINGLE_HUMAN"
+            },
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "CONFIRM_UNWRITTEN",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "7cd3fb6d7ef61e1e83d9def7c46f3367974fe21a4f1d87f2d5ee6204c5f0a313d3296ec349f39a0b098f098eec3291ce70c5f16c0d77c00a30aa1f7f4e22610a"
+          }
+        },
+        {
+          "op": "post",
+          "epoch": 1,
+          "now": 124,
+          "expect": {
+            "result": "EXECUTION_SUPERSEDED",
+            "state": "CLOSED",
+            "epoch": 1,
+            "locked": false,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "once",
+    "kind": "permit",
+    "input": {
+      "mode": "FREEZE_ON_UNKNOWN_OUTCOME",
+      "key": "test-key",
+      "steps": [
+        {
+          "op": "claim",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "CLAIMED",
+            "state": "IN_PROGRESS",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 110
+        },
+        {
+          "op": "intent",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "REGISTERED",
+            "state": "REGISTERED",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": "test-key.1"
+          }
+        },
+        {
+          "op": "consume",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "REJECTED_CONFLICT",
+            "state": "REGISTERED",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": "test-key.1"
+          },
+          "permit": "test-other"
+        },
+        {
+          "op": "consume",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "CONSUMED",
+            "state": "CONSUMED",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "permit": "test-key.1"
+        },
+        {
+          "op": "post",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "SENT",
+            "state": "IN_FLIGHT",
+            "epoch": 1,
+            "locked": true,
+            "posts": 1,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "post",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "REJECTED_CONFLICT",
+            "state": "IN_FLIGHT",
+            "epoch": 1,
+            "locked": true,
+            "posts": 1,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "timeout",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "FROZEN",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 1,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "restart",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "FROZEN",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 1,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "post",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "REJECTED_CONFLICT",
+            "state": "PENDING_RECONCILE",
+            "epoch": 1,
+            "locked": true,
+            "posts": 1,
+            "receipt": null,
+            "permit": null
+          }
+        },
+        {
+          "op": "remote_match",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "CLOSED",
+            "state": "CLOSED",
+            "epoch": 1,
+            "locked": false,
+            "posts": 1,
+            "receipt": null,
+            "permit": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "no_expiry_takeover",
+    "kind": "permit",
+    "input": {
+      "mode": "FREEZE_ON_UNKNOWN_OUTCOME",
+      "key": "test-key",
+      "steps": [
+        {
+          "op": "claim",
+          "epoch": 1,
+          "now": 100,
+          "expect": {
+            "result": "CLAIMED",
+            "state": "IN_PROGRESS",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 110
+        },
+        {
+          "op": "claim",
+          "epoch": 2,
+          "now": 500,
+          "expect": {
+            "result": "FROZEN",
+            "state": "IN_PROGRESS",
+            "epoch": 1,
+            "locked": true,
+            "posts": 0,
+            "receipt": null,
+            "permit": null
+          },
+          "params": "test-params",
+          "until": 510
+        }
+      ]
+    }
+  }
+]

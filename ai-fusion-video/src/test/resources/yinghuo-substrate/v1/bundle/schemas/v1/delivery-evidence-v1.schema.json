@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yinghuo.example/schemas/v1/delivery-evidence-v1.schema.json",
+  "type": "object",
+  "properties": {
+    "sourceProject": {
+      "enum": [
+        "ai-fusion-video",
+        "mp-tietu"
+      ]
+    },
+    "objectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$(?![\\s\\S])"
+    },
+    "objectVersion": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$(?![\\s\\S])"
+    },
+    "legacyDigestScheme": {
+      "enum": [
+        "afv.delivery_snapshot.v0",
+        "mp_tietu.effective_manifest.v0"
+      ]
+    },
+    "legacyDigest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+    }
+  },
+  "required": [
+    "sourceProject",
+    "objectId",
+    "objectVersion",
+    "legacyDigestScheme",
+    "legacyDigest"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "sourceProject": {
+            "const": "ai-fusion-video"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "legacyDigestScheme": {
+            "const": "afv.delivery_snapshot.v0"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "sourceProject": {
+            "const": "mp-tietu"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "legacyDigestScheme": {
+            "const": "mp_tietu.effective_manifest.v0"
+          }
+        }
+      }
+    }
+  ],
+  "description": "只读来源引用，原样绑定既有摘要。不得由消费端重算来源对象。"
+}

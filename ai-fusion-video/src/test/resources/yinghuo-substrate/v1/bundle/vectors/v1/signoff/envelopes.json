@@ -1,0 +1,1719 @@
+[
+  {
+    "id": "window_99",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 99
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "window_100",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": true,
+    "schemaValid": true
+  },
+  {
+    "id": "window_199",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 199
+    },
+    "expect": true,
+    "schemaValid": true
+  },
+  {
+    "id": "window_200",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 200
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "zero_window",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 100,
+        "signature": "78674f7720e2e65a29c0d535a5dfc68c99e28aca3bfe07c3436b3a52a27f13a4547060ec930efc14f0efd01f427db9d9ae89f52294f9846939eb733658b0070f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "reverse_window",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 99,
+        "signature": "c20997bf33a9bc1137219a62a714c11ceaecffd9df96451f48ad8cdb4a63212513eee95d3d8255bc6ebce891e33c70314c22585bc963dda471a3bbed7e0e800d"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "machine",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "machine_callback",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "machine_callback",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-service",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "HMAC-SHA256",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "8efa6ea870d4e24eab0273ddeb89370af3f5095f09557a74b3c11a862b8d4822"
+      },
+      "now": 100
+    },
+    "expect": true,
+    "schemaValid": true
+  },
+  {
+    "id": "legacy_no_recompute",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "delivery_evidence_export",
+        "audience": "mp-tietu",
+        "subjectDigest": {
+          "sourceProject": "ai-fusion-video",
+          "objectId": "9223372036854775807",
+          "objectVersion": "test-v0",
+          "legacyDigestScheme": "afv.delivery_snapshot.v0",
+          "legacyDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "delivery_evidence_export",
+        "audience": "mp-tietu",
+        "subjectDigest": {
+          "sourceProject": "ai-fusion-video",
+          "objectId": "9223372036854775807",
+          "objectVersion": "test-v0",
+          "legacyDigestScheme": "afv.delivery_snapshot.v0",
+          "legacyDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "version": "1.0",
+        "kid": "demo-service",
+        "decision": "EXPORT_ONLY",
+        "nonce": "test-0001",
+        "alg": "HMAC-SHA256",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "2f17b217ec8c55453bee690c0a8d792d1387338130a47f8e5c75b2485862c188"
+      },
+      "now": 100
+    },
+    "expect": true,
+    "schemaValid": true
+  },
+  {
+    "id": "legacy_objectId",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "delivery_evidence_export",
+        "audience": "mp-tietu",
+        "subjectDigest": {
+          "sourceProject": "ai-fusion-video",
+          "objectId": "test-new",
+          "objectVersion": "test-v0",
+          "legacyDigestScheme": "afv.delivery_snapshot.v0",
+          "legacyDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "delivery_evidence_export",
+        "audience": "mp-tietu",
+        "subjectDigest": {
+          "sourceProject": "ai-fusion-video",
+          "objectId": "test-new",
+          "objectVersion": "test-v0",
+          "legacyDigestScheme": "afv.delivery_snapshot.v0",
+          "legacyDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "version": "1.0",
+        "kid": "demo-service",
+        "decision": "EXPORT_ONLY",
+        "nonce": "test-0001",
+        "alg": "HMAC-SHA256",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "2f17b217ec8c55453bee690c0a8d792d1387338130a47f8e5c75b2485862c188"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "legacy_objectVersion",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "delivery_evidence_export",
+        "audience": "mp-tietu",
+        "subjectDigest": {
+          "sourceProject": "ai-fusion-video",
+          "objectId": "9223372036854775807",
+          "objectVersion": "test-v1",
+          "legacyDigestScheme": "afv.delivery_snapshot.v0",
+          "legacyDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "delivery_evidence_export",
+        "audience": "mp-tietu",
+        "subjectDigest": {
+          "sourceProject": "ai-fusion-video",
+          "objectId": "9223372036854775807",
+          "objectVersion": "test-v1",
+          "legacyDigestScheme": "afv.delivery_snapshot.v0",
+          "legacyDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "version": "1.0",
+        "kid": "demo-service",
+        "decision": "EXPORT_ONLY",
+        "nonce": "test-0001",
+        "alg": "HMAC-SHA256",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "2f17b217ec8c55453bee690c0a8d792d1387338130a47f8e5c75b2485862c188"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "legacy_legacyDigest",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "delivery_evidence_export",
+        "audience": "mp-tietu",
+        "subjectDigest": {
+          "sourceProject": "ai-fusion-video",
+          "objectId": "9223372036854775807",
+          "objectVersion": "test-v0",
+          "legacyDigestScheme": "afv.delivery_snapshot.v0",
+          "legacyDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "delivery_evidence_export",
+        "audience": "mp-tietu",
+        "subjectDigest": {
+          "sourceProject": "ai-fusion-video",
+          "objectId": "9223372036854775807",
+          "objectVersion": "test-v0",
+          "legacyDigestScheme": "afv.delivery_snapshot.v0",
+          "legacyDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "version": "1.0",
+        "kid": "demo-service",
+        "decision": "EXPORT_ONLY",
+        "nonce": "test-0001",
+        "alg": "HMAC-SHA256",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "2f17b217ec8c55453bee690c0a8d792d1387338130a47f8e5c75b2485862c188"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "legacy_project",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "delivery_evidence_export",
+        "audience": "mp-tietu",
+        "subjectDigest": {
+          "sourceProject": "mp-tietu",
+          "objectId": "9223372036854775807",
+          "objectVersion": "test-v0",
+          "legacyDigestScheme": "mp_tietu.effective_manifest.v0",
+          "legacyDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "delivery_evidence_export",
+        "audience": "mp-tietu",
+        "subjectDigest": {
+          "sourceProject": "mp-tietu",
+          "objectId": "9223372036854775807",
+          "objectVersion": "test-v0",
+          "legacyDigestScheme": "mp_tietu.effective_manifest.v0",
+          "legacyDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "version": "1.0",
+        "kid": "demo-service",
+        "decision": "EXPORT_ONLY",
+        "nonce": "test-0001",
+        "alg": "HMAC-SHA256",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "2f17b217ec8c55453bee690c0a8d792d1387338130a47f8e5c75b2485862c188"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "hmac_SINGLE_HUMAN",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "HMAC-SHA256",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "f14c2b63a3ce7b109f639f72ad5b86563f0943ca283e850f673f50d081444349"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "hmac_ORTHOGONAL_DUAL_HUMAN",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "HMAC-SHA256",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "af42c2b663bb3423a1340969c91c2fbca6e9068fcb18d4ad3ec2ee782574c5da"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "machine_as_human",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-service",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "HMAC-SHA256",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "05a06c2413dceda5b0cab2f55d6033e7593d73f655560e6f7e48cc005f2bf057"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "purpose_mismatch",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "machine_callback",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-service",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "HMAC-SHA256",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "8efa6ea870d4e24eab0273ddeb89370af3f5095f09557a74b3c11a862b8d4822"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "weak_policy",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "weak_distinctPersons",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": false,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": false,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "1227d457487252ec078d3a1ffb816fbf718a5774417bf3cfd14eda511ef00ee08b50050e066a8f9ce626936f199c5c9603fdebe338e1bb8d24b29db76d571300"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "weak_veto",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "NONE"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "NONE"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "7173d8f322cae9b6d906a957a5d3d01aba4704f8b2b746fdd95d8bcab83c71809c0a0a1c6406aa7e08e65683faf601aaa582e2b572fd831d5fa5428341cfc004"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "weak_requiredRoles",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "eaa22172ac33406fb77a594ae71917fc6f2166bd5bbe67a6e0469cec58dda5c3bd799890f9ac37fa3a09f58f81f2ddbc4023e7cb4d68414402262156a30c8505"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "mac_human_purpose",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-service",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "HMAC-SHA256",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "ba9521e042e0d6d690f9f1c7475b3edabef751920e50c76e0041526ba41e3938"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "unknown_kid",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "test-unknown",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "wrong_audience",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "yinghuo-audit",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "v0_downgrade",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "0.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "2c99d77855c7af27df3c192ef88dc8168d9043b166bbdb6fc79f88a59ba140ea250c50617e058a80411ed4b346d51a09bfbb910de065df454a7a3b39239eab09"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "extra_field",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "legacyFallback": true,
+        "signature": "5757aeed80cf7472227fab0c348b12b224f0c0f5e7a62f332301591d91023e096c61725c3e551fd88dbbd401688fe8c72a6fd291f51f618d28c1adae84f8380b"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "missing_nonce",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "nonce_short",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "5baca5d1fe7e82674e0824086fa38b909817232a2de8bda7f993e898effa07f0488782465daba1a73a36d81b8c2da1654c8cc35783715196d8f1d2b4fcaca804"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "nonce_whitespace",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001\n",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "495ef1df35654fcd37a6e7ece339046f5af885fb27e58183c9e467f64b392a1a6a4eef6081b9d7a46cefbf30ce680c2157e8675c7a454a600a45ade1327c640a"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "signature_short",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e242"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "signature_long",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f00"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "signature_uppercase",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "B697A1080DE7EB389522136183DAA4F82AEA1A39A08E01860A80681AB2A63456F00B1CB5B595AFA80DF53C39DAC7E9B6BC00EC09A043EE3B46600A4840E2420F"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "signature_space",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": " b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "signature_newline",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f\n"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "signature_illegal",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "g697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": false
+  },
+  {
+    "id": "bad_signature",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "bad_machine_mac",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "delivery_evidence_export",
+        "audience": "mp-tietu",
+        "subjectDigest": {
+          "sourceProject": "ai-fusion-video",
+          "objectId": "9223372036854775807",
+          "objectVersion": "test-v0",
+          "legacyDigestScheme": "afv.delivery_snapshot.v0",
+          "legacyDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "delivery_evidence_export",
+        "audience": "mp-tietu",
+        "subjectDigest": {
+          "sourceProject": "ai-fusion-video",
+          "objectId": "9223372036854775807",
+          "objectVersion": "test-v0",
+          "legacyDigestScheme": "afv.delivery_snapshot.v0",
+          "legacyDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "version": "1.0",
+        "kid": "demo-service",
+        "decision": "EXPORT_ONLY",
+        "nonce": "test-0001",
+        "alg": "HMAC-SHA256",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "bare",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "5c8ebc5fc8955d4f37050060d26d0ccf6375a898e540f208d7647631172a8babb52fdf4e8860e3e4df7f1baaef5bcbc7ce2ad9818ad9ee586b51151fae7c7e0a"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "other_domain",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b5927f4686c7ab75c3df24e7aa39f876ed44a9792aa3edc2534fe73838c8af86132ee2809e3c6a522c0e71acfc459cd4f0a7d3e40f4769313028914490137f04"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "tampered_issuedAt",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 98,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "tampered_expiresAt",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 300,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "tampered_decision",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "VETO",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "tampered_nonce",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0002",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "tampered_audience",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "yinghuo-audit",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "yinghuo-audit",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "tampered_subjectDigest",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  },
+  {
+    "id": "tampered_policyRef",
+    "kind": "verify",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "envelope": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "version": "1.0",
+        "kid": "demo-ceo",
+        "decision": "APPROVE",
+        "nonce": "test-0001",
+        "alg": "Ed25519",
+        "issuedAt": 100,
+        "expiresAt": 200,
+        "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+      },
+      "now": 100
+    },
+    "expect": false,
+    "schemaValid": true
+  }
+]

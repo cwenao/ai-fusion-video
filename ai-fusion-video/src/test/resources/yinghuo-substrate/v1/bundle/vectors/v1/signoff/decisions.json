@@ -1,0 +1,872 @@
+[
+  {
+    "id": "orthogonal",
+    "kind": "signoff",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "steps": [
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "32e43e8cdcc2ebf68a9672422129f0a41f8e53b3e80f042288afa78f884f92b01196b8b96d7653fa97e6c76b46318304e31060e67d81ec8db07efdf17e2d7d0d"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "APPLIED",
+            "state": "PARTIALLY_APPROVED",
+            "callbacks": 1,
+            "invalidations": 0
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "32e43e8cdcc2ebf68a9672422129f0a41f8e53b3e80f042288afa78f884f92b01196b8b96d7653fa97e6c76b46318304e31060e67d81ec8db07efdf17e2d7d0d"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "REPLAY",
+            "state": "PARTIALLY_APPROVED",
+            "callbacks": 1,
+            "invalidations": 0
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-alias",
+            "decision": "APPROVE",
+            "nonce": "test-0004",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "d60eeeb71ec87d993b5e6b060d4a8bc867fb0f6c6b3354592763a07ced519556ec42b817179c616589e36d3cb62e1e9c3cead6a9d8621584d13e875fbdacc00d"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "REJECTED_FORBIDDEN",
+            "state": "PARTIALLY_APPROVED",
+            "callbacks": 1,
+            "invalidations": 0
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-cso",
+            "decision": "APPROVE",
+            "nonce": "test-0002",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "20c5149ee4878b99fddf11721ce7af7aaa3f7d17e975186f8b6bc8b120911f713fca943cc671796a471d774fe8c38e2b197be6a2eccd63d4e99a4ab0638c8000"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "APPLIED",
+            "state": "APPROVED",
+            "callbacks": 2,
+            "invalidations": 0
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-cso",
+            "decision": "VETO",
+            "nonce": "test-0003",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "4db89de30873ad469a167dfe2f915465ac198b168e03e588ef14570df3252b1566626ec28d6e771b6f931bd65eac330a52a80ff6c07a0dc84a90cc86c2fc8400"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "ALREADY_DECIDED",
+            "state": "APPROVED",
+            "callbacks": 2,
+            "invalidations": 0
+          }
+        }
+      ]
+    },
+    "schemaValid": true
+  },
+  {
+    "id": "veto",
+    "kind": "signoff",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "steps": [
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "32e43e8cdcc2ebf68a9672422129f0a41f8e53b3e80f042288afa78f884f92b01196b8b96d7653fa97e6c76b46318304e31060e67d81ec8db07efdf17e2d7d0d"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "APPLIED",
+            "state": "PARTIALLY_APPROVED",
+            "callbacks": 1,
+            "invalidations": 0
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-cso",
+            "decision": "VETO",
+            "nonce": "test-0003",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "4db89de30873ad469a167dfe2f915465ac198b168e03e588ef14570df3252b1566626ec28d6e771b6f931bd65eac330a52a80ff6c07a0dc84a90cc86c2fc8400"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "APPLIED",
+            "state": "VETOED",
+            "callbacks": 2,
+            "invalidations": 0
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-cso",
+            "decision": "APPROVE",
+            "nonce": "test-0002",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "20c5149ee4878b99fddf11721ce7af7aaa3f7d17e975186f8b6bc8b120911f713fca943cc671796a471d774fe8c38e2b197be6a2eccd63d4e99a4ab0638c8000"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "ALREADY_DECIDED",
+            "state": "VETOED",
+            "callbacks": 2,
+            "invalidations": 0
+          }
+        }
+      ]
+    },
+    "schemaValid": true
+  },
+  {
+    "id": "first_veto",
+    "kind": "signoff",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "steps": [
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-cso",
+            "decision": "VETO",
+            "nonce": "test-0003",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "4db89de30873ad469a167dfe2f915465ac198b168e03e588ef14570df3252b1566626ec28d6e771b6f931bd65eac330a52a80ff6c07a0dc84a90cc86c2fc8400"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "APPLIED",
+            "state": "VETOED",
+            "callbacks": 1,
+            "invalidations": 0
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "32e43e8cdcc2ebf68a9672422129f0a41f8e53b3e80f042288afa78f884f92b01196b8b96d7653fa97e6c76b46318304e31060e67d81ec8db07efdf17e2d7d0d"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "ALREADY_DECIDED",
+            "state": "VETOED",
+            "callbacks": 1,
+            "invalidations": 0
+          }
+        }
+      ]
+    },
+    "schemaValid": true
+  },
+  {
+    "id": "conflict",
+    "kind": "signoff",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "steps": [
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "32e43e8cdcc2ebf68a9672422129f0a41f8e53b3e80f042288afa78f884f92b01196b8b96d7653fa97e6c76b46318304e31060e67d81ec8db07efdf17e2d7d0d"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "APPLIED",
+            "state": "PARTIALLY_APPROVED",
+            "callbacks": 1,
+            "invalidations": 0
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-cso",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "06f3427b21e7a632503629ebbc4076bea9d0bf954abce1257f6ce76ff70416f4c213434bbb0507b15f4ad99c7f3d86048be61902449a1ac00c745b2638272405"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "REJECTED_CONFLICT",
+            "state": "PARTIALLY_APPROVED",
+            "callbacks": 1,
+            "invalidations": 0
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0010",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "96c78d69b34aa0fd824514c547547e1266a75184258f0aab7df09b3226326cc99da89ac2b8133f7f82840e2944ffd7707ccfe791dbcea9032637d2b4ad0f4402"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "REJECTED_CONFLICT",
+            "state": "PARTIALLY_APPROVED",
+            "callbacks": 1,
+            "invalidations": 0
+          }
+        }
+      ]
+    },
+    "schemaValid": true
+  },
+  {
+    "id": "stale",
+    "kind": "signoff",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "SINGLE_HUMAN"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "steps": [
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "SINGLE_HUMAN"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+          },
+          "now": 100,
+          "stale": true,
+          "expect": {
+            "outcome": "REJECTED_STALE",
+            "state": "INVALIDATED",
+            "callbacks": 0,
+            "invalidations": 1
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "SINGLE_HUMAN"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "ALREADY_DECIDED",
+            "state": "INVALIDATED",
+            "callbacks": 0,
+            "invalidations": 1
+          }
+        }
+      ]
+    },
+    "schemaValid": true
+  },
+  {
+    "id": "no_v0",
+    "kind": "signoff",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "steps": [
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "REJECTED_FORBIDDEN",
+            "state": "PENDING",
+            "callbacks": 0,
+            "invalidations": 0
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "SINGLE_HUMAN"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "0.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "2c99d77855c7af27df3c192ef88dc8168d9043b166bbdb6fc79f88a59ba140ea250c50617e058a80411ed4b346d51a09bfbb910de065df454a7a3b39239eab09"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "REJECTED_FORBIDDEN",
+            "state": "PENDING",
+            "callbacks": 0,
+            "invalidations": 0
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "SINGLE_HUMAN"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "b697a1080de7eb389522136183daa4f82aea1a39a08e01860a80681ab2a63456f00b1cb5b595afa80df53c39dac7e9b6bc00ec09a043ee3b46600a4840e2420f"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "REJECTED_FORBIDDEN",
+            "state": "PENDING",
+            "callbacks": 0,
+            "invalidations": 0
+          }
+        }
+      ]
+    },
+    "schemaValid": false
+  },
+  {
+    "id": "forbidden_mac",
+    "kind": "signoff",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "ORTHOGONAL_DUAL_HUMAN",
+          "requiredRoles": [
+            "CEO",
+            "BIOFOOD_CSO"
+          ],
+          "distinctPersons": true,
+          "veto": "ANY"
+        },
+        "purpose": "human_signoff",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "steps": [
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "HMAC-SHA256",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "af42c2b663bb3423a1340969c91c2fbca6e9068fcb18d4ad3ec2ee782574c5da"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "REJECTED_FORBIDDEN",
+            "state": "PENDING",
+            "callbacks": 0,
+            "invalidations": 0
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "ORTHOGONAL_DUAL_HUMAN",
+              "requiredRoles": [
+                "CEO",
+                "BIOFOOD_CSO"
+              ],
+              "distinctPersons": true,
+              "veto": "ANY"
+            },
+            "purpose": "human_signoff",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-ceo",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "Ed25519",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "32e43e8cdcc2ebf68a9672422129f0a41f8e53b3e80f042288afa78f884f92b01196b8b96d7653fa97e6c76b46318304e31060e67d81ec8db07efdf17e2d7d0d"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "APPLIED",
+            "state": "PARTIALLY_APPROVED",
+            "callbacks": 1,
+            "invalidations": 0
+          }
+        }
+      ]
+    },
+    "schemaValid": false
+  },
+  {
+    "id": "machine_stale",
+    "kind": "signoff",
+    "input": {
+      "context": {
+        "policyRef": {
+          "version": "1.0",
+          "minimum": "MACHINE_ONLY"
+        },
+        "purpose": "machine_callback",
+        "audience": "mp-tietu",
+        "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "steps": [
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "MACHINE_ONLY"
+            },
+            "purpose": "machine_callback",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-service",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "HMAC-SHA256",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "8efa6ea870d4e24eab0273ddeb89370af3f5095f09557a74b3c11a862b8d4822"
+          },
+          "now": 100,
+          "stale": true,
+          "expect": {
+            "outcome": "REJECTED_STALE",
+            "state": "INVALIDATED",
+            "callbacks": 0,
+            "invalidations": 1
+          }
+        },
+        {
+          "envelope": {
+            "policyRef": {
+              "version": "1.0",
+              "minimum": "MACHINE_ONLY"
+            },
+            "purpose": "machine_callback",
+            "audience": "mp-tietu",
+            "subjectDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0",
+            "kid": "demo-service",
+            "decision": "APPROVE",
+            "nonce": "test-0001",
+            "alg": "HMAC-SHA256",
+            "issuedAt": 100,
+            "expiresAt": 200,
+            "signature": "8efa6ea870d4e24eab0273ddeb89370af3f5095f09557a74b3c11a862b8d4822"
+          },
+          "now": 100,
+          "stale": false,
+          "expect": {
+            "outcome": "ALREADY_DECIDED",
+            "state": "INVALIDATED",
+            "callbacks": 0,
+            "invalidations": 1
+          }
+        }
+      ]
+    },
+    "schemaValid": true
+  }
+]
