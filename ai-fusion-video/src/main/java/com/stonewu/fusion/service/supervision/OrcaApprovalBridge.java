@@ -4,9 +4,12 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.common.security.crypto.CredentialCipher;
 import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
+import com.stonewu.fusion.entity.supervision.DeliverySnapshot;
+import com.stonewu.fusion.mapper.supervision.DeliverySnapshotMapper;
 import com.stonewu.fusion.entity.supervision.SelfHealCandidate;
 import com.stonewu.fusion.mapper.supervision.SelfHealCandidateMapper;
 import com.stonewu.fusion.entity.supervision.director.*;
@@ -17,6 +20,8 @@ import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.phase2b.WebhookUrlValidator;
 import com.stonewu.fusion.service.system.ConfigSecrets;
 import com.stonewu.fusion.service.system.UserService;
@@ -34,6 +39,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -47,6 +53,23 @@ import static com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutbox
 @RequiredArgsConstructor
 @Slf4j
 public class OrcaApprovalBridge {
+    private final ChargeLedgerService charges;
+    private final OrcaContactSheet sheets;
+    private final ComplianceSignOffGate compliance;
+    private final DeliverySnapshotService snapshots;
+    private final DeliverySnapshotMapper snapshotRows;
+
+    private DeliverySnapshot snapshotsForSignature(long project, DecisionInboxEntity row) {
+        var snapshot = snapshotRows.selectById(row.getTargetId());
+        if (snapshot == null || snapshot.getProjectId() != project
+                || !snapshot.getSnapshotDigest().equals(row.getDependencyDigest())
+                || !snapshot.getSnapshotVersion().equals(row.getTargetVersion())) {
+            throw ApprovalDependencyDigestService.stale();
+        }
+        return snapshot;
+    }
+    private final FleetAuthority authority;
+    private final ReactiveEventOutboxService events;
     private final OrcaChannelMapper channels;
     private final ExternalApproverBindingMapper bindings;
     private final ExternalDeliveryMapper deliveries;
@@ -71,7 +94,12 @@ public class OrcaApprovalBridge {
         }
     }
 
-    public record Binding(String externalId, Long userId, boolean enabled) {
+    public record Binding(String externalId, Long userId, boolean enabled, String roleCode) {
+        public Binding {
+            if (roleCode == null) {
+                roleCode = "MANAGER";
+            }
+        }
     }
 
     public record Callback(String callbackId, long timestamp, String externalId, Long decisionId,
@@ -86,32 +114,73 @@ public class OrcaApprovalBridge {
         return channels.selectOne(Wrappers.<OrcaChannel>lambdaQuery().eq(OrcaChannel::getProjectId, project));
     }
 
+    public record Configuration(String targetUrl, boolean enabled, boolean secretConfigured, List<Binding> bindings) {
+    }
+
+    public Configuration configuration(long project) {
+        authority.requireAdmin();
+        var row = channel(project);
+        var list = bindings.selectList(Wrappers.<ExternalApproverBinding>lambdaQuery()
+                .eq(ExternalApproverBinding::getProjectId, project)).stream()
+                .map(b -> new Binding(b.getExternalId(), b.getUserId(), b.getEnabled(), b.getRoleCode())).toList();
+        return new Configuration(row == null ? null : row.getTargetUrl(), row != null && row.getEnabled(),
+                row != null && row.getSecretKey().startsWith("enc:v1:"), list);
+    }
+
+    private TransactionTemplate tx() {
+        var tx = new TransactionTemplate(transactions);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        return tx;
+    }
+
+    @Transactional
+    public void clear(long project) {
+        charges.lockDispatch();
+        authority.requireAdmin();
+        channels.delete(Wrappers.<OrcaChannel>lambdaQuery().eq(OrcaChannel::getProjectId, project));
+    }
+
     public void configure(long project, Channel input) {
         MediaIoBoundary.requireOutsideTransaction();
-        var row = channel(project);
-        if (row == null) {
-            row = new OrcaChannel();
-            row.setProjectId(project);
-        }
-        var key = ConfigSecrets.validate(input.secretKey(), "审批签名密钥", 512);
-        if (key != null) {
-            if (key.length() < 32) {
-                throw SupervisionException.invalid("审批签名密钥至少需要 32 个字符");
-            }
-            row.setSecretKey(cipher.write(key));
-        }
-        if (row.getSecretKey() == null || !row.getSecretKey().startsWith("enc:v1:")) {
-            throw SupervisionException.invalid("请启用配置加密并设置审批签名密钥");
-        }
+        authority.requireAdmin();
         var uri = urls.validateAndNormalize(input.targetUrl());
         if (uri.getUserInfo() != null || uri.getFragment() != null || uri.getQuery() != null
                 || !uri.toString().equals(OverrideRedaction.clean(uri.toString()))) {
             throw SupervisionException.invalid("请使用不含凭据的通知地址");
         }
-        row.setTargetUrl(uri.toString());
-        row.setEnabled(input.enabled());
-        row.setUpdatedAt(LocalDateTime.now());
-        channels.insertOrUpdate(row);
+        var key = ConfigSecrets.validate(input.secretKey(), "审批签名密钥", 320);
+        if (key != null && key.length() < 32) {
+            throw SupervisionException.invalid("审批签名密钥至少需要 32 个字符");
+        }
+        var encrypted = key == null ? null : cipher.write(key);
+        tx().executeWithoutResult(status -> {
+            charges.lockDispatch();
+            var row = channel(project);
+            if (row == null) {
+                row = new OrcaChannel();
+                row.setProjectId(project);
+            }
+            if (encrypted != null) {
+                row.setSecretKey(encrypted);
+            }
+            if (row.getSecretKey() == null || !row.getSecretKey().startsWith("enc:v1:") || row.getSecretKey().length() > 512) {
+                throw SupervisionException.invalid("请启用配置加密并设置有效的审批签名密钥");
+            }
+            row.setTargetUrl(uri.toString());
+            row.setEnabled(input.enabled());
+            row.setUpdatedAt(LocalDateTime.now());
+            channels.insertOrUpdate(row);
+        });
+    }
+
+    public boolean probe(long project) {
+        MediaIoBoundary.requireOutsideTransaction();
+        authority.requireAdmin();
+        var channel = channel(project);
+        if (channel == null) {
+            throw SupervisionException.invalid("请先保存审批渠道");
+        }
+        return send(channel, "CONNECTION_TEST", "test-" + UUID.randomUUID(), json.write(Map.of("test", true)));
     }
 
     private ExternalApproverBinding binding(long project, String external) {
@@ -126,15 +195,20 @@ public class OrcaApprovalBridge {
 
     @Transactional
     public void bind(long project, Binding input, long actor) {
+        charges.lockDispatch();
+        authority.requireAdmin();
         if (!validId(input.externalId()) || input.userId() == null || input.userId() <= 0) {
             throw SupervisionException.invalid("请检查外部身份和审批人");
         }
+        if (!Set.of("MANAGER", "COMPLIANCE").contains(input.roleCode())) {
+            throw SupervisionException.invalid("请选择审批范围");
+        }
         if (input.enabled()) {
-            access.requireProjectManager(project, new CanvasActor(input.userId(), null));
-            // 项目经理不能把自己控制的外部身份绑定到系统管理员。
-            if (input.userId() != actor && users.getObject().isAdmin(input.userId())
-                    && !users.getObject().isAdmin(actor)) {
-                throw denied(project, null);
+            var approver = new CanvasActor(input.userId(), null);
+            if ("COMPLIANCE".equals(input.roleCode())) {
+                access.requireProject(project, approver);
+            } else {
+                access.requireProjectManager(project, approver);
             }
         }
         var row = binding(project, input.externalId());
@@ -143,6 +217,7 @@ public class OrcaApprovalBridge {
             row.setProjectId(project);
             row.setExternalId(input.externalId());
         }
+        row.setRoleCode(input.roleCode());
         row.setUserId(input.userId());
         row.setEnabled(input.enabled());
         row.setUpdatedAt(LocalDateTime.now());
@@ -179,7 +254,11 @@ public class OrcaApprovalBridge {
                     .eq(ExternalDelivery::getProjectId, project).eq(ExternalDelivery::getChannelKey, "ORCA")
                     .in(ExternalDelivery::getDecisionId, versions.keySet()))) {
                 if (Objects.equals(versions.get(receipt.getDecisionId()), receipt.getDecisionVersion())) {
-                    states.replace(receipt.getDecisionId(), "PENDING", receipt.getStatus());
+                    if ("ESCALATED".equals(receipt.getStatus())) {
+                        states.put(receipt.getDecisionId(), receipt.getStatus());
+                    } else {
+                        states.replace(receipt.getDecisionId(), "PENDING", receipt.getStatus());
+                    }
                 }
             }
         }
@@ -187,9 +266,19 @@ public class OrcaApprovalBridge {
     }
 
     private String level(DecisionInboxEntity row) {
+        if (row.getOverrideToken() != null || "LOCKED_OVERRIDE".equals(row.getCategory())
+                || "UNLOCK".equals(row.getDecisionAction()) || "GRANT_OVERRIDE".equals(row.getDecisionAction())
+                || "LOCKED_OVERRIDE".equals(row.getDecisionType()) || row.getEvidenceJson() != null
+                && row.getEvidenceJson().matches("(?is).*(override[_-]?token|locked_override|grant_override|forceunlock|CANVAS_REDLINE).*")) {
+            return null;
+        }
         return switch (row.getCategory()) {
+            case "FORMAL_ADMISSION", "AESTHETIC_REVIEW", "COMPLIANCE_REVIEW", "CSO_REVIEW",
+                 "DELIVERY_SNAPSHOT", "STOP_LOSS" -> row.getCategory();
             case "BUDGET_EXCEEDED", "SCHEDULE_DEADLINE_BREACH" -> "BUDGET_OR_SCHEDULE_EXPANSION";
             case "TOURNAMENT_SELECTION" -> "TOURNAMENT_SELECTION";
+            case "ANIMATIC_PRE_VIZ", "TABLE_READ" -> "FORMAL_ADMISSION";
+            case "ASSET_LOOKDEV" -> "AESTHETIC_REVIEW";
             case "LOCKED_OVERRIDE" -> null;
             case "REWORK_LIMIT" -> "SELF_HEAL_ESCALATION";
             default -> "MILESTONE_LOCK".equals(row.getDecisionType()) ? "MILESTONE_GATE" : null;
@@ -198,6 +287,9 @@ public class OrcaApprovalBridge {
 
     private List<String> options(DecisionInboxEntity row) {
         return switch (row.getCategory()) {
+            case "COMPLIANCE_REVIEW", "CSO_REVIEW" -> List.of("APPROVE_COMPLIANCE", "VETO");
+            case "DELIVERY_SNAPSHOT" -> List.of("SIGN_DELIVERY");
+            case "STOP_LOSS" -> List.of("RETURN_TO_SITE");
             case "BUDGET_EXCEEDED" -> row.getRequestedBudgetUnits() == null
                     ? List.of("RETURN_TO_SITE") : List.of("APPROVE_BUDGET_TOPUP", "REJECT_WITH_INSTRUCTIONS");
             case "SCHEDULE_DEADLINE_BREACH" -> List.of("APPROVE_SCHEDULE");
@@ -213,13 +305,21 @@ public class OrcaApprovalBridge {
         card.put("level", "L3");
         card.put("kind", kind);
         card.put("title", switch (kind) {
+            case "FORMAL_ADMISSION" -> "开拍准入待确认";
+            case "CSO_REVIEW", "COMPLIANCE_REVIEW" -> "合规复核待确认";
+            case "DELIVERY_SNAPSHOT" -> "交付快照待签署";
+            case "STOP_LOSS" -> "停止新订单";
+            case "AESTHETIC_REVIEW" -> "美学审阅待确认";
             case "MILESTONE_GATE" -> "里程碑待确认";
             case "TOURNAMENT_SELECTION" -> "代表镜待选优";
             case "SELF_HEAL_ESCALATION" -> "镜头修复已暂停";
             default -> "预算或交期需要调整";
         });
         card.put("risk", switch (kind) {
-            case "MILESTONE_GATE" -> "批准后锁稿";
+            case "COMPLIANCE_REVIEW", "CSO_REVIEW" -> "合规签署前无法交付";
+            case "DELIVERY_SNAPSHOT" -> "快照签署与发布分开确认";
+            case "STOP_LOSS" -> "资金风险待复核";
+            case "FORMAL_ADMISSION", "AESTHETIC_REVIEW", "MILESTONE_GATE" -> "批准后锁稿";
             case "TOURNAMENT_SELECTION" -> "选优后仍需站内确认放量";
             case "SELF_HEAL_ESCALATION" -> "自动修复已停止";
             default -> "SCHEDULE_DEADLINE_BREACH".equals(row.getCategory()) ? "交付预计超期" : "可用预算不足";
@@ -240,58 +340,164 @@ public class OrcaApprovalBridge {
         }
         card.put("comparison", comparison);
         card.put("options", options(row));
-        card.put("deepLink", link(row.getProjectId(), row.getId()));
+        var data = row.getEvidenceJson() == null ? mapper.createObjectNode() : json.read(row.getEvidenceJson(), JsonNode.class);
+        var risk = DecisionRisk.of(row, data, 1, null, null);
+        card.put("riskLevel", risk.tier() < 4 || "STOP_LOSS".equals(kind) || kind.contains("REVIEW") ? "HIGH" : "REVIEW");
+        card.put("evidenceGrade", DecisionRisk.grade(data).startsWith("REAL") ? "REAL" : "DEGRADED");
+        card.put("costImpact", risk.costImpact());
+        card.put("summary", card.get("risk"));
+        card.put("selfHealAttemptCount", !TargetKinds.SHOT.equals(row.getTargetKind()) || row.getTargetId() == null
+                ? 0 : candidates.selectCount(
+                Wrappers.<SelfHealCandidate>lambdaQuery().eq(SelfHealCandidate::getProjectId, row.getProjectId())
+                        .eq(SelfHealCandidate::getShotId, row.getTargetId()).isNotNull(SelfHealCandidate::getAttempt)));
+        var image = sheets.thumbnail(row);
+        image.ifPresent(value -> card.put("thumbnail", value));
+        card.put("thumbnailOmitted", image.isEmpty());
+        card.put("deepLink", link(row.getProjectId(), row.getId()) + "&compareTarget="
+                + data.path("sessionId").asLong(Objects.requireNonNullElse(row.getTargetId(), row.getId())));
         return OverrideRedaction.clean(json.write(card));
     }
 
     @Scheduled(fixedDelayString = "${app.supervision.orca.poll-ms:15000}")
     public void dispatch() {
         MediaIoBoundary.requireOutsideTransaction();
+        for (var id : deliveries.due()) {
+            attempt(id, null);
+        }
         for (var row : pending.pendingExternal()) {
-            try {
-                deliver(row);
-            } catch (DuplicateKeyException alreadyClaimed) {
-                // 另一实例已认领该版本。
-            } catch (RuntimeException failure) {
-                log.warn("外部裁决投递中止 decisionId={} type={}", row.getId(), failure.getClass().getSimpleName());
-            }
+            attempt(null, row);
         }
     }
 
-    private void deliver(DecisionInboxEntity row) {
-        var channel = channel(row.getProjectId());
-        if (channel == null || !Boolean.TRUE.equals(channel.getEnabled())) {
-            return;
-        }
-        String kind = level(row);
-        if (kind == null) {
-            return;
-        }
-        var delivery = new ExternalDelivery();
-        delivery.setProjectId(row.getProjectId());
-        delivery.setDecisionId(row.getId());
-        delivery.setDecisionVersion(row.getVersion());
-        delivery.setChannelKey("ORCA");
-        delivery.setCreatedAt(LocalDateTime.now());
-        delivery.setStatus("SENDING");
-        deliveries.insert(delivery);
+    private void attempt(Long id, DecisionInboxEntity row) {
         try {
-            var body = payload(row, kind);
-            var request = new Request.Builder().url(urls.validateAndNormalize(channel.getTargetUrl()).toString())
-                    .header(HEADER_EVENT, kind).header(HEADER_DELIVERY_ID, delivery.getId().toString())
-                    .header(HEADER_SIGNATURE, WebhookUrlValidator.signHmacSha256(cipher.read(channel.getSecretKey()), body))
-                    .post(RequestBody.create(body, MediaType.get("application/json; charset=utf-8"))).build();
-            var call = urls.client().newBuilder().followRedirects(false).build().newCall(request);
-            call.timeout().timeout(5, TimeUnit.SECONDS);
-            try (var response = call.execute()) {
-                delivery.setStatus(response.isSuccessful() ? "DELIVERED" : "FAILED");
-            }
-        } catch (Exception failure) {
-            delivery.setStatus("FAILED");
+            deliver(id, row);
+        } catch (RuntimeException failure) {
+            log.warn("外部裁决投递中止 deliveryId={} type={}", id, failure.getClass().getSimpleName());
         }
-        deliveries.updateById(delivery);
-        if ("FAILED".equals(delivery.getStatus())) {
-            log.warn("外部通知失败，请回站处理 decisionId={}", row.getId());
+    }
+
+    public void retry(long deliveryId) {
+        MediaIoBoundary.requireOutsideTransaction();
+        deliver(deliveryId, null);
+    }
+
+    private record Claim(ExternalDelivery delivery, OrcaChannel channel, DecisionInboxEntity decision, String kind) {
+    }
+
+    private void event(ExternalDelivery delivery) {
+        events.publishEvent(delivery.getProjectId(), null, "ESCALATED".equals(delivery.getStatus())
+                        ? "EXTERNAL_DELIVERY_ESCALATED" : "EXTERNAL_DELIVERY_STATUS_CHANGED",
+                "externalDelivery", delivery.getId(), Map.of("decisionId", delivery.getDecisionId(),
+                        "status", delivery.getStatus(), "attempt", delivery.getAttemptCount()));
+    }
+
+    private Claim claim(Long deliveryId, DecisionInboxEntity scanned) {
+        charges.lockDispatch();
+        var now = LocalDateTime.now();
+        var delivery = deliveryId == null ? new ExternalDelivery() : deliveries.selectById(deliveryId);
+        if (delivery == null) {
+            return null;
+        }
+        var row = pending.selectById(deliveryId == null ? scanned.getId() : delivery.getDecisionId());
+        if (row == null || !"PENDING".equals(row.getStatus()) || level(row) == null || row.getTargetVersion() == null
+                || row.getDependencyDigest() == null || !row.getVersion().equals(deliveryId == null
+                ? scanned.getVersion() : delivery.getDecisionVersion())) {
+            return null;
+        }
+        var channel = channel(row.getProjectId());
+        if (channel == null || !channel.getEnabled()) {
+            return null;
+        }
+        if (deliveryId == null) {
+            if (deliveries.exists(Wrappers.<ExternalDelivery>lambdaQuery().eq(ExternalDelivery::getDecisionId, row.getId())
+                    .eq(ExternalDelivery::getDecisionVersion, row.getVersion()).eq(ExternalDelivery::getChannelKey, "ORCA"))) {
+                return null;
+            }
+            delivery.setProjectId(row.getProjectId());
+            delivery.setDecisionId(row.getId());
+            delivery.setDecisionVersion(row.getVersion());
+            delivery.setChannelKey("ORCA");
+            delivery.setCreatedAt(now);
+            delivery.setAttemptCount(0);
+        } else {
+            var started = Objects.requireNonNullElse(delivery.getSendingStartedAt(), delivery.getCreatedAt());
+            boolean due = "FAILED".equals(delivery.getStatus()) && (delivery.getNextRetryAt() == null
+                    || !delivery.getNextRetryAt().isAfter(now));
+            boolean abandoned = "SENDING".equals(delivery.getStatus()) && !started.isAfter(now.minusMinutes(5));
+            if (!due && !abandoned || !row.getProjectId().equals(delivery.getProjectId())
+                    || !"ORCA".equals(delivery.getChannelKey())) {
+                return null;
+            }
+            delivery.setAttemptCount(Objects.requireNonNullElse(delivery.getAttemptCount(), 1));
+        }
+        delivery.setMaxAttempts(Objects.requireNonNullElse(delivery.getMaxAttempts(), 5));
+        if (delivery.getAttemptCount() >= delivery.getMaxAttempts()) {
+            delivery.setStatus("ESCALATED");
+            delivery.setEscalatedAt(now);
+            deliveries.updateById(delivery);
+            event(delivery);
+            return null;
+        }
+        delivery.setStatus("SENDING");
+        delivery.setSendingStartedAt(now);
+        delivery.setAttemptCount(delivery.getAttemptCount() + 1);
+        deliveries.insertOrUpdate(delivery);
+        event(delivery);
+        return new Claim(delivery, channel, row, level(row));
+    }
+
+    private void deliver(Long id, DecisionInboxEntity scanned) {
+        var claim = tx().execute(status -> claim(id, scanned));
+        if (claim == null) {
+            return;
+        }
+        var delivery = claim.delivery();
+        boolean delivered = false;
+        try {
+            String body = payload(claim.decision(), claim.kind());
+            var active = channel(delivery.getProjectId());
+            if (active != null && active.getEnabled() && active.getSecretKey().equals(claim.channel().getSecretKey())
+                    && active.getTargetUrl().equals(claim.channel().getTargetUrl())) {
+                delivered = send(active, claim.kind(), delivery.getId().toString(), body);
+            }
+        } finally {
+            boolean result = delivered;
+            tx().executeWithoutResult(status -> finish(delivery, result));
+        }
+    }
+
+    private boolean send(OrcaChannel channel, String kind, String key, String body) {
+        MediaIoBoundary.requireOutsideTransaction();
+        var request = new Request.Builder().url(urls.validateAndNormalize(channel.getTargetUrl()).toString())
+                .header(HEADER_EVENT, kind).header(HEADER_DELIVERY_ID, key).header("Idempotency-Key", key)
+                .header(HEADER_SIGNATURE, WebhookUrlValidator.signHmacSha256(cipher.read(channel.getSecretKey()), body))
+                .post(RequestBody.create(body, MediaType.get("application/json; charset=utf-8"))).build();
+        var call = urls.client().newBuilder().followRedirects(false).build().newCall(request);
+        call.timeout().timeout(5, TimeUnit.SECONDS);
+        try (var response = call.execute()) {
+            return response.isSuccessful();
+        } catch (IOException failure) {
+            return false;
+        }
+    }
+
+    private void finish(ExternalDelivery delivery, boolean success) {
+        charges.lockDispatch();
+        var now = LocalDateTime.now();
+        int attempt = delivery.getAttemptCount();
+        boolean exhausted = !success && attempt >= delivery.getMaxAttempts();
+        String state = success ? "DELIVERED" : exhausted ? "ESCALATED" : "FAILED";
+        var next = success || exhausted ? null : now.plusSeconds(15L << Math.min(8, attempt - 1));
+        int changed = deliveries.update(null, Wrappers.<ExternalDelivery>lambdaUpdate()
+                .eq(ExternalDelivery::getId, delivery.getId()).eq(ExternalDelivery::getStatus, "SENDING")
+                .eq(ExternalDelivery::getAttemptCount, attempt).set(ExternalDelivery::getStatus, state)
+                .set(ExternalDelivery::getNextRetryAt, next).set(ExternalDelivery::getSendingStartedAt, null)
+                .set(ExternalDelivery::getLastError, success ? null : "DELIVERY_FAILED")
+                .set(ExternalDelivery::getEscalatedAt, exhausted ? now : null));
+        if (changed == 1) {
+            delivery.setStatus(state);
+            event(delivery);
         }
     }
 
@@ -312,7 +518,10 @@ public class OrcaApprovalBridge {
         }
         Callback input;
         try {
-            input = mapper.readValue(raw, Callback.class);
+            if (raw.matches("(?is).*(override[_-]?token|LOCKED_OVERRIDE|GRANT_OVERRIDE|forceunlock|CANVAS_REDLINE).*")) {
+                throw denied(project, null);
+            }
+            input = mapper.readerFor(Callback.class).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(raw);
         } catch (JsonProcessingException invalid) {
             throw denied(project, null);
         }
@@ -328,6 +537,7 @@ public class OrcaApprovalBridge {
     }
 
     private Receipt apply(long project, OrcaChannel verified, Callback input, String bodyDigest) {
+        charges.lockDispatch();
         var id = input.decisionId();
         var active = channels.selectOne(Wrappers.<OrcaChannel>lambdaQuery()
                 .eq(OrcaChannel::getProjectId, project).last("FOR SHARE"));
@@ -338,12 +548,21 @@ public class OrcaApprovalBridge {
         if (identity == null || !identity.getEnabled()) {
             throw denied(project, id);
         }
+        var decision = inbox.lockDecision(project, id);
+        boolean officer = Set.of("COMPLIANCE_REVIEW", "CSO_REVIEW").contains(decision.getCategory());
+        if (officer != "COMPLIANCE".equals(identity.getRoleCode())) {
+            throw denied(project, id);
+        }
         try {
-            access.requireProjectManager(project, new CanvasActor(identity.getUserId(), null));
+            var actor = new CanvasActor(identity.getUserId(), null);
+            if (officer) {
+                access.requireProject(project, actor);
+            } else {
+                access.requireProjectManager(project, actor);
+            }
         } catch (CanvasException forbidden) {
             throw denied(project, id);
         }
-        var decision = inbox.lockDecision(project, id);
         // 绑定后可能被撤权，重放回执前也必须按当前身份校验。
         if (decision.getReviewRunId() != null && !users.getObject().isAdmin(identity.getUserId())) {
             throw denied(project, id);
@@ -378,6 +597,23 @@ public class OrcaApprovalBridge {
         }
         if (!"PENDING".equals(decision.getStatus())) {
             return new Receipt("ALREADY_DECIDED", id, decision.getStatus(), decision.getVersion(), link(project, id));
+        }
+        if ("SNAPSHOT_SIGNOFF".equals(decision.getDecisionType())) {
+            if (!decision.getVersion().equals(input.decisionVersion())) {
+                throw ApprovalDependencyDigestService.stale();
+            }
+            var snapshot = snapshotsForSignature(project, decision);
+            if (officer) {
+                compliance.signExternal(project, snapshot.getId(), input.dependencyDigest(), "VETO".equals(input.action())
+                        ? ComplianceSignOffGate.Decision.VETO : ComplianceSignOffGate.Decision.APPROVE, identity.getUserId());
+            } else {
+                snapshots.sign(project, snapshot.getEpisodeId(),
+                        new DeliverySnapshotService.Ticket(snapshot.getId(), input.dependencyDigest()),
+                        snapshot.getManifestDigest(), identity.getUserId());
+            }
+            var updated = pending.selectById(id);
+            audit.append(project, id, "ORCA_DECIDED", identity.getUserId(), updated.getVersion());
+            return new Receipt("APPLIED", id, updated.getStatus(), updated.getVersion(), link(project, id));
         }
         var request = new DecisionInboxService.DecideRequest(input.action(), "外部审批确认", List.of(),
                 null, null, decision.getRequestedBudgetUnits(), input.decisionVersion(), null, input.winnerCandidateId(),

@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { toast } from "sonner";
+import { ManagedAudio } from "@/components/media/managed-audio";
 import { ManagedVideo } from "@/components/media/managed-video";
 import { Button } from "@/components/ui/button";
 import { align, listen } from "@/lib/supervision-director";
@@ -17,8 +18,16 @@ export function SynchronizedTrial({ comparison, choose, disabled }: {
   const container = useRef<HTMLDivElement>(null);
   const { candidates } = comparison;
   const duration = Math.min(...candidates.map(c => c.durationMs)) / 1000;
-  const ready = loaded.size === candidates.length;
-  const players = () => Array.from(container.current!.querySelectorAll("video"));
+  const expected = candidates.length + candidates.filter(c => c.audioUrl).length;
+  const ready = loaded.size === expected;
+  const players = () => Array.from(container.current!.querySelectorAll<HTMLMediaElement>("video,audio"));
+
+  function audition(index: number) {
+    const audible = Array.from(container.current!.querySelectorAll("figure")).map(figure =>
+      figure.querySelector("audio") ?? figure.querySelector("video")!);
+    listen(players(), -1);
+    listen(audible, index);
+  }
 
   function pause() {
     for (const video of players()) {
@@ -32,12 +41,12 @@ export function SynchronizedTrial({ comparison, choose, disabled }: {
   }
   async function play() {
     const videos = players();
-    if (videos.length !== candidates.length) {
+    if (videos.length !== expected) {
       toast.error("候选视频尚未就绪");
       return;
     }
     seek(time >= duration - 0.05 ? 0 : time);
-    listen(videos, solo);
+    audition(solo);
     setPlaying(true);
     try {
       await Promise.all(videos.map(video => video.play()));
@@ -54,6 +63,7 @@ export function SynchronizedTrial({ comparison, choose, disabled }: {
   return (
     <div ref={container} className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
+        <strong className="text-sm">{comparison.trialMode === "REAL_TRIAL" ? "真实小样" : "本地预演 · 0 点"}</strong>
         <Button variant="outline" disabled={!ready} onClick={playing ? pause : play}>
           {playing ? "同步暂停" : "同步播放"}
         </Button>
@@ -64,7 +74,7 @@ export function SynchronizedTrial({ comparison, choose, disabled }: {
       </div>
       <div className="grid min-w-0 gap-4 sm:grid-cols-2">
         {candidates.map((c, index) => <figure className="flex min-w-0 flex-col gap-2" key={c.candidateId}>
-          <ManagedVideo playsInline muted={solo !== index} preload="auto" aria-label={`候选 ${c.branchLabel}`}
+          <ManagedVideo playsInline muted={!!c.audioUrl || solo !== index} preload="auto" aria-label={`候选 ${c.branchLabel}`}
             className="aspect-video w-full rounded-lg bg-muted object-contain"
             src={c.videoUrl.replace(/^\/api\/media-content\//, "media://")}
             onLoadedMetadata={() => setLoaded(prev => new Set(prev).add(index))}
@@ -82,6 +92,13 @@ export function SynchronizedTrial({ comparison, choose, disabled }: {
                 align(players().slice(1), currentTarget.currentTime, 0.08);
               }
             }} />
+          {c.audioUrl && <ManagedAudio aria-label={`独立音轨 ${c.branchLabel}`} muted={solo !== index}
+            src={c.audioUrl.replace(/^\/api\/media-content\//, "media://")} preload="auto"
+            onLoadedMetadata={() => setLoaded(prev => new Set(prev).add(index + candidates.length))}
+            onError={() => {
+              pause();
+              setLoaded(prev => new Set([...prev].filter(i => i !== index + candidates.length)));
+            }} />}
           <figcaption className="flex flex-col gap-1 break-words text-sm">
             <strong>{c.branchLabel} · {c.model} / {c.dialect}</strong>
             <span className={c.evidenceGrade === "HEURISTIC_DEGRADED" ? "text-destructive" : "text-muted-foreground"}>
@@ -95,7 +112,7 @@ export function SynchronizedTrial({ comparison, choose, disabled }: {
             <Button variant="secondary" aria-pressed={solo === index} disabled={!ready || !c.hasAudio}
               onClick={() => {
                 const next = solo === index ? -1 : index;
-                listen(players(), next);
+                audition(next);
                 setSolo(next);
               }}>{solo === index ? "取消独听" : "独听"} {c.branchLabel}</Button>
             {comparison.status === "READY" && <Button variant="outline" disabled={disabled || !ready}

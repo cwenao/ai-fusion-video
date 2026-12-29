@@ -45,6 +45,7 @@ public class RepresentativeTrialService {
     private final ChargeLedgerService ledger;
     private final RunEpochService epochs;
     private final DispatchGuard guard;
+    private final ArtifactProvenance provenance;
     private final CanvasJson json;
     private final PlatformTransactionManager transactions;
     private final Semaphore slots = new Semaphore(4, true);
@@ -67,8 +68,26 @@ public class RepresentativeTrialService {
         }
     }
 
+    public enum Mode {
+        LOCAL_PREVIEW, REAL_TRIAL
+    }
+
+    public record Sample(String videoUrl, String audioUrl) {
+    }
+
     public record Request(String requestId, ReshootPlanService.Source source, long representativeShotId,
-                          Integer targetVersion, String dependencyDigest, List<Variant> variants) {
+                          Integer targetVersion, String dependencyDigest, List<Variant> variants,
+                          Mode trialMode, List<Sample> samples) {
+        public Request {
+            if (trialMode == null) {
+                trialMode = Mode.LOCAL_PREVIEW;
+            }
+        }
+
+        public Request(String requestId, ReshootPlanService.Source source, long representativeShotId,
+                       Integer targetVersion, String dependencyDigest, List<Variant> variants) {
+            this(requestId, source, representativeShotId, targetVersion, dependencyDigest, variants, Mode.LOCAL_PREVIEW, null);
+        }
     }
 
     public record Candidate(Long candidateId, String branchLabel, String videoUrl, String audioUrl,
@@ -79,7 +98,7 @@ public class RepresentativeTrialService {
 
     public record Comparison(Long sessionId, Long decisionId, Long representativeShotId, int targetVersion,
                              String dependencyDigest, String scopeDigest, String status, Long winnerCandidateId,
-                             List<Candidate> candidates) {
+                             List<Candidate> candidates, String trialMode) {
     }
 
     public Comparison compare(long project, long session) {
@@ -97,7 +116,7 @@ public class RepresentativeTrialService {
         }
         if ("RENDERING".equals(trial.getStatus()) || "FAILED".equals(trial.getStatus())) {
             return new Comparison(session, null, trial.getShotId(), trial.getTargetVersion(),
-                    trial.getDependencyDigest(), trial.getScopeDigest(), trial.getStatus(), null, List.of());
+                    trial.getDependencyDigest(), trial.getScopeDigest(), trial.getStatus(), null, List.of(), trial.getTrialMode());
         }
         var view = tournaments.getSession(project, session);
         var candidates = view.candidates().stream().map(row -> {
@@ -111,7 +130,7 @@ public class RepresentativeTrialService {
                     .orderByDesc(VlmCriticReportEntity::getId).last("LIMIT 1"));
             return new Candidate(row.id(), row.branchLabel(), row.mediaUrl(), data.path("audioUrl").textValue(),
                     data.path("durationMs").asLong(), row.computeUnitsCost(), data.path("quoteUpperBound").asInt(),
-                    "FFmpeg", "LOCAL_FILTER", report == null ? "LOCAL_PROBE" : report.getEvidenceGrade(),
+                    data.path("model").asText(), trial.getTrialMode(), report == null ? "LOCAL_PROBE" : report.getEvidenceGrade(),
                     data.path("width").asInt(), data.path("height").asInt(),
                     data.path("hasAudio").asBoolean(), row.promptText(),
                     report == null ? row.qualityScore() : score(report),
@@ -119,7 +138,7 @@ public class RepresentativeTrialService {
                     report == null ? null : report.getMotionAnatomyScore());
         }).toList();
         return new Comparison(trial.getSessionId(), trial.getDecisionId(), trial.getShotId(), trial.getTargetVersion(),
-                trial.getDependencyDigest(), trial.getScopeDigest(), trial.getStatus(), view.winnerCandidateId(), candidates);
+                trial.getDependencyDigest(), trial.getScopeDigest(), trial.getStatus(), view.winnerCandidateId(), candidates, trial.getTrialMode());
     }
 
     private BigDecimal score(VlmCriticReportEntity report) {
@@ -145,6 +164,12 @@ public class RepresentativeTrialService {
                 || variants.stream().distinct().count() != variants.size()) {
             throw SupervisionException.invalid("请填写请求编号，并选择 2 至 4 种不同的代表镜方案");
         }
+        boolean real = input.trialMode() == Mode.REAL_TRIAL;
+        if (real && (input.variants() != null || input.samples() == null || input.samples().size() < 2
+                || input.samples().size() > 4 || input.samples().stream().anyMatch(Objects::isNull))
+                || !real && input.samples() != null) {
+            throw SupervisionException.invalid("真实小样需选择 2 至 4 组不同的视频和独立音轨");
+        }
         var hash = json.hash(List.of(actor.userId(), input));
         var existing = existing(project, input.requestId());
         if (existing != null) {
@@ -163,7 +188,7 @@ public class RepresentativeTrialService {
         evidence.target(project, TargetKinds.SHOT, id).require(input.targetVersion(), input.dependencyDigest());
         RepresentativeTrial trial;
         try {
-            trial = register(project, input, actor, variants, id, hash, impact);
+            trial = register(project, input, actor, real ? input.samples().size() : variants.size(), id, hash, impact);
         } catch (DuplicateKeyException duplicate) {
             var raced = existing(project, input.requestId());
             if (raced == null || !hash.equals(raced.getRequestDigest())) {
@@ -172,32 +197,28 @@ public class RepresentativeTrialService {
             return compare(project, raced.getSessionId());
         }
         Path source = null;
-        var keys = new ArrayList<String>();
         try {
-            source = media.copyManagedMediaToTemp(project, Phase2aManagedMediaHelper.shotVideoReference(shot),
-                    actor, "trial-source-", ".mp4");
-            var probe = media.probeFile(source);
-            if (!probe.hasVideo() || probe.durationSec() <= 0 || probe.durationSec() > 90
-                    || !probe.hasAudio() && variants.stream().anyMatch(v -> v.audio != null)) {
-                throw SupervisionException.invalid("请选择 90 秒以内的视频，声线试制还需要音轨");
-            }
-            int quote = (int) Math.ceil(probe.durationSec());
-            for (var variant : variants) {
-                String key = "trial-" + trial.getId() + "-" + variant;
-                ledger.reserve(new ChargeLedgerService.Intent(project, trial.getRunId(), trial.getRunEpoch(), key,
-                        "trial:" + id + ":" + variant, "VIDEO", quote, actor.userId()), null);
-                keys.add(key);
-            }
-            var path = source;
-            var constraints = rules.instructions(project, id);
-            try (var pool = Executors.newFixedThreadPool(variants.size())) {
-                var tasks = new ArrayList<CompletableFuture<Void>>();
-                for (int i = 0; i < variants.size(); i++) {
-                    int index = i;
-                    tasks.add(CompletableFuture.runAsync(() -> render(trial, path, actor, keys.get(index),
-                            variants.get(index), index, quote, constraints), pool));
+            if (real) {
+                importSamples(trial, input.samples(), actor);
+            } else {
+                source = media.copyManagedMediaToTemp(project, Phase2aManagedMediaHelper.shotVideoReference(shot),
+                        actor, "trial-source-", ".mp4");
+                var probe = media.probeFile(source);
+                if (!probe.hasVideo() || probe.durationSec() <= 0 || probe.durationSec() > 90
+                        || !probe.hasAudio() && variants.stream().anyMatch(v -> v.audio != null)) {
+                    throw SupervisionException.invalid("请选择 90 秒以内的视频，声线试制还需要音轨");
                 }
-                CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new)).join();
+                var path = source;
+                var constraints = rules.instructions(project, id);
+                try (var pool = Executors.newFixedThreadPool(variants.size())) {
+                    var tasks = new ArrayList<CompletableFuture<Void>>();
+                    for (int i = 0; i < variants.size(); i++) {
+                        int index = i;
+                        tasks.add(CompletableFuture.runAsync(() -> render(trial, path, actor,
+                                variants.get(index), index, constraints), pool));
+                    }
+                    awaitRenders(tasks);
+                }
             }
             EpochTransaction.commit(tx(), () -> {
                 ledger.lockDispatch();
@@ -213,7 +234,6 @@ public class RepresentativeTrialService {
         } catch (IOException | RuntimeException failure) {
             Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
             if (cause instanceof RunEpochService.Held held) {
-                keys.forEach(ledger::releaseUnsent);
                 throw held;
             }
             tx().executeWithoutResult(status -> {
@@ -223,7 +243,6 @@ public class RepresentativeTrialService {
                 trial.setDecisionId(null);
                 trials.updateById(trial);
             });
-            keys.forEach(ledger::releaseUnsent);
             if (cause instanceof SupervisionException error) {
                 throw error;
             }
@@ -234,14 +253,29 @@ public class RepresentativeTrialService {
         return compare(project, trial.getSessionId());
     }
 
-    private RepresentativeTrial register(long project, Request input, CanvasActor actor, List<Variant> variants,
+    private void awaitRenders(List<CompletableFuture<Void>> tasks) {
+        try {
+            CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new)).join();
+        } catch (CompletionException failure) {
+            // 首个提交停机的分支会切换代次。其余分支随后可能因代次过期退出，
+            // allOf 报告的异常取决于列表次序，必须优先向调用方返回已提交的停机。
+            for (var task : tasks) {
+                if (task.isCompletedExceptionally() && task.exceptionNow() instanceof RunEpochService.Held held) {
+                    throw held;
+                }
+            }
+            throw failure;
+        }
+    }
+
+    private RepresentativeTrial register(long project, Request input, CanvasActor actor, int count,
                                          long id, String hash, ReshootPlanService.Impact impact) {
         return EpochTransaction.commit(tx(), () -> {
             ledger.lockDispatch();
             epochs.requireOpen(epochs.lock(project, input.source().runId(), input.source().runEpoch()));
             var row = new RepresentativeTrial();
             row.setProjectId(project);
-            row.setSessionId(tournaments.createTrial(project, id, variants.size(), actor.userId()).id());
+            row.setSessionId(tournaments.createTrial(project, id, count, actor.userId()).id());
             row.setShotId(id);
             row.setRunId(input.source().runId());
             row.setRunEpoch(input.source().runEpoch());
@@ -252,6 +286,7 @@ public class RepresentativeTrialService {
             row.setDependencyDigest(input.dependencyDigest());
             row.setRequestId(input.requestId());
             row.setRequestDigest(hash);
+            row.setTrialMode(input.trialMode().name());
             row.setStatus("RENDERING");
             row.setCreatedAt(LocalDateTime.now());
             trials.insert(row);
@@ -259,17 +294,14 @@ public class RepresentativeTrialService {
         });
     }
 
-    private void render(RepresentativeTrial trial, Path source, CanvasActor actor, String key, Variant variant,
-                        int branch, int quote, List<String> constraints) {
+    private void render(RepresentativeTrial trial, Path source, CanvasActor actor, Variant variant,
+                        int branch, List<String> constraints) {
         slots.acquireUninterruptibly();
         long project = trial.getProjectId();
         Path output = null;
         Path sound = null;
-        boolean started = false;
         try {
             guard.requireOpen();
-            ledger.begin(key);
-            started = true;
             output = Files.createTempFile("trial-", ".mp4");
             var args = new ArrayList<>(List.of("-i", source.toString(), "-vf", variant.video, "-c:v", "libx264",
                     "-threads", "2", "-pix_fmt", "yuv420p", "-c:a", "aac"));
@@ -296,31 +328,59 @@ public class RepresentativeTrialService {
             metrics.put("width", result.width());
             metrics.put("height", result.height());
             metrics.put("hasAudio", result.hasAudio());
-            metrics.put("quoteUpperBound", quote);
-            ledger.settle(project, key, new ChargeLedgerService.Bill(key, quote, "CHARGED"));
-            started = false;
-            boolean accepted = tx().execute(status -> {
-                ledger.lockDispatch();
-                if (ledger.isolate(key, video.id())) {
-                    return false;
-                }
-                var request = new SubmitCandidateRequest(String.valueOf((char) ('A' + branch)), List.of(variant.name()),
-                        null, null, Map.of(), variant.title + " " + String.join(" ", constraints), null, metrics,
-                        video.id(), "/api/media-content/" + video.id(), quote, null);
-                tournaments.submitTrial(project, trial.getSessionId(), request, actor.userId());
-                return true;
-            });
-            if (!accepted) {
-                throw RunEpochService.stale();
-            }
+            metrics.put("quoteUpperBound", 0);
+            metrics.put("model", "FFmpeg");
+            submit(trial, actor, new SubmitCandidateRequest(String.valueOf((char) ('A' + branch)), List.of(variant.name()),
+                    null, null, Map.of(), variant.title + " " + String.join(" ", constraints), null, metrics,
+                    video.id(), "/api/media-content/" + video.id(), 0, null));
         } catch (IOException failure) {
             throw new CompletionException(failure);
         } finally {
             slots.release();
             media.deleteQuietly(output);
             media.deleteQuietly(sound);
-            if (started) {
-                ledger.settle(project, key, new ChargeLedgerService.Bill(key, 0, "FAILED_ZERO"));
+        }
+    }
+
+    private void submit(RepresentativeTrial trial, CanvasActor actor, SubmitCandidateRequest request) {
+        EpochTransaction.commit(tx(), () -> {
+            ledger.lockDispatch();
+            epochs.requireOpen(epochs.lock(trial.getProjectId(), trial.getRunId(), trial.getRunEpoch()));
+            return tournaments.submitTrial(trial.getProjectId(), trial.getSessionId(), request, actor.userId());
+        });
+    }
+
+    private void importSamples(RepresentativeTrial trial, List<Sample> samples, CanvasActor actor) throws IOException {
+        long project = trial.getProjectId();
+        var seen = new HashSet<String>();
+        for (var sample : samples) {
+            var video = media.normalizeAndVerifyProjectMedia(project, sample.videoUrl());
+            var audio = media.normalizeAndVerifyProjectMedia(project, sample.audioUrl());
+            provenance.requireFinal(video);
+            provenance.requireFinal(audio);
+            if (!seen.add(video) || video.equals(audio)) {
+                throw SupervisionException.invalid("请选择不同的视频和独立音轨");
+            }
+            Path picture = null;
+            Path sound = null;
+            try {
+                picture = media.copyManagedMediaToTemp(project, video, actor, "sample-", ".mp4");
+                sound = media.copyManagedMediaToTemp(project, audio, actor, "sound-", ".m4a");
+                var probe = media.probeFile(picture);
+                var track = media.probeFile(sound);
+                if (!probe.hasVideo() || !track.hasAudio() || track.hasVideo() || probe.durationSec() <= 0
+                        || probe.durationSec() > 90 || Math.abs(probe.durationSec() - track.durationSec()) > 0.25) {
+                    throw SupervisionException.invalid("请核对小样视频和独立音轨的格式与时长");
+                }
+                Map<String, Object> metrics = Map.of("durationMs", Math.round(probe.durationSec() * 1000),
+                        "audioUrl", "/api/media-content/" + audio, "width", probe.width(), "height", probe.height(),
+                        "hasAudio", true, "quoteUpperBound", 0, "model", "已生成素材");
+                submit(trial, actor, new SubmitCandidateRequest(String.valueOf((char) ('A' + seen.size() - 1)),
+                        List.of("REAL_TRIAL"), null, null, Map.of(), "复用已有成片", null, metrics, video,
+                        "/api/media-content/" + video, 0, null));
+            } finally {
+                media.deleteQuietly(picture);
+                media.deleteQuietly(sound);
             }
         }
     }

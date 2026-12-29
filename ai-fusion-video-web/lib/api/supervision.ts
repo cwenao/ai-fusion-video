@@ -471,17 +471,6 @@ export const supervisionApi = {
     );
   },
 
-  updateAestheticRule(
-    projectId: number,
-    ruleId: number,
-    body: { title?: string; content?: string; active?: boolean },
-  ) {
-    return http.put<never, AestheticMemoryRule>(
-      `/api/supervision/projects/${projectId}/aesthetic-memory/${ruleId}`,
-      body,
-    );
-  },
-
   deleteAestheticRule(projectId: number, ruleId: number) {
     return http.delete<never, boolean>(
       `/api/supervision/projects/${projectId}/aesthetic-memory/${ruleId}`,

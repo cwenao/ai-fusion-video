@@ -356,9 +356,15 @@ class SupervisionPhase4bCapabilitiesIT {
         // 6. 全局导演手令 Dry-Run + 破锁保护 + 单事务批量执行 + 单条聚合 Outbox 事件
         governanceService.transition(projectId, TargetKinds.SHOT, shot2.getId(),
                 null, TargetGovernanceState.LOCKED, user.getId(), "锁稿基线", null, true);
-        JsonNode dryRun = restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/dry-run",
-                Map.of("directiveCode", "dir-ep1-tight",
-                        "rawDirectiveText", "第1集时长上限3.5秒；追加负向词:extra fingers"));
+        var input = Map.of("directiveCode", "dir-ep1-tight", "rawDirectiveText",
+                "第1集时长上限3.5秒；追加负向词:extra fingers");
+        String draftPath = "/api/projects/" + projectId + "/supervision/phase4b/directives/";
+        JsonNode dryRun = restPost(jwt, draftPath + "dry-run", input);
+        assertThat(dryRun.path("data").hasNonNull("id")).isFalse();
+        assertThat(rawPost(jwt, draftPath + "drafts", Map.of("request", input, "previewDigest", "stale")).statusCode())
+                .isEqualTo(409);
+        restPost(jwt, draftPath + "drafts", Map.of("request", input,
+                "previewDigest", dryRun.at("/data/previewDigest")));
         assertThat(dryRun.path("data").path("lockedTargetBreakCount").asInt()).isEqualTo(1);
         assertThat(dryRun.path("data").path("estimatedDurationDeltaMs").asInt()).isEqualTo(-1000);
 

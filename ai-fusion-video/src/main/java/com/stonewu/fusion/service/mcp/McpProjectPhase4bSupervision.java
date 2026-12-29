@@ -149,7 +149,10 @@ class McpProjectPhase4bSupervision {
                         args.path("rawDirectiveText").asText(null),
                         selector,
                         actions);
-                return json.object(Map.of("directive", executiveService.dryRunDirectorDirective(projectId, req)));
+                var preview = executiveService.dryRunDirectorDirective(projectId, req);
+                var input = new ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest(preview.directiveCode(),
+                        req.rawDirectiveText(), selector, actions);
+                return json.object(Map.of("directive", preview, "request", input));
             });
             case DIRECTOR_DIRECTIVE_EXECUTE -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
                 var req = new ExecutiveBriefAndDirectiveService.ExecuteDirectiveRequest(
@@ -160,6 +163,12 @@ class McpProjectPhase4bSupervision {
                         optText(args, "holderId"),
                         optText(args, "dispatchId"),
                         optText(args, "overrideToken"));
+                var preview = idempotencyLedgerService.directivePreview(projectId, req.directiveCode());
+                if (preview != null && preview.has("request")) {
+                    var input = json.read(preview.get("request").toString(),
+                            ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest.class);
+                    executiveService.confirmDirective(projectId, input, preview.at("/directive/previewDigest").asText());
+                }
                 return json.object(Map.of("directive", executiveService.executeDirectorDirective(
                         projectId, req, actorId, false)));
             });

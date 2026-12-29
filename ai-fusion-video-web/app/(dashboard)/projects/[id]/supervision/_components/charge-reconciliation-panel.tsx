@@ -12,6 +12,7 @@ import { canReconcile, chargeError, chargeStates, receipt, type Bill } from "@/l
 interface Props {
   projectId: number;
   manage: boolean;
+  expanded?: boolean;
   reload: () => Promise<void>;
 }
 
@@ -30,11 +31,12 @@ function ReceiptForm({ api, order, saved }: {
   order: Charge;
   saved: (row: Charge) => void;
 }) {
-  const [number, setNumber] = useState("");
-  const [amount, setAmount] = useState("");
+  const settled = order.status === "SETTLED";
+  const [number, setNumber] = useState(order.externalBillingId ?? "");
+  const [amount, setAmount] = useState(String(order.actualUnits ?? ""));
   const [evidence, setEvidence] = useState("");
   const [note, setNote] = useState("");
-  const [terminal, setTerminal] = useState<Bill["terminalState"]>("CHARGED");
+  const [terminal, setTerminal] = useState<Bill["terminalState"]>(order.terminalState ?? "CHARGED");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -78,11 +80,11 @@ function ReceiptForm({ api, order, saved }: {
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">
         <label className="flex min-w-0 flex-col gap-2">
           外部账单号
-          <Input required maxLength={191} disabled={busy} value={number} onChange={event => setNumber(event.target.value)} />
+          <Input required maxLength={191} disabled={busy || settled} value={number} onChange={event => setNumber(event.target.value)} />
         </label>
         <div className="flex min-w-0 flex-col gap-2">
           账单结果
-          <Select items={outcomes} disabled={busy} value={terminal} onValueChange={value => {
+          <Select items={outcomes} disabled={busy || settled} value={terminal} onValueChange={value => {
             if (value) {
               setTerminal(value);
               setAmount(value === "CHARGED" ? "" : "0");
@@ -98,7 +100,7 @@ function ReceiptForm({ api, order, saved }: {
         </div>
         <label className="flex min-w-0 flex-col gap-2">
           实扣单元
-          <Input required inputMode="numeric" value={amount} disabled={busy || !charged}
+          <Input required inputMode="numeric" value={amount} disabled={busy || settled || !charged}
             aria-invalid={Boolean(error && !/^[1-9][0-9]*$/.test(amount) && charged)}
             onChange={event => setAmount(event.target.value)} />
         </label>
@@ -112,24 +114,30 @@ function ReceiptForm({ api, order, saved }: {
         </label>
       </div>
       <p className="text-muted-foreground">
-        {charged ? "实扣将替换预占金额，核销后不可修改。" : "确认实扣为零后释放预占，核销后不可修改。"}
+        {settled ? "补签仅记录凭据与备注，金额保持不变。" : charged ? "实扣将替换预占金额，核销后不可修改。" : "确认实扣为零后释放预占，核销后不可修改。"}
       </p>
       {error && <p role="alert" className="text-destructive">{error}</p>}
       {message && <p role="status">{message}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" disabled={busy} onClick={verify}>重查账单</Button>
-        <Button disabled={busy} type="submit">{busy ? "处理中…" : charged ? "实扣核销" : "释放预占"}</Button>
+        <Button type="button" variant="outline" disabled={busy || settled} onClick={verify}>重查账单</Button>
+        <Button disabled={busy} type="submit">{busy ? "处理中…" : settled ? "补签审计" : charged ? "实扣核销" : "释放预占"}</Button>
       </div>
     </form>
   );
 }
 
 export function ChargeReconciliationPanel(props: Props) {
+  const [open, setOpen] = useState(Boolean(props.expanded));
   const roles = useAuthStore(state => state.user?.roles);
   if (!props.manage || !roles?.includes("admin")) {
     return <p className="text-sm text-muted-foreground">扣费核销仅限有项目管理权限的系统管理员操作。</p>;
   }
-  return <ChargeDesk {...props} roles={roles} />;
+  return <div className="flex min-w-0 flex-col gap-3">
+    <Button variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {open ? "收起核销台" : "打开核销台"}
+    </Button>
+    {open && <ChargeDesk {...props} roles={roles} />}
+  </div>;
 }
 
 function ChargeDesk({ projectId, reload, roles }: Props & { roles: string[] }) {
@@ -275,12 +283,12 @@ function ChargeDesk({ projectId, reload, roles }: Props & { roles: string[] }) {
           <h3 className="font-semibold">{statusName(order.status)} · {order.submissionKey}</h3>
           <p>{order.providerCode ?? "—"} · {order.specKey ?? "—"} · 权威单价 {detail.price?.effectiveUnitPrice ?? "—"}
             {" "}· 样本 {detail.price?.sampleCount ?? "—"}</p>
-          {canReconcile(roles, order.status) && <ReceiptForm key={key} api={api} order={order} saved={saved} />}
+          {canReconcile(roles, order.status, order.reviewedBy) && <ReceiptForm key={key} api={api} order={order} saved={saved} />}
           {order.status === "SETTLED" && (
             <p role="status">账单 {order.externalBillingId} · 实扣 {order.actualUnits} 单元</p>
           )}
           {detail.audits.map(audit => (
-            <p key={audit.id}>管理员 #{audit.actorId} · {audit.createdAt} · {order.evidence} · {order.auditNote}</p>
+            <p key={audit.id}>管理员 #{audit.actorId} · {audit.createdAt} · {audit.evidence ?? "—"} · {audit.note ?? "—"}</p>
           ))}
         </div>
       )}

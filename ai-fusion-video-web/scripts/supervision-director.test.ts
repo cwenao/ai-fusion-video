@@ -86,3 +86,14 @@ test("四路联播共用时间码，保留容差内的正常播放且独听互�
   assert.deepEqual(players.map(video => video.muted), [true, true, false, true]);
   assert.ok(players.every(video => video.currentTime === 2));
 });
+
+test("事件流重挂载按项目续读，保留超出安全整数范围的游标", () => {
+  const rows = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => rows.get(key) ?? null,
+    setItem: (key: string, value: string) => rows.set(key, value),
+  };
+  desk.projectCursor(storage, 1).commit("9007199254740999");
+  assert.equal(desk.projectCursor(storage, 1).read(), "9007199254740999");
+  assert.equal(desk.projectCursor(storage, 2).read(), "0");
+});

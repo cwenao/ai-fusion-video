@@ -25,6 +25,7 @@ import static com.stonewu.fusion.service.supervision.ComplianceLexicon.blocked;
 @RequiredArgsConstructor
 public class ComplianceSignOffGate {
     private final ChargeLedgerService charges;
+    private final SnapshotApprovals approvals;
     private final CanvasAccessPolicy access;
     private final CanvasActorResolver actors;
     private final ProjectComplianceRoleMapper roles;
@@ -82,7 +83,18 @@ public class ComplianceSignOffGate {
     public View sign(long project, long id, Request request) {
         charges.lockDispatch();
         human();
-        var actor = actors.current();
+        return signAs(project, id, request, actors.current());
+    }
+
+    View signExternal(long project, long id, String digest, Decision decision, long user) {
+        human();
+        var row = owned(project, id);
+        var v = view(row);
+        return signAs(project, id, new Request(digest, v.complianceRulePackSha(), v.artifactDigest(),
+                v.roleCode(), v.domainCode(), decision), new CanvasActor(user, null));
+    }
+
+    private View signAs(long project, long id, Request request, CanvasActor actor) {
         var row = owned(project, id);
         var v = view(row);
         if (!authorized(project, actor.userId(), v) || !v.roleCode().equals(request.roleCode())
@@ -127,6 +139,8 @@ public class ComplianceSignOffGate {
         record.setComplianceRulePackSha(v.complianceRulePackSha());
         record.setArtifactDigest(v.artifactDigest());
         decisions.insert(record);
+        approvals.close(row, request.decision() == Decision.VETO ? null : "COMPLIANCE_REVIEW",
+                request.decision().name(), actor.userId());
         if (request.decision() == Decision.VETO) {
             row.setStatus("INVALIDATED");
             row.setInvalidationReason("COMPLIANCE_VETO");

@@ -49,7 +49,7 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Su
     @Test
     void realRecheckReplacesDegradedProjectionWithoutLosingHistoricalEvidenceOrLeakingLabels() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.29");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.30");
         String video = video(3);
         var shot = shot(f, 1, video);
         var req = new MediaPrecheckService.PrecheckRequest(f.project(), "shot", shot.getId(), video,
@@ -262,7 +262,7 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Su
         var trials = labelContext.getBean(RepresentativeTrialMapper.class);
         var work = CompletableFuture.supplyAsync(() -> labelContext.getBean(RepresentativeTrialService.class)
                 .create(f.project(), request, actor));
-        // 两个分支都已通过预占并在实际转码，随后收紧工期，覆盖最后一次回写前的停机裁决。
+        // 两路免费预演都已在转码时收紧工期。首个回写提交暂停，另一分支的代次过期不得掩盖暂停。
         await().pollInterval(Duration.ofMillis(5)).atMost(Duration.ofSeconds(20)).until(() ->
                 ProcessHandle.current().children().filter(process -> process.info().commandLine()
                         .orElse("").contains("trial-source-")).count() >= 2);

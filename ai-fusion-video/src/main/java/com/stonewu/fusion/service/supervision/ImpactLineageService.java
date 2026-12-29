@@ -53,8 +53,6 @@ import java.util.Set;
  */
 @Service
 public class ImpactLineageService {
-    @Autowired
-    private ReshootFreezeRegistry freezes;
     private static final TypeReference<List<Long>> LONG_LIST = new TypeReference<>() {
     };
 
@@ -390,12 +388,6 @@ public class ImpactLineageService {
                     .actorId(actorId)
                     .createTime(LocalDateTime.now())
                     .build());
-        }
-
-        var affectedShots = downstream.stream().filter(node -> TargetKinds.SHOT.equals(node.kind()))
-                .map(NodeKey::id).toList();
-        if (affectedShots.size() > 1) {
-            freezes.register(projectId, normalizedSource, sourceId, affectedShots);
         }
 
         // 跨阶段闭环 B：触发下游级联标脏时在同一事务发布 LINEAGE_DIRTY_PROPAGATED 事件

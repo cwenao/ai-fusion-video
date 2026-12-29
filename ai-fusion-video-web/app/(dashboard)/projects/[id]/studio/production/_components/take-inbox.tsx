@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react"
 import { GenerationReviewBadge } from "@/components/generation-review/generation-review-badge"
+import { CaptionHistory } from "./caption-history"
 import { ReceiptAction } from "./receipt-action"
 import { ManagedVideo } from "@/components/media/managed-video"
 import { Button } from "@/components/ui/button"
@@ -15,6 +16,7 @@ import { PrevisPicker, PrevisReference } from "./previs-reference"
 import { choiceRef, panel, sourceName, stateName, type Mapping, type Props, type PrevisLink, type Region, type Take } from "./types"
 
 interface InboxProps extends Props {
+  captions?: boolean
   page: number
   go: (n: number) => void
   review: () => void
@@ -144,6 +146,7 @@ function CutMap({ take, view, ...props }: InboxProps & { take: Take; view: (id: 
             onLoadedMetadata={e => measure(e.currentTarget.duration * 1000)}
             onTimeUpdate={e => move(Math.round(e.currentTarget.currentTime * 1000))} />
           <p className="text-sm">{take.sourceFrames} 帧 · {take.index.averageFrameRate} fps · {take.index.audioSampleRates.length ? take.index.audioSampleRates.join(" / ") + " Hz" : "无音轨"}</p>
+          {props.captions && <CaptionHistory take={take} api={props.api} seek={seek} />}
           {take.previs && <PrevisReference link={take.previs} />}
           {take.reviewExpected && (
             <div className="flex items-center gap-2 text-sm">

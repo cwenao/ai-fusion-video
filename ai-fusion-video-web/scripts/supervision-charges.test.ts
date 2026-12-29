@@ -26,7 +26,9 @@ test("未登录、项目经理和已核销订单不显示核销操作", () => {
   assert.equal(desk.canReconcile(undefined, "ACCEPTED"), false);
   assert.equal(desk.canReconcile(["manager"], "FROZEN_UNKNOWN_CHARGE"), false);
   assert.equal(desk.canReconcile(["admin"], "FROZEN_UNKNOWN_CHARGE"), true);
-  assert.equal(desk.canReconcile(["admin"], "SETTLED"), false);
+  assert.equal(desk.canReconcile(["admin"], "SETTLED", null), true);
+  assert.equal(desk.canReconcile(["manager"], "SETTLED", null), false);
+  assert.equal(desk.canReconcile(["admin"], "SETTLED", 17), false);
   assert.equal(desk.canReconcile(["admin"], "SUBMITTING"), false);
 });
 

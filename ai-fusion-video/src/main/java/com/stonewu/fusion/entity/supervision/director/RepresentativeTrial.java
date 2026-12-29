@@ -25,6 +25,7 @@ public class RepresentativeTrial {
     private String sourceKind;
     private Long sourceId;
     private String status;
+    private String trialMode;
     private Long approvedBy;
     private LocalDateTime createdAt;
 }

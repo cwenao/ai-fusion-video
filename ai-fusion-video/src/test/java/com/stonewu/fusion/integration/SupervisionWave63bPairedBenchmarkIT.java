@@ -116,7 +116,11 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
                 assertThat(row.getActualUnits()).isIn(null, 0);
             }
         }
-        if (pair == 1 || pair == 3 || pair == 5 || pair == 8) {
+        if (pair == 5) {
+            // 声线与调色仅执行本地滤镜，预演阶段不得创建商单，后续正式制作仍须逐笔计费。
+            assertThat(receipts).isEmpty();
+            assertThat(steps.stream().mapToLong(Attempt::units).sum()).isZero();
+        } else if (pair == 1 || pair == 3 || pair == 8) {
             assertThat(steps.stream().mapToLong(Attempt::units).sum()).isPositive();
         }
         // 账单与人工操作分别核算，防止重试、迟到产物和未知扣费在筛选最终成片时消失。
@@ -450,6 +454,7 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionPhase5IntegrationSu
                 "requestId", "voice-pair", "source", source, "representativeShotId", first.shotId(),
                 "targetVersion", first.targetVersion(), "dependencyDigest", first.dependencyDigest(),
                 "variants", List.of("LOW", "WARM"))).path("data");
+        assertThat(trial.path("trialMode").asText()).isEqualTo("LOCAL_PREVIEW");
         assertThat(trial.path("candidates").size()).isEqualTo(2);
         assertThat(trial.at("/candidates/0/durationMs")).isEqualTo(trial.at("/candidates/1/durationMs"));
         restPost(jwt(owner), base + "/decisions/" + trial.path("decisionId").asLong() + "/decide",

@@ -40,6 +40,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class DeliverySnapshotService {
     private final ChargeLedgerService charges;
+    private final SnapshotApprovals approvals;
     private final ResourceReadRepository resources;
     private final ProductionRunMapper runs;
     private final StoryboardItemMapper shots;
@@ -352,6 +353,9 @@ public class DeliverySnapshotService {
     }
 
     private void transition(DeliverySnapshot row, String state, String reason) {
+        if ("INVALIDATED".equals(state) || "SUPERSEDED".equals(state)) {
+            approvals.close(row, null, state, null);
+        }
         snapshots.update(null, Wrappers.<DeliverySnapshot>update().eq("id", row.getId())
                 .eq("status", row.getStatus()).set("status", state).set("invalidation_reason", reason));
     }
@@ -367,6 +371,7 @@ public class DeliverySnapshotService {
             transition(prior, "SUPERSEDED", "NEW_VERSION");
         }
         snapshots.insert(row);
+        approvals.request(row);
         return ticket(row);
     }
 
@@ -424,6 +429,7 @@ public class DeliverySnapshotService {
         signature.setActorId(actor);
         signature.setRoleCode("SHOWRUNNER");
         signatures.insert(signature);
+        approvals.close(row, "DELIVERY_SNAPSHOT", "SIGNED", actor);
         return ticket(row);
     }
 

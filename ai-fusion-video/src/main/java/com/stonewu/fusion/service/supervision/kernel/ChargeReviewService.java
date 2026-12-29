@@ -23,6 +23,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.util.List;
+import java.time.LocalDateTime;
 
 @Service
 @RequiredArgsConstructor
@@ -39,7 +40,16 @@ public class ChargeReviewService {
     private final AudioTaskMapper audio;
     private final CanvasJson json;
 
-    public record Detail(ChargeReservation order, ProviderSpecPricing price, List<ChargeReconciliation> audits) {
+    public record Audit(long id, long actorId, LocalDateTime createdAt, String evidence, String note, String auditJson) {
+    }
+
+    private Audit snapshot(ChargeReconciliation row) {
+        var data = json.read(row.getAuditJson(), JsonNode.class);
+        return new Audit(row.getId(), row.getActorId(), row.getCreatedAt(), data.at("/audit/evidence").textValue(),
+                data.at("/audit/note").textValue(), row.getAuditJson());
+    }
+
+    public record Detail(ChargeReservation order, ProviderSpecPricing price, List<Audit> audits) {
     }
 
     private ChargeReservation owned(long project, String key) {
@@ -58,7 +68,7 @@ public class ChargeReviewService {
                 audits.selectList(Wrappers.<ChargeReconciliation>lambdaQuery()
                         .eq(ChargeReconciliation::getProjectId, project)
                         .eq(ChargeReconciliation::getReservationId, row.getId())
-                        .orderByDesc(ChargeReconciliation::getId)));
+                        .orderByDesc(ChargeReconciliation::getId)).stream().map(this::snapshot).toList());
     }
 
     public ChargeLedgerService.Bill verify(long project, String key) {

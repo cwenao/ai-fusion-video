@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { directorApi, type Card, type Progress, type Snapshot, type Timing } from "@/lib/api/supervision-director";
 import { matchLink, selectedItem, type Task } from "@/lib/supervision-director";
 import { toastApiError } from "@/lib/api/toast-api-error";
+import { SnapshotSignoff } from "./snapshot-signoff";
+import { DecisionEvidence } from "./decision-evidence";
 import { RuleReplay } from "./rule-replay";
 
 export interface PanelProps {
@@ -59,7 +61,7 @@ export function ProgressPanel({ progress, stream }: {
 }
 
 const bridge: Record<string, string> = {
-  UNCONFIGURED: "未配置", PENDING: "待投递", DISABLED: "已停用", DELIVERED: "已送达", FAILED: "投递失败", SENDING: "投递中",
+  ESCALATED: "投递耗尽，请站内处理", UNCONFIGURED: "未配置", PENDING: "待投递", DISABLED: "已停用", DELIVERED: "已送达", FAILED: "投递失败", SENDING: "投递中",
 };
 
 function CauseCard({ card, projectId, navigate, query, data, reload }: PanelProps & { card: Card }) {
@@ -79,7 +81,7 @@ function CauseCard({ card, projectId, navigate, query, data, reload }: PanelProp
   const [units, setUnits] = useState("");
   const budget = category === "BUDGET_EXCEEDED";
   const schedule = category === "SCHEDULE_DEADLINE_BREACH";
-  const simple = !["LOCKED_OVERRIDE", "TOURNAMENT_SELECTION", "RULE", "TRIAL"].includes(category);
+  const simple = items.every(row => row.decisionId != null) && !["LOCKED_OVERRIDE", "TOURNAMENT_SELECTION", "RULE", "TRIAL", "COMPLIANCE_REVIEW", "DELIVERY_SNAPSHOT"].includes(category);
   const unpriced = items.some(row => !(Number(row.requestedBudgetUnits) > 0));
   const topUp = (amount: number | null) => amount && amount > 0 ? amount : Number(units);
   const total = items.reduce((sum, row) => sum + topUp(row.requestedBudgetUnits), 0);
@@ -110,7 +112,7 @@ function CauseCard({ card, projectId, navigate, query, data, reload }: PanelProp
     <article tabIndex={-1} ref={node} data-selected={!!focused}
       className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/30 bg-card p-4 focus-visible:ring-2 focus-visible:ring-ring data-[selected=true]:border-primary">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="break-words font-semibold">{items[0].title} · {items.length} 项</h2>
+        <h2 className="break-words font-semibold">{items.some(row => row.risk && row.risk.tier < 4) && "高危 · "}{items[0].title} · {items.length} 项</h2>
         {simple && data.overview.canManage && <div className="flex flex-wrap gap-2">
           {budget && unpriced && <label className="flex min-w-0 flex-col gap-2 text-sm">
             每项未报价待办追加单元
@@ -145,6 +147,9 @@ function CauseCard({ card, projectId, navigate, query, data, reload }: PanelProp
               {row.title} · {row.targetKind} #{row.targetId} · v{row.targetVersion ?? "—"}
             </a>
             <span title={row.dependencyDigest ?? undefined}>{row.dependencyDigest?.slice(0, 12) ?? "—"}</span>
+            <DecisionEvidence row={row} project={projectId} />
+            {row.targetKind === "deliverySnapshot" && <SnapshotSignoff project={projectId} row={row}
+              reload={reload} manage={data.overview.canManage} compliance={category === "COMPLIANCE_REVIEW"} />}
             {row.orcaStatus && <span>Orca L3 · {bridge[row.orcaStatus]}</span>}
             {row.sessionId && <Button variant="outline" onClick={() => navigate("review", fields)}>对比代表镜</Button>}
             {category === "LOCKED_OVERRIDE" && <Button variant="outline" onClick={() => navigate("review", fields)}>查看锁稿目标</Button>}

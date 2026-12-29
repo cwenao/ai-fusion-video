@@ -185,6 +185,16 @@ public class Phase4bSupervisionController {
         return CommonResult.success(executiveService.dryRunDirectorDirective(projectId, req));
     }
 
+    public record ConfirmDirective(ExecutiveBriefAndDirectiveService.DryRunDirectiveRequest request, String previewDigest) {
+    }
+
+    @PostMapping("/directives/drafts")
+    public CommonResult<ExecutiveBriefAndDirectiveService.DirectiveView> saveDirective(
+            @PathVariable Long projectId, @RequestBody ConfirmDirective req) {
+        access.requireProjectEditor(projectId, actors.current());
+        return CommonResult.success(executiveService.confirmDirective(projectId, req.request(), req.previewDigest()));
+    }
+
     @Operation(summary = "单事务批量执行全局导演手令（撞锁须显式确认破锁）")
     @PostMapping("/directives/execute")
     public CommonResult<ExecutiveBriefAndDirectiveService.DirectiveView> executeDirective(

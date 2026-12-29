@@ -1,14 +1,15 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import { getApiBaseUrl } from "@/lib/runtime-config";
 import { readAuthSession, refreshAuthSession } from "@/lib/api/refresh-session";
-import { consumeEvents, reconnectDelay } from "@/lib/supervision-director";
+import { consumeEvents, reconnectDelay, projectCursor } from "@/lib/supervision-director";
 
 export function useSupervisionEventStream(projectId: number, reload: () => Promise<void>) {
   const refresh = useEffectEvent(reload);
   const [stream, setStream] = useState({ state: "连接中", cursor: "0" });
   useEffect(() => {
     const consumerId = "desk-" + crypto.randomUUID();
-    let cursor = "0";
+    const saved = projectCursor(sessionStorage, projectId);
+    let cursor = saved.read();
     let retries = 0;
     let timer: number;
     const controller = new AbortController();
@@ -23,7 +24,7 @@ export function useSupervisionEventStream(projectId: number, reload: () => Promi
         const url = `${getApiBaseUrl()}/api/projects/${projectId}/supervision/phase2b/events/stream?${query}`;
         const response = await fetch(url, {
           redirect: "error", cache: "no-store", signal,
-          headers: { Authorization: "Bearer " + session.accessToken, Accept: "text/event-stream" },
+          headers: { "Last-Event-ID": cursor, Authorization: "Bearer " + session.accessToken, Accept: "text/event-stream" },
         });
         if (response.status === 401) {
           await refreshAuthSession(session.accessToken, session.userId);
@@ -39,6 +40,7 @@ export function useSupervisionEventStream(projectId: number, reload: () => Promi
           }
           await refresh();
           if (!signal.aborted) {
+            saved.commit(next);
             cursor = next;
             retries = 0;
             setStream({ state: "已连接", cursor });

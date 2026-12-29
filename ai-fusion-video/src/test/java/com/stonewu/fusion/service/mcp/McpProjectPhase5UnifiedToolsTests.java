@@ -77,7 +77,7 @@ class McpProjectPhase5UnifiedToolsTests {
                 .results().map(match -> match.group(1)).collect(Collectors.toSet());
         assertThat(documented).containsAll(supervision);
         var events = Phase2bEventTypes.ALL;
-        assertThat(events).hasSize(29).contains("MEDIA_GENERATION_TERMINAL", "DISPATCH_PLAN_SETTLED", "SCRIPT_IR_LOCKED_AND_DERIVED",
+        assertThat(events).hasSize(31).contains("EXTERNAL_DELIVERY_STATUS_CHANGED", "EXTERNAL_DELIVERY_ESCALATED", "MEDIA_GENERATION_TERMINAL", "DISPATCH_PLAN_SETTLED", "SCRIPT_IR_LOCKED_AND_DERIVED",
                 "PROVIDER_GATEWAY_FAILOVER_OR_SANITIZED", "ATTENTION_TRIAGE_DECIDED", "SEASON_CANON_HANDOVER_COMPLETED");
         assertThat(documented).containsAll(events);
         for (var tool : Set.of(McpProjectTool.EVENT_SUBSCRIPTION_UPSERT, McpProjectTool.EVENT_OUTBOX_PULL)) {

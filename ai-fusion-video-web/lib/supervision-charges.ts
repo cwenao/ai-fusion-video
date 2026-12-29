@@ -22,8 +22,9 @@ export function chargeQuery(status: string, targetKey: string, beforeId?: number
   return query.toString();
 }
 
-export function canReconcile(roles: string[] | undefined, status: string) {
-  return Boolean(roles?.includes("admin")) && ["FROZEN_UNKNOWN_CHARGE", "ACCEPTED"].includes(status);
+export function canReconcile(roles: string[] | undefined, status: string, reviewedBy?: number | null) {
+  return Boolean(roles?.includes("admin")) && (["FROZEN_UNKNOWN_CHARGE", "ACCEPTED"].includes(status)
+    || status === "SETTLED" && reviewedBy === null);
 }
 
 export interface Bill {

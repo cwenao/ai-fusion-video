@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.director.ExternalDeliveryMapper">
+    <select id="due" resultType="long">
+        SELECT x.id FROM afv_external_delivery x
+        JOIN afv_orca_channel c ON c.project_id=x.project_id AND c.enabled=TRUE
+        JOIN afv_decision_inbox d ON d.id=x.decision_id AND d.project_id=x.project_id
+          AND d.version=x.decision_version AND d.status='PENDING'
+        WHERE x.channel_key='ORCA' AND (
+          (x.status='FAILED' AND (x.next_retry_at IS NULL OR x.next_retry_at &lt;= NOW(6)))
+          OR (x.status='SENDING' AND COALESCE(x.sending_started_at,x.created_at) &lt;= NOW(6) - INTERVAL 5 MINUTE))
+        ORDER BY COALESCE(x.next_retry_at,x.sending_started_at,x.created_at), x.id LIMIT 32
+    </select>
+</mapper>

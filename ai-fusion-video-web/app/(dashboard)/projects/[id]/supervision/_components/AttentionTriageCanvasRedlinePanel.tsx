@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supervisionPhase5bApi as api, type Box, type Decision, type Defect, type Overview, type RedPreview, type ReviewShot } from "@/lib/api/supervision-phase5b";
 import { decisionLabels, defectLabels, normalizedBox, redlineLocked, strategyLabels, type Point } from "@/lib/supervision-phase5b-helpers";
-import { directorApi, type DecisionLink, type Target } from "@/lib/api/supervision-director";
+import { directorApi, type DecisionLink, type Target, type ImpactPreview } from "@/lib/api/supervision-director";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import { StudioPicker, useStudioOverview } from "./phase5b-controls";
 
@@ -33,6 +33,7 @@ function RedlinePlayer({ shot, preview, disabled, locked, compile, projectId, ta
   const [expires, setExpires] = useState(0);
   const [seconds, setSeconds] = useState(0);
   const [issuing, setIssuing] = useState(false);
+  const [impact, setImpact] = useState<ImpactPreview>();
   const [requested, setRequested] = useState(false);
   const mounted = useRef(false);
   const blocked = locked && !seconds;
@@ -70,13 +71,20 @@ function RedlinePlayer({ shot, preview, disabled, locked, compile, projectId, ta
         setRequested(true);
         return;
       }
-      const grant = await directorApi(projectId).issue(target, existing);
+      const request = { ...target, decisionId: existing?.decisionId, decisionVersion: existing?.decisionVersion };
+      if (!impact) {
+        setImpact(await directorApi(projectId).preview(request));
+        return;
+      }
+      const { overrideToken: grant } = await directorApi(projectId).confirm(request, impact.previewDigest);
+      setImpact(undefined);
       if (mounted.current && deadline > Date.now()) {
         token.current = grant;
         setExpires(deadline);
         setSeconds(Math.ceil((deadline - Date.now()) / 1000));
       }
     } catch (error) {
+      setImpact(undefined);
       toastApiError(error, "签发失败，请刷新后重试");
     } finally {
       setIssuing(false);
@@ -111,6 +119,13 @@ function RedlinePlayer({ shot, preview, disabled, locked, compile, projectId, ta
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
+      {impact && <section className="flex flex-col gap-2 break-all rounded-lg border border-border/20 bg-background/70 p-3 text-sm">
+        <strong>最小重拍集 · {impact.affectedShots.map(row => "#" + row.shotId).join("、") || "无"}</strong>
+        <p>失效签名 · {impact.invalidatedSignatures.join("、") || "无"}</p>
+        <p>增量 {impact.incrementalUnits} 点 · 预计交付 {impact.projectedCompletionAt ?? "—"}</p>
+        <p>依赖摘要 {impact.dependencyDigest}</p>
+        <p>试算摘要 {impact.previewDigest}</p>
+      </section>}
       <div className="grid min-w-0 gap-3 md:grid-cols-2">
         <figure className="flex min-w-0 flex-col gap-2">
           <figcaption className="text-sm">原片 · 镜头 #{shot.shotId}</figcaption>
@@ -175,7 +190,7 @@ function RedlinePlayer({ shot, preview, disabled, locked, compile, projectId, ta
                 : !canManage ? <span>请由管理员或总导演签发并提交。</span>
                 : seconds > 0 ? <span role="timer">剩余 {seconds} 秒</span>
                 : <Button variant="outline" disabled={issuing || disabled} onClick={issue}>
-                  {issuing ? "签发中…" : "申请并签发单次覆写令"}
+                  {issuing ? "处理中…" : impact ? "确认单次破锁" : "试算破锁影响"}
                 </Button>}
             </div>
           )}

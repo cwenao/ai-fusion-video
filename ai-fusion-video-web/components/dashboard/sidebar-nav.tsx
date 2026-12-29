@@ -41,6 +41,7 @@ const dashboardItems: SidebarItem[] = [
 ];
 
 const projectListItems: SidebarItem[] = [
+  { key: "fleet", label: "组合监督台", icon: LayoutDashboard, href: "/supervision/fleet", iconColor: "text-primary" },
   { key: "list", label: "项目列表", icon: FolderKanban, href: "/projects", iconColor: "text-purple-400" },
 ];
 
@@ -138,7 +139,7 @@ export function SidebarNav({
   } else if (pathname.startsWith("/dashboard")) {
     sectionTitle = "仪表盘";
     items = dashboardItems;
-  } else if (pathname.startsWith("/projects")) {
+  } else if (pathname.startsWith("/projects") || pathname.startsWith("/supervision/fleet")) {
     sectionTitle = "项目";
     items = projectListItems;
   } else if (pathname.startsWith("/assets")) {

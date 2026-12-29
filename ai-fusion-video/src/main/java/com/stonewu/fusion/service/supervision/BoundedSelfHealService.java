@@ -400,7 +400,8 @@ public class BoundedSelfHealService {
         row.setStatus(reason);
         var request = new DecisionInboxService.SubmitDecisionRequest("EXCEPTION_ESCALATION", "REWORK_LIMIT",
                 "镜头修复待裁决", reason + " " + row.getFaultCode(), TargetKinds.SHOT, row.getShotId(), List.of(),
-                Map.of("candidateId", row.getId(), "faultCode", row.getFaultCode(), "beforeAfterComparison", json.read(row.getComparisonJson(), Map.class)),
+                Map.of("candidateId", row.getId(), "faultCode", row.getFaultCode(),
+                        "evidenceGrade", row.getEvidenceGrade(), "beforeAfterComparison", json.read(row.getComparisonJson(), Map.class)),
                 "SYSTEM", null, false);
         row.setDecisionId(decisions.submit(row.getProjectId(), request, actor.userId()).id());
         candidates.updateById(row);

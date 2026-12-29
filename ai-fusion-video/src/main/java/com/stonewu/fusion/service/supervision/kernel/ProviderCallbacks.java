@@ -35,9 +35,9 @@ public class ProviderCallbacks {
     public record Notice(String callbackId, String submissionKey, ChargeLedgerService.Bill bill) {
     }
 
-    public Notice verify(String provider, long timestamp, String signature, String raw) {
+    public Notice verify(String provider, Long timestamp, String signature, String raw) {
         long now = Instant.now().getEpochSecond();
-        if (!provider.matches("api-[1-9][0-9]{0,18}") || timestamp < now - 300 || timestamp > now + 300
+        if (timestamp == null || signature == null || !provider.matches("api-[1-9][0-9]{0,18}") || timestamp < now - 300 || timestamp > now + 300
                 || raw.length() > 16384 || !signature.matches("sha256=[0-9a-f]{64}")) {
             throw denied();
         }
