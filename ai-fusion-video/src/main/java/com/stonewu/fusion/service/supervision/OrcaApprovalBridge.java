@@ -346,7 +346,8 @@ public class OrcaApprovalBridge {
         card.put("evidenceGrade", DecisionRisk.grade(data).startsWith("REAL") ? "REAL" : "DEGRADED");
         card.put("costImpact", risk.costImpact());
         card.put("summary", card.get("risk"));
-        card.put("selfHealAttemptCount", row.getTargetId() == null ? 0 : candidates.selectCount(
+        card.put("selfHealAttemptCount", !TargetKinds.SHOT.equals(row.getTargetKind()) || row.getTargetId() == null
+                ? 0 : candidates.selectCount(
                 Wrappers.<SelfHealCandidate>lambdaQuery().eq(SelfHealCandidate::getProjectId, row.getProjectId())
                         .eq(SelfHealCandidate::getShotId, row.getTargetId()).isNotNull(SelfHealCandidate::getAttempt)));
         var image = sheets.thumbnail(row);

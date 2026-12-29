@@ -16,7 +16,7 @@ public record DecisionRisk(int tier, long costImpact, int affectedCount, Long sl
                 + data.path("errorCode").asText() + " " + data.path("status").asText();
         int tier = codes.contains("COMPLIANCE_VETO") || codes.contains("CSO_VETO") || codes.contains("LEGAL_BLOCK") || codes.contains("COMPLIANCE_REVIEW") || codes.contains("CSO_REVIEW")
                 ? 0 : codes.contains("FROZEN_UNKNOWN_CHARGE") ? 1
-                : grade(data).equals("DEGRADED") ? 2 : "ESCALATED".equals(state) ? 3 : 4;
+                : codes.contains("DEGRADED") || grade(data).equals("DEGRADED") ? 2 : "ESCALATED".equals(state) ? 3 : 4;
         long amount = data.path("costImpact").asLong(data.path("potentialLossUnits")
                 .asLong(Objects.requireNonNullElse(row.getRequestedBudgetUnits(), 0)));
         return new DecisionRisk(tier, Math.max(0, amount), Math.max(count, data.path("affectedShotIds").size()), slack);

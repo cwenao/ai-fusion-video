@@ -9,7 +9,8 @@
           AND (d.decision_action IS NULL OR d.decision_action NOT IN ('GRANT_OVERRIDE','UNLOCK'))
           AND d.category != 'LOCKED_OVERRIDE'
           AND LOWER(COALESCE(d.evidence_json, '')) NOT REGEXP 'override[-_]?token|locked_override|grant_override|forceunlock|canvas_redline'
-          AND (d.category IN ('FORMAL_ADMISSION','AESTHETIC_REVIEW','COMPLIANCE_REVIEW','CSO_REVIEW',
+          AND (d.category IN ('ANIMATIC_PRE_VIZ','TABLE_READ','ASSET_LOOKDEV',
+               'FORMAL_ADMISSION','AESTHETIC_REVIEW','COMPLIANCE_REVIEW','CSO_REVIEW',
                'DELIVERY_SNAPSHOT','STOP_LOSS','BUDGET_EXCEEDED','SCHEDULE_DEADLINE_BREACH','TOURNAMENT_SELECTION')
                OR (d.category = 'REWORK_LIMIT' AND EXISTS (
                    SELECT 1 FROM afv_self_heal_candidate h WHERE h.project_id = d.project_id AND h.decision_id = d.id))

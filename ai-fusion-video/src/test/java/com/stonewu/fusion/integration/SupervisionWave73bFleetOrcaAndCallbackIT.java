@@ -59,6 +59,8 @@ class SupervisionWave73bFleetOrcaAndCallbackIT extends SupervisionWave72Support 
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as(response.body()).isEqualTo(403);
         assertThat(response.body()).contains("供应商回调校验失败");
+        var empty = HttpRequest.newBuilder(request.uri()).POST(HttpRequest.BodyPublishers.noBody()).build();
+        assertThat(HttpClient.newHttpClient().send(empty, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(403);
         assertThat(receipts.selectCount(null)).isEqualTo(before);
         var missing = rawRequest(jwt(owner), "GET", "/api/production/v1/projects/" + f.project()
                 + "/editor-objects/123/content", Map.of());

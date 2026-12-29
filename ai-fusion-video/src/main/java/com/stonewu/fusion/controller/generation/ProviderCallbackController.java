@@ -13,8 +13,8 @@ public class ProviderCallbackController {
 
     @PostMapping("/api/generation/callbacks/{provider}")
     public CommonResult<Boolean> callback(@PathVariable String provider, @RequestHeader(value = "X-Fusion-Timestamp", required = false) Long timestamp,
-            @RequestHeader(value = "X-Fusion-Signature", required = false) String signature, @RequestBody byte[] raw) {
-        var notice = callbacks.verify(provider, timestamp, signature, new String(raw, StandardCharsets.UTF_8));
+            @RequestHeader(value = "X-Fusion-Signature", required = false) String signature, @RequestBody(required = false) byte[] raw) {
+        var notice = callbacks.verify(provider, timestamp, signature, raw == null ? "" : new String(raw, StandardCharsets.UTF_8));
         return CommonResult.success(callbacks.accept(provider, notice));
     }
 }

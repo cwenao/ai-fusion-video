@@ -217,7 +217,7 @@ public class RepresentativeTrialService {
                         tasks.add(CompletableFuture.runAsync(() -> render(trial, path, actor,
                                 variants.get(index), index, constraints), pool));
                     }
-                    CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new)).join();
+                    awaitRenders(tasks);
                 }
             }
             EpochTransaction.commit(tx(), () -> {
@@ -251,6 +251,21 @@ public class RepresentativeTrialService {
             media.deleteQuietly(source);
         }
         return compare(project, trial.getSessionId());
+    }
+
+    private void awaitRenders(List<CompletableFuture<Void>> tasks) {
+        try {
+            CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new)).join();
+        } catch (CompletionException failure) {
+            // 首个提交停机的分支会切换代次。其余分支随后可能因代次过期退出，
+            // allOf 报告的异常取决于列表次序，必须优先向调用方返回已提交的停机。
+            for (var task : tasks) {
+                if (task.isCompletedExceptionally() && task.exceptionNow() instanceof RunEpochService.Held held) {
+                    throw held;
+                }
+            }
+            throw failure;
+        }
     }
 
     private RepresentativeTrial register(long project, Request input, CanvasActor actor, int count,

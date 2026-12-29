@@ -3,6 +3,8 @@ package com.stonewu.fusion.service.supervision;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.supervision.DeliverySignoff;
+import com.stonewu.fusion.entity.supervision.ComplianceDecision;
+import com.stonewu.fusion.mapper.supervision.ComplianceDecisionMapper;
 import com.stonewu.fusion.entity.supervision.DeliverySnapshot;
 import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
 import com.stonewu.fusion.mapper.supervision.DeliverySignoffMapper;
@@ -31,6 +33,7 @@ public class OverridePreviewService {
     private final Phase2bOwnershipValidator ownership;
     private final DeliverySnapshotMapper snapshots;
     private final DeliverySignoffMapper signs;
+    private final ComplianceDecisionMapper compliance;
     private final BudgetObservabilityService budgets;
     private final DirectorDeskService desk;
     private final ShotTierRoutingPlanMapper routes;
@@ -79,10 +82,15 @@ public class OverridePreviewService {
         }
         affected.sort(Comparator.comparingLong(Shot::shotId));
         for (var snapshot : snapshots.selectList(Wrappers.<DeliverySnapshot>lambdaQuery()
-                .eq(DeliverySnapshot::getProjectId, project).ne(DeliverySnapshot::getStatus, "INVALIDATED"))) {
+                .eq(DeliverySnapshot::getProjectId, project).in(DeliverySnapshot::getStatus, "FROZEN", "DELIVERED"))) {
             var targets = json.read(snapshot.getShotTargetsJson(), JsonNode.class).path("targets");
             if (targets.findValues("shotId").stream().noneMatch(t -> ids.contains(t.asLong()))) {
                 continue;
+            }
+            for (var approval : compliance.selectList(Wrappers.<ComplianceDecision>lambdaQuery()
+                    .eq(ComplianceDecision::getDeliverySnapshotId, snapshot.getId())
+                    .eq(ComplianceDecision::getDecision, "APPROVE"))) {
+                signatures.add("合规签署 #" + approval.getId() + " · " + approval.getRoleCode());
             }
             for (var sign : signs.selectList(Wrappers.<DeliverySignoff>lambdaQuery()
                     .eq(DeliverySignoff::getDeliverySnapshotId, snapshot.getId()))) {
