@@ -1,5 +1,11 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.security.SecurityUserDetails;
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
+import com.stonewu.fusion.service.system.UserService;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import com.stonewu.fusion.service.supervision.CommercialAdmission;
 import com.stonewu.fusion.service.supervision.ComplianceSignOffGate;
 import com.stonewu.fusion.service.supervision.ComplianceVideo;
@@ -84,6 +90,9 @@ class MediaJobIT extends MediaResourceTestContext {
     static Path musicFile;
 
     @BeforeAll static void services() throws Exception {
+        var administrators = mock(UserService.class);
+        when(administrators.isAdmin(OWNER.userId())).thenReturn(true);
+        context.getBeanFactory().registerSingleton("userService", administrators);
         configs = mock(ApiConfigService.class);
         sonilo = mock(SoniloAudioClient.class);
         fetcher = mock(ProviderMediaFetcher.class);
@@ -124,7 +133,28 @@ class MediaJobIT extends MediaResourceTestContext {
         silentMedia = intake.result(silentFile, "silent.mp4", "video/mp4", id(), 71L, USER).id();
         audioMedia = intake.result(withAudio, "with-audio.mp4", "video/mp4", id(), 71L, USER).id();
     }
-    @BeforeEach void cleanJobs() {
+    private void reconcile(String key) {
+        var details = new SecurityUserDetails(OWNER.userId(), "核账员", null, 1, null, List.of());
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(details, null, details.getAuthorities()));
+        try {
+            var bill = new ChargeLedgerService.Bill("local-" + key, 0, "FAILED_ZERO");
+            var audit = new ChargeLedgerService.Reconciliation(bill, "回环音轨零扣回执", "管理员复核");
+            var row = context.getBean(ChargeLedgerService.class).reconcile(71, key, audit,
+                    new ExecutionPrincipal(OWNER.userId(), null, null));
+            assertThat(row.getReviewedBy()).isEqualTo(OWNER.userId());
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @BeforeEach
+    void cleanJobs() {
+        // 用例共用 71 号项目，先按真实核销路径关闭前例遗留的冻结单，避免污染无关分集。
+        var ledger = context.getBean(ChargeLedgerService.class);
+        for (var order : ledger.recent(71, null, ChargeLedgerService.UNKNOWN, null)) {
+            reconcile(order.getSubmissionKey());
+        }
         jdbc.update("UPDATE afv_media_job SET status = 'FAILED' WHERE status IN ('QUEUED','RUNNING','WAITING')");
         jdbc.update("UPDATE afv_episode_audio_job SET permit_held = FALSE");
         context.getBean(EpisodeBgmProperties.class).setSfxEnabled(false);
@@ -522,9 +552,11 @@ class MediaJobIT extends MediaResourceTestContext {
         verify(sonilo, times(1)).tryQueryTask(config, "saved-response");
     }
 
-    @Test void queryFailuresContinueUntilDeadlineThenReleaseCapacityWithoutReposting() {
+    @Test
+    void queryFailuresContinueUntilDeadlineThenReleaseCapacityWithoutReposting() {
         var config = enableBgm();
-        String id = compose.submitCompose(episode(false).episode(), 0, id(), USER, true);
+        var fixture = episode(false);
+        String id = compose.submitCompose(fixture.episode(), 0, id(), USER, true);
         when(sonilo.submitMusicTask(eq(config), any(), any())).thenReturn("query-failed");
         when(sonilo.tryQueryTask(config, "query-failed")).thenThrow(new IllegalStateException("模拟查询失败"));
         for (int index = 0; index < 9; index++) {
@@ -537,6 +569,15 @@ class MediaJobIT extends MediaResourceTestContext {
         worker.runOne();
         assertThat(jobs.get(id).status()).isEqualTo("UNKNOWN_SUBMISSION");
         assertThat(audio.reserved(id)).isFalse();
+        int version = context.getBean(ResourceQueryService.class)
+                .get(CanvasValueType.STORYBOARD_EPISODE, fixture.episode(), OWNER).header().version();
+        assertThatThrownBy(() -> compose.submitCompose(fixture.episode(), version, id(), USER, false))
+                .isInstanceOf(SupervisionException.class).extracting("errorCode").isEqualTo(ChargeLedgerService.UNKNOWN);
+        reconcile(id + "-music");
+        String next = compose.submitCompose(fixture.episode(), version, id(), USER, false);
+        worker.runOne();
+        assertThat(jobs.get(next).status()).isEqualTo("SUCCEEDED");
+        assertThat(jobs.get(id).status()).isEqualTo("UNKNOWN_SUBMISSION");
         verify(sonilo, times(1)).submitMusicTask(eq(config), any(), any());
         verify(sonilo, times(9)).tryQueryTask(config, "query-failed");
     }
