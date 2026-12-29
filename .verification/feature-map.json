@@ -1,0 +1,88 @@
+{
+  "schema": "feature-map.v1",
+  "project": "ai-fusion-video",
+  "expand_on_unmapped": true,
+  "forbid_zero_scenario_pass": true,
+  "shared_core_paths": [
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/DeliverySnapshotService.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/ComplianceSignOffGate.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/BusinessIntentLedger.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/kernel/ChargeLedgerService.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectTools.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProject*Schemas.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpSkillRegistry.java",
+    ".agents/skills/fusion-multi-model-orchestration/SKILL.md",
+    "ai-fusion-video/src/main/resources/db/migration/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/substrate/v1/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/security/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/common/security/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectCredentials.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/project/ProjectMembership*.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/team/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/canvas/CanvasAccessPolicy.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/**/*Access*.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/repository/canvas/CanvasAccessRepository.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/mapper/canvas/CanvasAccessMapper.java",
+    "ai-fusion-video/src/test/java/com/stonewu/fusion/service/mcp/Mcp*Tests.java",
+    "ai-fusion-video/src/test/java/com/stonewu/fusion/service/mcp/McpSkillRegistrySyncTest.java",
+    "ai-fusion-video/src/test/java/com/stonewu/fusion/substrate/v1/**",
+    "ai-fusion-video/src/test/resources/yinghuo-substrate/**",
+    "ai-fusion-video/pom.xml",
+    "ai-fusion-video/mvnw",
+    "ai-fusion-video/.mvn/**",
+    ".verification/**",
+    "scripts/verify-ai-fusion-video",
+    "scripts/test-verify-ai-fusion-video.py",
+    ".github/workflows/ci-verify.yml",
+    "ai-fusion-video/src/test/java/com/stonewu/fusion/architecture/ArchitectureBoundaryTest.java"
+  ],
+  "always": {
+    "architecture-boundaries": "ArchitectureBoundaryTest",
+    "migration-naming": "FlywayMigrationNamingTests"
+  },
+  "features": [
+    {
+      "id": "afv-signoff-snapshot-approval",
+      "goal": "按冻结摘要完成单签和双签，重复回调 REPLAY，内容变动后 REJECTED_STALE",
+      "paths": [
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/*SignOff*.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/supervision/DeliverySnapshot.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/CrossProjectSignOffContractIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SubstrateV1ProductionWiringIT.java"
+      ],
+      "assertions": {
+        "signoff-snapshot-approval": "CrossProjectSignOffContractIT",
+        "signoff-stale-replay": "SubstrateV1ProductionWiringIT",
+        "substrate-conformance": "SubstrateV1ConformanceTest"
+      }
+    },
+    {
+      "id": "afv-billing-freeze-unknown",
+      "goal": "未知扣费结果进入 PENDING_RECONCILE，保留意图占位和扣费冻结，禁止二次派发",
+      "paths": [
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/kernel/**",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/supervision/BusinessIntent.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave71aProtocolAndIntentLedgerIT.java"
+      ],
+      "assertions": {
+        "billing-freeze-readonly": "SupervisionWave71aProtocolAndIntentLedgerIT#unknownOutcomeFreezesBothLedgersAndNeverPostsTwice",
+        "substrate-conformance": "SubstrateV1ConformanceTest"
+      }
+    },
+    {
+      "id": "afv-mcp-project-workflow",
+      "goal": "工具发现与技能目录同步，凭证撤销、跨项目和跨团队访问均被拦截",
+      "paths": [
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/**",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/controller/project/**",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/ObjectAuthorizationIT.java"
+      ],
+      "assertions": {
+        "mcp-schemas": "McpProjectToolSchemasTests",
+        "mcp-skill-sync": "McpSkillRegistrySyncTest",
+        "mcp-auth": "McpProjectCredentialsTests",
+        "object-authorization": "ObjectAuthorizationIT"
+      }
+    }
+  ]
+}
