@@ -302,7 +302,9 @@ class McpProjectTools {
         Long projectId = null;
         String requestId = null;
         try {
-            if (tool == McpProjectTool.ATTENTION_TRIAGE_DECIDE || tool == McpProjectTool.EXECUTIVE_BRIEF_CHOOSE_OPTION) {
+            if (tool == McpProjectTool.ATTENTION_TRIAGE_DECIDE || tool == McpProjectTool.EXECUTIVE_BRIEF_CHOOSE_OPTION
+                    || (tool == McpProjectTool.CRITIQUE_RULE_QUERY || tool == McpProjectTool.CRITIQUE_RULE_DRAFT)
+                    && List.of("ACTIVATE", "REVOKE").contains(McpFacet.norm(args.path("action").asText()))) {
                 throw new McpProjectFailure(403, "HUMAN_APPROVAL_REQUIRED", "请由管理员在站内审批", Map.of());
             }
             var contract = schemas.contract(tool);
@@ -602,7 +604,8 @@ class McpProjectTools {
             // END PHASE 5A
             // BEGIN PHASE 5B
             case ATTENTION_TRIAGE_BUILD, ATTENTION_TRIAGE_DECIDE, CANVAS_REDLINE_TO_PRESCRIPTION,
-                 STUDIO_IP_VAULT_PROMOTE, STUDIO_IP_VAULT_FORK, SEASON_CANON_HANDOVER, PHASE5B_OVERVIEW_GET ->
+                 STUDIO_IP_VAULT_PROMOTE, STUDIO_IP_VAULT_FORK, SEASON_CANON_HANDOVER, PHASE5B_OVERVIEW_GET,
+                 CRITIQUE_RULE_QUERY, CRITIQUE_RULE_DRAFT ->
                     Outcome.read(phase5bSupervision.execute(tool, grant, args));
             // END PHASE 5B
         };

@@ -59,7 +59,7 @@ class SupervisionWave72cCommercialResilienceIT extends Wave71bSandbox {
     @Test
     void commercialLoop() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.28");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.29");
         operations();
         traffic();
         speechRoutes();

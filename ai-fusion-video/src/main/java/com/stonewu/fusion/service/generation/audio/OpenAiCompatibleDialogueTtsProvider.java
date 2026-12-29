@@ -37,6 +37,9 @@ record OpenAiCompatibleDialogueTtsProvider(CanvasJson json) implements DialogueT
         }
         var body = new JSONObject().set("model", model.getCode()).set("input", input.text())
                 .set("voice", input.voice()).set("response_format", "wav");
+        if (input.directorInstructions() != null && !input.directorInstructions().isEmpty()) {
+            body.set("instructions", String.join("\n", input.directorInstructions()));
+        }
         if (input.speechRate() != null) {
             body.set("speed", input.speechRate());
         }

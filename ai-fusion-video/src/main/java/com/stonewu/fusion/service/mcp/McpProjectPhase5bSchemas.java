@@ -16,7 +16,8 @@ final class McpProjectPhase5bSchemas {
     static boolean handles(McpProjectTool tool) {
         return switch (tool) {
             case ATTENTION_TRIAGE_BUILD, ATTENTION_TRIAGE_DECIDE, CANVAS_REDLINE_TO_PRESCRIPTION,
-                 STUDIO_IP_VAULT_PROMOTE, STUDIO_IP_VAULT_FORK, SEASON_CANON_HANDOVER, PHASE5B_OVERVIEW_GET -> true;
+                 STUDIO_IP_VAULT_PROMOTE, STUDIO_IP_VAULT_FORK, SEASON_CANON_HANDOVER, PHASE5B_OVERVIEW_GET,
+                 CRITIQUE_RULE_QUERY, CRITIQUE_RULE_DRAFT -> true;
             default -> false;
         };
     }
@@ -27,6 +28,32 @@ final class McpProjectPhase5bSchemas {
             params.put("dispatchId", Map.of("type", "string", "minLength", 1, "maxLength", 128));
         }
         switch (tool) {
+            case CRITIQUE_RULE_QUERY -> {
+                params.put("action", Map.of("type", "string", "enum", List.of("LIST", "GET", "REPLAY", "COMPLIANCE_STATS")));
+                params.put("ruleId", ID);
+                params.put("episodeId", ID);
+                params.put("characterId", ID);
+                required.add("action");
+            }
+            case CRITIQUE_RULE_DRAFT -> {
+                params.put("sourceKind", Map.of("type", "string", "enum", List.of("CANVAS_REDLINE", "SCREENING_NOTE")));
+                params.put("sourceId", ID);
+                params.put("constraintText", Map.of("type", "string", "minLength", 1));
+                for (var name : List.of("positiveExamples", "negativeExamples")) {
+                    params.put(name, Map.of("type", "array", "minItems", 1, "items", Map.of("type", "string")));
+                }
+                for (var name : List.of("characterIds", "sceneIds")) {
+                    params.put(name, Map.of("type", "array", "items", ID, "uniqueItems", true));
+                }
+                params.put("effectiveFromEpisode", Map.of("type", "integer", "minimum", 1));
+                params.put("effectiveToEpisode", Map.of("type", "integer", "minimum", 1));
+                params.put("priorityTier", Map.of("type", "string", "enum",
+                        List.of("HARD_COMPLIANCE", "CANON_FACT", "STYLE_PREFERENCE")));
+                params.put("priorityWeight", Map.of("type", "integer"));
+                params.put("conflictGroupKey", Map.of("type", "string", "maxLength", 96));
+                required.addAll(List.of("sourceKind", "sourceId", "constraintText", "positiveExamples",
+                        "negativeExamples", "characterIds", "sceneIds", "effectiveFromEpisode", "effectiveToEpisode"));
+            }
             case PHASE5B_OVERVIEW_GET -> params.put("episodeId", ID);
             case ATTENTION_TRIAGE_BUILD -> {
                 params.put("episodeId", ID);

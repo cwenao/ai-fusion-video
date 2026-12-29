@@ -18,6 +18,8 @@ import com.stonewu.fusion.mapper.supervision.phase4a.*;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.generation.audio.AudioTaskData;
 import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -38,8 +40,51 @@ public class ShotExecutionCompiler {
     private final ShotExecutionCompileMapper records;
     private final CritiqueRulePromotionService rules;
     private final CanvasJson json;
+    private final CritiqueObservations observations;
+    private final ChargeLedgerService charges;
 
-    public record Constraint(String code, String label) {
+    public record Constraint(String code, String label, Long ruleId, List<Long> characters) {
+        public Constraint(String code, String label) {
+            this(code, label, null, List.of());
+        }
+    }
+
+    public List<Constraint> directives(long project, long shot) {
+        return rules.effective(project, shot).stream().map(rule -> new Constraint("RULE_" + rule.getId(),
+                CritiqueRuleResolver.instruction(rule), rule.getId(),
+                List.copyOf(assetIds(rule.getCharacterIdsJson())))).toList();
+    }
+
+    public record AssetPlan(List<CritiqueRulePromotionService.AssetScope> scopes, String digest) {
+        public String apply(String prompt) {
+            if (scopes.isEmpty()) {
+                return prompt;
+            }
+            if (prompt == null || prompt.isBlank()) {
+                throw SupervisionException.invalid("请填写资产提示词");
+            }
+            return prompt + "\n【导演约束】\n" + String.join("\n", scopes.stream()
+                    .map(s -> CritiqueRuleResolver.instruction(s.rule())).distinct().toList());
+        }
+    }
+
+    public AssetPlan asset(long project, long item) {
+        var scopes = rules.forAsset(project, item);
+        return new AssetPlan(scopes, json.hash(List.of(project, item, scopes)));
+    }
+
+    public void recordAsset(AssetPlan plan, long item) {
+        observations.asset(plan, item);
+    }
+
+    @Transactional
+    public void review(long project, long shot, String expectedDigest, String purpose, Map<String, Object> metrics) {
+        charges.lockDispatch();
+        var current = compile(project, shot, false);
+        if (!current.compiledDigest().equals(expectedDigest)) {
+            throw ApprovalDependencyDigestService.stale();
+        }
+        observations.record(current, purpose, expectedDigest, metrics);
     }
 
     public record Compilation(long project, long shot, List<String> images, List<VoiceCastBindingEntity> voices,
@@ -52,11 +97,17 @@ public class ShotExecutionCompiler {
             if (prompt == null || prompt.isBlank()) {
                 throw SupervisionException.invalid("请填写生成提示词");
             }
-            return prompt + negative();
+            var rules = instructions();
+            return prompt + (rules.isEmpty() ? "" : "\n【导演约束】\n" + String.join("\n", rules)) + negative();
+        }
+
+        public List<String> instructions() {
+            return constraints.stream().filter(c -> c.ruleId() != null).map(Constraint::label).toList();
         }
 
         public String negative() {
-            return constraints.isEmpty() ? "" : "\n【强制禁止画面】\n" + String.join("\n", constraints.stream()
+            var physical = constraints.stream().filter(c -> c.ruleId() == null).toList();
+            return physical.isEmpty() ? "" : "\n【强制禁止画面】\n" + String.join("\n", physical.stream()
                     .map(c -> c.code() + " " + c.label()).toList());
         }
     }
@@ -167,11 +218,8 @@ public class ShotExecutionCompiler {
                 .and(q -> q.isNull("shot_id").or().eq("shot_id", shot)).orderByAsc("id"))) {
             constraints.add(new Constraint(item.getCode(), item.getLabel()));
         }
-        // 复盘规则也会追加到禁止画面中，但不能充当项目或镜头登记的物理禁忌。
         boolean physicalTabooRegistered = !constraints.isEmpty();
-        for (String rule : rules.constraints(project, shot)) {
-            constraints.add(new Constraint("RULE_" + json.hash(rule).substring(0, 16), rule));
-        }
+        constraints.addAll(directives(project, shot));
         String ref = json.hash(Arrays.asList(pack, images));
         String voice = json.hash(List.of(voices, samples));
         String taboo = json.hash(constraints);
@@ -215,6 +263,7 @@ public class ShotExecutionCompiler {
         row.setTabooConstraintDigest(c.tabooConstraintDigest());
         row.setEffectiveConstraintsJson(json.write(json.object(c).put("requestDigest", requestDigest)));
         records.insert(row);
+        observations.record(c, purpose, row.getCompiledDigest(), Map.of());
     }
 
     public String references(String original, List<Compilation> compiled) {
@@ -228,7 +277,7 @@ public class ShotExecutionCompiler {
 
     public AudioTaskData.Input voice(Compilation c, String text, String requested) {
         if (c.voices().isEmpty()) {
-            return new AudioTaskData.Input(text, List.of(), requested, null, null, null, c.compiledDigest());
+            return new AudioTaskData.Input(text, List.of(), requested, null, null, null, c.compiledDigest(), c.instructions());
         }
         var selected = c.voices();
         if (selected.size() > 1) {
@@ -239,6 +288,6 @@ public class ShotExecutionCompiler {
         }
         var v = selected.getFirst();
         return new AudioTaskData.Input(text, List.of(), v.getVoiceCode(), v.getSpeechRate(), v.getDefaultEmotion(),
-                v.getSampleMediaId(), c.compiledDigest());
+                v.getSampleMediaId(), c.compiledDigest(), c.instructions());
     }
 }

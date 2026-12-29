@@ -19,6 +19,7 @@ public class NarrativeForeshadowLedgerEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long projectId;
+    private Long inheritedFromThreadId;
     private String threadCode;
     private String title;
     private String description;

@@ -3,6 +3,7 @@ package com.stonewu.fusion.service.supervision.phase2a;
 import com.stonewu.fusion.service.supervision.MediaPrecheckService;
 import com.stonewu.fusion.service.supervision.RecheckEvidence;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import lombok.extern.slf4j.Slf4j;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
@@ -27,7 +28,6 @@ import com.stonewu.fusion.service.supervision.phase3b.AutonomyPolicyAndScreening
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
-import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -70,7 +70,8 @@ public class VlmContinuityCriticService {
     private ShotExecutionCompiler executionCompiler;
 
     @Autowired
-    private CritiqueRulePromotionService critiqueRules;
+    private ChargeLedgerService charges;
+
     @Autowired
     private ApprovalDependencyDigestService dependencies;
 
@@ -332,10 +333,6 @@ public class VlmContinuityCriticService {
             List<String> avoidanceRules = aesthetic.avoidanceRules().stream()
                     .map(r -> r.getTitle() + "：" + r.getContent()).toList();
 
-            if (TargetKinds.SHOT.equals(normalizedKind)) {
-                avoidanceRules = new ArrayList<>(avoidanceRules);
-                avoidanceRules.addAll(critiqueRules.constraints(projectId, req.targetId()));
-            }
             var plan = ModalityCheckPlan.plan(isVideo, probe.hasAudio(), history.dialogue(projectId, normalizedKind, req.targetId()));
             var hard = precheck.screen(tempSource, projectId, plan, isVideo);
             var input = new VisionEvaluationInput(projectId, normalizedKind, req.targetId(), isVideo,
@@ -437,9 +434,12 @@ public class VlmContinuityCriticService {
         }
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-        return tx.execute(status -> saveInCurrentTx(projectId, targetKind, targetId, mediaResourceId,
-                contactSheetMediaId, tailFrameMediaId, maxSelfHeal, minOverall, minDim, eval, actorId,
-                autoEvaluateAutonomy, requestTasteTags, shotTier, milestoneCategory, reviewed));
+        return tx.execute(status -> {
+            charges.lockDispatch();
+            return saveInCurrentTx(projectId, targetKind, targetId, mediaResourceId,
+                    contactSheetMediaId, tailFrameMediaId, maxSelfHeal, minOverall, minDim, eval, actorId,
+                    autoEvaluateAutonomy, requestTasteTags, shotTier, milestoneCategory, reviewed);
+        });
     }
 
     private CriticReportView saveInCurrentTx(
@@ -578,10 +578,12 @@ public class VlmContinuityCriticService {
 
         var plan = (ModalityCheckPlan) eval.signalMetrics().get("plan");
         String version = remoteVisionProvider.evaluationVersion();
-        if (!version.equals(eval.signalMetrics().get("evalVersion")) || TargetKinds.SHOT.equals(targetKind)
-                && !executionCompiler.compile(projectId, targetId, false).compiledDigest()
-                .equals(eval.signalMetrics().get("compiledDigest"))) {
+        if (!version.equals(eval.signalMetrics().get("evalVersion"))) {
             throw ApprovalDependencyDigestService.stale();
+        }
+        if (TargetKinds.SHOT.equals(targetKind)) {
+            executionCompiler.review(projectId, targetId, (String) eval.signalMetrics().get("compiledDigest"),
+                    "REVIEW", eval.signalMetrics());
         }
         boolean passed = !tasteRedCard && effectiveOverallScore >= minOverall && violated.isEmpty();
         int consecutiveFailures = passed ? 0 : prevConsecutiveFail + 1;
@@ -785,11 +787,17 @@ public class VlmContinuityCriticService {
             var references = loadReferenceImages(project, compiled.images(), actor, files);
             String instruction = "复验故障 " + fault + "，时间 " + start + " 至 " + end + " 毫秒，区域 " + region
                     + "。返回 originalCheck、previous、next，逐项填 PASS、FAIL 或 UNKNOWN，并将画面字幕逐字填入 ocr，ocrConfidence 填 0 至 1 的识别置信度。";
-            return deep(new VisionEvaluationInput(project,
+            var directives = executionCompiler.directives(project, shot);
+            if (!directives.equals(compiled.constraints().stream().filter(c -> c.ruleId() != null).toList())) {
+                throw ApprovalDependencyDigestService.stale();
+            }
+            var result = deep(new VisionEvaluationInput(project,
                     TargetKinds.SHOT, shot, true, probe.durationSec(), probe.width(), probe.height(), sheet,
                     frames, references, null, List.of(instruction), null, List.of(), List.of(),
                     ModalityCheckPlan.plan(true, true, history.dialogue(project, TargetKinds.SHOT, shot)), 0),
                     candidate, true, compiled, actor, files, previous != null, next != null);
+            executionCompiler.review(project, shot, compiled.compiledDigest(), "CANDIDATE", result.signalMetrics());
+            return result;
         } finally {
             files.forEach(mediaHelper::deleteQuietly);
         }

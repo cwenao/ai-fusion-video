@@ -15,7 +15,12 @@ public final class AudioTaskData {
     public record Input(@NotBlank @Size(max = 16000) String text,
                         @NotNull @Size(max = 6) List<@NotBlank String> media,
                         @Size(max = 100) String voice, BigDecimal speechRate, String emotion,
-                        String sampleMediaId, String compiledDigest) {
+                        String sampleMediaId, String compiledDigest, List<String> directorInstructions) {
+        public Input(String text, List<String> media, String voice, BigDecimal speechRate, String emotion,
+                     String sampleMediaId, String compiledDigest) {
+            this(text, media, voice, speechRate, emotion, sampleMediaId, compiledDigest, null);
+        }
+
         public Input(String text, List<String> media, String voice) {
             this(text, media, voice, null, null, null, null);
         }

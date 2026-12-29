@@ -56,7 +56,7 @@ public class AudioTaskService {
 
     @CacheEvict(value = "audioGenerationTasks", allEntries = true)
     public AudioTaskData.View create(AudioTaskData.Create request, CanvasActor actor) {
-        if (request.input().sampleMediaId() != null) {
+        if (request.input().sampleMediaId() != null || request.input().directorInstructions() != null) {
             throw new BusinessException("请通过镜头角色绑定参考样音");
         }
         return enqueue(prepare(request, actor, null, null, ArtifactPurpose.TABLE_READ_VOICE_SAMPLE), actor);

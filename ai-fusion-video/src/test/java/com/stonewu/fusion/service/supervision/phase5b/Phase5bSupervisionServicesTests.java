@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
 import com.stonewu.fusion.dto.supervision.phase5b.Phase5b.Shot;
+import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import org.junit.jupiter.api.Test;
 
@@ -10,6 +11,16 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 
 class Phase5bSupervisionServicesTests {
+    @Test
+    void seasonEndExtendsOpenScopesAndTranslatesLocalSpansWithoutLosingPlannedEpisodes() {
+        var first = StoryboardEpisode.builder().episodeNumber(1).build();
+        var transfer = new SeriesInheritance.Transfer(1, 2, 3, 12, first, 2, Map.of(), id -> id);
+        assertThat(transfer.inheritedEnd(7, 12)).isEqualTo(9999);
+        assertThat(transfer.inheritedEnd(7, 9999)).isEqualTo(9999);
+        assertThat(transfer.inheritedEnd(7, 10)).isEqualTo(4);
+        assertThat(transfer.inheritedEnd(7, 7)).isEqualTo(2);
+    }
+
     @Test
     void assetsInLegacyPropListsMustHaveAnOwnedDestinationRegardlessOfCase() {
         var bindings = Map.of("ASSET:15", "ASSET:27");

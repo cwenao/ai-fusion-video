@@ -65,6 +65,7 @@ record McpFacet(String profile, String role, String stage, List<String> active) 
     private static boolean stageAllows(String code, McpProjectTool tool) {
         return code.isEmpty() || STAGE_CURATED_TOOLS.containsKey(code)
                 && (GUIDE.contains(tool) || COMMON.contains(tool) || tool == MEDIA_TRANSFER && UPLOAD_STAGES.contains(code)
+                || "MASTER_RELEASE".equals(code) && tool == CRITIQUE_RULE_QUERY
                 || STAGE_CURATED_TOOLS.get(code).contains(tool.toolName()));
     }
 

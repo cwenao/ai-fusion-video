@@ -153,7 +153,7 @@ public class PaidDispatchService {
         if (!compiled.constraints().isEmpty()) {
             ShotExecutionCompiler.requireTransport(metadata.resolve(selected).modelProtocol());
         }
-        var rules = critiqueRules.constraints(project, shot);
+        var rules = critiqueRules.instructions(project, shot);
         if (rules.isEmpty() ? quote.has("critiqueDigest") : !json.hash(rules).equals(quote.path("critiqueDigest").asText())) {
             throw stale();
         }
@@ -235,7 +235,20 @@ public class PaidDispatchService {
             task.setPrompt(compiled.apply(task.getPrompt()));
             executionCompiler.record(compiled, "FRAME", task);
         }
+        ShotExecutionCompiler.AssetPlan asset = null;
+        if (task.getAssetItemId() != null) {
+            asset = executionCompiler.asset(project, target);
+            if (!asset.scopes().isEmpty()) {
+                var selected = frozen == null ? models.freeze(task.getModelId(), GenerationKind.IMAGE) : frozen;
+                ShotExecutionCompiler.requireImageTransport(selected.getModelProtocol());
+                task.setPrompt(asset.apply(task.getPrompt()));
+                executionCompiler.recordAsset(asset, target);
+            }
+        }
         var snapshot = json.object(task);
+        if (asset != null) {
+            snapshot.put("assetRuleDigest", asset.digest());
+        }
         if (compiled != null) {
             snapshot.put("compiledDigest", compiled.compiledDigest());
         }
@@ -428,6 +441,13 @@ public class PaidDispatchService {
             if (guide && !executionCompiler.compile(row.getProjectId(), binding.get("guideShotId").asLong(),
                     binding.path("formalFrame").asBoolean()).compiledDigest().equals(binding.path("compiledDigest").asText())) {
                 throw stale();
+            }
+            if (binding.hasNonNull("assetItemId")) {
+                var asset = executionCompiler.asset(row.getProjectId(), binding.get("assetItemId").asLong());
+                if ((binding.has("assetRuleDigest") || !asset.scopes().isEmpty())
+                        && !asset.digest().equals(binding.path("assetRuleDigest").asText())) {
+                    throw stale();
+                }
             }
             if (guide || binding.hasNonNull("assetItemId")) {
                 var header = resources.require(guide ? CanvasValueType.SHOT : CanvasValueType.ASSET_ITEM,

@@ -15,6 +15,7 @@ import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
 import com.stonewu.fusion.service.supervision.ReshootPlanService;
 import com.stonewu.fusion.service.supervision.GroupedSignOffService;
 import com.stonewu.fusion.entity.supervision.director.CritiqueRule;
+import com.stonewu.fusion.service.supervision.CritiqueObservations;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.http.ResponseEntity;
@@ -642,6 +643,16 @@ public class SupervisionController {
         var actor = actors.current();
         access.requireProjectEditor(projectId, actor);
         return CommonResult.success(rules.draft(projectId, input, actor.userId()));
+    }
+
+    @Autowired
+    private CritiqueObservations observations;
+
+    @GetMapping("/critique-rules/{ruleId}/compliance")
+    public CommonResult<CritiqueObservations.Stats> compliance(@PathVariable long projectId, @PathVariable long ruleId,
+            @RequestParam(required = false) Long episodeId, @RequestParam(required = false) Long characterId) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(observations.stats(projectId, ruleId, episodeId, characterId));
     }
 
     @GetMapping("/critique-rules")

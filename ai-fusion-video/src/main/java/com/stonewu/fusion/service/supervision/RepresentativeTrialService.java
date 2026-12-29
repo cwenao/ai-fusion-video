@@ -189,7 +189,7 @@ public class RepresentativeTrialService {
                 keys.add(key);
             }
             var path = source;
-            var constraints = rules.constraints(project, id);
+            var constraints = rules.instructions(project, id);
             try (var pool = Executors.newFixedThreadPool(variants.size())) {
                 var tasks = new ArrayList<CompletableFuture<Void>>();
                 for (int i = 0; i < variants.size(); i++) {

@@ -221,7 +221,7 @@ class SupervisionWave71aProtocolAndIntentLedgerIT extends Wave71aSupport {
     @Test
     void threeEntrancesShareOnePaidDispatchAndOnePrepayment() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.28");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.29");
         var api = ApiConfig.builder().name("本地受理").platform("openai_compatible")
                 .apiUrl("http://127.0.0.1:" + port + "/admission-only").apiKey(UUID.randomUUID().toString()).build();
         labelContext.getBean(ApiConfigMapper.class).insert(api);

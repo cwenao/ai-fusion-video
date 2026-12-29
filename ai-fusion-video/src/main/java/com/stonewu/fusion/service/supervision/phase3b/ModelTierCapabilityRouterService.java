@@ -1334,7 +1334,7 @@ public class ModelTierCapabilityRouterService {
             bound.set("approvedMediaIds", json.object(Map.of("images", compiled.images())).get("images"));
             plan.setReferenceBindingsJson(json.write(bound));
         }
-        var constraints = critiqueRules.constraints(plan.getProjectId(), shot.getId());
+        var constraints = critiqueRules.instructions(plan.getProjectId(), shot.getId());
         if (!constraints.isEmpty()) {
             quote.put("critiqueDigest", json.hash(constraints));
             plan.setCompiledDialectPrompt(plan.getCompiledDialectPrompt() + "\n导演约束：" + String.join("\n", constraints));

@@ -30,6 +30,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 
 import java.net.InetSocketAddress;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -105,6 +106,9 @@ abstract class SupervisionWave72Support extends Wave71aSupport {
                 ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO).id();
     }
 
+    void measureRules(JsonNode content, JsonNode result) throws IOException {
+    }
+
     void channel() throws Exception {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", exchange -> {
@@ -127,6 +131,7 @@ abstract class SupervisionWave72Support extends Wave71aSupport {
                 if (!"UNKNOWN".equals(verdict)) {
                     check.put("evidenceTimestampSec", 1);
                 }
+                measureRules(request.at("/messages/1/content"), result);
                 result.set("strata", mapper.valueToTree(BlindLabelFixture.STRATA));
                 byte[] data = mapper.writeValueAsBytes(Map.of("choices", List.of(Map.of("message",
                         Map.of("content", result.toString())))));

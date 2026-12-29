@@ -39,6 +39,8 @@ class VaultSnapshots {
     @Autowired
     private ArtifactProvenance provenance;
 
+    private final VaultProps props;
+    private final Phase5bOwnershipHelper ownership;
     private final BibleCharacterVariantMapper variants;
     private final VisualAnchorMatrixMapper anchors;
     private final VoiceCastBindingMapper casts;
@@ -59,7 +61,7 @@ class VaultSnapshots {
     }
 
     record CharacterLook(BibleCharacterVariantEntity variant, VisualAnchorMatrixEntity matrix,
-                         VoiceCastBindingEntity cast, List<VocalActingScoreEntity> performance) {
+                         VoiceCastBindingEntity cast, List<VocalActingScoreEntity> performance, List<VaultProps.Prop> props) {
     }
 
     Snapshot capture(long project, Category category, long assetId) {
@@ -123,7 +125,8 @@ class VaultSnapshots {
                         .eq(VocalActingScoreEntity::getProsodyGatePassed, 1)
                         .orderByAsc(VocalActingScoreEntity::getId));
                 yield new Snapshot(new Key(project, TargetKinds.ASSET, character), null,
-                        json.write(new CharacterLook(variant, matrix, cast, scores)));
+                        json.write(new CharacterLook(variant, matrix, cast, scores,
+                                props.capture(project, variant.getPropAssetIdsJson(), false))));
             }
             case SCENE_ACOUSTIC_RIG -> {
                 var rig = rigs.selectById(assetId);
@@ -315,8 +318,7 @@ class VaultSnapshots {
         variant.setId(null);
         variant.setCharacterAssetId(target.target());
         variant.setReferenceMediaIdsJson(copies.copyList(variant.getReferenceMediaIdsJson()));
-        // 随身道具由目标项目重新装配，不保留源项目的资产外键。
-        variant.setPropAssetIdsJson("[]");
+        var preparedProps = props.prepare(snapshot.source().project(), look, copies);
         variant.setVersion(0);
         variant.setCreatedBy(actor.userId());
         variant.setCreateTime(now);
@@ -362,6 +364,7 @@ class VaultSnapshots {
             }
         }
         return () -> {
+            variant.setPropAssetIdsJson(props.insert(project, ownership.ownerOf(project), actor.userId(), preparedProps));
             variants.insert(variant);
             matrix.setTargetId(variant.getId());
             anchors.insert(matrix);
