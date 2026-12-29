@@ -5,6 +5,7 @@ import com.stonewu.fusion.service.supervision.ComplianceSignOffGate;
 import com.stonewu.fusion.service.supervision.ComplianceVideo;
 import com.stonewu.fusion.service.supervision.FrameSubtitleOcrVerifier;
 import com.stonewu.fusion.service.supervision.SnapshotCompliance;
+import com.stonewu.fusion.service.supervision.SnapshotApprovals;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
@@ -91,7 +92,8 @@ class MediaJobIT extends MediaResourceTestContext {
         context.getBeanFactory().registerSingleton("providerMediaFetcher", fetcher);
         RetakeChecks.register(context);
         context.getBeanFactory().registerSingleton("commercialAdmission", mock(CommercialAdmission.class));
-        context.register(SnapshotCompliance.class, ComplianceSignOffGate.class, ComplianceVideo.class, FrameSubtitleOcrVerifier.class);
+        context.register(SnapshotCompliance.class, SnapshotApprovals.class, ComplianceSignOffGate.class,
+                ComplianceVideo.class, FrameSubtitleOcrVerifier.class);
         context.register(DeliverySnapshotService.class, ChargeLedgerService.class, AuthoritativePricingService.class,
                 RunEpochService.class, EpisodeScheduleCircuitBreakerService.class);
         context.register(StoryboardReadRepository.class, ResourceHistoryCache.class, StoryboardResourceQueryService.class,

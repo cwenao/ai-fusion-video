@@ -13,7 +13,7 @@ import java.util.Map;
 // 快照与审批待办共用同一派单事务，审批待办不代替实际签名。
 @Component
 @RequiredArgsConstructor
-class SnapshotApprovals {
+public class SnapshotApprovals {
     private final DecisionInboxMapper decisions;
     private final CanvasJson json;
 
