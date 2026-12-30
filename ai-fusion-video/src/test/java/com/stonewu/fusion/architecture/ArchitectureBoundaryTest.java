@@ -1,10 +1,17 @@
 package com.stonewu.fusion.architecture;
 
+import com.sun.source.tree.ArrayAccessTree;
+import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.MemberSelectTree;
+import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.ParameterizedTypeTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.tree.WildcardTree;
 import com.sun.source.util.JavacTask;
 import com.sun.source.util.TreeScanner;
 import org.junit.jupiter.api.Test;
@@ -20,6 +27,7 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,6 +73,16 @@ class ArchitectureBoundaryTest {
                     "盲标接口返回旧 Pending 投影", LocalDate.parse("2027-03-31")));
 
     @Test
+    void frozenEntriesHaveReviewMetadata() {
+        for (var entry : LEGACY) {
+            assertFalse(entry.reason().isBlank(), entry.finding()::toString);
+            assertNotNull(entry.reviewDueDate(), entry.finding()::toString);
+            assertTrue(entry.reviewDueDate().toString().matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"),
+                    entry.finding()::toString);
+        }
+    }
+
+    @Test
     void productionBoundaries() throws IOException {
         var violations = scan(Path.of("src/main/java"));
         assertTrue(violations.isEmpty(), violations::toString);
@@ -98,15 +116,23 @@ class ArchitectureBoundaryTest {
     }
 
     private static final class References extends TreeScanner<Void, Void> {
+        private static final Pattern THIS = Pattern.compile("^(?:[A-Za-z_$][\\w$]*\\.)*this\\.");
+
+        private record Binding(Set<String> mappers, boolean wrapped) {
+        }
+
         private final String path;
         private final String pkg;
+        private final boolean controller;
         private final Map<Finding, Integer> counts;
         private final Map<String, String> imported = new HashMap<>();
-        private final Map<String, String> fields = new HashMap<>();
+        private Map<String, Binding> fields = new HashMap<>();
+        private Map<String, Binding> variables = fields;
 
         References(String path, CompilationUnitTree unit, Map<Finding, Integer> counts) {
             this.path = path;
             this.pkg = String.valueOf(unit.getPackageName());
+            this.controller = ("." + pkg + ".").contains(".controller.");
             this.counts = counts;
         }
 
@@ -147,7 +173,7 @@ class ArchitectureBoundaryTest {
                     hit("raw-jdbc", part);
                 }
             }
-            if (("." + pkg + ".").contains(".controller.")) {
+            if (controller) {
                 var mapper = MAPPER.matcher(name);
                 if (declaration && name.contains(".mapper.")) {
                     hit("mapper-import", name);
@@ -157,33 +183,118 @@ class ArchitectureBoundaryTest {
             }
         }
 
-        @Override
-        public Void visitClass(ClassTree node, Void unused) {
-            if (("." + pkg + ".").contains(".controller.")) {
-                for (var member : node.getMembers()) {
-                    if (member instanceof VariableTree field && field.getType() != null) {
-                        var type = imported.get(field.getType().toString());
-                        if (type != null && type.contains(".mapper.") && type.endsWith("Mapper")) {
-                            fields.put(field.getName().toString(), type);
-                        }
-                    }
+        private void collectMappers(Tree type, Set<String> mappers) {
+            if (type instanceof ParameterizedTypeTree parameterized) {
+                collectMappers(parameterized.getType(), mappers);
+                for (var argument : parameterized.getTypeArguments()) {
+                    collectMappers(argument, mappers);
+                }
+            } else if (type instanceof ArrayTypeTree array) {
+                collectMappers(array.getType(), mappers);
+            } else if (type instanceof WildcardTree wildcard) {
+                collectMappers(wildcard.getBound(), mappers);
+            } else if (type instanceof MemberSelectTree || type instanceof IdentifierTree) {
+                String name = type.toString();
+                String qualified = imported.getOrDefault(name, name);
+                if (qualified.endsWith("Mapper") && MAPPER.matcher(qualified).matches()) {
+                    mappers.add(qualified);
                 }
             }
-            return super.visitClass(node, unused);
+        }
+
+        private void declare(VariableTree variable) {
+            var mappers = new HashSet<String>();
+            collectMappers(variable.getType(), mappers);
+            // 同名的非 Mapper 参数也会遮蔽字段，显式 this 仍应查找字段。
+            boolean wrapped = variable.getType() instanceof ParameterizedTypeTree
+                    || variable.getType() instanceof ArrayTypeTree;
+            variables.put(variable.getName().toString(), new Binding(mappers, wrapped));
+        }
+
+        @Override
+        public Void visitClass(ClassTree node, Void unused) {
+            if (!controller) {
+                return super.visitClass(node, unused);
+            }
+            var outerFields = fields;
+            var outerVariables = variables;
+            fields = new HashMap<>(outerFields);
+            variables = fields;
+            try {
+                for (var member : node.getMembers()) {
+                    if (member instanceof VariableTree field) {
+                        declare(field);
+                    }
+                }
+                return super.visitClass(node, unused);
+            } finally {
+                fields = outerFields;
+                variables = outerVariables;
+            }
+        }
+
+        @Override
+        public Void visitMethod(MethodTree node, Void unused) {
+            if (!controller) {
+                return super.visitMethod(node, unused);
+            }
+            var enclosing = variables;
+            variables = new HashMap<>(enclosing);
+            try {
+                node.getParameters().forEach(this::declare);
+                return super.visitMethod(node, unused);
+            } finally {
+                variables = enclosing;
+            }
         }
 
         @Override
         public Void visitIdentifier(IdentifierTree node, Void unused) {
             var name = node.getName().toString();
-            if (fields.containsKey(name)) {
-                hit("mapper-field", fields.get(name));
-            }
+            recordAccess(variables.get(name), "");
             check(imported.getOrDefault(name, name), false);
             return null;
         }
 
+        private void recordAccess(Binding binding, String suffix) {
+            if (binding != null) {
+                for (String mapper : binding.mappers()) {
+                    hit("mapper-field", mapper + suffix);
+                }
+            }
+        }
+
+        // provider.getObject().deleteById 和数组下标访问按最终成员计数，保留参数中的独立引用。
+        private boolean wrappedAccess(MemberSelectTree node) {
+            Tree receiver = node.getExpression();
+            var arguments = new ArrayList<Tree>();
+            while (receiver instanceof ArrayAccessTree array) {
+                arguments.add(array.getIndex());
+                receiver = array.getExpression();
+            }
+            if (receiver instanceof MethodInvocationTree call
+                    && call.getMethodSelect() instanceof MemberSelectTree method) {
+                arguments.addAll(call.getTypeArguments());
+                arguments.addAll(call.getArguments());
+                receiver = method.getExpression();
+            }
+            String name = receiver.toString();
+            String field = THIS.matcher(name).replaceFirst("");
+            var binding = (field.equals(name) ? variables : fields).get(field);
+            if (binding == null || !binding.wrapped() || binding.mappers().isEmpty()) {
+                return false;
+            }
+            recordAccess(binding, "." + node.getIdentifier());
+            scan(arguments, null);
+            return true;
+        }
+
         @Override
         public Void visitMemberSelect(MemberSelectTree node, Void unused) {
+            if (controller && (node.getExpression() instanceof ArrayAccessTree
+                    || node.getExpression() instanceof MethodInvocationTree) && wrappedAccess(node)) {
+                return null;
+            }
             // 每条限定名只计一次。含调用、泛型或数组的表达式继续向下访问。
             var root = node.getExpression();
             while (root instanceof MemberSelectTree member) {
@@ -192,12 +303,11 @@ class ArchitectureBoundaryTest {
             if (root instanceof IdentifierTree id) {
                 var first = id.getName().toString();
                 var name = imported.getOrDefault(first, first) + node.toString().substring(first.length());
-                var access = name.replaceFirst("^this\\.", "");
+                var access = THIS.matcher(name).replaceFirst("");
                 int dot = access.indexOf('.');
                 var field = dot < 0 ? access : access.substring(0, dot);
-                if (fields.containsKey(field)) {
-                    hit("mapper-field", fields.get(field) + access.substring(field.length()));
-                }
+                var scope = access.equals(name) ? variables : fields;
+                recordAccess(scope.get(field), access.substring(field.length()));
                 check(name, false);
                 return null;
             }
@@ -235,6 +345,50 @@ class ArchitectureBoundaryTest {
         assertFalse(violations(TEAM, prefix + "void run() { this.member.insert(row); } }").isEmpty());
         assertFalse(violations(TEAM, prefix + "com.stonewu.fusion.mapper.TeamMapper other; }").isEmpty());
         assertTrue(violations(TEAM, "class C {}").isEmpty());
+    }
+
+    @Test
+    void freezesMapperAccessAcrossFieldDeclarations() throws IOException {
+        String imported = "import " + TEAM_MAPPER + "; ";
+        String controller = "class TeamController { private final ";
+        String field = " teamMemberMapper; void run() { ";
+        String qualified = controller + TEAM_MAPPER + field;
+        String direct = imported + controller + "TeamMemberMapper" + field;
+        String provider = imported + "import org.springframework.beans.factory.ObjectProvider; "
+                + controller + "ObjectProvider<TeamMemberMapper>" + field;
+        for (String prefix : List.of(qualified, direct, provider)) {
+            assertEquals(List.of(), violations(TEAM, prefix + "} }"));
+        }
+        String count = "teamMemberMapper.getObject().selectCount(null); ";
+        assertEquals(List.of(), violations(TEAM, provider + count + "} }"));
+        assertMapperCall(provider + count + count + "} }", "selectCount");
+        assertAll(
+                () -> assertMapperCall(qualified + "teamMemberMapper.deleteById(1); } }", "deleteById"),
+                () -> assertMapperCall(direct + "TeamController.this.teamMemberMapper.deleteById(1); } }",
+                        "deleteById"),
+                () -> assertMapperCall(provider + "teamMemberMapper.getObject().deleteById(1); } }", "deleteById"));
+    }
+
+    private void assertMapperCall(String source, String method) throws IOException {
+        var finding = new Finding(TEAM, "mapper-field", TEAM_MAPPER + "." + method);
+        var failures = violations(TEAM, source);
+        assertEquals(1, failures.size(), failures::toString);
+        assertTrue(failures.getFirst().contains(finding.toString()), failures::toString);
+    }
+
+    @Test
+    void tracksMapperParametersOnlyWithinTheirScope() throws IOException {
+        String prefix = "import " + TEAM_MAPPER + "; class C { ";
+        String other = "void other(Other m) { m.insert(row); } }";
+        assertAll(
+                () -> assertMapperCall(prefix + "C(TeamMemberMapper m) { m.insert(row); } " + other, "insert"),
+                () -> assertMapperCall(prefix + "void run(" + TEAM_MAPPER + " m) { m.insert(row); } " + other,
+                        "insert"),
+                () -> assertMapperCall(prefix + "void run(List<? extends TeamMemberMapper[]> m) { "
+                        + "m.get(0)[0].insert(row); } " + other, "insert"),
+                () -> assertMapperCall(prefix + "TeamMemberMapper m; void run(Other m) { this.m.insert(row); } }",
+                        "insert"));
+        assertEquals(List.of(), violations(TEAM, prefix + "TeamMemberMapper m; " + other));
     }
 
     @Test

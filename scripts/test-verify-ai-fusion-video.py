@@ -19,6 +19,22 @@ ENV = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", GIT_CONFIG_NOSYSTEM="1", GIT
 IDS = {"afv-signoff-snapshot-approval", "afv-billing-freeze-unknown", "afv-mcp-project-workflow"}
 
 
+class PathMatchingTest(unittest.TestCase):
+    def test_repository_segments(self):
+        matches = runpy.run_path(str(ROOT / VERIFY))["matches"]
+        for path, pattern, expected in [
+            ("service/Access.java", "service/**/*Access*.java", True),
+            ("service/a/b/UserAccessPolicy.java", "service/**/*Access*.java", True),
+            ("service/a/b/User.java", "service/**/*Access*.java", False),
+            ("service/a/b/User.java", "service/*/*.java", False),
+            ("service/a/User.java", "service/*/*.java", True),
+            ("service/a/User.java", "./service/a/", True),
+            ("service/aa/User.java", "service/a", False),
+        ]:
+            with self.subTest(path=path, pattern=pattern):
+                self.assertEqual(matches(path, pattern), expected)
+
+
 class VerificationTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="afv-negative-", dir="/tmp")
@@ -111,6 +127,18 @@ class InjectedController {
         self.assertIn("architecture-boundaries", narrow["tests"])
         self.assertIn("object-authorization", narrow["tests"])
         self.assertNotIn("billing-freeze-readonly", narrow["tests"])
+        # 仅传场景时也要读取真实提交，避免选项掩盖共享核心或未映射的变更。
+        for path, reason in [(MAIN + "service/mcp/McpProjectTools.java", "shared"),
+                             (MAIN + "service/ProjectAccess.java", "shared"),
+                             ("unmapped.txt", "unmapped")]:
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD")
+                with (self.repo / path).open("a") as file:
+                    file.write("\n")
+                self.commit()
+                expanded = plan(args, base)
+                self.assertEqual(set(expanded["features"]), IDS)
+                self.assertEqual(expanded["expansion"], [reason + ":" + path])
         args.changed_paths = [MAIN + "service/supervision/DeliverySnapshotService.java"]
         self.assertEqual(set(plan(args, self.base)["features"]), IDS)
         args.feature = None

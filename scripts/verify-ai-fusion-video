@@ -6,7 +6,7 @@ sys.dont_write_bytecode = True
 
 import argparse
 import fcntl
-import fnmatch
+from fnmatch import fnmatchcase
 import hashlib
 import json
 import os
@@ -89,6 +89,24 @@ def path_ok(path):
     return path.strip() and path != "." and str(p) == path and not p.is_absolute() and ".." not in p.parts and "\\" not in path
 
 
+def matches(path, pattern):
+    """与契约校验器一致，普通目录包含后代，只有独立的 ** 段跨目录匹配。"""
+    pattern = pattern.strip().removeprefix("./").strip("/")
+    if pattern in ("", ".", "*", "**"):
+        return True
+    parts = path.split("/")
+    positions = {0}
+    for segment in pattern.split("/"):
+        if segment == "**":
+            positions = set(range(min(positions), len(parts) + 1))
+        else:
+            positions = {i + 1 for i in positions if i < len(parts)
+                         and fnmatchcase(parts[i], segment)}
+        if not positions:
+            return False
+    return len(parts) in positions or not any(c in pattern for c in "*?[")
+
+
 def plan(options, base):
     mapping = read(ROOT / ".verification/feature-map.json")
     work = read(ROOT / ".verification/work-contract.json")
@@ -102,17 +120,17 @@ def plan(options, base):
     paths = options.changed_paths
     chosen = set(options.feature or [])
     require(chosen <= FEATURES, 40, "未知场景")
-    if paths is None and not chosen:
+    if paths is None:
         paths = git("diff", "--name-only", "--no-renames", "-z", base + "...HEAD").split("\0")[:-1]
     reasons = []
-    if options.all or (not paths and not chosen) or paths == []:
+    if options.all or (not paths and not chosen) or options.changed_paths == []:
         reasons.append("all" if options.all else "empty")
     frontend = options.frontend or options.all
-    for path in paths or []:
+    for path in paths:
         require(path_ok(path), 40, "变更路径不规范")
         frontend |= path.startswith(WEB + "/")
-        matched = {f["id"] for f in features if any(fnmatch.fnmatchcase(path, p) for p in f["paths"])}
-        if any(fnmatch.fnmatchcase(path, p) for p in mapping["shared_core_paths"]):
+        matched = {f["id"] for f in features if any(matches(path, p) for p in f["paths"])}
+        if any(matches(path, p) for p in mapping["shared_core_paths"]):
             reasons.append("shared:" + path)
         elif not matched:
             reasons.append("unmapped:" + path)
@@ -129,7 +147,7 @@ def plan(options, base):
     require(chosen and tests and "architecture-boundaries" in tests and set(tests) <= required and
             (chosen != FEATURES or set(tests) == required), 40, "场景与契约不一致")
     require(all(re.fullmatch(r"\w+(?:#\w+)?", t) for t in tests.values()), 40, "测试选择器不合法")
-    return dict(features=sorted(chosen), paths=paths or [], expansion=reasons, tests=tests,
+    return dict(features=sorted(chosen), paths=paths, expansion=reasons, tests=tests,
                 frontend=frontend, contract_revision=work["revision"])
 
 
