@@ -674,7 +674,7 @@ public class OrcaApprovalBridge {
         record.setUserId(identity.getUserId());
         record.setBodyDigest(bodyDigest);
         record.setCreatedAt(LocalDateTime.now());
-        // 全局派单锁与待办行锁已串行化所有回签，相同回调号只能绑定一份正文。
+        // 同一待办行上的回签在事务内串行，相同回调号只能绑定一份正文。
         var old = callbacks.selectOne(Wrappers.<ExternalCallback>lambdaQuery()
                 .eq(ExternalCallback::getProjectId, project).eq(ExternalCallback::getCallbackId, input.callbackId()));
         if (old != null && (!old.getBodyDigest().equals(record.getBodyDigest()) || !old.getUserId().equals(identity.getUserId()))) {

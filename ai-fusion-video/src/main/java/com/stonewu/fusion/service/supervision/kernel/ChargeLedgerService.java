@@ -301,11 +301,16 @@ public class ChargeLedgerService {
         pools.updateById(pool);
     }
 
-    /** 与冻结及核销共用派单锁，避免检查通过后、结案提交前插入未知扣费。 */
+    /** 项目结案和回签先固定各集账本。合规否决不受未知账单阻断。 */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void lockForRelease(long project) {
+    public void lockProjectFunds(long project) {
         lockDispatch();
         budgets.lockAll(project);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockForRelease(long project) {
+        lockProjectFunds(project);
         if (ledger.exists(Wrappers.<ChargeReservation>lambdaQuery()
                 .eq(ChargeReservation::getProjectId, project).eq(ChargeReservation::getStatus, UNKNOWN))) {
             throw frozen();

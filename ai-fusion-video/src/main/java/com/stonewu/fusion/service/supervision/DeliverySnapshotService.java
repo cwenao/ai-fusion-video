@@ -458,6 +458,20 @@ public class DeliverySnapshotService {
         return ticket(row);
     }
 
+    void lockSignoff(long project, long id) {
+        charges.lockProjectFunds(project);
+        var snapshot = snapshots.selectById(id);
+        if (snapshot == null || snapshot.getProjectId() != project) {
+            throw SupervisionException.notFound("交付快照不存在");
+        }
+        project(project, snapshot.getEpisodeId());
+        if (snapshot.getProductionRunId() != null) {
+            runs.selectByIdForUpdate(snapshot.getProductionRunId());
+        }
+        snapshots.selectOne(Wrappers.<DeliverySnapshot>query().eq("project_id", project)
+                .eq("id", id).last("FOR UPDATE"));
+    }
+
     void validateApproval(DeliverySnapshot row) {
         verified(row.getProjectId(), row.getEpisodeId(), ticket(row), row.getManifestDigest(), false);
     }

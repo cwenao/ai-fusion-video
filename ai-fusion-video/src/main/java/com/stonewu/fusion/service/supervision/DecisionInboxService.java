@@ -745,7 +745,11 @@ public class DecisionInboxService {
         if ("SCHEDULE_DEADLINE_BREACH".equals(before.getCategory())) {
             reviewRuns.selectByIdForUpdate(json.read(before.getEvidenceJson(), JsonNode.class).required("runId").asLong());
         }
-        dependencies.lockTargets(before, collectTargetIds(before));
+        if ("SNAPSHOT_SIGNOFF".equals(before.getDecisionType())) {
+            delivery.getObject().lockSignoff(project, before.getTargetId());
+        } else {
+            dependencies.lockTargets(before, collectTargetIds(before));
+        }
         var row = decisionMapper.selectOne(Wrappers.<DecisionInboxEntity>lambdaQuery()
                 .eq(DecisionInboxEntity::getProjectId, project).eq(DecisionInboxEntity::getId, id).last("FOR UPDATE"));
         if (row == null) {
