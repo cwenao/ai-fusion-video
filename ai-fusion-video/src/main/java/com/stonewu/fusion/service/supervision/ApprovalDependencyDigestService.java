@@ -212,7 +212,11 @@ public class ApprovalDependencyDigestService {
             }
         }
         var board = boards.selectById(shot.getStoryboardId());
-        if (board.getScriptId() != null && shot.getStoryboardEpisodeId() == null) {
+        Long episodeId = shot.getStoryboardEpisodeId();
+        if (episodeId == null && shot.getStoryboardSceneId() != null) {
+            episodeId = scenes.selectById(shot.getStoryboardSceneId()).getEpisodeId();
+        }
+        if (board.getScriptId() != null && episodeId == null) {
             data.put("script", resources.require(CanvasValueType.SCRIPT, board.getScriptId(), false));
         }
         data.put("prompt", related(prompts, project, "shot_id", id));
@@ -239,8 +243,8 @@ public class ApprovalDependencyDigestService {
                 }
             }
         }
-        if (shot.getStoryboardEpisodeId() != null) {
-            var ep = episodes.selectById(shot.getStoryboardEpisodeId());
+        if (episodeId != null) {
+            var ep = episodes.selectById(episodeId);
             var boundaries = related(world, project, "episode_no", ep.getEpisodeNumber());
             data.put("world", boundaries);
             boundaries.forEach(state -> variantIds.add(state.getActiveVariantId()));

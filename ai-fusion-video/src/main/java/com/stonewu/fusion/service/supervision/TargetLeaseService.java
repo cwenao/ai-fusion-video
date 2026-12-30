@@ -136,6 +136,7 @@ public class TargetLeaseService {
             throw SupervisionException.invalid("请指定要释放的租约");
         }
         var lease = lockActive(projectId, leaseId, null);
+        lease.setExpiresAt(leaseMapper.databaseTime().withNano(0));
         var summary = deactivate(lease, principal);
         log.info("管理员强制释放租约 projectId={} leaseId={} userId={} targetKey={}",
                 projectId, leaseId, principal.userId(), summary.targetKey());

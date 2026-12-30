@@ -59,6 +59,7 @@ class Wave8BucketIT extends Wave71aSupport {
         var pending = intent(20);
         charges.reserveAndBegin(pending, null);
         charges.freezeUnknown(pending.submissionKey());
+        assertThat(charges.find(pending.submissionKey()).getStatus()).isEqualTo(ChargeLedgerService.UNKNOWN);
         assertThatThrownBy(() -> wallets.allocate(project, Map.of(1, 19)))
                 .isInstanceOf(SupervisionException.class).extracting("errorCode").isEqualTo("BUDGET_EXCEEDED");
         assertThatThrownBy(() -> charges.reserve(pending, null))

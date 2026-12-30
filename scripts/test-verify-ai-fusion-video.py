@@ -304,8 +304,8 @@ class InjectedController {
         old = 'transition(key, UNKNOWN, "SUBMITTING", "ACCEPTED", ACCRUED);'
         self.assertEqual(source.count(old), 1)
         file.write_text(source.replace(old, old.replace("UNKNOWN", '"RELEASED"')))
-        # 原单防重与配音渠道拒绝后的冻结用例都必须检出错误释放。
-        self.fault("shared:", "billing-freeze-readonly", "tts-voice")
+        # 原单防重、配音渠道拒绝和分集钱包冻结均应检出错误释放。
+        self.fault("shared:", "billing-freeze-readonly", "tts-voice", "episode-budget")
 
     def test_zero_scenarios_denied(self):
         file = self.repo / ".verification/feature-map.json"

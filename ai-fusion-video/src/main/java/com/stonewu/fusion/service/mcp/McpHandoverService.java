@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.mapper.supervision.TargetLeaseMapper;
+import com.stonewu.fusion.service.supervision.kernel.EpisodeBudgets;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.entity.supervision.kernel.AgentHandover;
@@ -53,6 +55,8 @@ class McpHandoverService {
     private final AudioTaskMapper audio;
     private final GenerationJobRepository jobs;
     private final ProjectBudgetMapper budgets;
+    private final EpisodeBudgets wallets;
+    private final TargetLeaseMapper clock;
     private final SeasonEpisodeDagNodeMapper nodes;
     private final AgentWorkbenchSessionMapper workbenches;
     private final GenerationSnapshotProjectionMapper snapshots;
@@ -61,12 +65,12 @@ class McpHandoverService {
     @Scheduled(fixedDelay = 60000)
     public void expire() {
         tickets.update(Wrappers.<AgentHandover>lambdaUpdate().in(AgentHandover::getStatus, "OPEN", "ACCEPTED")
-                .le(AgentHandover::getExpiresAt, LocalDateTime.now()).set(AgentHandover::getStatus, "EXPIRED"));
+                .le(AgentHandover::getExpiresAt, clock.databaseTime()).set(AgentHandover::getStatus, "EXPIRED"));
     }
 
     // 角色来自服务端工作台，并且必须覆盖交接的实际目标。请求中的 role 不能授予权限。
     private boolean role(ProjectGrant grant, String role, String task, Long run) {
-        var live = workbenches.liveIds(grant.projectId(), grant.principal().key());
+        var live = workbenches.handoverIds(grant.projectId(), grant.principal().key());
         if (live.isEmpty()) {
             return false;
         }
@@ -111,7 +115,7 @@ class McpHandoverService {
                 .eq(AgentHandover::getProjectId, grant.projectId()).eq(AgentHandover::getTaskRef, task)
                 .eq(AgentHandover::getProductionRunId, run).eq(AgentHandover::getRunEpoch, epoch)
                 .eq(AgentHandover::getAcceptedByPrincipalKey, grant.principal().key())
-                .eq(AgentHandover::getStatus, "ACCEPTED").gt(AgentHandover::getExpiresAt, LocalDateTime.now()))
+                .eq(AgentHandover::getStatus, "ACCEPTED").gt(AgentHandover::getExpiresAt, clock.databaseTime()))
                 .stream().anyMatch(ticket -> role(grant, ticket.getToRole(), ticket.getTaskRef(), ticket.getProductionRunId()));
     }
 
@@ -138,7 +142,7 @@ class McpHandoverService {
         boolean recipient = !owner && role(grant, ticket.getToRole(), ticket.getTaskRef(), ticket.getProductionRunId())
                 && (ticket.getToPrincipalKey() == null || caller.equals(ticket.getToPrincipalKey()))
                 && (ticket.getAcceptedByPrincipalKey() == null || caller.equals(ticket.getAcceptedByPrincipalKey()));
-        var now = LocalDateTime.now();
+        var now = clock.databaseTime();
         if (!ticket.getExpiresAt().isAfter(now) && !"CANCELLED".equals(ticket.getStatus())) {
             ticket.setStatus("EXPIRED");
         }
@@ -198,7 +202,7 @@ class McpHandoverService {
                     || !Objects.equals(node.getClaimAttempt(), args.path("attempt").asLong())
                     || !Objects.equals(node.getLeaseEpoch(), args.path("leaseEpoch").asLong())
                     || !Objects.equals(node.getClaimedLeaseToken(), args.path("leaseToken").asText())
-                    || !node.getClaimExpiresAt().isAfter(LocalDateTime.now())) {
+                    || !node.getClaimExpiresAt().isAfter(clock.databaseTime())) {
                 throw McpProjectFailure.denied();
             }
             ticket.setDagNodeId(node.getId());
@@ -207,8 +211,8 @@ class McpHandoverService {
         ticket.setEvidenceVersion(evidence);
         ticket.setSummary(summary);
         ticket.setSummaryDigest(digest);
-        ticket.setRemainingBudgetUnits(Math.max(0L, (long) pool.getMaxComputeUnits() - pool.getConsumedUnits()));
-        ticket.setExpiresAt(LocalDateTime.now().plusSeconds(args.path("ttlSeconds").asLong(900)));
+        ticket.setRemainingBudgetUnits(Math.max(0L, (long) pool.getMaxComputeUnits() - pool.getConsumedUnits() - wallets.spent(project)));
+        ticket.setExpiresAt(clock.databaseTime().plusSeconds(args.path("ttlSeconds").asLong(900)));
         ticket.setStatus("OPEN");
         tickets.insert(ticket);
         return json.object(ticket);

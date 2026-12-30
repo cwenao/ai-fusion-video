@@ -10,7 +10,7 @@ import org.apache.ibatis.annotations.Param;
 public interface AgentWorkbenchSessionMapper extends BaseMapper<AgentWorkbenchSessionEntity> {
     boolean live(@Param("id") long id);
 
-    List<Long> liveIds(@Param("project") long project, @Param("principal") String principal);
+    List<Long> handoverIds(@Param("project") long project, @Param("principal") String principal);
 
     AgentWorkbenchSessionEntity selectByIdForUpdate(@Param("id") Long id);
 }

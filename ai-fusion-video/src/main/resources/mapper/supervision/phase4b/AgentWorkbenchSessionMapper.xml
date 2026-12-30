@@ -21,8 +21,13 @@
         SELECT EXISTS (SELECT 1 FROM afv_agent_workbench_session s
             WHERE s.id = #{id} AND <include refid="liveSession"/>)
     </select>
-    <select id="liveIds" resultType="long" flushCache="true">
+    <!-- 主动归还写锁不撤销当前工序的交接查单范围。退出、强制撤权或原租期结束均即时失效。 -->
+    <select id="handoverIds" resultType="long" flushCache="true">
         SELECT s.id FROM afv_agent_workbench_session s
-        WHERE s.project_id = #{project} AND s.principal_key = #{principal} AND <include refid="liveSession"/>
+        WHERE s.project_id = #{project} AND s.principal_key = #{principal} AND s.session_status = 'ACTIVE'
+          AND EXISTS (SELECT 1 FROM afv_target_lease l
+            WHERE l.project_id = s.project_id AND l.principal_key = s.principal_key
+              AND l.expires_at > CURRENT_TIMESTAMP(6)
+              AND JSON_CONTAINS(s.lease_ids_json, CAST(l.id AS JSON)))
     </select>
 </mapper>

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.mapper.supervision.phase4b.AgentWorkbenchSessionMapper;
 import com.stonewu.fusion.mapper.project.McpProjectCredentialMapper;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import com.stonewu.fusion.service.supervision.phase4b.AgentWorkbenchAndWorldContinuityService.*;
@@ -23,7 +24,7 @@ import static org.assertj.core.api.Assertions.*;
 class Wave8LeaseIT extends Wave71aSupport {
     @Autowired TargetLeaseMapper leases;
     @Autowired McpProjectCredentialMapper credentials;
-    @Autowired TargetLeaseService service;
+    @Autowired AgentWorkbenchSessionMapper sessions;
 
     @Test
     void databaseExpiryRestoresScopeAndOldAbortCannotReleaseReplacement() {
@@ -38,6 +39,7 @@ class Wave8LeaseIT extends Wave71aSupport {
                 .eq(TargetLeaseEntity::getId, session.leaseIds().getFirst())
                 .set(TargetLeaseEntity::getExpiresAt, leases.databaseTime().minusSeconds(1)));
         assertThat(credentials.activeStages(f.project(), actor.key())).isEmpty();
+        assertThat(sessions.handoverIds(f.project(), actor.key())).isEmpty();
         var next = SupervisionTestActor.as(owner.getId(), () -> workbenchService.checkoutWorkbench(f.project(),
                 new CheckoutRequest(run, "ASSET_ANCHOR", key, "artist", null, 1, 1200, 300), owner.getId()));
         var abort = new CommitRequest(session.id(), "writer", List.of(), true, null, receipt.leaseTokens());
