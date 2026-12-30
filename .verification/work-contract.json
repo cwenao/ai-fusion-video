@@ -1,24 +1,22 @@
 {
   "schema": "work-contract.v1",
-  "item": "item:230",
-  "revision": "afv-wave8a1-v1",
+  "item": "item:244",
+  "revision": "afv-wave-s2f-v1",
   "domain": "engineering",
   "project": "ai-fusion-video",
   "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线",
   "scope": {
     "allow": [
-      "ai-fusion-video/Dockerfile",
-      "ai-fusion-video/src/test/**",
-      "ai-fusion-video/src/main/resources/**",
-      "ai-fusion-video/src/main/java/com/stonewu/fusion/**",
-      "ai-fusion-video-web/**",
-      "dev-docs/3-completed/**",
-      ".agents/skills/fusion-multi-model-orchestration/SKILL.md",
-      ".verification/**"
+      ".verification/**",
+      "scripts/verify-ai-fusion-video",
+      "scripts/test-verify-ai-fusion-video.py"
     ],
     "deny": [
-      ".github/**",
+      "ai-fusion-video/src/main/**",
+      ".github/workflows/docker-publish.yml",
       "**/SOUL.md",
+      "生产计费、合规、外发和权限变更",
+      ".github/**",
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/ComplianceSignOffGate.java",
       "生产写入、真实付费、外发、合规规则变更、推送及部署"
     ]

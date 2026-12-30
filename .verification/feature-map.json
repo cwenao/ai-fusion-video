@@ -38,10 +38,18 @@
     "ai-fusion-video/Dockerfile",
     "ai-fusion-video/src/test/**",
     "ai-fusion-video/src/main/resources/**",
-    "ai-fusion-video/src/main/java/com/stonewu/fusion/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/config/CjkFontHealth.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/controller/supervision/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/generation/AudioTask.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/supervision/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/ai/ProviderAuthorization.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/ai/agentscope/message/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/ai/run/model/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/generation/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProject*Supervision.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/**",
     "ai-fusion-video-web/**",
-    "dev-docs/3-completed/**",
-    ".agents/skills/fusion-multi-model-orchestration/SKILL.md"
+    "dev-docs/3-completed/**"
   ],
   "always": {
     "architecture-boundaries": "ArchitectureBoundaryTest",
