@@ -270,10 +270,10 @@ public class OrcaApprovalBridge {
     }
 
     private String level(DecisionInboxEntity row) {
-        if (row.getOverrideToken() != null || "LOCKED_OVERRIDE".equals(row.getCategory())
+        if (row.getOverrideGrantId() != null || "LOCKED_OVERRIDE".equals(row.getCategory())
                 || "UNLOCK".equals(row.getDecisionAction()) || "GRANT_OVERRIDE".equals(row.getDecisionAction())
                 || "LOCKED_OVERRIDE".equals(row.getDecisionType()) || row.getEvidenceJson() != null
-                && row.getEvidenceJson().matches("(?is).*(override[_-]?token|locked_override|grant_override|forceunlock|CANVAS_REDLINE).*")) {
+                && row.getEvidenceJson().matches("(?is).*(override[_-]?(token|grant)|locked_override|grant_override|forceunlock|CANVAS_REDLINE).*")) {
             return null;
         }
         return switch (row.getCategory()) {
@@ -400,11 +400,14 @@ public class OrcaApprovalBridge {
     private Claim claim(Long deliveryId, DecisionInboxEntity scanned) {
         charges.lockDispatch();
         var now = LocalDateTime.now();
-        var delivery = deliveryId == null ? new ExternalDelivery() : deliveries.selectById(deliveryId);
+        var delivery = deliveryId == null ? new ExternalDelivery() : deliveries.selectOne(
+                Wrappers.<ExternalDelivery>lambdaQuery().eq(ExternalDelivery::getId, deliveryId).last("FOR UPDATE"));
         if (delivery == null) {
             return null;
         }
-        var row = pending.selectById(deliveryId == null ? scanned.getId() : delivery.getDecisionId());
+        var row = deliveryId == null ? pending.selectOne(Wrappers.<DecisionInboxEntity>lambdaQuery()
+                .eq(DecisionInboxEntity::getId, scanned.getId()).last("FOR UPDATE"))
+                : pending.selectById(delivery.getDecisionId());
         if (row == null || !"PENDING".equals(row.getStatus()) || level(row) == null || row.getTargetVersion() == null
                 || row.getDependencyDigest() == null || !row.getVersion().equals(deliveryId == null
                 ? scanned.getVersion() : delivery.getDecisionVersion())) {
@@ -671,7 +674,7 @@ public class OrcaApprovalBridge {
         record.setUserId(identity.getUserId());
         record.setBodyDigest(bodyDigest);
         record.setCreatedAt(LocalDateTime.now());
-        // 全局派单锁与待办行锁已串行化所有回签，相同回调号只能绑定一份正文。
+        // 同一待办行上的回签在事务内串行，相同回调号只能绑定一份正文。
         var old = callbacks.selectOne(Wrappers.<ExternalCallback>lambdaQuery()
                 .eq(ExternalCallback::getProjectId, project).eq(ExternalCallback::getCallbackId, input.callbackId()));
         if (old != null && (!old.getBodyDigest().equals(record.getBodyDigest()) || !old.getUserId().equals(identity.getUserId()))) {

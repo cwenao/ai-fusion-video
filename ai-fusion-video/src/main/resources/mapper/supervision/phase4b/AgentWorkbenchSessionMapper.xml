@@ -8,4 +8,26 @@
         WHERE id = #{id}
         FOR UPDATE
     </select>
+    <sql id="liveSession">
+        s.session_status = 'ACTIVE' AND (
+          (JSON_LENGTH(s.lease_ids_json) = 0 AND s.checked_out_at > NOW() - INTERVAL 300 SECOND)
+          OR EXISTS (SELECT 1 FROM afv_target_lease l
+            WHERE l.project_id = s.project_id AND l.principal_key = s.principal_key
+              AND l.active_flag = 1 AND l.expires_at > CURRENT_TIMESTAMP(6)
+              AND JSON_CONTAINS(s.lease_ids_json, CAST(l.id AS JSON)))
+        )
+    </sql>
+    <select id="live" resultType="boolean" flushCache="true">
+        SELECT EXISTS (SELECT 1 FROM afv_agent_workbench_session s
+            WHERE s.id = #{id} AND <include refid="liveSession"/>)
+    </select>
+    <!-- 主动归还写锁不撤销当前工序的交接查单范围。退出、强制撤权或原租期结束均即时失效。 -->
+    <select id="handoverIds" resultType="long" flushCache="true">
+        SELECT s.id FROM afv_agent_workbench_session s
+        WHERE s.project_id = #{project} AND s.principal_key = #{principal} AND s.session_status = 'ACTIVE'
+          AND EXISTS (SELECT 1 FROM afv_target_lease l
+            WHERE l.project_id = s.project_id AND l.principal_key = s.principal_key
+              AND l.expires_at > CURRENT_TIMESTAMP(6)
+              AND JSON_CONTAINS(s.lease_ids_json, CAST(l.id AS JSON)))
+    </select>
 </mapper>

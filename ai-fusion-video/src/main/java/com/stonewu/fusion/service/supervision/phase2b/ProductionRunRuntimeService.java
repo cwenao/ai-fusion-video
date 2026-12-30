@@ -203,6 +203,7 @@ public class ProductionRunRuntimeService {
         if (req == null || req.reviewerSessionId() == null || req.reviewerSessionId().isBlank()) {
             throw SupervisionException.invalid("评审会话标识 reviewerSessionId 不能为空");
         }
+        charges.lockDispatch();
         epochs.preparePool(projectId);
         ProductionRunEntity run = runMapper.selectByIdForUpdate(runId);
         if (run == null) {
@@ -251,6 +252,7 @@ public class ProductionRunRuntimeService {
                 && STANDARD_STAGES.getLast().code().equals(stageCode)) {
             charges.lockForRelease(projectId);
         }
+        charges.lockDispatch();
         epochs.preparePool(projectId);
         ProductionRunEntity run = runMapper.selectByIdForUpdate(runId);
         if (run == null) {

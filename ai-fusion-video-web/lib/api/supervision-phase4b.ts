@@ -137,7 +137,7 @@ export interface ChooseOptionResult {
   brief: ExecutiveBriefView;
   decision: DecisionView;
   createdPrescriptionId: number | null;
-  overrideToken: string | null;
+  overrideGrantId: string | null;
   surgeryPlanId: number | null;
 }
 
@@ -167,7 +167,7 @@ export interface DirectiveView {
   estimatedCreditsCost: number;
   estimatedDurationDeltaMs: number;
   status: "DRY_RUN_READY" | "EXECUTED" | "CANCELLED";
-  batchOverrideToken: string | null;
+  batchOverrideGrantId: string | null;
   executedBy: number | null;
   executedAt: string | null;
   updatedAt: string;

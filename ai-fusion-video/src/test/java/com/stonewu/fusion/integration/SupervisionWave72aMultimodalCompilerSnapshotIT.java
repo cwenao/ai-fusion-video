@@ -50,7 +50,7 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Su
     @Test
     void realRecheckReplacesDegradedProjectionWithoutLosingHistoricalEvidenceOrLeakingLabels() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.32");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.33");
         String video = video(3);
         var shot = shot(f, 1, video);
         var req = new MediaPrecheckService.PrecheckRequest(f.project(), "shot", shot.getId(), video,
@@ -237,8 +237,14 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Su
 
     @Test
     void signedVersionCannotBeTransferredToAnotherEpochOrVoice() throws Exception {
-        shot(f, 1, video(3));
+        var scene = shot(f, 1, video(3));
+        // 本集旁白使用角色 1。未在本集出现的声线不得影响冻版，实际旁白换声仍须作废。
+        scores.insert(VocalActingScoreEntity.builder().projectId(f.project()).episodeId(f.episode()).shotId(scene.getId())
+                .speakerCharacterId(1L).lineIndex(0).dialogueText("山门").emotionTag("NEUTRAL").build());
         var first = sign();
+        casts.insert(VoiceCastBindingEntity.builder().projectId(f.project()).characterAssetId(2L)
+                .voiceName("其他集角色").voiceCode("Other").updatedBy(actor.userId()).build());
+        assertThat(delivery.require(f.project(), f.episode(), first, null)).isEqualTo(first);
         casts.insert(VoiceCastBindingEntity.builder().projectId(f.project()).characterAssetId(1L)
                 .voiceName("旁白").voiceCode("Kore").updatedBy(actor.userId()).build());
         assertThatThrownBy(this::render).isInstanceOf(DeliverySnapshotService.Stale.class);

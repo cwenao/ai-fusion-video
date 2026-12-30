@@ -1010,9 +1010,9 @@ class SupervisionPhase2UnifiedSynergyIT {
         JsonNode granted = restPost(jwt,
                 "/api/supervision/projects/" + projectId + "/decisions/" + decisionId + "/decide",
                 Map.of("action", "GRANT_OVERRIDE", "grantMode", "SINGLE_USE", "overrideTtlMinutes", 30, "note", "单次覆写授权"));
-        String token = granted.at("/data/overrideToken").asText();
-        assertThat(token).isNotBlank();
-        return token;
+        String grantId = granted.at("/data/overrideGrantId").asText();
+        assertThat(grantId).isNotBlank();
+        return grantId;
     }
 
     // ==================== 测试数据与 HTTP/FFmpeg 辅助方法 ====================

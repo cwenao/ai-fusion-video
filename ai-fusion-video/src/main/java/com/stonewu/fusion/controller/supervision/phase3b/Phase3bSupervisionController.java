@@ -1,5 +1,6 @@
 package com.stonewu.fusion.controller.supervision.phase3b;
 
+import java.util.Map;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import com.stonewu.fusion.common.CommonResult;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
@@ -247,6 +248,14 @@ public class Phase3bSupervisionController {
             @RequestBody SeasonBatchDagAndCircuitBreakerService.CreateBatchRequest req) {
         access.requireProjectEditor(projectId, actors.current());
         return CommonResult.success(seasonDagService.createAndStartBatch(projectId, req));
+    }
+
+    @Operation(summary = "调整整季各集的预算额度")
+    @PutMapping("/season/batches/{batchId}/allocations")
+    public CommonResult<Map<Integer, Integer>> redistribute(@PathVariable Long projectId, @PathVariable Long batchId,
+                                                            @RequestBody Map<Integer, Integer> limits) {
+        SupervisionApproval.requireManager(access.canManageProject(projectId, actors.current()));
+        return CommonResult.success(seasonDagService.redistribute(projectId, batchId, limits));
     }
 
     public record ClaimNextReq(String workerId, Long linkedRunId, Long runEpoch) {

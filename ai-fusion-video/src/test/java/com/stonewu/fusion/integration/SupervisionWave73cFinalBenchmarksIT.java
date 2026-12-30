@@ -29,7 +29,7 @@ class SupervisionWave73cFinalBenchmarksIT extends Wave71bDelivery {
                      "animatic_render", "animatic_request", "table_read_request" -> "VIDEO_PROMPT";
                 case "vlm_critic_evaluate" -> "VIDEO_SUBMIT";
                 case "episode_master_render" -> "MASTER_RELEASE";
-                case "project_create", "media_bind", "anchor_matrix_upsert", "anchor_matrix_completeness_gate",
+                case "project_create", "table_read_approve_or_get", "media_bind", "anchor_matrix_upsert", "anchor_matrix_completeness_gate",
                      "world_state_delta_apply", "view_aware_ref_pack_compile", "vocal_acting_score_upsert",
                      "vocal_prosody_emotion_gate", "performance_dialogue_route", "model_profile_upsert", "run_create_or_get" -> "";
                 default -> throw new AssertionError(name);

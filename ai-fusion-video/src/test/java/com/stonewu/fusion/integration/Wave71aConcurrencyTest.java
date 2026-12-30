@@ -1,5 +1,8 @@
 package com.stonewu.fusion.integration;
 
+import org.apache.ibatis.cache.CacheKey;
+import org.apache.ibatis.mapping.BoundSql;
+import com.stonewu.fusion.mapper.supervision.GlobalBudgetPolicyMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.entity.ai.AgentRun;
@@ -15,7 +18,6 @@ import com.stonewu.fusion.service.generation.ProjectMediaCompletion;
 import com.stonewu.fusion.service.supervision.BoundedSelfHealService;
 import com.stonewu.fusion.service.supervision.BusinessIntentLedger;
 import com.stonewu.fusion.service.supervision.SupervisionException;
-import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.kernel.DispatchQueue;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import org.apache.ibatis.executor.Executor;
@@ -51,7 +53,7 @@ class Wave71aConcurrencyTest extends Wave71aSupport {
     @Autowired TransactionTemplate transactions;
     @Autowired ProductionRunMapper productionRuns;
     @Autowired AgentRunMapper agents;
-    @Autowired ChargeLedgerService charges;
+    @Autowired GlobalBudgetPolicyMapper policy;
     @Autowired DispatchQueue queue;
     @Autowired DispatchPlanMapper plans;
     @Autowired ProjectMediaCompletion completion;
@@ -71,6 +73,9 @@ class Wave71aConcurrencyTest extends Wave71aSupport {
     @Intercepts({
             @Signature(type = Executor.class, method = "query",
                     args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class}),
+            // MyBatis-Plus 预生成缓存键后直接调用六参入口，两个入口只触发同一线程的首个钩子。
+            @Signature(type = Executor.class, method = "query", args = {MappedStatement.class, Object.class,
+                    RowBounds.class, ResultHandler.class, CacheKey.class, BoundSql.class}),
             @Signature(type = Executor.class, method = "update", args = {MappedStatement.class, Object.class})
     })
     static class DatabaseBarrier implements Interceptor {
@@ -129,8 +134,8 @@ class Wave71aConcurrencyTest extends Wave71aSupport {
         plan.setNextRetryAt(LocalDateTime.now().minusMinutes(1));
 
         var competing = transactions.execute(tx -> {
-            charges.lockDispatch();
-            // 独立提交已过期的计划。定时消费者被全局锁挡住，当前事务尚未持有计划行。
+            policy.beginConfiguration();
+            // 独立提交已过期的计划。定时消费者被策略配置事务挡住，当前事务尚未持有计划行。
             CompletableFuture.runAsync(() -> plans.insert(plan)).orTimeout(10, TimeUnit.SECONDS).join();
             var future = barrier.start(ExecutionCoordinationMapper.class, "lockGenerationDispatch", waiting::countDown,
                     () -> {
@@ -170,7 +175,7 @@ class Wave71aConcurrencyTest extends Wave71aSupport {
         agents.insert(agent);
         var waiting = new CountDownLatch(1);
         var poll = transactions.execute(tx -> {
-            charges.lockDispatch();
+            policy.beginConfiguration();
             var future = barrier.start(ExecutionCoordinationMapper.class, "lockGenerationDispatch", waiting::countDown,
                     () -> completion.poll(agent, "closed", mapper.createObjectNode()));
             reached(waiting);

@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.entity.storyboard.Storyboard;
+import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import java.util.ArrayList;
 import com.stonewu.fusion.service.resource.model.ResourceHeader;
 import org.springframework.beans.BeanUtils;
@@ -210,7 +212,11 @@ public class ApprovalDependencyDigestService {
             }
         }
         var board = boards.selectById(shot.getStoryboardId());
-        if (board.getScriptId() != null) {
+        Long episodeId = shot.getStoryboardEpisodeId();
+        if (episodeId == null && shot.getStoryboardSceneId() != null) {
+            episodeId = scenes.selectById(shot.getStoryboardSceneId()).getEpisodeId();
+        }
+        if (board.getScriptId() != null && episodeId == null) {
             data.put("script", resources.require(CanvasValueType.SCRIPT, board.getScriptId(), false));
         }
         data.put("prompt", related(prompts, project, "shot_id", id));
@@ -237,8 +243,8 @@ public class ApprovalDependencyDigestService {
                 }
             }
         }
-        if (shot.getStoryboardEpisodeId() != null) {
-            var ep = episodes.selectById(shot.getStoryboardEpisodeId());
+        if (episodeId != null) {
+            var ep = episodes.selectById(episodeId);
             var boundaries = related(world, project, "episode_no", ep.getEpisodeNumber());
             data.put("world", boundaries);
             boundaries.forEach(state -> variantIds.add(state.getActiveVariantId()));
@@ -294,6 +300,13 @@ public class ApprovalDependencyDigestService {
     public Evidence audio(long project, long episode, String mix, int version) {
         var items = shots.episodeShots(episode);
         var lines = related(scores, project, "episode_id", episode);
+        if (mix == null) {
+            // 听审写回的派生音轨与更新时间不属于下一次合成的输入。
+            for (var line : lines) {
+                line.setProcessedAudioMediaId(null);
+                line.setUpdatedAt(null);
+            }
+        }
         var sceneIds = scenes.selectList(Wrappers.<StoryboardScene>lambdaQuery()
                 .select(StoryboardScene::getId).eq(StoryboardScene::getEpisodeId, episode))
                 .stream().map(StoryboardScene::getId).toList();
@@ -301,7 +314,9 @@ public class ApprovalDependencyDigestService {
                 : acoustics.selectList(Wrappers.<SceneAcousticRigEntity>lambdaQuery()
                         .eq(SceneAcousticRigEntity::getProjectId, project)
                         .in(SceneAcousticRigEntity::getSceneId, sceneIds).orderByAsc(SceneAcousticRigEntity::getId));
-        var dependencies = Arrays.asList(episode, fingerprint(project, mix), sound(project, items, lines, environments));
+        var dependencies = Arrays.asList(episode, fingerprint(project, mix), sound(project, items, lines, environments),
+                items.stream().map(item -> Arrays.asList(item.getId(), item.getFirstFrameImageUrl(),
+                        item.getImageUrl(), item.getSortOrder())).toList(), project(policies, project));
         return evidence(AUDIO_TABLE_READ, project, version, dependencies);
     }
 
@@ -386,7 +401,21 @@ public class ApprovalDependencyDigestService {
             state.put("variants", cast);
             state.put("anchors", associated);
         } else if (scope == NARRATIVE) {
-            state.put("scripts", project(scripts, project));
+            // 剧本场次的修订由目标版本承载，分集仅引用映射到该剧本分集的执行稿。
+            if (type == CanvasValueType.SCRIPT_EPISODE) {
+                var linked = episodes.selectList(Wrappers.<StoryboardEpisode>lambdaQuery()
+                        .eq(StoryboardEpisode::getScriptEpisodeId, id).orderByAsc(StoryboardEpisode::getId));
+                state.put("scripts", linked.stream().map(ep -> related(scripts, project, "episode_id", ep.getId())).toList());
+            } else if (type == CanvasValueType.SCRIPT) {
+                var linked = boards.selectList(Wrappers.<Storyboard>lambdaQuery()
+                        .eq(Storyboard::getProjectId, project).eq(Storyboard::getScriptId, id));
+                var ids = linked.stream().map(Storyboard::getId).toList();
+                if (!ids.isEmpty()) {
+                    var children = episodes.selectList(Wrappers.<StoryboardEpisode>lambdaQuery()
+                            .in(StoryboardEpisode::getStoryboardId, ids).orderByAsc(StoryboardEpisode::getId));
+                    state.put("scripts", children.stream().map(ep -> related(scripts, project, "episode_id", ep.getId())).toList());
+                }
+            }
         } else {
             var items = switch (type) {
                 case STORYBOARD_EPISODE -> shots.episodeShots(id);
@@ -489,7 +518,7 @@ public class ApprovalDependencyDigestService {
                 && json.hash(json.read(row.getEvidenceSnapshotJson(), JsonNode.class)).equals(row.getDependencyDigest());
     }
 
-    private void lockTargets(DecisionInboxEntity row, List<Long> ids) {
+    void lockTargets(DecisionInboxEntity row, List<Long> ids) {
         if (!"BUDGET_EXCEEDED".equals(row.getCategory()) && row.getTargetKind() != null) {
             governance.lockTargetsForUpdate(row.getProjectId(), ids.stream()
                     .map(id -> new TargetKey(row.getTargetKind(), id)).toList());
@@ -519,11 +548,15 @@ public class ApprovalDependencyDigestService {
         row.setEvidenceSnapshotJson(value.snapshot());
     }
 
+    void lockBudget(long project) {
+        budgets.selectByProjectIdForUpdate(project);
+        pools.selectByProjectIdForUpdate(project);
+    }
+
     public void verify(DecisionInboxEntity row, List<Long> ids) {
         lockTargets(row, ids);
         if (BUDGET_QUOTA.name().equals(row.getApprovalScope())) {
-            budgets.selectByProjectIdForUpdate(row.getProjectId());
-            pools.selectByProjectIdForUpdate(row.getProjectId());
+            lockBudget(row.getProjectId());
         }
         var live = decision(row, ids);
         live.require(row.getTargetVersion(), row.getDependencyDigest());

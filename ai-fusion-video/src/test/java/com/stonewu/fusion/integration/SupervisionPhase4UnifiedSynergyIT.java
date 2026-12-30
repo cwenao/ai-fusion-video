@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import org.springframework.context.ApplicationContext;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -113,6 +114,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionPhase4UnifiedSynergyIT {
+    @Autowired LocalRenderJobs renderJobs;
+
     private JsonNode confirmedDraft(String jwt, long project, Object input) throws Exception {
         String path = "/api/projects/" + project + "/supervision/phase4b/directives/";
         var preview = restPost(jwt, path + "dry-run", input).required("data");
@@ -442,8 +445,9 @@ class SupervisionPhase4UnifiedSynergyIT {
                         Map.entry("sourceAudioMediaId", loudAudioId)));
         restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4a/vocal/prosody-gate",
                 Map.of("episodeId", ep1.getId()));
-        restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4a/table-read/render",
+        var reading = restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4a/table-read/render",
                 Map.of("episodeId", ep1.getId(), "includePreviewVideo", false));
+        RenderAwait.table(renderJobs, projectId, reading.at("/data/renderJobId").asLong());
         JsonNode approvedTr = restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4a/table-read/approve",
                 Map.of("episodeId", ep1.getId(), "action", "APPROVE", "note", "听审通过"));
         assertThat(approvedTr.path("data").path("humanApproved").asBoolean()).isTrue();
@@ -550,7 +554,7 @@ class SupervisionPhase4UnifiedSynergyIT {
 
         JsonNode executed = restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
                 Map.of("directiveCode", "dir-shared-code", "confirmBreakLocks", true));
-        assertThat(executed.path("data").path("batchOverrideToken").asText()).startsWith("bovr-");
+        assertThat(executed.path("data").path("batchOverrideGrantId").asText()).startsWith("directive-");
         MangaFxLayerSpecEntity fxShot2 = mangaFxMapper.selectOne(Wrappers.<MangaFxLayerSpecEntity>lambdaQuery()
                 .eq(MangaFxLayerSpecEntity::getProjectId, projectId)
                 .eq(MangaFxLayerSpecEntity::getShotId, shot2.getId()));
@@ -793,7 +797,7 @@ class SupervisionPhase4UnifiedSynergyIT {
         JsonNode execOk = restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
                 Map.of("directiveCode", "dir-toctou", "confirmBreakLocks", true));
         assertThat(execOk.path("data").path("lockedTargetBreakCount").asInt()).isEqualTo(1);
-        assertThat(execOk.path("data").path("batchOverrideToken").asText()).startsWith("bovr-");
+        assertThat(execOk.path("data").path("batchOverrideGrantId").asText()).startsWith("directive-");
 
         // [P1-5] 多线程并发 executeDirectorDirective(propagateDirty=true) + lineageService.propagateDirty 零死锁
         lineageService.addEdge(projectId, TargetKinds.SHOT, shot1.getId(),
@@ -935,8 +939,9 @@ class SupervisionPhase4UnifiedSynergyIT {
                         Map.entry("sourceAudioMediaId", loudAudioId)));
         restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4a/vocal/prosody-gate",
                 Map.of("episodeId", ep1.getId()));
-        restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4a/table-read/render",
+        var reading = restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4a/table-read/render",
                 Map.of("episodeId", ep1.getId(), "includePreviewVideo", false));
+        RenderAwait.table(renderJobs, projectId, reading.at("/data/renderJobId").asLong());
         restPost(ownerJwt, "/api/projects/" + projectId + "/supervision/phase4a/table-read/approve",
                 Map.of("episodeId", ep1.getId(), "action", "APPROVE", "note", "审批通过"));
         VocalActingScoreEntity beforeRigChange = vocalActingScoreMapper.selectOne(

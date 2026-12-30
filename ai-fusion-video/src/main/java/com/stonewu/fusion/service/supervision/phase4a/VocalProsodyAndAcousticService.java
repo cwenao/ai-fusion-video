@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.stonewu.fusion.entity.supervision.phase2a.TimelineRenderJobEntity;
+import com.stonewu.fusion.mapper.supervision.phase2a.TimelineRenderJobMapper;
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
+import com.stonewu.fusion.service.supervision.RenderAuthorization;
 import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.RecheckEvidence;
@@ -67,6 +71,15 @@ public class VocalProsodyAndAcousticService {
 
     @Autowired
     private ApprovalDependencyDigestService dependencies;
+
+    @Autowired
+    private LocalRenderJobs renders;
+
+    @Autowired
+    private RenderAuthorization authorization;
+
+    @Autowired
+    private TimelineRenderJobMapper jobs;
 
     private static final Set<String> VALID_NON_VERBAL = Set.of(
             "NONE", "COLD_LAUGH", "GASP", "HIT_GRUNT", "SIGH");
@@ -590,7 +603,7 @@ public class VocalProsodyAndAcousticService {
         return new ProsodyGateReport(grade.name(), grade.missing(), projectId, episodeId, results.size(), mismatches, mismatches == 0, results);
     }
 
-    public TableReadSessionView renderTableRead(Long projectId, TableReadRenderRequest req,
+    public LocalRenderJobs.Status renderTableRead(Long projectId, TableReadRenderRequest req,
                                                 CanvasActor actor, boolean humanAction) {
         MediaIoBoundary.requireOutsideTransaction();
         ownership.requireProjectId(projectId);
@@ -602,16 +615,74 @@ public class VocalProsodyAndAcousticService {
                 projectId, epKind, req.episodeId(), false, false,
                 req.holderId(), req.overrideToken(), humanAction);
 
-        var input = dependencies.audio(projectId, req.episodeId(), null, 0);
-        List<VocalActingScoreEntity> scores = scoreMapper.selectList(Wrappers.<VocalActingScoreEntity>lambdaQuery()
+        int width = req.width() == null ? 640 : req.width();
+        int height = req.height() == null ? 360 : req.height();
+        if (width < 320 || width > 1920 || height < 180 || height > 1080) {
+            throw SupervisionException.invalid("请使用 320–1920 像素宽、180–1080 像素高的预览尺寸");
+        }
+        var principal = renders.submittingPrincipal(projectId, actor);
+        var job = inTx(() -> {
+            var permit = authorization.prepare(projectId, epKind, req.episodeId(), principal,
+                    req.holderId(), req.overrideToken(), humanAction);
+            var lines = tableLines(projectId, req.episodeId());
+            if (lines.stream().noneMatch(line -> hasText(line.getSourceAudioMediaId()))) {
+                throw SupervisionException.invalid("请先为对白添加音频");
+            }
+            var digest = dependencies.audio(projectId, req.episodeId(), null, 0).dependencyDigest();
+            var reading = new LocalRenderJobs.Reading(req.episodeId(), !Boolean.FALSE.equals(req.includePreviewVideo()),
+                    width, height, digest);
+            var input = new LocalRenderJobs.Input(actor, null, null, null, false, false, principal, permit, reading);
+            String key = json.hash(input);
+            var existing = jobs.selectOne(Wrappers.<TimelineRenderJobEntity>lambdaQuery()
+                    .eq(TimelineRenderJobEntity::getProjectId, projectId)
+                    .eq(TimelineRenderJobEntity::getRenderKind, "TABLE_READ")
+                    .eq(TimelineRenderJobEntity::getRequestDigest, key));
+            if (existing != null) {
+                if (Set.of("QUEUED", "RUNNING").contains(existing.getStatus())) {
+                    return existing;
+                }
+                if ("COMPLETED".equals(existing.getStatus())) {
+                    var current = sessionMapper.selectForUpdate(projectId, req.episodeId());
+                    if (current != null && existing.getOutputMediaId().equals(current.getRenderedAudioMediaId())) {
+                        return existing;
+                    }
+                }
+                // 已持有本集治理锁。保留历史结果，只在本次入队事务内让出唯一摘要。
+                jobs.update(null, Wrappers.<TimelineRenderJobEntity>lambdaUpdate()
+                        .eq(TimelineRenderJobEntity::getId, existing.getId())
+                        .eq(TimelineRenderJobEntity::getRequestDigest, key)
+                        .set(TimelineRenderJobEntity::getRequestDigest, null));
+            }
+            var created = TimelineRenderJobEntity.builder().projectId(projectId).renderKind("TABLE_READ")
+                    .status("QUEUED").actorId(actor.userId()).requestJson(json.write(input)).requestDigest(key)
+                    .clipCount(lines.size()).createTime(LocalDateTime.now()).build();
+            jobs.insert(created);
+            return created;
+        });
+        if ("QUEUED".equals(job.getStatus())) {
+            renders.submit(projectId, "TABLE_READ", job.getId());
+        }
+        return new LocalRenderJobs.Status(job.getId(), "TABLE_READ", job.getStatus(), job.getOutputMediaId(),
+                job.getErrorMessage(), null);
+    }
+
+    private List<VocalActingScoreEntity> tableLines(long projectId, long episode) {
+        return scoreMapper.selectList(Wrappers.<VocalActingScoreEntity>lambdaQuery()
                 .eq(VocalActingScoreEntity::getProjectId, projectId)
-                .eq(VocalActingScoreEntity::getEpisodeId, req.episodeId())
+                .eq(VocalActingScoreEntity::getEpisodeId, episode)
                 .orderByAsc(VocalActingScoreEntity::getShotId)
                 .orderByAsc(VocalActingScoreEntity::getLineIndex));
-        if (scores.isEmpty()) {
-            throw SupervisionException.invalid("当前分集尚无对白表演谱");
-        }
+    }
 
+    public void runTableRead(LocalRenderJobs.Claim claim, LocalRenderJobs.Input input) {
+        MediaIoBoundary.requireOutsideTransaction();
+        long projectId = claim.project();
+        var actor = input.actor();
+        var reading = input.reading();
+        var req = new TableReadRenderRequest(reading.episode(), reading.video(), reading.width(), reading.height(), null, null);
+        String epKind = ownership.requireOwnedEpisodeAndResolveTargetKind(projectId, reading.episode());
+        dependencies.audio(projectId, reading.episode(), null, 0).require(0, reading.digest());
+        var scores = tableLines(projectId, reading.episode());
         // 建立镜头顺序映射（按分镜场次与 sortOrder）
         List<StoryboardItem> epShots = ownership.findShotsByEpisode(projectId, req.episodeId());
         Map<Long, StoryboardItem> shotMap = new HashMap<>();
@@ -655,7 +726,7 @@ public class VocalProsodyAndAcousticService {
                     continue;
                 }
                 StoryboardItem shot = shotMap.get(score.getShotId());
-                if (previewFrame == null && shot != null) {
+                if (reading.video() && previewFrame == null && shot != null) {
                     String candidateImg = hasText(shot.getFirstFrameImageUrl())
                             ? shot.getFirstFrameImageUrl() : shot.getImageUrl();
                     if (hasText(candidateImg)) {
@@ -742,12 +813,7 @@ public class VocalProsodyAndAcousticService {
             if (outVideo != null) {
                 tempFiles.add(outVideo);
             }
-            int w = req.width() == null ? 640 : req.width();
-            int h = req.height() == null ? 360 : req.height();
-            if (w < 320 || w > 1920 || h < 180 || h > 1080) {
-                throw SupervisionException.invalid("width 须在 [320,1920]、height 须在 [180,1080]");
-            }
-            compositor.renderTableReadMix(clips, outAudio, outVideo, w, h);
+            compositor.renderTableReadMix(clips, outAudio, outVideo, reading.width(), reading.height());
 
             Phase2aManagedMediaHelper.ProbeSummary mixProbe = mediaHelper.probeFile(outAudio);
             totalDurationMs = Math.max((int) cursorMs, (int) Math.round(mixProbe.durationSec() * 1000.0));
@@ -773,24 +839,21 @@ public class VocalProsodyAndAcousticService {
         int finalDur = totalDurationMs;
         String finalAudio = renderedAudioId;
         String finalVideo = renderedVideoId;
-        return inTx(() -> {
-            ownership.requireControlledWriteAllowed(
-                    projectId, epKind, req.episodeId(), false, false,
-                    req.holderId(), req.overrideToken(), humanAction);
-            input.require(0, dependencies.audio(projectId, req.episodeId(), null, 0).dependencyDigest());
+        inTx(() -> {
+            authorization.confirm(projectId, epKind, reading.episode(), input.principal(), input.permit());
             // 严格按 (shotId ASC, lineIndex ASC) 加行锁，杜绝并发 renderTableRead AB-BA 死锁
             List<VocalActingScoreEntity> lockOrdered = new ArrayList<>(scores);
             lockOrdered.sort(Comparator.comparing(VocalActingScoreEntity::getShotId)
                     .thenComparing(VocalActingScoreEntity::getLineIndex));
-            for (VocalActingScoreEntity s : lockOrdered) {
-                String procId = processedMediaIds.get(s.getId());
+            var lockedLines = lockOrdered.stream().map(line ->
+                    scoreMapper.selectForUpdate(projectId, line.getShotId(), line.getLineIndex())).toList();
+            dependencies.audio(projectId, reading.episode(), null, 0).require(0, reading.digest());
+            for (var line : lockedLines) {
+                String procId = processedMediaIds.get(line.getId());
                 if (procId != null) {
-                    VocalActingScoreEntity ls = scoreMapper.selectForUpdate(projectId, s.getShotId(), s.getLineIndex());
-                    if (ls != null) {
-                        ls.setProcessedAudioMediaId(procId);
-                        ls.setUpdatedAt(LocalDateTime.now());
-                        scoreMapper.updateById(ls);
-                    }
+                    line.setProcessedAudioMediaId(procId);
+                    line.setUpdatedAt(LocalDateTime.now());
+                    scoreMapper.updateById(line);
                 }
             }
             TableReadSessionEntity locked = sessionMapper.selectForUpdate(projectId, req.episodeId());
@@ -816,7 +879,9 @@ public class VocalProsodyAndAcousticService {
             locked.setApprovedAt(null);
             locked.setUpdatedAt(LocalDateTime.now());
             sessionMapper.updateById(locked);
-            return toSessionView(locked);
+            renders.completed(claim, jobs.update(null, claim.<TimelineRenderJobEntity>fence()
+                    .set("status", "COMPLETED").set("output_media_id", finalAudio)));
+            return null;
         });
     }
 

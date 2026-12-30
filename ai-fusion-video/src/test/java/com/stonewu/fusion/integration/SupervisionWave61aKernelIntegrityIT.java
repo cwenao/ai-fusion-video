@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import org.springframework.context.ApplicationContext;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.asset.Asset;
@@ -65,6 +66,8 @@ import static com.stonewu.fusion.dto.supervision.phase5b.Phase5b.*;
 import static org.assertj.core.api.Assertions.*;
 
 class SupervisionWave61aKernelIntegrityIT extends SupervisionPhase5IntegrationSupport {
+    @Autowired LocalRenderJobs renderJobs;
+
     @Autowired
     ApplicationContext approvalContext;
 
@@ -353,8 +356,10 @@ class SupervisionWave61aKernelIntegrityIT extends SupervisionPhase5IntegrationSu
                 .speakerCharacterId(hero.getId()).prosodyGatePassed(1).sourceAudioMediaId(sample)
                 .dialogueText("再见").emotionTag("SAD").build();
         scores.insert(line);
-        var read = vocal.renderTableRead(f.project(), new VocalProsodyAndAcousticService.TableReadRenderRequest(
+        var queued = vocal.renderTableRead(f.project(), new VocalProsodyAndAcousticService.TableReadRenderRequest(
                 f.episode(), false, null, null, null, null), actor, true);
+        RenderAwait.table(renderJobs, f.project(), queued.renderJobId());
+        var read = vocal.getTableRead(f.project(), f.episode());
         var approve = new VocalProsodyAndAcousticService.TableReadActionRequest(f.episode(), "APPROVE", "通过", null, null);
         assertThat(vocal.approveOrGetTableRead(f.project(), approve, owner.getId(), true).humanApproved()).isTrue();
         var digest = sessions.selectById(read.id()).getDependencyDigest();

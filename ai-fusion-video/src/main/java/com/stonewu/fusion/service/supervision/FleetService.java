@@ -46,14 +46,18 @@ public class FleetService {
 
     @Transactional
     public void configure(Limit request) {
-        charges.lockDispatch();
         long actor = authority.requireAdmin();
+        policy.beginConfiguration();
         if (request.maxUnits() < 0) {
             throw SupervisionException.invalid("请输入非负点数");
         }
         var row = new GlobalBudgetPolicy();
         row.setId(1L);
         row.setMaxUnits(request.maxUnits());
+        row.setCommittedUnits(policy.committed());
+        if (row.getCommittedUnits() > request.maxUnits()) {
+            throw SupervisionException.invalid("请先回收未用划拨额度或提高全局上限");
+        }
         row.setUpdatedAt(LocalDateTime.now());
         row.setUpdatedBy(actor);
         policy.insertOrUpdate(row);

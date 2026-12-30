@@ -59,8 +59,9 @@
             </when>
             <when test="kind == 'budget-schedule/ledger'">
                 SELECT id, run_id AS runId, run_epoch AS runEpoch, modality, target_key AS targetKey,
-                       quote_upper_bound AS quoteUpperBound, actual_units AS actualUnits, status
-                FROM afv_charge_reservation WHERE project_id=#{projectId} <include refid="runFilter"/>
+                       quote_upper_bound AS quoteUpperBound, actual_units AS actualUnits, status,
+                       <include refid="com.stonewu.fusion.mapper.supervision.ChargeReservationMapper.auditFields"/>
+                FROM afv_charge_reservation c WHERE project_id=#{projectId} <include refid="runFilter"/>
             </when>
             <when test="kind == 'events/cursors'">
                 SELECT c.id, c.consumer_id AS consumerId, c.last_event_id AS ackedCursorId,

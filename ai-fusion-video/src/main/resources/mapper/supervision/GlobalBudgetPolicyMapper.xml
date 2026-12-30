@@ -1,10 +1,27 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.stonewu.fusion.mapper.supervision.GlobalBudgetPolicyMapper">
-    <select id="lockLimit" resultType="long">
-        SELECT max_units FROM afv_global_budget_policy WHERE id = 1 FOR UPDATE
+    <!-- 仅全局限额生效时，公共额度变化和季划拨才进入此原子条件更新。 -->
+    <update id="adjust">
+        UPDATE afv_global_budget_policy SET committed_units = committed_units + #{delta}
+        WHERE id = 1 AND (#{delta} &lt; 0 OR committed_units &lt;= max_units - #{delta})
+    </update>
+    <!-- 实扣已发生，不能以预占上限拒绝真实增量。 -->
+    <update id="postActual">
+        UPDATE afv_global_budget_policy SET committed_units = committed_units + #{delta}
+        WHERE id = 1
+    </update>
+    <update id="beginConfiguration">
+        UPDATE afv_generation_dispatch_lock SET id = id WHERE id = 1
+    </update>
+    <select id="committed" resultType="long">
+        SELECT COALESCE(SUM(consumed_units), 0) +
+            (SELECT COALESCE(SUM(GREATEST(allocated_units, consumed_units)), 0) FROM afv_episode_budget_bucket)
+        FROM afv_project_budget
     </select>
     <select id="consumed" resultType="long">
-        SELECT COALESCE(SUM(consumed_units), 0) FROM afv_project_budget
+        SELECT COALESCE(SUM(consumed_units), 0) +
+            (SELECT COALESCE(SUM(consumed_units), 0) FROM afv_episode_budget_bucket)
+        FROM afv_project_budget
     </select>
 </mapper>

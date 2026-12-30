@@ -6,6 +6,9 @@ import org.apache.ibatis.annotations.Mapper;
 
 @Mapper
 public interface GlobalBudgetPolicyMapper extends BaseMapper<GlobalBudgetPolicy> {
-    Long lockLimit();
+    int adjust(long delta);
+    int postActual(long delta);
+    long committed();
+    void beginConfiguration();
     long consumed();
 }

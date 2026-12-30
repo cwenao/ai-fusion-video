@@ -86,7 +86,7 @@ public class DispatchQueue {
         return plans.selectOne(Wrappers.<DispatchPlan>lambdaQuery().eq(DispatchPlan::getJobId, job));
     }
 
-    // 过期领取可在本事务内直接终结并退款。所有状态变更必须先锁全局槽，再锁计划行。
+    // 过期领取可在本事务内直接终结并退款。先进入共享配置屏障，再按计划行锁和领取编号隔离迟到提交。
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public DispatchPlan claim(String kind) {
         charges.lockDispatch();

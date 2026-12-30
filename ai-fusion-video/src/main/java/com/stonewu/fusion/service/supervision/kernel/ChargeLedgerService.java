@@ -51,14 +51,19 @@ public class ChargeLedgerService {
     private final ProductionRunMapper runs;
     private final RunEpochService epochs;
     private final ProjectBudgetMapper pools;
-    private final GlobalBudgetPolicyMapper global;
+    private final EpisodeBudgets budgets;
     private final ComputeLedgerMapper credits;
     private final ObjectProvider<UserService> users;
     private final ObjectProvider<CanvasAccessPolicy> access;
     private final CanvasJson json;
 
     public record Intent(long projectId, Long runId, Long runEpoch, String submissionKey, String targetKey,
-                         String modality, Integer quoteUpperBound, long actorId, Quote quote) {
+                         String modality, Integer quoteUpperBound, long actorId, Quote quote, List<Long> shots) {
+        public Intent(long projectId, Long runId, Long runEpoch, String submissionKey, String targetKey,
+                      String modality, Integer quoteUpperBound, long actorId, Quote quote) {
+            this(projectId, runId, runEpoch, submissionKey, targetKey, modality, quoteUpperBound, actorId, quote, List.of());
+        }
+
         public Intent(long projectId, Long runId, Long runEpoch, String submissionKey, String targetKey,
                       String modality, Integer quoteUpperBound, long actorId) {
             this(projectId, runId, runEpoch, submissionKey, targetKey, modality, quoteUpperBound, actorId, null);
@@ -72,35 +77,33 @@ public class ChargeLedgerService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
+    // 与管理员修改全局限额互斥。普通任务共享读锁，互相之间无排他等待。
     public void lockDispatch() {
         coordination.lockGenerationDispatch();
-        global.lockLimit();
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockReservedForCancellation(long project, List<String> jobIds) {
         lockDispatch();
+        budgets.lockAll(project);
         ledger.selectList(Wrappers.<ChargeReservation>lambdaQuery()
                         .select(ChargeReservation::getProjectId, ChargeReservation::getRunId)
                         .eq(ChargeReservation::getProjectId, project)
                         .eq(ChargeReservation::getStatus, "RESERVED")
                         .in(ChargeReservation::getSubmissionKey, jobIds)
                         .orderByAsc(ChargeReservation::getRunId))
-                .forEach(this::lockExisting);
+                .stream().map(ChargeReservation::getRunId).filter(Objects::nonNull).distinct().forEach(runs::selectByIdForUpdate);
     }
 
-    private void lockExisting(ChargeReservation row) {
-        pools.selectByProjectIdForUpdate(row.getProjectId());
+    void lockExisting(ChargeReservation row) {
+        account(row.getProjectId(), row.getBucketId());
         if (row.getRunId() != null) {
             runs.selectByIdForUpdate(row.getRunId());
         }
     }
 
     public void requireAvailable(ProjectBudgetEntity pool, Set<String> targets) {
-        if (pool.getConsumedUnits() > pool.getMaxComputeUnits()) {
-            throw new SupervisionException(409, "BUDGET_EXCEEDED", "实扣已超出项目预算，请先核账或提额",
-                    Map.of("consumedUnits", pool.getConsumedUnits(), "maxComputeUnits", pool.getMaxComputeUnits()));
-        }
+        budgets.requireSolvent(pool);
         var uncertain = ledger.selectList(Wrappers.<ChargeReservation>lambdaQuery()
                 .select(ChargeReservation::getTargetKey, ChargeReservation::getCoveredTargetsJson,
                         ChargeReservation::getAmountUpperBoundProven, ChargeReservation::getQuoteUpperBound)
@@ -114,7 +117,7 @@ public class ChargeLedgerService {
             }
             reserved += row.getQuoteUpperBound();
         }
-        if (reserved > pool.getConsumedUnits()) {
+        if (reserved > 0 && reserved > (long) pool.getConsumedUnits() + budgets.spent(pool.getProjectId())) {
             throw frozen();
         }
     }
@@ -131,11 +134,10 @@ public class ChargeLedgerService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void requireRepairBudget(long project, long shot) {
         lockDispatch();
-        pools.ensurePool(project);
-        var pool = pools.selectByProjectIdForUpdate(project);
-        requireAvailable(pool, Set.of("shotId:" + json.hash(shot)));
-        if (pool.getConsumedUnits() >= pool.getMaxComputeUnits()) {
-            throw new SupervisionException(409, "BUDGET_EXCEEDED", "请先补充项目预算", Map.of());
+        var account = account(project, budgets.resolve(project, null, List.of(shot)));
+        requireAvailable(account.pool(), Set.of("shotId:" + json.hash(shot)));
+        if (account.used() >= effectiveLimit(account)) {
+            throw EpisodeBudgets.exceeded();
         }
     }
 
@@ -150,19 +152,50 @@ public class ChargeLedgerService {
         return reserve(intent, prepaidRun, Set.of(intent.targetKey()));
     }
 
-    // 派单锁串行化资金写入，结算、补扣和释放直接反映在项目池合计中。
-    public void requireGlobalCapacity(long increment) {
-        Long limit = global.lockLimit();
-        if (increment > 0 && limit != null && increment > limit - global.consumed()) {
-            throw new SupervisionException(409, "GLOBAL_BUDGET_EXCEEDED", "全局预算不足，已停止接收新订单", Map.of());
+    private record Account(ProjectBudgetEntity pool, EpisodeBudgetBucket bucket) {
+        int used() {
+            return bucket == null ? pool.getConsumedUnits() : bucket.getConsumedUnits();
         }
+
+        int limit() {
+            return bucket == null ? pool.getMaxComputeUnits() : bucket.getAllocatedUnits();
+        }
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockShotBudget(long project, long run, long shot) {
+        account(project, budgets.resolve(project, run, List.of(shot)));
+    }
+
+    private Account account(long project, Long id) {
+        if (id != null) {
+            return new Account(pools.ensurePool(project), budgets.lock(project, id));
+        }
+        pools.ensurePool(project);
+        return new Account(pools.selectByProjectIdForUpdate(project), null);
+    }
+
+    private long effectiveLimit(Account account) {
+        return account.bucket() == null ? account.limit() - budgets.allocated(account.pool().getProjectId())
+                : account.limit();
+    }
+
+    private void update(Account account, int total) {
+        if (account.bucket() != null) {
+            budgets.write(account.bucket(), total);
+            return;
+        }
+        var pool = account.pool();
+        budgets.adjustGlobal((long) total - pool.getConsumedUnits());
+        update(pool, total);
     }
 
     private ChargeReservation reserve(Intent intent, String prepaidRun, Set<String> targets) {
         dispatch.requireOpen();
         long project = intent.projectId();
-        pools.ensurePool(project);
-        var pool = pools.selectByProjectIdForUpdate(project);
+        Long bucketId = budgets.resolve(project, intent.runId(), intent.shots());
+        var account = account(project, bucketId);
+        var pool = account.pool();
         ProductionRunEntity run = null;
         if ((intent.runId() == null) != (intent.runEpoch() == null)) {
             throw RunEpochService.stale();
@@ -183,6 +216,7 @@ public class ChargeLedgerService {
             if (!"RESERVED".equals(existing.getStatus()) || !existing.getProjectId().equals(project)
                     || !existing.getTargetKey().equals(intent.targetKey()) || !coveredTargets(existing).equals(targets)
                     || !Objects.equals(existing.getRunId(), intent.runId())
+                    || !Objects.equals(existing.getBucketId(), bucketId)
                     || !Objects.equals(existing.getRunEpoch(), intent.runEpoch())
                     || !existing.getModality().equals(intent.modality())
                     || (intent.quote() == null && !existing.getQuoteUpperBound().equals(intent.quoteUpperBound()))
@@ -209,9 +243,11 @@ public class ChargeLedgerService {
         // 每个 MCP 目标只替换一份入口预扣。真实上界较低时，同事务归还差额。
         int used = credit == null ? 0 : Math.min(credit.getUnitsDelta() / credit.getTargetCount(),
                 credit.getUnallocatedUnits());
-        requireGlobalCapacity((long) quote - used);
-        long total = (long) pool.getConsumedUnits() + quote - used;
-        if (total > pool.getMaxComputeUnits()) {
+        if (credit != null && !Objects.equals(credit.getBucketId(), bucketId)) {
+            throw frozen();
+        }
+        long total = (long) account.used() + quote - used;
+        if (total > effectiveLimit(account)) {
             throw epochs.suspend(project, run, "BUDGET_EXCEEDED", intent.actorId());
         }
         if (credit != null) {
@@ -223,10 +259,11 @@ public class ChargeLedgerService {
                 throw frozen();
             }
         }
-        update(pool, Math.toIntExact(total));
+        update(account, Math.toIntExact(total));
         var row = new ChargeReservation();
         row.setProjectId(project);
         row.setBudgetPoolId(pool.getId());
+        row.setBucketId(bucketId);
         row.setRunId(intent.runId());
         row.setRunEpoch(intent.runEpoch());
         row.setSubmissionKey(intent.submissionKey());
@@ -265,10 +302,16 @@ public class ChargeLedgerService {
         pools.updateById(pool);
     }
 
-    /** 与冻结及核销共用派单锁，避免检查通过后、结案提交前插入未知扣费。 */
+    /** 项目结案和回签先固定各集账本。合规否决不受未知账单阻断。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockProjectFunds(long project) {
+        lockDispatch();
+        budgets.lockAll(project);
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockForRelease(long project) {
-        lockDispatch();
+        lockProjectFunds(project);
         if (ledger.exists(Wrappers.<ChargeReservation>lambdaQuery()
                 .eq(ChargeReservation::getProjectId, project).eq(ChargeReservation::getStatus, UNKNOWN))) {
             throw frozen();
@@ -284,11 +327,11 @@ public class ChargeLedgerService {
         lockDispatch();
         dispatch.requireOpen();
         var row = find(key);
-        var pool = pools.selectByProjectIdForUpdate(row.getProjectId());
+        var account = account(row.getProjectId(), row.getBucketId());
         if (row.getRunId() != null) {
             epochs.requireOpen(epochs.lock(row.getProjectId(), row.getRunId(), row.getRunEpoch()));
         }
-        requireAvailable(pool, coveredTargets(row));
+        requireAvailable(account.pool(), coveredTargets(row));
         if (transition(key, "SUBMITTING", "RESERVED") != 1) {
             throw frozen();
         }
@@ -300,12 +343,12 @@ public class ChargeLedgerService {
         lockDispatch();
         var row = find(key);
         if (row != null && "RESERVED".equals(row.getStatus())) {
-            var pool = pools.selectByProjectIdForUpdate(row.getProjectId());
+            var account = account(row.getProjectId(), row.getBucketId());
             if (row.getRunId() != null) {
                 runs.selectByIdForUpdate(row.getRunId());
             }
             if (transition(key, "RELEASED", "RESERVED") == 1) {
-                update(pool, Math.subtractExact(pool.getConsumedUnits(), row.getQuoteUpperBound()));
+                update(account, Math.subtractExact(account.used(), row.getQuoteUpperBound()));
             }
         }
     }
@@ -352,7 +395,7 @@ public class ChargeLedgerService {
         if (row == null || row.getRunId() == null) {
             return false;
         }
-        pools.selectByProjectIdForUpdate(row.getProjectId());
+        account(row.getProjectId(), row.getBucketId());
         var current = runs.selectByIdForUpdate(row.getRunId());
         if (RunEpochService.epoch(current) == row.getRunEpoch()) {
             return false;
@@ -404,11 +447,12 @@ public class ChargeLedgerService {
                 : Set.of("CHARGED")).contains(bill.terminalState())) {
             throw SupervisionException.invalid("请确认账单号、终态与实扣金额");
         }
-        var pool = pools.selectByProjectIdForUpdate(project);
         var order = find(key);
         if (order == null || order.getProjectId() != project) {
             throw SupervisionException.notFound("预占记录不存在");
         }
+        var account = account(project, order.getBucketId());
+        var pool = account.pool();
         if (order.getRunId() != null) {
             runs.selectByIdForUpdate(order.getRunId());
         }
@@ -422,7 +466,7 @@ public class ChargeLedgerService {
             }
             // 查单已入账的终态也允许管理员补签一次，不能再次修改预算。
             if (audit != null && row.getReviewedBy() == null) {
-                appendAudit(row, pool, pool.getConsumedUnits(), audit, actor);
+                appendAudit(row, account, account.used(), audit, actor);
                 row.setUpdatedAt(LocalDateTime.now());
                 ledger.updateById(row);
             }
@@ -438,10 +482,17 @@ public class ChargeLedgerService {
         if ("RESERVED".equals(row.getStatus()) || "RELEASED".equals(row.getStatus())) {
             throw SupervisionException.invalid("未发出的订单不能核销");
         }
-        int total = Math.addExact(pool.getConsumedUnits() - row.getQuoteUpperBound(), bill.actualUnits());
-        row.setLateChargeExceeded(total > pool.getMaxComputeUnits());
+        int total = Math.addExact(account.used() - row.getQuoteUpperBound(), bill.actualUnits());
+        // 回调、单笔核账与时窗核账共享实扣入口，不再调用事前预占的限额检查。
+        if (account.bucket() == null) {
+            boolean globalExceeded = budgets.postGlobal((long) total - account.used());
+            row.setLateChargeExceeded(globalExceeded || total > effectiveLimit(account));
+            update(pool, total);
+        } else {
+            row.setLateChargeExceeded(budgets.postBucket(account.bucket(), total));
+        }
         if (audit != null) {
-            appendAudit(row, pool, total, audit, actor);
+            appendAudit(row, account, total, audit, actor);
         }
         row.setTerminalState(bill.terminalState());
         row.setStatus("SETTLED");
@@ -450,12 +501,11 @@ public class ChargeLedgerService {
         row.setBillingEvidenceHash(evidenceHash(row));
         row.setUpdatedAt(LocalDateTime.now());
         ledger.updateById(row);
-        update(pool, total);
         pricing.observe(row);
         return row;
     }
 
-    private void appendAudit(ChargeReservation row, ProjectBudgetEntity pool, int total,
+    private void appendAudit(ChargeReservation row, Account account, int total,
                              Reconciliation audit, long actor) {
         var entry = new ChargeReconciliation();
         entry.setProjectId(row.getProjectId());
@@ -463,8 +513,8 @@ public class ChargeLedgerService {
         entry.setActorId(actor);
         entry.setCreatedAt(LocalDateTime.now());
         entry.setAuditJson(json.write(Map.of("previousStatus", row.getStatus(), "audit", audit,
-                "consumedUnits", total, "maxComputeUnits", pool.getMaxComputeUnits(),
-                "reason", total > pool.getMaxComputeUnits() ? "BUDGET_EXCEEDED" : "RECONCILED")));
+                "consumedUnits", total, "maxComputeUnits", effectiveLimit(account),
+                "reason", Boolean.TRUE.equals(row.getLateChargeExceeded()) ? "BUDGET_EXCEEDED" : "RECONCILED")));
         reconciliations.insert(entry);
         row.setAuditNote(audit.note());
         row.setEvidence(audit.evidence());
@@ -493,7 +543,8 @@ public class ChargeLedgerService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void observe(String key, String requestId, Object usage, BigDecimal quantity) {
         lockDispatch();
-        var row = find(key);
+        var row = ledger.selectOne(Wrappers.<ChargeReservation>lambdaQuery()
+                .eq(ChargeReservation::getSubmissionKey, key).last("FOR UPDATE"));
         if (row == null || row.getRateCardSnapshotJson() == null || UNKNOWN.equals(row.getStatus())) {
             return;
         }
@@ -549,6 +600,9 @@ public class ChargeLedgerService {
                 .eq(ChargeReservation::getProviderCode, statement.provider())
                 .ge(ChargeReservation::getCreatedAt, statement.start()).lt(ChargeReservation::getCreatedAt, statement.end())
                 .notIn(ChargeReservation::getStatus, "RELEASED", "RESERVED").orderByAsc(ChargeReservation::getId));
+        budgets.lockAll(project);
+        rows.stream().filter(r -> r.getProjectId() == project).map(ChargeReservation::getRunId)
+                .filter(Objects::nonNull).distinct().sorted().forEach(runs::selectByIdForUpdate);
         var index = new TreeMap<String, Bill>();
         long actual = 0;
         for (var line : statement.lines()) {
@@ -615,7 +669,9 @@ public class ChargeLedgerService {
     public Intent audioIntent(long project, String key, String target, long actor, Long runId, Long epoch,
                               AiModel model, Integer base) {
         var quote = pricing.quote(model, "AUDIO", "request", BigDecimal.valueOf(base == null ? 0 : base), BigDecimal.ONE);
-        return new Intent(project, runId, epoch, key, target, "AUDIO", quote.upperBound(), actor, quote);
+        var shots = target.matches("dialogue:[1-9][0-9]*")
+                ? List.of(Long.parseLong(target.substring("dialogue:".length()))) : List.<Long>of();
+        return new Intent(project, runId, epoch, key, target, "AUDIO", quote.upperBound(), actor, quote, shots);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = RunEpochService.Held.class)
@@ -662,14 +718,20 @@ public class ChargeLedgerService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void releaseUnallocated(long project, String runId) {
         lockDispatch();
-        var pool = pools.selectByProjectIdForUpdate(project);
+        var order = credits.selectOne(Wrappers.<ComputeLedgerEntity>lambdaQuery()
+                .eq(ComputeLedgerEntity::getProjectId, project).eq(ComputeLedgerEntity::getRunId, runId)
+                .gt(ComputeLedgerEntity::getUnallocatedUnits, 0));
+        if (order == null) {
+            return;
+        }
+        var account = account(project, order.getBucketId());
         var credit = credits.selectOne(Wrappers.<ComputeLedgerEntity>lambdaQuery()
                 .eq(ComputeLedgerEntity::getProjectId, project).eq(ComputeLedgerEntity::getRunId, runId)
                 .gt(ComputeLedgerEntity::getUnallocatedUnits, 0).last("FOR UPDATE"));
         if (credit == null) {
             return;
         }
-        update(pool, Math.subtractExact(pool.getConsumedUnits(), credit.getUnallocatedUnits()));
+        update(account, Math.subtractExact(account.used(), credit.getUnallocatedUnits()));
         credit.setUnallocatedUnits(0);
         credits.updateById(credit);
     }

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.entity.supervision;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -40,7 +41,8 @@ public class DecisionInboxEntity {
     private String decisionNote;
     private Long decidedBy;
     private LocalDateTime decidedAt;
-    private String overrideToken;
+    @TableField(exist = false)
+    private String overrideGrantId;
     private Integer version;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;

@@ -30,20 +30,29 @@ public class SupervisionRequestFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String holderId = trimToNull(request.getHeader(HEADER_HOLDER_ID));
         String dispatchId = trimToNull(request.getHeader(HEADER_DISPATCH_ID));
-        String overrideToken = trimToNull(request.getHeader(HEADER_OVERRIDE_TOKEN));
-        if (overrideToken != null && (Collections.list(request.getHeaders(HEADER_OVERRIDE_TOKEN)).size() != 1
-                || overrideToken.contains(","))) {
-            response.sendError(400, "请只提供一个覆写令牌");
+        String grantHeader = "X-Fusion-Override-Grant-Id";
+        if (request.getHeader(grantHeader) != null && request.getHeader(HEADER_OVERRIDE_TOKEN) != null) {
+            response.sendError(400, "请只提供一个覆写授权编号");
+            return;
+        }
+        String header = grantHeader;
+        if (request.getHeader(grantHeader) == null) {
+            header = HEADER_OVERRIDE_TOKEN;
+        }
+        String grantId = trimToNull(request.getHeader(header));
+        if (grantId != null && (Collections.list(request.getHeaders(header)).size() != 1
+                || grantId.contains(","))) {
+            response.sendError(400, "请只提供一个覆写授权编号");
             return;
         }
         String proof = trimToNull(request.getHeader("X-Fusion-Lease-Token"));
         List<String> tokens = proof == null ? List.of() : Arrays.stream(proof.split(",")).map(String::trim).toList();
-        if (holderId == null && dispatchId == null && overrideToken == null && tokens.isEmpty()) {
+        if (holderId == null && dispatchId == null && grantId == null && tokens.isEmpty()) {
             filterChain.doFilter(request, response);
             return;
         }
         SupervisionRequestContext.Scope scope = new SupervisionRequestContext.Scope(
-                holderId, dispatchId, overrideToken, false, tokens, false);
+                holderId, dispatchId, grantId, false, tokens, false);
         try {
             SupervisionRequestContext.runWith(scope, () -> {
                 try {

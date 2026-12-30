@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import java.util.TreeSet;
 import com.stonewu.fusion.entity.media.MediaResourceEntity;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
@@ -203,7 +204,12 @@ public class DeliverySnapshotService {
         var acting = tracks.selectList(this.<PerformanceDialogueTrackEntity>ordered(project).in("shot_id", keys));
         var vocal = scores.selectList(this.<VocalActingScoreEntity>ordered(project).in("shot_id", keys));
         var audio = audios.selectList(this.<VoiceDialogueAudioEntity>ordered(project).in("shot_id", keys));
-        var bindings = voices.selectList(this.<VoiceCastBindingEntity>ordered(project));
+        var cast = new TreeSet<Long>();
+        acting.stream().map(track -> track.getCharacterAssetId()).filter(Objects::nonNull).forEach(cast::add);
+        vocal.stream().map(line -> line.getSpeakerCharacterId()).filter(Objects::nonNull).forEach(cast::add);
+        audio.stream().map(line -> line.getCharacterAssetId()).filter(Objects::nonNull).forEach(cast::add);
+        List<VoiceCastBindingEntity> bindings = cast.isEmpty() ? List.of()
+                : voices.selectList(this.<VoiceCastBindingEntity>ordered(project).in("character_asset_id", cast));
         var dialogue = json.object(Map.of("verbatim", lines, "performance", acting, "lines", vocal, "audio", audio));
         collect(dialogue, ids);
         bindings.forEach(v -> add(ids, v.getSampleMediaId()));
@@ -452,6 +458,20 @@ public class DeliverySnapshotService {
         return ticket(row);
     }
 
+    void lockSignoff(long project, long id) {
+        charges.lockProjectFunds(project);
+        var snapshot = snapshots.selectById(id);
+        if (snapshot == null || snapshot.getProjectId() != project) {
+            throw SupervisionException.notFound("交付快照不存在");
+        }
+        project(project, snapshot.getEpisodeId());
+        if (snapshot.getProductionRunId() != null) {
+            runs.selectByIdForUpdate(snapshot.getProductionRunId());
+        }
+        snapshots.selectOne(Wrappers.<DeliverySnapshot>query().eq("project_id", project)
+                .eq("id", id).last("FOR UPDATE"));
+    }
+
     void validateApproval(DeliverySnapshot row) {
         verified(row.getProjectId(), row.getEpisodeId(), ticket(row), row.getManifestDigest(), false);
     }
@@ -519,7 +539,7 @@ public class DeliverySnapshotService {
             throw SupervisionException.invalid("请提供有效的送审快照编号与摘要");
         }
         var row = verified(project, episode, expected, manifest, false);
-        // 全局协调锁和项目锁串行化同一角色重试，保留首位签署人。
+        // 项目预算与分集锁串行化同一角色重试，保留首位签署人。
         if (signatures.exists(Wrappers.<DeliverySignoff>query().eq("delivery_snapshot_id", row.getId())
                 .eq("snapshot_digest", row.getSnapshotDigest()).eq("role_code", "SHOWRUNNER"))) {
             return ticket(row);

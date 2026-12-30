@@ -37,7 +37,15 @@ public class AudioTaskWorker {
     private final AudioTaskRepository tasks;
     private final AudioTaskRunner runner;
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
-    private final Semaphore slots = new Semaphore(4);
+    private Semaphore slots = new Semaphore(8);
+
+    @Value("${app.audio.workers:8}")
+    void configureSlots(int count) {
+        if (count < 1) {
+            throw new IllegalArgumentException("并发数必须大于零");
+        }
+        slots = new Semaphore(count);
+    }
     private final Map<String, AudioTask> active = new ConcurrentHashMap<>();
 
     @Scheduled(fixedDelay = 1000)

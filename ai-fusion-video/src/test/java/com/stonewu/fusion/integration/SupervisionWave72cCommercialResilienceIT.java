@@ -30,7 +30,7 @@ class SupervisionWave72cCommercialResilienceIT extends Wave72cCommercialSupport 
     @Test
     void commercialLoop() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.32");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.33");
         operations();
         traffic();
         speechRoutes();

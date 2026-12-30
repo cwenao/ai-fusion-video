@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.service.supervision.kernel.EpisodeBudgets;
 import com.stonewu.fusion.service.supervision.kernel.AuthoritativePricingService;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
@@ -56,6 +57,8 @@ public class BudgetObservabilityService {
     public static final int DEFAULT_IMAGE_COST = AuthoritativePricingService.IMAGE;
     @Autowired
     private ApprovalDependencyDigestService dependencies;
+    @Autowired
+    private EpisodeBudgets wallets;
 
     private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
     };
@@ -227,6 +230,7 @@ public class BudgetObservabilityService {
             if (maxComputeUnits < 0) {
                 throw SupervisionException.invalid("预算上限不能为负数");
             }
+            wallets.requireCapacity(budget, maxComputeUnits);
             budget.setMaxComputeUnits(maxComputeUnits);
         }
         if (warningThresholdPct != null) {
@@ -293,8 +297,17 @@ public class BudgetObservabilityService {
         if (projectId == null) {
             return null;
         }
+        return consume(projectId, operationType, targetCount, runId, requestId, actorId, targets, null, List.of());
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public BudgetStatus consume(Long projectId, String operationType, int targetCount, String runId, String requestId,
+                                Long actorId, Set<String> targets, Long productionRun, List<Long> shots) {
+        charges.lockDispatch();
         int safeCount = Math.max(1, targetCount);
-        ProjectBudgetEntity budget = lockBudgetForUpdate(projectId);
+        var bucketId = wallets.resolve(projectId, productionRun, shots);
+        var bucket = bucketId == null ? null : wallets.lock(projectId, bucketId);
+        var budget = bucket == null ? lockBudgetForUpdate(projectId) : budgetMapper.ensurePool(projectId);
         if (runId != null && !runId.isBlank() && isRunAlreadyCharged(projectId, runId)) {
             return getBudgetStatus(projectId);
         }
@@ -303,12 +316,12 @@ public class BudgetObservabilityService {
                 ? (budget.getVideoUnitCost() == null ? AuthoritativePricingService.VIDEO : budget.getVideoUnitCost())
                 : (budget.getImageUnitCost() == null ? DEFAULT_IMAGE_COST : budget.getImageUnitCost());
         int required = Math.multiplyExact(safeCount, unitCost);
-        charges.requireGlobalCapacity(required);
-        int consumed = budget.getConsumedUnits() == null ? 0 : budget.getConsumedUnits();
-        int maxUnits = budget.getMaxComputeUnits() == null ? 20000 : budget.getMaxComputeUnits();
+        int consumed = bucket == null ? budget.getConsumedUnits() : bucket.getConsumedUnits();
+        long assigned = bucket == null ? wallets.allocated(projectId) : 0;
+        int maxUnits = bucket == null ? Math.toIntExact(budget.getMaxComputeUnits() - assigned) : bucket.getAllocatedUnits();
         boolean hardStop = budget.getHardStopEnabled() == null || budget.getHardStopEnabled() == 1;
 
-        if (hardStop && (long) consumed + required > maxUnits) {
+        if ((hardStop || bucket != null || assigned > 0) && (long) consumed + required > maxUnits) {
             int shortfall = (consumed + required) - maxUnits;
             int recommendedTopUp = Math.max(shortfall, unitCost * 2);
             Long decisionId = runInNewTransaction(() -> upsertBudgetEscalation(
@@ -316,18 +329,23 @@ public class BudgetObservabilityService {
             throw SupervisionException.budgetExceeded(projectId, consumed, maxUnits, required, decisionId);
         }
 
-        budget.setConsumedUnits(Math.addExact(consumed, required));
-        if ("STORYBOARD_VIDEO".equalsIgnoreCase(operationType)) {
-            budget.setVideoRuns((budget.getVideoRuns() == null ? 0 : budget.getVideoRuns()) + safeCount);
+        if (bucket != null) {
+            wallets.write(bucket, Math.addExact(consumed, required));
         } else {
-            budget.setImageRuns((budget.getImageRuns() == null ? 0 : budget.getImageRuns()) + safeCount);
+            wallets.adjustGlobal(required);
+            budget.setConsumedUnits(Math.addExact(consumed, required));
+            if ("STORYBOARD_VIDEO".equalsIgnoreCase(operationType)) {
+                budget.setVideoRuns((budget.getVideoRuns() == null ? 0 : budget.getVideoRuns()) + safeCount);
+            } else {
+                budget.setImageRuns((budget.getImageRuns() == null ? 0 : budget.getImageRuns()) + safeCount);
+            }
+            budget.setVersion((budget.getVersion() == null ? 0 : budget.getVersion()) + 1);
+            budget.setUpdateTime(LocalDateTime.now());
+            budgetMapper.updateById(budget);
         }
-        budget.setVersion((budget.getVersion() == null ? 0 : budget.getVersion()) + 1);
-        budget.setUpdateTime(LocalDateTime.now());
-        budgetMapper.updateById(budget);
 
         ledgerMapper.insert(ComputeLedgerEntity.builder()
-                .projectId(projectId)
+                .projectId(projectId).bucketId(bucketId)
                 .runId(runId == null || runId.isBlank() ? null : runId.trim())
                 .requestId(requestId)
                 .operationType(operationType)
@@ -528,6 +546,7 @@ public class BudgetObservabilityService {
     private BudgetStatus toBudgetStatus(ProjectBudgetEntity budget, List<ComputeLedgerEntity> recent) {
         int maxUnits = budget.getMaxComputeUnits() == null ? 0 : budget.getMaxComputeUnits();
         int consumed = budget.getConsumedUnits() == null ? 0 : budget.getConsumedUnits();
+        consumed = Math.addExact(consumed, wallets.spent(budget.getProjectId()));
         int remaining = Math.max(0, maxUnits - consumed);
         double pct = maxUnits <= 0 ? 100.0 : Math.round(consumed * 1000.0 / maxUnits) / 10.0;
         int warnPct = budget.getWarningThresholdPct() == null ? 80 : budget.getWarningThresholdPct();

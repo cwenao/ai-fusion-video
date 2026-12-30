@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.kernel.EpisodeBudgets;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.kernel.AuthoritativePricingService;
 import com.stonewu.fusion.service.generation.job.GenerationSnapshots;
@@ -130,7 +131,7 @@ class GenerationJobPersistenceIT {
         context.registerBean(PlatformTransactionManager.class, () -> manager);
         context.registerBean(TransactionTemplate.class, () -> transactions);
         context.registerBean(ObjectMapper.class, () -> new ObjectMapper().findAndRegisterModules());
-        context.register(DispatchGuard.class, ChargeLedgerService.class, AuthoritativePricingService.class,
+        context.register(DispatchGuard.class, EpisodeBudgets.class, ChargeLedgerService.class, AuthoritativePricingService.class,
                 RunEpochService.class,
                 EpisodeScheduleCircuitBreakerService.class);
         // 本套件独立注入无项目的发件箱故障，真实项目双写由 Wave71b 容器测试覆盖。

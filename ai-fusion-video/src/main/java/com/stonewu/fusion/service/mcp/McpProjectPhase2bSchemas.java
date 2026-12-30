@@ -163,7 +163,7 @@ final class McpProjectPhase2bSchemas {
             case EVENT_OUTBOX_PULL -> {
                 params.put("renderJobId", ID);
                 params.put("renderKind", Map.of("type", "string", "enum",
-                        List.of("ANIMATIC_2D", "ROUGH_CUT", "MASTER")));
+                        List.of("ANIMATIC_2D", "ROUGH_CUT", "MASTER", "TABLE_READ")));
                 params.put("waitMs", integer(0, 25000));
                 params.put("afterEventId", Map.of("type", "integer", "minimum", 0, "maximum", Long.MAX_VALUE));
                 params.put("afterCursor", Map.of("type", "integer", "minimum", 0, "maximum", Long.MAX_VALUE));

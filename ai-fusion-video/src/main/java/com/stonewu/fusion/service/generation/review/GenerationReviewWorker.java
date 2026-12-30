@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.review;
 
+import org.springframework.beans.factory.annotation.Value;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import com.stonewu.fusion.common.BusinessException;
@@ -20,7 +21,15 @@ import java.util.concurrent.Semaphore;
 public class GenerationReviewWorker {
     private final GenerationContentReviewJobs jobs;
     private final GenerationReviewExecution execution;
-    private final Semaphore slots = new Semaphore(2);
+    private Semaphore slots = new Semaphore(4);
+
+    @Value("${app.review.workers:4}")
+    void configureSlots(int count) {
+        if (count < 1) {
+            throw new IllegalArgumentException("并发数必须大于零");
+        }
+        slots = new Semaphore(count);
+    }
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
 
     @Scheduled(fixedDelay = 1000)

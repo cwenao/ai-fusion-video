@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import org.springframework.transaction.annotation.Propagation;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.supervision.TargetLeaseEntity;
 import com.stonewu.fusion.mapper.supervision.TargetLeaseMapper;
@@ -68,7 +69,7 @@ public class TargetLeaseService {
         for (LeaseTarget target : ordered) {
             // 通过目标治理行 SELECT ... FOR UPDATE 串行化同一目标的并发租约抢占
             governanceService.lockRowForUpdate(projectId, target.targetKind(), target.targetId());
-            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime now = leaseMapper.databaseTime();
             LocalDateTime expiresAt = now.plusSeconds(ttl);
             expireStaleLeases(projectId, target.targetKind(), target.targetId(), now);
             List<TargetLeaseEntity> actives = findActiveLeases(projectId, target.targetKind(), target.targetId(), now);
@@ -113,7 +114,7 @@ public class TargetLeaseService {
         var principal = principals.require(projectId, true);
         var lease = lockActive(projectId, null, leaseToken);
         requireHolder(lease, principal, holderId, List.of(leaseToken));
-        var now = LocalDateTime.now();
+        var now = leaseMapper.databaseTime();
         lease.setExpiresAt(now.plusSeconds(normalizeTtl(ttlSeconds)));
         leaseMapper.updateById(lease);
         return grant(lease, now, principal);
@@ -135,6 +136,7 @@ public class TargetLeaseService {
             throw SupervisionException.invalid("请指定要释放的租约");
         }
         var lease = lockActive(projectId, leaseId, null);
+        lease.setExpiresAt(leaseMapper.databaseTime().withNano(0));
         var summary = deactivate(lease, principal);
         log.info("管理员强制释放租约 projectId={} leaseId={} userId={} targetKey={}",
                 projectId, leaseId, principal.userId(), summary.targetKey());
@@ -142,6 +144,28 @@ public class TargetLeaseService {
     }
 
     private TargetLeaseEntity lockActive(Long projectId, Long id, String token) {
+        var lease = lockOwnedRow(projectId, id, token);
+        if (lease.getActiveFlag() != 1 || !lease.getExpiresAt().isAfter(leaseMapper.databaseTime())) {
+            throw SupervisionException.notFound("租约已失效");
+        }
+        return lease;
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void abort(long project, String token, String holder) {
+        var principal = principals.require(project, true);
+        var lease = lockOwnedRow(project, null, token);
+        requireHolder(lease, principal, holder, List.of(token));
+        if (lease.getActiveFlag() == 1) {
+            deactivate(lease, principal);
+        }
+    }
+
+    public LocalDateTime databaseTime() {
+        return leaseMapper.databaseTime();
+    }
+
+    private TargetLeaseEntity lockOwnedRow(Long projectId, Long id, String token) {
         if (id == null && (token == null || token.isBlank())) {
             throw SupervisionException.invalid("请提供租约令牌");
         }
@@ -153,15 +177,12 @@ public class TargetLeaseService {
             throw SupervisionException.notFound("租约不存在");
         }
         governanceService.lockRowForUpdate(projectId, lease.getTargetKind(), lease.getTargetId());
-        lease = leaseMapper.selectById(lease.getId());
-        if (lease == null || lease.getActiveFlag() != 1 || !lease.getExpiresAt().isAfter(LocalDateTime.now())) {
-            throw SupervisionException.notFound("租约已失效");
-        }
-        return lease;
+        return leaseMapper.selectOne(Wrappers.<TargetLeaseEntity>lambdaQuery()
+                .eq(TargetLeaseEntity::getId, lease.getId()).last("FOR UPDATE"));
     }
 
     private LeasePublicSummary deactivate(TargetLeaseEntity lease, ExecutionPrincipal principal) {
-        var now = LocalDateTime.now();
+        var now = leaseMapper.databaseTime();
         lease.setActiveFlag(0);
         lease.setReleasedAt(now);
         leaseMapper.updateById(lease);
@@ -171,7 +192,7 @@ public class TargetLeaseService {
     public List<LeasePublicSummary> listActive(Long projectId, String targetKind, Long targetId) {
         var principal = principals.require(projectId, false);
         boolean canForce = principals.canForceRelease(projectId, principal);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = leaseMapper.databaseTime();
         var query = Wrappers.<TargetLeaseEntity>lambdaQuery()
                 .eq(TargetLeaseEntity::getProjectId, projectId)
                 .eq(TargetLeaseEntity::getActiveFlag, 1)
@@ -188,7 +209,7 @@ public class TargetLeaseService {
 
     public void requireActiveOwner(long project, String kind, long target) {
         var scope = SupervisionRequestContext.current();
-        var active = findActiveLeases(project, kind, target, LocalDateTime.now());
+        var active = findActiveLeases(project, kind, target, leaseMapper.databaseTime());
         if (active.isEmpty()) {
             throw new SupervisionException(409, "LEASE_CONFLICT", "请重新领取目标租约", Map.of("targetId", target));
         }
@@ -199,7 +220,7 @@ public class TargetLeaseService {
 
     public void requireWriteAllowed(Long projectId, String targetKind, Long targetId, String holderId) {
         String normalized = TargetKinds.normalize(targetKind);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = leaseMapper.databaseTime();
         List<TargetLeaseEntity> actives = findActiveLeases(projectId, normalized, targetId, now);
         for (TargetLeaseEntity lease : actives) {
             requireHolder(lease, principals.require(projectId, true), holderId,
@@ -210,7 +231,7 @@ public class TargetLeaseService {
     /** 项目删除已移除项目成员，使用本次已鉴权命令的身份核对租约，保留 MCP 凭证的独立作用域。 */
     void requireDeletionAllowed(Long projectId, TargetKey key, CanvasActor actor) {
         var scope = SupervisionRequestContext.current();
-        for (var lease : findActiveLeases(projectId, key.targetKind(), key.targetId(), LocalDateTime.now())) {
+        for (var lease : findActiveLeases(projectId, key.targetKind(), key.targetId(), leaseMapper.databaseTime())) {
             var principal = PrincipalScope.current() == null
                     ? new ExecutionPrincipal(actor.userId(), actor.teamId(), null)
                     : principals.require(projectId, true);
@@ -220,7 +241,7 @@ public class TargetLeaseService {
 
     /** 提交时用原令牌证明持有权，只把本次已核验的租约编号交给渲染作业。 */
     List<Long> renderLeases(long project, String kind, long id, ExecutionPrincipal principal, String holder) {
-        var active = findActiveLeases(project, kind, id, LocalDateTime.now());
+        var active = findActiveLeases(project, kind, id, leaseMapper.databaseTime());
         for (var lease : active) {
             requireHolder(lease, principal, holder, SupervisionRequestContext.current().leaseTokens());
         }
@@ -232,7 +253,7 @@ public class TargetLeaseService {
         var active = leaseMapper.selectList(Wrappers.<TargetLeaseEntity>lambdaQuery()
                 .eq(TargetLeaseEntity::getProjectId, project).eq(TargetLeaseEntity::getTargetKind, kind)
                 .eq(TargetLeaseEntity::getTargetId, id).eq(TargetLeaseEntity::getActiveFlag, 1)
-                .gt(TargetLeaseEntity::getExpiresAt, LocalDateTime.now())
+                .gt(TargetLeaseEntity::getExpiresAt, leaseMapper.databaseTime())
                 .orderByAsc(TargetLeaseEntity::getId).last("FOR UPDATE"));
         if (!active.stream().map(TargetLeaseEntity::getId).toList().equals(expected)
                 || active.stream().anyMatch(lease -> !principal.key().equals(lease.getPrincipalKey())

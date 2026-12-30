@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.mapper.supervision.phase4b.WorldStateSnapshotMapper;
@@ -120,8 +121,9 @@ final class FormalShootFixture {
                     .missingMandatoryChecksJson(independentlyReviewedVoice ? "[]" : null)
                     .prosodyGatePassed(1).sourceAudioMediaId(sample).dialogueText("再见").emotionTag("SAD").build());
             var vocal = context.getBean(VocalProsodyAndAcousticService.class);
-            vocal.renderTableRead(project, new VocalProsodyAndAcousticService.TableReadRenderRequest(
+            var reading = vocal.renderTableRead(project, new VocalProsodyAndAcousticService.TableReadRenderRequest(
                     episode, false, null, null, null, null), actor, true);
+            RenderAwait.table(context.getBean(LocalRenderJobs.class), project, reading.renderJobId());
             if (approved) {
                 vocal.approveOrGetTableRead(project, new VocalProsodyAndAcousticService.TableReadActionRequest(
                         episode, "APPROVE", "听审通过", null, null), owner, true);

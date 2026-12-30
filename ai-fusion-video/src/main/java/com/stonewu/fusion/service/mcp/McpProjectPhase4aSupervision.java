@@ -264,8 +264,7 @@ class McpProjectPhase4aSupervision {
                         optInt(args, "height"),
                         optText(args, "holderId"),
                         optText(args, "overrideToken"));
-                return json.object(Map.of("session",
-                        vocalAcousticService.renderTableRead(projectId, req, grant.actor(), false)));
+                return json.object(vocalAcousticService.renderTableRead(projectId, req, grant.actor(), false));
             });
             case TABLE_READ_APPROVE_OR_GET -> McpSupervisionArguments.write(idempotencyLedger, grant, tool, args, () -> {
                 var req = new VocalProsodyAndAcousticService.TableReadActionRequest(

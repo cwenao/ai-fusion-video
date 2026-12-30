@@ -161,7 +161,11 @@ final class Wave71bJourney {
         assertThat(route.at("/plan/status").asText()).isEqualTo("ROUTED");
         run = write("run_create_or_get", Map.of("runCode", "E01", "episodeRange", "E01", "directorAgentId", "director"))
                 .at("/run/id").asText();
-        var table = write("table_read_render", Map.of("episodeId", episode)).required("session");
+        var queued = write("table_read_render", Map.of("episodeId", episode));
+        var rendered = event("RENDER_TERMINAL");
+        assertThat(rendered.required("renderJobId")).isEqualTo(queued.required("renderJobId"));
+        assertThat(rendered.required("status").asText()).isEqualTo("COMPLETED");
+        var table = write("table_read_approve_or_get", Map.of("episodeId", episode, "action", "GET")).required("session");
         var animatic = write("animatic_render", Map.of("episodeId", episode, "submitMilestoneLock", false,
                 "width", 640, "height", 360));
         var finished = event("RENDER_TERMINAL");

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.mapper.storyboard.StoryboardSceneMapper;
 import com.stonewu.fusion.mapper.supervision.phase4b.ReleasePackageBundleMapper;
@@ -74,6 +75,10 @@ public class WorkbenchEvidence {
             default -> List.<StoryboardItem>of();
         };
         var missing = new LinkedHashSet<String>();
+        // 剧本和资产阶段尚无镜头，镜头引用、布景校验在建立镜头后才有适用对象。
+        if (items.isEmpty() && Set.of("SCRIPT", "ASSET_ANCHOR").contains(session.getStageCode())) {
+            return;
+        }
         if (items.isEmpty()) {
             missing.addAll(checklist);
         }

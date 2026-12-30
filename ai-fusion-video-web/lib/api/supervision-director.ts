@@ -167,7 +167,7 @@ export function directorApi(id: number) {
   const get = <T>(path: string) => http.get<never, T>(base + path);
   const post = <T>(path: string, data: object) => http.post<never, T>(base + path, data, { timeout: 180000 });
   const decide = (decisionId: number, expectedVersion: number, action: string, proof: ApprovalEvidence, fields?: object) =>
-    post<{ overrideToken: string | null; evidence: { snapshotDigest?: string } }>(`/decisions/${decisionId}/decide`, decisionBody(action, expectedVersion, proof, fields));
+    post<{ overrideGrantId: string | null; evidence: { snapshotDigest?: string } }>(`/decisions/${decisionId}/decide`, decisionBody(action, expectedVersion, proof, fields));
   const requestOverride = (target: Target) =>
     post<{ id: number; version: number; evidence: { targetVersion: number } }>("/decisions", {
       decisionType: "EXCEPTION_ESCALATION", category: "LOCKED_OVERRIDE",
@@ -198,7 +198,7 @@ export function directorApi(id: number) {
     history: (id: number) => get<Round[]>(`/self-heal/candidates/shot:${id}/history`),
     preview: (target: Target) => post<ImpactPreview>("/overrides/preview", target),
     confirm: (target: Target, previewDigest: string) =>
-      post<{ overrideToken: string }>("/overrides/confirm", { target, previewDigest }),
+      post<{ overrideGrantId: string }>("/overrides/confirm", { target, previewDigest }),
     commitScope: ({ source, scopeDigest }: Impact) => post<Impact>("/lineage/confirm-scope", { source, scopeDigest }),
     sign: (groups: Group[]) => post<SignResult[]>("/signoff/groups", { groups, lockApproved: true }),
     impact: (source: Source) => post<Impact>("/lineage/impact", source),

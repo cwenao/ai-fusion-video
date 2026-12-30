@@ -247,7 +247,7 @@ public class ExecutiveBriefAndDirectiveService {
             ExecutiveBriefView brief,
             DecisionInboxService.DecisionView decision,
             Long createdPrescriptionId,
-            String overrideToken,
+            String overrideGrantId,
             Long surgeryPlanId) {
         public ChooseOptionResult(
                 ExecutiveBriefView brief,
@@ -321,7 +321,7 @@ public class ExecutiveBriefAndDirectiveService {
             int estimatedCreditsCost,
             int estimatedDurationDeltaMs,
             String status,
-            String batchOverrideToken,
+            String batchOverrideGrantId,
             Long executedBy,
             LocalDateTime executedAt,
             LocalDateTime updatedAt,
@@ -502,7 +502,7 @@ public class ExecutiveBriefAndDirectiveService {
                     : req.note().trim();
             DecisionInboxService.DecisionView decidedView = decisionInboxService.get(projectId, decisionId);
             Long createdPrescriptionId = null;
-            String overrideToken = decidedView.overrideToken();
+            String grantId = decidedView.overrideGrantId();
 
             if (!"PENDING".equals(decidedView.status())) {
                 throw new SupervisionException(409, "BRIEF_ALREADY_RESOLVED", "决策已处理，请刷新简报", Map.of());
@@ -522,7 +522,7 @@ public class ExecutiveBriefAndDirectiveService {
                                 "GRANT_OVERRIDE", note, List.of(),
                                 "SINGLE_USE", ttlMinutes, null, decidedView.version()),
                         actorId);
-                overrideToken = decidedView.overrideToken();
+                grantId = decidedView.overrideGrantId();
             }
 
             if ((OPTION_SALVAGE.equals(chosen) || OPTION_HERO_UPGRADE.equals(chosen))
@@ -601,13 +601,13 @@ public class ExecutiveBriefAndDirectiveService {
             payload.put("selectedOptionCode", chosen);
             payload.put("createdPrescriptionId", createdPrescriptionId);
             payload.put("surgeryPlanId", surgeryPlanId);
-            payload.put("hasOverrideToken", overrideToken != null && !overrideToken.isBlank());
+            payload.put("hasOverrideGrant", grantId != null && !grantId.isBlank());
             payload.put("actorId", actorId);
             eventOutboxService.publishEvent(
                     projectId, null, Phase2bEventTypes.EXECUTIVE_BRIEF_RESOLVED,
                     "executiveDecisionBrief", brief.getId(), payload);
 
-            return new ChooseOptionResult(toBriefView(brief), decidedView, createdPrescriptionId, overrideToken, surgeryPlanId);
+            return new ChooseOptionResult(toBriefView(brief), decidedView, createdPrescriptionId, grantId, surgeryPlanId);
         });
     }
 
@@ -1011,7 +1011,7 @@ public class ExecutiveBriefAndDirectiveService {
             }
 
             String batchOverrideToken = liveLockedCount > 0
-                    ? "bovr-" + UUID.randomUUID().toString().replace("-", "")
+                    ? "directive-" + entity.getId()
                     : null;
             LocalDateTime now = LocalDateTime.now();
             Set<Long> touchedEpisodeIds = new LinkedHashSet<>();
@@ -1061,7 +1061,7 @@ public class ExecutiveBriefAndDirectiveService {
                         custom.put("directorMotionPreset", actions.motionPreset().trim());
                     }
                     if (batchOverrideToken != null) {
-                        custom.put("batchOverrideToken", batchOverrideToken);
+                        custom.put("batchOverrideGrantId", batchOverrideToken);
                     }
                     custom.put("directiveCode", entity.getDirectiveCode());
                     shot.setCustomData(json.write(custom));
@@ -1140,7 +1140,7 @@ public class ExecutiveBriefAndDirectiveService {
             payload.put("directiveCode", entity.getDirectiveCode());
             payload.put("matchedCount", lockedShots.size());
             payload.put("lockedTargetBreakCount", liveLockedCount);
-            payload.put("hasBatchOverrideToken", batchOverrideToken != null);
+            payload.put("hasBatchOverrideGrant", batchOverrideToken != null);
             payload.put("mangaFxUpdatedCount", mangaFxUpdatedCount);
             payload.put("acousticRigUpdatedCount", acousticRigUpdatedCount);
             payload.put("estimatedCreditsCost", entity.getEstimatedCreditsCost());

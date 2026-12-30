@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.mcp;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.stonewu.fusion.mapper.supervision.ChargeReservationMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -41,6 +43,9 @@ import java.util.Set;
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "app.project-mcp.enabled", havingValue = "true")
 public class McpProjectMedia {
+    @Autowired
+    private ChargeReservationMapper auditRows;
+
     public static final String ROOT = "/api/mcp/projects/{projectId}/media";
     private static final long MAX_FILE_BYTES = 95L * 1024 * 1024;
     private static final Set<MediaKind> KINDS = Set.of(MediaKind.IMAGE, MediaKind.VIDEO, MediaKind.AUDIO);
@@ -108,7 +113,13 @@ public class McpProjectMedia {
     }
 
     ObjectNode get(ProjectGrant grant, String mediaId) {
-        return describe(scoped(grant, mediaId, false).resource(), grant.projectId());
+        var view = describe(scoped(grant, mediaId, false).resource(), grant.projectId());
+        var charges = auditRows.audit(grant.projectId(), null, null, mediaId);
+        if (charges.size() == 1) {
+            view.setAll(json.object(charges.getFirst()));
+        }
+        view.put("storageCode", auditRows.storage(grant.projectId(), mediaId));
+        return view;
     }
 
     void readVideoUrl(ProjectGrant grant, String reference, ObjectNode result) {

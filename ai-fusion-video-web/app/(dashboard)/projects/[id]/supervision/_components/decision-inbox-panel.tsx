@@ -161,7 +161,7 @@ export function DecisionInboxPanel({ projectId, decisions, loading, onRefresh }:
         expectedVersion: item.version,
         ...inboxProof(item.evidence),
       });
-      if (updated.overrideToken) {
+      if (updated.overrideGrantId) {
         toast.success("已签发单次覆写授权");
       } else {
         toast.success("裁决动作已执行并联动更新状态");

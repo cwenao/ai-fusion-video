@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.asset.Asset;
@@ -78,6 +79,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionPhase4aCapabilitiesIT {
+    @Autowired LocalRenderJobs renderJobs;
+
 
     @Container
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.6")
@@ -364,8 +367,11 @@ class SupervisionPhase4aCapabilitiesIT {
                 "episodeId", ep.getId())).body()).path("data");
         assertThat(passReport.path("gatePassed").asBoolean()).isTrue();
 
-        JsonNode tableRead = objectMapper.readTree(postJson(base + "/table-read/render", jwt, Map.of(
+        JsonNode queued = objectMapper.readTree(postJson(base + "/table-read/render", jwt, Map.of(
                 "episodeId", ep.getId(), "includePreviewVideo", true)).body()).path("data");
+        RenderAwait.table(renderJobs, projectId, queued.path("renderJobId").asLong());
+        var tableRead = objectMapper.readTree(postJson(base + "/table-read/approve", jwt,
+                Map.of("episodeId", ep.getId(), "action", "GET")).body()).path("data");
         assertThat(tableRead.path("renderedAudioMediaId").asText()).isNotBlank();
         assertThat(tableRead.path("overlapInterruptCount").asInt()).isEqualTo(1);
         assertThat(tableRead.path("gatePassed").asBoolean()).isTrue();

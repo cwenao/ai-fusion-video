@@ -3,12 +3,9 @@ package com.stonewu.fusion.integration;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
-import com.stonewu.fusion.entity.generation.AudioTask;
 import com.stonewu.fusion.entity.supervision.TtsFailoverAudition;
-import com.stonewu.fusion.mapper.generation.AudioTaskMapper;
 import com.stonewu.fusion.mapper.supervision.TtsFailoverAuditionMapper;
 import com.stonewu.fusion.service.generation.audio.AudioTaskData;
-import com.stonewu.fusion.service.generation.audio.AudioTaskService;
 import com.stonewu.fusion.service.generation.audio.DialogueAuditions;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
@@ -16,10 +13,8 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.List;
@@ -30,10 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
 
-class Wave8VoiceIT extends SupervisionWave72Support {
-    @Autowired AudioTaskService audio;
-    @Autowired AudioTaskMapper tasks;
-    @Autowired ChargeLedgerService ledger;
+class Wave8VoiceIT extends Wave8AudioSupport {
     @Autowired DialogueAuditions auditions;
     @Autowired TtsFailoverAuditionMapper approvals;
 
@@ -117,30 +109,5 @@ class Wave8VoiceIT extends SupervisionWave72Support {
         assertThat(order.getStatus()).isEqualTo(ChargeLedgerService.UNKNOWN);
         assertThat(order.getProviderRequestId()).isNotBlank();
         assertThat(order.getRawUsageJson()).contains("1001");
-    }
-
-    private AudioTask sample(long api, String code, String format, String text) throws Exception {
-        var model = AiModel.builder().apiConfigId(api).name(code).code(code).modelType(4).status(1)
-                .config(mapper.writeValueAsString(Map.of("outputFormat", format, "language", "zh-CN"))).build();
-        if ("拒绝".equals(text)) {
-            model = models.selectOne(Wrappers.<AiModel>lambdaQuery().eq(AiModel::getApiConfigId, api)
-                    .eq(AiModel::getCode, code));
-        } else {
-            models.insert(model);
-        }
-        var input = new AudioTaskData.Input(text, List.of(), "narrator", new BigDecimal("1.2"), "happy", null, null);
-        var job = audio.create(new AudioTaskData.Create(model.getId(), UUID.randomUUID().toString(), input,
-                f.project(), null, null), actor);
-        boolean failed = "拒绝".equals(text);
-        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> {
-            var task = tasks.selectById(job.id());
-            assertThat(task.getState()).as(task.getErrorMessage()).isEqualTo(failed ? "FAILED" : "COMPLETED");
-            if (!failed) {
-                assertThat(task.getResultJson()).contains("media://");
-                assertThat(ledger.find(job.id()).getStatus()).isEqualTo(ChargeLedgerService.ACCRUED);
-                assertThat(ledger.find(job.id()).getRawUsageJson()).contains("usage_characters");
-            }
-        });
-        return tasks.selectById(job.id());
     }
 }

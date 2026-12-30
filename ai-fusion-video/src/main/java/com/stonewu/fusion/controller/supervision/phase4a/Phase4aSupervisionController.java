@@ -1,5 +1,6 @@
 package com.stonewu.fusion.controller.supervision.phase4a;
 
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import com.stonewu.fusion.common.CommonResult;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.CanvasActorResolver;
@@ -228,7 +229,7 @@ public class Phase4aSupervisionController {
 
     @Operation(summary = "渲染整集声学滤波与抢白接力 Table Read 音轨与轻量预览")
     @PostMapping("/table-read/render")
-    public CommonResult<VocalProsodyAndAcousticService.TableReadSessionView> renderTableRead(
+    public CommonResult<LocalRenderJobs.Status> renderTableRead(
             @PathVariable Long projectId,
             @RequestBody VocalProsodyAndAcousticService.TableReadRenderRequest req) {
         CanvasActor actor = actors.current();

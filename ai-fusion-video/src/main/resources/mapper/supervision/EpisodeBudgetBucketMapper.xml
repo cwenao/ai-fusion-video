@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.EpisodeBudgetBucketMapper">
+    <select id="allocated" resultType="long">
+        SELECT COALESCE(SUM(allocated_units), 0) FROM afv_episode_budget_bucket WHERE project_id = #{project}
+    </select>
+    <select id="overdrawn" resultType="boolean">
+        SELECT COALESCE(SUM(allocated_units), 0) > #{available}
+            OR COALESCE(MAX(consumed_units - allocated_units), 0) > 0
+        FROM afv_episode_budget_bucket WHERE project_id = #{project}
+    </select>
+    <select id="spent" resultType="int">
+        SELECT COALESCE(SUM(consumed_units), 0) FROM afv_episode_budget_bucket WHERE project_id = #{project}
+    </select>
+    <select id="forRun" resultType="long">
+        SELECT b.id FROM afv_episode_budget_bucket b JOIN afv_production_run r ON r.project_id = b.project_id
+        WHERE r.id = #{run} AND b.project_id = #{project} AND r.episode_range REGEXP '^E[0-9]+$'
+          AND b.episode_number = CAST(SUBSTRING(r.episode_range, 2) AS UNSIGNED)
+    </select>
+    <select id="forShot" resultType="long">
+        SELECT b.id FROM afv_storyboard_item i
+        LEFT JOIN afv_storyboard_scene scene ON scene.id = i.storyboard_scene_id
+        JOIN afv_storyboard_episode e ON e.id = COALESCE(scene.episode_id, i.storyboard_episode_id)
+        JOIN afv_storyboard s ON s.id = e.storyboard_id
+        JOIN afv_episode_budget_bucket b ON b.project_id = s.project_id AND b.episode_number = e.episode_number
+        WHERE i.id = #{shot} AND b.project_id = #{project}
+    </select>
+</mapper>
