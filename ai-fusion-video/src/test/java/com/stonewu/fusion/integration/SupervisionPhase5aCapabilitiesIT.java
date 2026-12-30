@@ -237,10 +237,10 @@ class SupervisionPhase5aCapabilitiesIT {
         assertThat(checked.path("extractionDraft").size()).isEqualTo(1);
         var lock = Map.of("episodeId", episode.getId().toString(), "scriptVersion", 1);
         assertThat(tool("fusion_script_ir_lock_and_derive", lock).toString()).contains("HUMAN_APPROVAL_REQUIRED");
-        var token = governanceService.issueOverrideAuthorization(project, null, TargetKinds.STORYBOARD_EPISODE,
+        var grant = governanceService.issueOverrideAuthorization(project, null, TargetKinds.STORYBOARD_EPISODE,
                 episode.getId(), "SINGLE_USE", actor.userId(), "锁稿", 10);
         var authorized = new LinkedHashMap<String, Object>(lock);
-        authorized.put("overrideToken", token.getAuthToken());
+        authorized.put("overrideToken", grant.getAuthToken());
         authorized.put("requestId", "derive-script-once");
         var locked = tool("fusion_script_ir_lock_and_derive", authorized);
         assertThat(locked.toString()).contains("LOCKED", "derivedBeatCount");
@@ -258,7 +258,7 @@ class SupervisionPhase5aCapabilitiesIT {
         assertThat(tool("fusion_script_ir_lock_and_derive", authorized).toString()).contains("IDEMPOTENCY_CONFLICT");
         assertThat(beats.selectForUpdate(project, 1, 2).getSummary()).contains("住手");
         assertThat(tool("fusion_script_ir_compile_and_gate", request).toString()).contains("HUMAN_APPROVAL_REQUIRED");
-        request.put("overrideToken", token.getAuthToken());
+        request.put("overrideToken", grant.getAuthToken());
         assertThat(tool("fusion_script_ir_compile_and_gate", request).toString()).contains("HUMAN_APPROVAL_REQUIRED");
         var before = ledger.selectCount(null);
         assertThat(tool("fusion_phase5a_overview_get", Map.of()).toString()).contains("LOCKED");
@@ -472,7 +472,9 @@ class SupervisionPhase5aCapabilitiesIT {
                 .put("overrideToken", approval.getAuthToken());
         var call = Map.<String, Object>of("name", "fusion_provider_gateway_execute_or_record", "arguments", input);
         var rejected = callMcpRpc(mcp, "tools/call", call);
-        assertThat(rejected.toString()).contains("整秒镜头时长");
+        // 1.5 秒现在是合法帧合同，下一道真实开拍门禁仍须拒绝，且不得消耗授权。
+        assertThat(rejected.toString()).contains("FORMAL_ADMISSION_DENIED", "ANIMATIC_APPROVED")
+                .doesNotContain("ROUTING_DURATION_INVALID");
         assertThat(grants.selectById(approval.getId()).getRemainingUses()).isOne();
         shot = shotMapper.selectById(shot.getId());
         shot.setDuration(BigDecimal.ONE);
@@ -566,9 +568,15 @@ class SupervisionPhase5aCapabilitiesIT {
         return root;
     }
 
+    private String bearer(String value) {
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(value);
+        return headers.getFirst(HttpHeaders.AUTHORIZATION);
+    }
+
     private HttpResponse<String> rawPost(String jwt, String path, Object body) throws Exception {
         HttpRequest req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwt)
+                .header(HttpHeaders.AUTHORIZATION, bearer(jwt))
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
                 .build();
@@ -577,7 +585,7 @@ class SupervisionPhase5aCapabilitiesIT {
 
     private JsonNode callMcpRpc(String token, String method, Map<String, Object> params) throws Exception {
         HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/mcp"))
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, bearer(token))
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .header(HttpHeaders.ACCEPT, "application/json, text/event-stream")
                 .header("MCP-Protocol-Version", "2025-06-18")

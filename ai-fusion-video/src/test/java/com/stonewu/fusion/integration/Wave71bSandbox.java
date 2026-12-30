@@ -263,7 +263,15 @@ abstract class Wave71bSandbox extends SupervisionPhase5IntegrationSupport {
 
     void reviewDelivery(String project, String episode, String run) throws Exception {
         String path = "/api/supervision/projects/" + project + "/delivery/" + episode;
-        var snapshot = restPost(administrator, path + "/freeze?runId=" + run, Map.of()).required("data");
+        var request = restPost(administrator, path + "/freeze?runId=" + run, Map.of()).required("data");
+        var proof = request.required("evidence");
+        String decision = "/api/supervision/projects/" + project + "/decisions/" + request.required("id").asText();
+        var frozen = restPost(administrator, decision + "/decide", Map.of("action", "freezeDelivery",
+                "expectedVersion", request.required("version"), "targetVersion", proof.required("targetVersion"),
+                "dependencyDigest", proof.required("dependencyDigest"))).at("/data/evidence");
+        assertThat(frozen.required("snapshotDigest")).isEqualTo(proof.required("dependencyDigest"));
+        var snapshot = mapper.createObjectNode().setAll(Map.of("snapshotDigest", frozen.required("snapshotDigest"),
+                "deliverySnapshotId", frozen.required("deliverySnapshotId")));
         assertThat(snapshot.required("snapshotDigest").asText()).hasSize(64);
         assertThat(restPost(administrator, path + "/sign", snapshot).required("data")).isEqualTo(snapshot);
     }

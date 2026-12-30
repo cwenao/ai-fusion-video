@@ -299,6 +299,11 @@ class SupervisionWave72bCommercialComplianceIT extends CommercialSignOffSupport 
     }
 
     private void verifyWordBlocking(StoryboardItem item, String bad) throws Exception {
+        var ledger = labelContext.getBean(ChargeReservationMapper.class);
+        var scope = Wrappers.<ChargeReservation>query().eq("project_id", f.project());
+        // 准备阶段的真实视觉复检已计量，任何被禁文案都不得新增或修改账单。
+        var before = ledger.selectList(scope);
+        assertThat(before).allMatch(order -> "VLM".equals(order.getModality()));
         var commands = labelContext.getBean(ResourceCommandService.class);
         var user = ResourceCommandContext.user(actor, null);
         var fields = mapper.createObjectNode().put("storyboardSceneId", f.scene()).put("parentVersion", 0)
@@ -328,8 +333,7 @@ class SupervisionWave72bCommercialComplianceIT extends CommercialSignOffSupport 
                 new AudioTaskData.Input(bad, List.of(), null), f.project(), run, 1L);
         assertThatThrownBy(() -> labelContext.getBean(AudioTaskService.class).create(request, actor))
                 .extracting("errorCode").isEqualTo("COMPLIANCE_LEXICON_BLOCKED");
-        assertThat(labelContext.getBean(ChargeReservationMapper.class).selectCount(
-                Wrappers.<ChargeReservation>query().eq("project_id", f.project()))).isZero();
+        assertThat(ledger.selectList(scope)).containsExactlyInAnyOrderElementsOf(before);
         assertThat(labelContext.getBean(AudioTaskMapper.class).selectCount(
                 Wrappers.<AudioTask>query().eq("request_id", request.requestId()))).isZero();
         assertThatThrownBy(() -> labelContext.getBean(SubtitleTrack.class)

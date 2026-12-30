@@ -1,5 +1,12 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.mapper.system.RoleMapper;
+import com.stonewu.fusion.mapper.system.UserRoleMapper;
+import com.stonewu.fusion.entity.system.Role;
+import com.stonewu.fusion.entity.system.UserRole;
+import com.stonewu.fusion.service.ai.ProviderAuthorization;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
 import com.stonewu.fusion.entity.supervision.ProjectBudgetEntity;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
@@ -67,7 +74,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.*;
 
 @TestPropertySource(properties = {"afv.security.config-encryption.write-enabled=true",
-        "afv.security.config-encryption.master-key=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdee",
         "afv.security.outbound.allowlist=127.0.0.1"})
 class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSupport {
     @Autowired ReactiveEventOutboxService events;
@@ -87,7 +93,18 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
     private Fixture f;
     private long run;
     private String jwt;
-    private String token;
+    private String projectCredential;
+    private final String channelCredential = UUID.randomUUID().toString();
+
+    @DynamicPropertySource
+    static void encryption(DynamicPropertyRegistry properties) {
+        String material = (UUID.randomUUID().toString() + UUID.randomUUID()).replace("-", "");
+        properties.add("afv.security.config-encryption.master-key", () -> material);
+    }
+
+    private String bearer(String value) {
+        return ProviderAuthorization.bearer(ApiConfig.builder().apiKey(value).build());
+    }
     private HttpServer server;
     private AiModel vision;
     private final AtomicReference<String> outcome = new AtomicReference<>("PASS");
@@ -101,7 +118,7 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
         jwt = jwt(owner);
         f = fixture(owner, 1);
         run = createRun(f.project());
-        token = mcpCredentials.issue(Long.toString(f.project()), actor, "复验",
+        projectCredential = mcpCredentials.issue(Long.toString(f.project()), actor, "复验",
                 McpProjectCredentials.READ_WRITE, 3600).token();
     }
 
@@ -136,7 +153,7 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
 
     private JsonNode rpc(String credential, String method, Map<String, Object> params) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/mcp"))
-                .header("Authorization", "Bearer " + credential).header("Content-Type", "application/json")
+                .header("Authorization", bearer(credential)).header("Content-Type", "application/json")
                 .header("Accept", "application/json, text/event-stream").header("MCP-Protocol-Version", "2025-06-18")
                 .header("X-Fusion-Envelope", "compact").POST(HttpRequest.BodyPublishers.ofString(
                         mapper.writeValueAsString(Map.of("jsonrpc", "2.0", "id", 1, "method", method, "params", params))))
@@ -164,7 +181,7 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
         }
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port
                 + phase("events/stream?consumerId=director&afterCursor=0")))
-                .header("Authorization", "Bearer " + jwt).header("Last-Event-ID", ids.getFirst().toString())
+                .header("Authorization", bearer(jwt)).header("Last-Event-ID", ids.getFirst().toString())
                 .timeout(Duration.ofSeconds(15)).GET().build();
         try (var body = http.send(request, HttpResponse.BodyHandlers.ofLines()).body()) {
             ids.add(writer.publishEvent(f.project(), run, "RUN_STAGE_UPDATED", "shot", 1L, Map.of()).id());
@@ -194,7 +211,7 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
     }
 
     private AiModel model(String code, int type, String platform, String url, boolean multimodal) {
-        var api = ApiConfig.builder().name("隔离模型").platform(platform).apiUrl(url).apiKey(cipher.write("test-key")).build();
+        var api = ApiConfig.builder().name("隔离模型").platform(platform).apiUrl(url).apiKey(cipher.write(channelCredential)).build();
         apis.insert(api);
         assertThat(apis.selectById(api.getId()).getApiKey()).startsWith("enc:v1:");
         var model = AiModel.builder().name(code).code(code).status(1).modelType(type).supportVision(multimodal)
@@ -210,7 +227,7 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
         server.createContext("/v1/chat/completions", exchange -> {
             try (exchange) {
                 var input = mapper.readTree(exchange.getRequestBody());
-                if (!"Bearer test-key".equals(exchange.getRequestHeaders().getFirst("Authorization"))
+                if (!bearer(channelCredential).equals(exchange.getRequestHeaders().getFirst("Authorization"))
                         || !input.toString().contains("input_audio") || !input.toString().contains("image/png")) {
                     exchange.sendResponseHeaders(400, -1);
                     return;
@@ -257,7 +274,7 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
     @Test
     void encryptedVisionRejectsPrivateHostsAndOnlyCompleteCalibratedEvidenceCanSign() throws Exception {
         var fallback = new OpenAiCompatibleVisionProvider(mapper, labelContext.getBean(ApiConfigService.class),
-                models, OutboundPolicy.PUBLIC_ONLY, "http://192.168.0.1/v1/chat/completions", "key", "test");
+                models, OutboundPolicy.PUBLIC_ONLY, "http://192.168.0.1/v1/chat/completions", channelCredential, "test");
         assertThatThrownBy(() -> fallback.evaluate(null)).isInstanceOf(OutboundPolicy.Denied.class);
         String video = footage(f.project());
         var item = shot(f, 1, video);
@@ -276,7 +293,24 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
             assertThat(report.missingMandatoryChecksJson()).isNotEqualTo("[]");
             assertThat(auto(item)).isFalse();
         }
+        // 503 无扣费回执时冻结同一目标，禁止把再次调用当作查单。
+        int submitted = calls.get();
         outcome.set("PASS");
+        assertThat(critic.evaluate(f.project(), req, actor).evidenceGrade()).isEqualTo("HEURISTIC_DEGRADED");
+        assertThat(calls.get()).isEqualTo(submitted);
+        var orders = charges.recent(f.project(), null, ChargeLedgerService.UNKNOWN, null);
+        assertThat(orders).hasSize(1);
+        var unknown = orders.getFirst();
+        assertThat(unknown.getModality()).isEqualTo("VLM");
+        var role = labelContext.getBean(RoleMapper.class).selectOne(Wrappers.<Role>lambdaQuery()
+                .eq(Role::getCode, "admin"));
+        var membership = new UserRole();
+        membership.setUserId(owner.getId());
+        membership.setRoleId(role.getId());
+        labelContext.getBean(UserRoleMapper.class).insert(membership);
+        var audit = new ChargeLedgerService.Reconciliation(new ChargeLedgerService.Bill(
+                "vision-" + unknown.getSubmissionKey(), 0, "FAILED_ZERO"), "隔离供应商回单", "确认离线请求未收费");
+        restPost(jwt(owner), phase("charges/" + unknown.getSubmissionKey() + "/reconcile"), audit);
         var report = critic.evaluate(f.project(), req, actor);
         assertThat(report.evidenceGrade()).isEqualTo("REAL_VLM_AUDIO");
         assertThat(auto(item)).isFalse();
@@ -287,7 +321,7 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
         var machine = new ExecutionPrincipal(actor.userId(), null, "mcp");
         assertThatThrownBy(() -> PrincipalScope.runWith(machine, null, () -> labels.record(f.project(), label, actor)))
                 .isInstanceOf(SupervisionException.class);
-        assertThat(rawPost(token, phase("blind-labels"), label).statusCode()).isIn(401, 403);
+        assertThat(rawPost(projectCredential, phase("blind-labels"), label).statusCode()).isIn(401, 403);
         assertThat(rawPost(jwt, "/api/projects/" + fixture(owner, 2).project()
                 + "/supervision/phase2b/blind-labels", label).statusCode()).isEqualTo(404);
         BlindLabelFixture.calibrate(labelContext, f.project(), item.getId(), video, actor);
@@ -419,12 +453,12 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
 
     @Test
     void resourcePagesPermissionChecksAndCompactPrompts() throws Exception {
-        assertThat(callMcpRpc(token, "resources/list", Map.of()).path("resources").size()).isEqualTo(5);
-        assertThat(callMcpRpc(token, "resources/templates/list", Map.of()).path("resourceTemplates").size()).isEqualTo(6);
-        var prompts = callMcpRpc(token, "prompts/list", Map.of()).path("prompts");
+        assertThat(callMcpRpc(projectCredential, "resources/list", Map.of()).path("resources").size()).isEqualTo(5);
+        assertThat(callMcpRpc(projectCredential, "resources/templates/list", Map.of()).path("resourceTemplates").size()).isEqualTo(6);
+        var prompts = callMcpRpc(projectCredential, "prompts/list", Map.of()).path("prompts");
         assertThat(prompts.size()).isEqualTo(3);
         for (var prompt : prompts) {
-            assertThat(callMcpRpc(token, "prompts/get", Map.of("name", prompt.path("name").asText()))
+            assertThat(callMcpRpc(projectCredential, "prompts/get", Map.of("name", prompt.path("name").asText()))
                     .at("/messages/0/content/text").asText()).contains("只读");
         }
         emptyShot(f);
@@ -432,19 +466,19 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
         long foreign = fixture(owner, 2).project();
         for (String path : ProjectReadModel.PATHS) {
             String suffix = "/" + path + "?cursor=0&limit=1&runId=" + run;
-            var ok = callMcpRpc(token, "resources/read", Map.of("uri", "fusion://projects/" + f.project() + suffix));
+            var ok = callMcpRpc(projectCredential, "resources/read", Map.of("uri", "fusion://projects/" + f.project() + suffix));
             var page = mapper.readTree(ok.at("/contents/0/text").asText());
             assertThat(page.path("projectId").asLong()).isEqualTo(f.project());
             assertThat(page.path("items").size()).isLessThanOrEqualTo(1);
             if ("admission/gaps".equals(path)) {
                 assertThat(page.has("nextCursor")).isTrue();
             }
-            assertThat(rpc(token, "resources/read", Map.of("uri", "fusion://projects/" + foreign + suffix))
+            assertThat(rpc(projectCredential, "resources/read", Map.of("uri", "fusion://projects/" + foreign + suffix))
                     .has("error")).isTrue();
         }
-        assertThat(tool(token, "fusion_project_create", Map.of("name", "越权", "requestId", "bad"))
+        assertThat(tool(projectCredential, "fusion_project_create", Map.of("name", "越权", "requestId", "bad"))
                 .path("ok").asBoolean()).isFalse();
-        assertThat(tool(token, "fusion_project_create", Map.of("name", "越权", "requestId", "bad", "userId", "1"))
+        assertThat(tool(projectCredential, "fusion_project_create", Map.of("name", "越权", "requestId", "bad", "userId", "1"))
                 .path("nextAction").asText()).isEqualTo("FIX_INPUT");
     }
 
@@ -478,7 +512,7 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
         item.setDialogue("等待听审");
         storyboardItemMapper.updateById(item);
         var voice = model("gemini-2.5-pro-preview-tts", 4, "gemini", "http://127.0.0.1:" + port, false);
-        var response = tool(token, "fusion_dialogue_tts_submit", Map.of(
+        var response = tool(projectCredential, "fusion_dialogue_tts_submit", Map.of(
                 "projectId", Long.toString(f.project()), "shotId", item.getId().toString(), "requestId", "unquoted",
                 "audioModelId", voice.getId().toString(), "productionRunId", Long.toString(run),
                 "runEpoch", 1, "expectedVersion", 0, "purpose", "TABLE_READ_VOICE_SAMPLE"));

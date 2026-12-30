@@ -329,7 +329,7 @@ public class ChargeLedgerService {
             return;
         }
         lockExisting(row);
-        transition(key, UNKNOWN, "SUBMITTING", "ACCEPTED");
+        transition(key, UNKNOWN, "SUBMITTING", "ACCEPTED", ACCRUED);
     }
 
     private int transition(String key, String status, String... from) {
