@@ -224,7 +224,10 @@
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave71bDelivery.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionPhase4bCapabilitiesIT.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/MediaJobIT.java",
-        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/GenerationJobPersistenceIT.java"
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/GenerationJobPersistenceIT.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/generation/job/GenerationJobRepository.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/mapper/execution/ExecutionCoordinationMapper.java",
+        "ai-fusion-video/src/main/resources/mapper/execution/ExecutionCoordinationMapper.xml"
       ],
       "assertions": {
         "all-dialects": "DialectGuardTests",
@@ -232,7 +235,8 @@
         "render-tracks": "Wave8ProtectionIT#tracks",
         "delivery-qc": "Wave8ProtectionIT#quality",
         "canvas-rules": "Wave8ProtectionIT#rules",
-        "wave8b3-boundaries": "Wave8ProtectionIT#boundaries"
+        "wave8b3-boundaries": "Wave8ProtectionIT#boundaries",
+        "generation-permit": "GenerationJobPersistenceIT"
       }
     }
   ]

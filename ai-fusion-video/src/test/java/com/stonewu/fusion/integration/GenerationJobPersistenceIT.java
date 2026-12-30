@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import org.junit.jupiter.api.RepeatedTest;
 import com.stonewu.fusion.service.supervision.kernel.BurnRateBreaker;
 import com.stonewu.fusion.service.supervision.kernel.EpisodeBudgets;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
@@ -194,7 +195,8 @@ class GenerationJobPersistenceIT {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM afv_async_outbox", Long.class)).isZero();
     }
 
-    @Test
+    // 在真实并发调度中曾出现两个事务同时占用最后一份许可，重复竞争以覆盖不同调度顺序。
+    @RepeatedTest(10)
     void competingInstancesCannotExceedModelPermitAndWaitingKeepsPermit() throws Exception {
         insert("READY");
         insert("READY");

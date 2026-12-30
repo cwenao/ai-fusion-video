@@ -9,4 +9,6 @@ public interface ExecutionCoordinationMapper {
     LocalDateTime now();
 
     Integer lockGenerationDispatch();
+
+    void lockGenerationPermits();
 }
