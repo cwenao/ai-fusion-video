@@ -86,6 +86,7 @@ class Wave8SeasonIT extends SupervisionWave72Support {
         // 只替代外部生成与动作适配器。使用相同输入的真实预演复用一次编码，逐块仍须读回并解码。
         var preview = media.preview(f.project(), actor, frame, frame, voice, 1);
         doReturn(preview).when(media).preview(eq(f.project()), eq(actor), eq(frame), eq(frame), nullable(String.class), anyDouble());
+        AtomicInteger statusReads = new AtomicInteger();
         when(provider.perform(eq(f.project()), any(), any(), any())).thenAnswer(invocation -> {
             SeasonProvider.Action action = invocation.getArgument(2);
             ObjectNode args = invocation.getArgument(3);
@@ -100,7 +101,9 @@ class Wave8SeasonIT extends SupervisionWave72Support {
                     });
                     yield mapper.createObjectNode().put("jobId", job).put("runId", job);
                 }
-                case GENERATION_GET -> mapper.valueToTree(Map.of("status", "SUCCEEDED", "terminal", true,
+                case GENERATION_GET -> statusReads.incrementAndGet() == 1
+                        ? mapper.createObjectNode().put("terminal", false).put("status", "QUEUED")
+                        : mapper.valueToTree(Map.of("status", "SUCCEEDED", "terminal", true,
                         "mediaResourceIds", List.of(jobs.get(args.elements().next().asText()))));
                 case VIEW_AWARE_REF_PACK_COMPILE -> mapper.valueToTree(Map.of("refPack", Map.of("readinessPassed", true)));
                 case VIDEO_PROMPT_COMPILE -> mapper.valueToTree(Map.of("spec", Map.of("gatePassed", true)));

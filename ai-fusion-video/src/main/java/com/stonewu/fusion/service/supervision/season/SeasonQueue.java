@@ -87,7 +87,9 @@ public class SeasonQueue {
         }
         nodes.claim(candidate.getId(), RunEpochService.epoch(run));
         var claimed = nodes.selectById(candidate.getId());
-        emit(batch, claimed, "RUNNING", Map.of("fencingToken", claimed.getFencingToken()));
+        if (!"WAITING_PROVIDER".equals(candidate.getStatus())) {
+            emit(batch, claimed, "RUNNING", Map.of("fencingToken", claimed.getFencingToken()));
+        }
         return new Claim(batch, claimed);
     }
 
@@ -123,6 +125,8 @@ public class SeasonQueue {
             evidence.put("error", result.error());
             evidence.put("retryable", retry);
             evidence.put("shotId", result.shotId());
+        } else if (progress.has("pending")) {
+            state = "WAITING_PROVIDER";
         } else if (!result.complete()) {
             state = "READY";
             evidence.put("offset", progress.required("offset").intValue());
@@ -139,8 +143,12 @@ public class SeasonQueue {
                 state = "SUCCEEDED";
             }
         }
-        if (nodes.finish(node, state, json.write(progress), retry, decisionId) != 1) {
+        boolean awaiting = "WAITING_PROVIDER".equals(state);
+        if (nodes.finish(node, state, json.write(progress), retry || awaiting, decisionId) != 1) {
             throw RunEpochService.stale();
+        }
+        if (awaiting) {
+            return true;
         }
         emit(batch, node, state, evidence);
         if ("SUCCEEDED".equals(state)) {

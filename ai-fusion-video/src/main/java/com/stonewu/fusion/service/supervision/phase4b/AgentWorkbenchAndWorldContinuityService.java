@@ -153,9 +153,7 @@ public class AgentWorkbenchAndWorldContinuityService {
                     "fusion_video_prompt_compile",
                     "fusion_video_prompt_completeness_gate",
                     "fusion_shot_tier_classify_and_route",
-                    "fusion_dead_end_memory_record_or_list",
-                    "fusion_aesthetic_context_get",
-                    "fusion_taste_calibration_pack_get"),
+                    "fusion_dead_end_memory_record_or_list"),
             "VIDEO_SUBMIT", List.of(
                     "fusion_storyboard_video_batch_generate",
                     "fusion_provider_gateway_execute_or_record",

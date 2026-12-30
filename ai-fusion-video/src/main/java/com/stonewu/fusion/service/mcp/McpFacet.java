@@ -67,6 +67,7 @@ record McpFacet(String profile, String role, String stage, List<String> active) 
         return code.isEmpty() || STAGE_CURATED_TOOLS.containsKey(code)
                 && (GUIDE.contains(tool) || COMMON.contains(tool) || tool == MEDIA_TRANSFER && UPLOAD_STAGES.contains(code)
                 || "MASTER_RELEASE".equals(code) && tool == CRITIQUE_RULE_QUERY
+                || "VIDEO_PROMPT".equals(code) && (tool == AESTHETIC_CONTEXT_GET || tool == TASTE_CALIBRATION_PACK_GET)
                 || STAGE_CURATED_TOOLS.get(code).contains(tool.toolName()));
     }
 

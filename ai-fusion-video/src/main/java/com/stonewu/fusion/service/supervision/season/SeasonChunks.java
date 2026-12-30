@@ -67,7 +67,7 @@ public class SeasonChunks {
         try {
             var items = shots(node);
             var previous = upstream(node);
-            var block = new Block(claim, active);
+            var block = new Block(claim, active, progress);
             int offset = progress.required("offset").asInt();
             int end = Math.min(offset + 20, items.size());
             if (end <= offset || node.getEpisodeNumber() == 0 && end != 5) {
@@ -79,8 +79,11 @@ public class SeasonChunks {
                 var output = block.process(shot, previous.path(id));
                 progress.withObject("/artifacts").set(id, output);
                 progress.put("offset", i + 1);
+                progress.remove("jobs");
             }
             return new Result(progress, end == items.size(), null, false, id);
+        } catch (Pending pending) {
+            return new Result(progress, false, null, false, id);
         } catch (SupervisionException e) {
             return new Result(progress, false, e.getErrorCode(),
                     Set.of("TEMPORARILY_UNAVAILABLE", "RETRYABLE_CONFLICT", "REQUEST_IN_PROGRESS").contains(e.getErrorCode()), id);
@@ -92,6 +95,10 @@ public class SeasonChunks {
         }
     }
 
+    // 暂存未完成的供应商任务并释放执行槽位。下一次领活按原业务键回读。
+    private static final class Pending extends RuntimeException {
+    }
+
     private final class Block {
         private final SeasonQueue.Claim claim;
         private final SeasonIntent.Context context;
@@ -100,7 +107,10 @@ public class SeasonChunks {
         private final BooleanSupplier active;
         private final Map<String, String> verified = new HashMap<>();
 
-        Block(SeasonQueue.Claim claim, BooleanSupplier active) {
+        private final ObjectNode progress;
+
+        Block(SeasonQueue.Claim claim, BooleanSupplier active, ObjectNode progress) {
+            this.progress = progress;
             this.claim = claim;
             this.active = active;
             context = json.read(claim.batch().getIntentJson(), SeasonIntent.Context.class);
@@ -133,26 +143,25 @@ public class SeasonChunks {
             if (action != STORYBOARD_VIDEO_GENERATE) {
                 args.put("expectedVersion", shot.getVersion());
             }
-            var job = perform(action, args);
+            String identity = json.hash(List.of(action, args));
+            var jobs = progress.withObject("/jobs");
             String key = action == STORYBOARD_VIDEO_GENERATE ? "runId" : "jobId";
-            var query = json.object(Map.of(key, job.required(key).asText()));
-            for (int i = 0; i < 300; i++) {
-                var receipt = perform(GENERATION_GET, query.deepCopy());
-                if (receipt.path("terminal").asBoolean()) {
-                    if (!Set.of("SUCCEEDED", "COMPLETED").contains(receipt.path("status").asText())
-                            || !receipt.path("mediaResourceIds").path(0).isTextual()) {
-                        throw SupervisionException.invalid("生成任务未产生可用媒体");
-                    }
-                    return receipt.get("mediaResourceIds").get(0).textValue();
-                }
-                try {
-                    Thread.sleep(1000);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IOException(e);
-                }
+            if (!jobs.has(identity)) {
+                jobs.put(identity, perform(action, args).required(key).asText());
             }
-            throw new IOException("生成等待超时");
+            var receipt = perform(GENERATION_GET, json.object(Map.of(key, jobs.get(identity).textValue())));
+            if (!receipt.required("terminal").asBoolean()) {
+                progress.put("pending", identity);
+                throw new Pending();
+            }
+            if (identity.equals(progress.path("pending").asText())) {
+                progress.remove("pending");
+            }
+            if (!Set.of("SUCCEEDED", "COMPLETED").contains(receipt.path("status").asText())
+                    || !receipt.path("mediaResourceIds").path(0).isTextual()) {
+                throw SupervisionException.invalid("生成任务未产生可用媒体");
+            }
+            return receipt.get("mediaResourceIds").get(0).textValue();
         }
 
         private String frame(StoryboardItem shot, String type) throws IOException {

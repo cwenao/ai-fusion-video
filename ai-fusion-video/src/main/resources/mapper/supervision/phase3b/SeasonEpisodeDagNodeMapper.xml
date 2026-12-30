@@ -19,7 +19,7 @@
     </select>
     <select id="takeNode" resultType="com.stonewu.fusion.entity.supervision.phase3b.SeasonEpisodeDagNodeEntity">
         SELECT * FROM afv_season_episode_dag_node WHERE batch_id = #{batch}
-          AND (status IN ('READY','STALE') OR (status = 'FAILED' AND retry_after &lt;= NOW(6))
+          AND (status IN ('READY','STALE') OR (status IN ('FAILED','WAITING_PROVIDER') AND retry_after &lt;= NOW(6))
                OR (status = 'RUNNING' AND lease_expires_at &lt; NOW(6)))
         ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
     </select>

@@ -22,7 +22,7 @@
                 WHERE n.batch_id = b.id AND n.status = 'RUNNING' AND n.lease_expires_at >= NOW(6))
                 &lt; b.max_parallel_episodes
               AND EXISTS (SELECT 1 FROM afv_season_episode_dag_node n WHERE n.batch_id = b.id AND
-                (n.status IN ('READY','STALE') OR (n.status = 'FAILED' AND n.retry_after &lt;= NOW(6))
+                (n.status IN ('READY','STALE') OR (n.status IN ('FAILED','WAITING_PROVIDER') AND n.retry_after &lt;= NOW(6))
                 OR (n.status = 'RUNNING' AND n.lease_expires_at &lt; NOW(6))))))
         ORDER BY b.update_time, b.id LIMIT 1 FOR UPDATE SKIP LOCKED
     </select>
