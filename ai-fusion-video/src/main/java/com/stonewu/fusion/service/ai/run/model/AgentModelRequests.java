@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.ai.run.model;
 
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
+import com.fasterxml.jackson.databind.JsonNode;
 import cn.hutool.core.util.StrUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.common.BusinessException;
@@ -55,7 +59,18 @@ public class AgentModelRequests {
     private final AiProviderService providers;
     private final ObjectMapper mapper;
 
-    public record Claim(String id, String runId, String owner, long epoch) {
+    @Autowired
+    @Lazy
+    private ChargeLedgerService billing;
+
+    public record Claim(String id, String runId, String owner, long epoch, String responseId) {
+        public Claim(String id, String runId, String owner, long epoch) {
+            this(id, runId, owner, epoch, null);
+        }
+
+        public Claim withResponse(String requestId) {
+            return new Claim(id, runId, owner, epoch, requestId);
+        }
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -114,6 +129,10 @@ public class AgentModelRequests {
         if (requests.exists(new LambdaQueryWrapper<AgentModelRequestEntity>().eq(AgentModelRequestEntity::getId, id))) {
             throw new BusinessException(409, "模型调用已受理，不能再次发送");
         }
+        if (run.getProjectId() != null) {
+            billing.beginInference(run.getProjectId(), "llm:" + id, "agent:" + run.getRunId(), "LLM",
+                    currentModel, run.getUserId());
+        }
         usages.startCall(run.getRunId(), id, modelMetadata.resolve(model).modelProtocol(), model.getCode());
         requests.admit(id, run.getRunId(), model.getId(), context.ownerInstanceId(), context.ownerEpoch());
         return Optional.of(new Claim(id, run.getRunId(), context.ownerInstanceId(), context.ownerEpoch()));
@@ -121,11 +140,15 @@ public class AgentModelRequests {
 
     @Transactional
     public void completed(Claim claim, ChatUsage usage) {
+        billing.lockDispatch();
         String status = lock(claim);
         if (status.equals("COMPLETED") || status.equals("CANCELLED")) {
             return;
         }
         // 即使任务已失去租约，也只登记这个原调用的用量和远端结束证据，不发布业务结果。
+        JsonNode nativeUsage = mapper.valueToTree(usage);
+        billing.inferenceResult("llm:" + claim.id(), claim.responseId(), nativeUsage,
+                nativeUsage.path("inputTokens").asLong(-1), nativeUsage.path("outputTokens").asLong(-1));
         usageRows.completeObserved(usage == null ? null : usage.getInputTokens(),
                 usage == null ? null : usage.getOutputTokens(),
                 usage == null ? null : usage.getCachedTokens(), usage == null ? null : json.write(usage), claim.runId(),
@@ -135,10 +158,12 @@ public class AgentModelRequests {
 
     @Transactional
     public void failed(Claim claim) {
+        billing.lockDispatch();
         String status = lock(claim);
         if (status.equals("COMPLETED") || status.equals("CANCELLED")) {
             return;
         }
+        billing.freezeUnknown("llm:" + claim.id());
         usages.failCall(claim.runId(), claim.id(), AgentModelCallStatus.FAILED);
         // 已收到失败响应，远端调用已结束；用量记录和智能体运行仍保留失败状态。
         requests.completed(claim.id());
@@ -146,11 +171,13 @@ public class AgentModelRequests {
 
     @Transactional
     public void uncertain(Claim claim, boolean cancelled) {
+        billing.lockDispatch();
         if (!lock(claim).equals("RUNNING")) {
             return;
         }
         usages.failCall(claim.runId(), claim.id(),
                 cancelled ? AgentModelCallStatus.CANCELLED : AgentModelCallStatus.FAILED);
+        billing.freezeUnknown("llm:" + claim.id());
         requests.uncertain(claim.id());
     }
 

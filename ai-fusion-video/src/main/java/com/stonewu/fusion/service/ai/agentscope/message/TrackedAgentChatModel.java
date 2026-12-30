@@ -78,6 +78,7 @@ public final class TrackedAgentChatModel extends ChatModelBase implements AutoCl
                 return Flux.error(rejected.failure());
             }
             String id = UUID.randomUUID().toString();
+            AtomicReference<String> requestId = new AtomicReference<>();
             AtomicReference<ChatUsage> usage = new AtomicReference<>();
             AgentModelResponseValidation validation = new AgentModelResponseValidation();
             AtomicReference<BusinessException> invalidResponse = new AtomicReference<>();
@@ -90,6 +91,9 @@ public final class TrackedAgentChatModel extends ChatModelBase implements AutoCl
             return Flux.using(this::acquire,
                     delegate -> Flux.usingWhen(admission,
                             claim -> delegate.stream(messages, tools, options).doOnNext(response -> {
+                                if (response.getId() != null && !response.getId().isBlank()) {
+                                    requestId.compareAndSet(null, response.getId());
+                                }
                                 if (response.getUsage() != null) {
                                     usage.set(response.getUsage());
                                 }
@@ -106,10 +110,10 @@ public final class TrackedAgentChatModel extends ChatModelBase implements AutoCl
                                     return Mono.error(invalid);
                                 }
                             })).doOnError(modelFailure::set),
-                            claim -> recorded(() -> requests.completed(claim, usage.get())),
+                            claim -> recorded(() -> requests.completed(claim.withResponse(requestId.get()), usage.get())),
                             (claim, error) -> recorded(() -> {
                                 if (error == invalidResponse.get()) {
-                                    requests.completed(claim, usage.get());
+                                    requests.completed(claim.withResponse(requestId.get()), usage.get());
                                 } else if (AgentModelHttpFailure.hasFailedResponse(error)) {
                                     requests.failed(claim);
                                 } else {

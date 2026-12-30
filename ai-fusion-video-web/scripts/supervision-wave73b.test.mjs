@@ -29,7 +29,9 @@ test("分集再多也只读取一次导演台，深链保留目标、集号与�
     calls.push(path);
     return { overview: { episodes: Array.from({ length: 100 }, (_, id) => ({ id })) } };
   } };
-  const { directorApi } = load("lib/api/supervision-director.ts", { "./client": { http } });
+  const { directorApi } = load("lib/api/supervision-director.ts", {
+    "./client": { http }, "../approval-evidence": load("lib/approval-evidence.ts", {}),
+  });
   const api = directorApi(7);
   const query = new URLSearchParams("targetKind=shot&targetId=91&group=越界&task=review");
   await api.snapshot(undefined, 15, query);
@@ -50,7 +52,9 @@ test("试算不申请令牌，第二段将原目标和摘要一起送审，冲�
     }
     return { previewDigest: "v3" };
   } };
-  const { directorApi } = load("lib/api/supervision-director.ts", { "./client": { http } });
+  const { directorApi } = load("lib/api/supervision-director.ts", {
+    "./client": { http }, "../approval-evidence": load("lib/approval-evidence.ts", {}),
+  });
   const api = directorApi(7);
   const target = { targetKind: "shot", targetId: 8, targetVersion: 3 };
   const preview = await api.preview(target);

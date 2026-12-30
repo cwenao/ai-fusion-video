@@ -618,16 +618,25 @@ public class SupervisionController {
     }
 
     @PostMapping("/delivery/{episodeId}/freeze")
-    public CommonResult<DeliverySnapshotService.Ticket> freezeDelivery(@PathVariable long projectId,
+    public CommonResult<DecisionInboxService.DecisionView> requestFreeze(@PathVariable long projectId,
             @PathVariable long episodeId, @RequestParam(required = false) Long runId) {
-        manager(projectId);
-        return CommonResult.success(decisionService.submitDelivery(projectId, episodeId, runId));
+        var actor = manager(projectId);
+        return CommonResult.success(decisionService.requestFreeze(projectId, episodeId, runId, actor.userId()));
+    }
+
+    public record SiteSignature(long deliverySnapshotId, String snapshotDigest, String role, String roleCode,
+                                String signerRole, Long actorId, Long userId) {
+        DeliverySnapshotService.Ticket ticket() {
+            SupervisionApproval.requireManager(role == null && roleCode == null && signerRole == null
+                    && actorId == null && userId == null);
+            return new DeliverySnapshotService.Ticket(deliverySnapshotId, snapshotDigest);
+        }
     }
 
     @PostMapping("/delivery/{episodeId}/sign")
     public CommonResult<DeliverySnapshotService.Ticket> signDelivery(@PathVariable long projectId,
-            @PathVariable long episodeId, @RequestBody DeliverySnapshotService.Ticket ticket) {
-        return CommonResult.success(groups.signDelivery(projectId, episodeId, ticket, manager(projectId).userId()));
+            @PathVariable long episodeId, @RequestBody SiteSignature ticket) {
+        return CommonResult.success(groups.signDelivery(projectId, episodeId, ticket.ticket(), manager(projectId).userId()));
     }
 
     @GetMapping("/signoff/groups")

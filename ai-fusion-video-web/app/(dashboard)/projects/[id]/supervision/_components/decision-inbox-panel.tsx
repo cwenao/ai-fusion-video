@@ -28,6 +28,7 @@ import {
   supervisionApi,
   type DecisionView,
 } from "@/lib/api/supervision";
+import { approvalDifference, inboxProof } from "@/lib/approval-evidence";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import {
   filterDecisions,
@@ -157,6 +158,7 @@ export function DecisionInboxPanel({ projectId, decisions, loading, onRefresh }:
         grantMode: action === "UNLOCK" ? "UNLOCK" : "SINGLE_USE",
         approvedBudgetUnits: action === "APPROVE_BUDGET_TOPUP" ? approvedBudgetUnits : undefined,
         expectedVersion: item.version,
+        ...inboxProof(item.evidence),
       });
       if (updated.overrideToken) {
         toast.success("已签发单次覆写授权");
@@ -165,7 +167,13 @@ export function DecisionInboxPanel({ projectId, decisions, loading, onRefresh }:
       }
       await onRefresh();
     } catch (error) {
-      toastApiError(error, "执行决策裁决失败");
+      const stale = approvalDifference(error);
+      if (stale) {
+        toast.error(stale);
+        await onRefresh();
+      } else {
+        toastApiError(error, "执行决策裁决失败");
+      }
     } finally {
       setActingId(null);
     }

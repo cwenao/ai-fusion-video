@@ -485,6 +485,14 @@ public class Phase2bSupervisionController {
         return CommonResult.success(epochs.control(projectId, runId, action, change, actor.userId()));
     }
 
+    @PostMapping("/charges/reconcile-window")
+    public CommonResult<ChargeLedgerService.Difference> reconcileWindow(@PathVariable Long projectId,
+            @RequestBody ChargeLedgerService.Statement request) {
+        var actor = actors.current();
+        return CommonResult.success(charges.reconcileWindow(projectId, request,
+                new ExecutionPrincipal(actor.userId(), actor.teamId(), null)));
+    }
+
     @PostMapping("/charges/{submissionKey}/reconcile")
     public CommonResult<ChargeReservation> reconcile(@PathVariable Long projectId, @PathVariable String submissionKey,
             @RequestBody ChargeLedgerService.Reconciliation request) {

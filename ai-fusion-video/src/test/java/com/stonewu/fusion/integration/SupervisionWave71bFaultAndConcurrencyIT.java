@@ -298,7 +298,8 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
             var terminal = j.event("MEDIA_GENERATION_TERMINAL");
             String submission = terminal.required("submissionKey").asText();
             var bill = new Bill("order-" + job, 3, "CHARGED");
-            assertThat(charges.find(job).getStatus()).isEqualTo("ACCEPTED");
+            assertThat(charges.find(job).getStatus()).isEqualTo("ACCRUED_PENDING_RECONCILE");
+            assertThat(charges.find(job).getActualUnits()).isNull();
             Callable<String> callback = () -> {
                 transactions.executeWithoutResult(status -> {
                     charges.lockDispatch();
@@ -354,10 +355,10 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
         assertThat(charges.find(job).getStatus()).isEqualTo(ChargeLedgerService.UNKNOWN);
         assertThatThrownBy(() -> charges.reserve(new Intent(project, null, null, key(), "shot:8", "VIDEO", 25, actorId),
                 null)).isInstanceOf(SupervisionException.class);
-        var receipt = new Reconciliation(new Bill("late-" + job, 1100, "CHARGED"), "沙盒回单", "确认迟到实扣");
+        var receipt = new Reconciliation(new Bill("late-" + job, 20100, "CHARGED"), "沙盒回单", "确认迟到实扣");
         restPost(administrator, "/api/projects/" + project + "/supervision/phase2b/charges/" + job + "/reconcile", receipt);
         assertThat(charges.find(job).getLateChargeExceeded()).isTrue();
-        assertThat(budgets.getBudgetStatus(project).consumedUnits()).isEqualTo(1100);
+        assertThat(budgets.getBudgetStatus(project).consumedUnits()).isEqualTo(20100);
         assertThat(audits.selectList(Wrappers.<ChargeReconciliation>lambdaQuery()
                 .eq(ChargeReconciliation::getProjectId, project))).singleElement()
                 .satisfies(row -> assertThat(row.getAuditJson()).contains("BUDGET_EXCEEDED", job));

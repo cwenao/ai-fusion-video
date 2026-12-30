@@ -16,6 +16,10 @@ record GoogleDialogueTtsProvider(GoogleNativeApi google) implements DialogueTtsP
         String endpoint = "interactions".equals(spec.operation()) ? google.interactionsUrl(api)
                 : google.modelUrl(api, model.getCode(), spec.operation());
         var request = google.post(api, endpoint, spec.body());
-        return () -> new AudioTaskData.Received(spec.operation(), google.execute(api, request).toString());
+        return () -> {
+            var response = google.execute(api, request);
+            return new AudioTaskData.Received(spec.operation(), response.toString(),
+                    response.getStr("responseId", response.getStr("id")), response.getStr("usageMetadata"));
+        };
     }
 }

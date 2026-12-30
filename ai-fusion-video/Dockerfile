@@ -37,7 +37,8 @@ RUN set -eux; \
     sed -i 's|http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g; s|http://security.ubuntu.com/ubuntu|https://security.ubuntu.com/ubuntu|g' /etc/apt/sources.list; \
   fi; \
   apt-get update -o Acquire::Retries=5; \
-  apt-get install -y --no-install-recommends ffmpeg curl; \
+  apt-get install -y --no-install-recommends ffmpeg curl fontconfig fonts-noto-cjk; \
+  fc-cache -fv; \
   rm -rf /var/lib/apt/lists/*
 
 COPY docker-build/install-codex.sh /tmp/install-codex.sh
@@ -56,4 +57,4 @@ EXPOSE 18080
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD curl -f http://localhost:18080/v3/api-docs || exit 1
 
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["sh", "-c", "set -f; exec java $JAVA_OPTS -jar app.jar \"$@\"","--"]

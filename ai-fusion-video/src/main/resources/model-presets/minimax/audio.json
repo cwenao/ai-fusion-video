@@ -1,0 +1,26 @@
+[
+  {
+    "code": "speech-02-hd",
+    "name": "MiniMax Speech-02 hd",
+    "modelType": 4,
+    "modelProtocol": "minimax_t2a",
+    "platform": "openai_compatible",
+    "description": "中文对白配音",
+    "config": {
+      "language": "zh-CN",
+      "outputFormat": "hex"
+    }
+  },
+  {
+    "code": "speech-02-turbo",
+    "name": "MiniMax Speech-02 turbo",
+    "modelType": 4,
+    "modelProtocol": "minimax_t2a",
+    "platform": "openai_compatible",
+    "description": "中文对白配音",
+    "config": {
+      "language": "zh-CN",
+      "outputFormat": "hex"
+    }
+  }
+]

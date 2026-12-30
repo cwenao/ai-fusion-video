@@ -12,6 +12,14 @@ public class TtsFailoverAudition {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long projectId;
+    private String languageCode;
+    private String modelVersion;
+    private String auditionMediaDigest;
+    private LocalDateTime authorizedAt;
+    private String sourceVoice;
+    private String targetVoice;
+    private Long voiceCastId;
+
     private Long shotId;
     private Long modelId;
     private Long authorizedBy;

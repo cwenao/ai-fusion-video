@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { directorApi, type Card, type Progress, type Snapshot, type Timing } from "@/lib/api/supervision-director";
 import { matchLink, selectedItem, type Task } from "@/lib/supervision-director";
 import { toastApiError } from "@/lib/api/toast-api-error";
-import { SnapshotSignoff } from "./snapshot-signoff";
+import { approvalDifference } from "@/lib/approval-evidence";
+import { FreezeDelivery, SnapshotSignoff } from "./snapshot-signoff";
 import { DecisionEvidence } from "./decision-evidence";
 import { RuleReplay } from "./rule-replay";
 
@@ -81,7 +82,7 @@ function CauseCard({ card, projectId, navigate, query, data, reload }: PanelProp
   const [units, setUnits] = useState("");
   const budget = category === "BUDGET_EXCEEDED";
   const schedule = category === "SCHEDULE_DEADLINE_BREACH";
-  const simple = items.every(row => row.decisionId != null) && !["LOCKED_OVERRIDE", "TOURNAMENT_SELECTION", "RULE", "TRIAL", "COMPLIANCE_REVIEW", "DELIVERY_SNAPSHOT"].includes(category);
+  const simple = items.every(row => row.decisionId != null) && !["LOCKED_OVERRIDE", "TOURNAMENT_SELECTION", "RULE", "TRIAL", "FREEZE_DELIVERY", "CSO_REVIEW", "COMPLIANCE_REVIEW", "DELIVERY_SNAPSHOT"].includes(category);
   const unpriced = items.some(row => !(Number(row.requestedBudgetUnits) > 0));
   const topUp = (amount: number | null) => amount && amount > 0 ? amount : Number(units);
   const total = items.reduce((sum, row) => sum + topUp(row.requestedBudgetUnits), 0);
@@ -92,11 +93,14 @@ function CauseCard({ card, projectId, navigate, query, data, reload }: PanelProp
       const results = await Promise.allSettled(items.map(row => {
         const action = reject ? "REJECT_WITH_INSTRUCTIONS" : budget ? "APPROVE_BUDGET_TOPUP"
           : schedule ? "APPROVE_SCHEDULE" : "APPROVE_AND_LOCK";
-        return api.decide(row.decisionId!, row.decisionVersion!, action,
+        return api.decide(row.decisionId!, row.decisionVersion!, action, row,
           budget && !reject ? { approvedBudgetUnits: topUp(row.requestedBudgetUnits) } : { note: reject ? "请复核同因问题并整改" : "导演确认" });
       }));
       const failures = results.filter(row => row.status === "rejected");
-      if (failures.length) {
+      const stale = failures.map(result => approvalDifference(result.reason)).find(Boolean);
+      if (stale) {
+        toast.error(stale);
+      } else if (failures.length) {
         toast.error(`${failures.length} 项未完成，请核对最新版本后重试`);
       } else {
         toast.success("已处理本组决策");
@@ -167,6 +171,10 @@ export function Decisions(props: PanelProps) {
   const { data, query } = props;
   return (
     <div className="flex min-w-0 flex-col gap-4">
+      {data.overview.canManage && data.episode != null && <FreezeDelivery project={props.projectId}
+        episode={data.episode} reload={props.reload} pending={data.cards
+          .filter(card => card.causeGroupKey.startsWith("FREEZE_DELIVERY:"))
+          .flatMap(card => card.items).find(row => row.targetId === data.episode)} />}
       {!data.cards.length && <p className="text-sm text-muted-foreground">暂无待决定事项</p>}
       {(query.has("decisionId") || query.has("targetId") || query.has("group")) && !selectedItem(data.cards, query) &&
         <p role="status">目标已处理或版本已变化，请核对当前待办。</p>}

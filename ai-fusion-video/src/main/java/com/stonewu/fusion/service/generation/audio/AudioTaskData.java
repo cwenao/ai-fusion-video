@@ -48,6 +48,9 @@ public final class AudioTaskData {
     }
 
     /** 先保留完整响应，再解析音频；解析和保存重试不会再次调用模型。 */
-    public record Received(String operation, String body) {
+    public record Received(String operation, String body, String requestId, String usageJson) {
+        public Received(String operation, String body) {
+            this(operation, body, null, null);
+        }
     }
 }

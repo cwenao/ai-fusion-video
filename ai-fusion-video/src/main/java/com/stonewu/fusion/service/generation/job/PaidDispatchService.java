@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.ShotFrames;
 import com.stonewu.fusion.service.supervision.phase5a.ProviderHealthWindow;
 import com.stonewu.fusion.service.supervision.kernel.AuthoritativePricingService;
 import com.stonewu.fusion.service.ai.model.AiModelMetadataResolver;
@@ -145,6 +146,9 @@ public class PaidDispatchService {
             model = policy.video(project, plan.getSelectedModelCode());
         }
         var selected = model.orElseThrow(this::exhausted);
+        var refs = json.read(plan.getReferenceBindingsJson(), JsonNode.class);
+        ShotFrames.anchor(refs, "first");
+        ShotFrames.anchor(refs, "last");
         var quote = json.read(plan.getFrozenQuoteJson(), JsonNode.class);
         var compiled = executionCompiler.compile(project, shot, true);
         if (!compiled.compiledDigest().equals(quote.path("compiledDigest").asText())) {
@@ -339,19 +343,17 @@ public class PaidDispatchService {
             task.setPlanVersion(plan.getPlanVersion());
             task.setDependencyDigest(plan.getRoutingDigest());
             task.setPrompt(plan.getCompiledDialectPrompt());
-            var duration = json.read(plan.getFrozenQuoteJson(), JsonNode.class).path("duration").decimalValue();
-            if (duration.signum() <= 0 || duration.stripTrailingZeros().scale() > 0
-                    || duration.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0) {
-                throw new SupervisionException(409, "ROUTING_DURATION_INVALID", "请按整秒重新确认镜头时长", Map.of());
-            }
-            task.setDuration(duration.intValueExact());
+            task.setDuration(ShotFrames.purchased(json.read(plan.getFrozenQuoteJson(), JsonNode.class),
+                    plan.getSelectedModelCode()));
             var refs = json.read(plan.getReferenceBindingsJson(), JsonNode.class);
-            if (refs.has("firstFrameMediaId")) {
-                task.setFirstFrameImageUrl(MediaReference.of(refs.path("firstFrameMediaId").asText()));
+            String first = ShotFrames.anchor(refs, "first");
+            String last = ShotFrames.anchor(refs, "last");
+            if (first != null) {
+                task.setFirstFrameImageUrl(MediaReference.of(first));
                 task.setGenerateMode("image2video");
             }
-            if (refs.has("lastFrameMediaId")) {
-                task.setLastFrameImageUrl(MediaReference.of(refs.path("lastFrameMediaId").asText()));
+            if (last != null) {
+                task.setLastFrameImageUrl(MediaReference.of(last));
             }
             if (refs.has("subjectMediaIds")) {
                 var images = new ArrayList<String>();

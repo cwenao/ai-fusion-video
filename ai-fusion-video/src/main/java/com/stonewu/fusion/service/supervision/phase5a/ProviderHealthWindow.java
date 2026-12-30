@@ -202,6 +202,10 @@ public class ProviderHealthWindow {
     }
 
     private String authorize(Long project, String kind, Gateway req, boolean crossModel) {
+        if (TargetKinds.SHOT.equals(kind) && "TTS".equals(req.modality()) && req.retryModelId() != null) {
+            // 真正下单前按原单、模型版本和声线校验试听授权。
+            return "tts-audition:" + req.retryModelId();
+        }
         if (TargetKinds.SHOT.equals(kind) && "VIDEO".equals(req.modality())) {
             var plan = plans.selectByProjectAndShotForUpdate(project, req.targetId());
             // 已有镜头路由时，不能把非授权模型同时填写为首选和实际模型来绕过白名单。

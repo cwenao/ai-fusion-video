@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.security.SecurityUtils;
+import java.io.IOException;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import java.util.UUID;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
@@ -44,6 +48,9 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
     @Autowired
     @Lazy
     private ShotExecutionCompiler compiler;
+    @Autowired
+    @Lazy
+    private ChargeLedgerService billing;
     private final ObjectMapper objectMapper;
     private final String endpoint;
     private final String apiKey;
@@ -52,7 +59,7 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
     private final AiModelMapper models;
     private final OutboundPolicy policy;
 
-    private record Channel(ApiConfig config, String url, String model) {
+    private record Channel(ApiConfig config, String url, String model, AiModel selected) {
     }
 
     public String evaluationVersion() {
@@ -79,14 +86,14 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                     }
                     base += "/chat/completions";
                 }
-                return new Channel(config, base, candidate.getCode());
+                return new Channel(config, base, candidate.getCode(), candidate);
             }
         }
         if (endpoint.isBlank() || apiKey.isBlank()) {
             return null;
         }
         return new Channel(ApiConfig.builder().apiKey(apiKey).apiUrl(endpoint).outboundPolicy(policy).build(),
-                endpoint, model);
+                endpoint, model, null);
     }
 
     public OpenAiCompatibleVisionProvider(
@@ -115,6 +122,10 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
 
     @Override
     public VisionEvaluation evaluate(VisionEvaluationInput input) {
+        return evaluate(input, SecurityUtils.requireCurrentUserId());
+    }
+
+    public VisionEvaluation evaluate(VisionEvaluationInput input, long actor) {
         MediaIoBoundary.requireOutsideTransaction();
         var selected = channel();
         if (selected == null) {
@@ -167,11 +178,27 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                     .post(RequestBody.create(objectMapper.writeValueAsBytes(body), MediaType.get("application/json")))
                     .build();
             JsonNode root;
+            String submissionKey = "vlm:" + UUID.randomUUID();
+            if (selected.selected() != null) {
+                billing.beginInference(input.projectId(), submissionKey, "vision:" + input.targetKind() + ":" + input.targetId(),
+                        "VLM", selected.selected(), actor);
+                request = request.newBuilder().header("X-Fusion-Submission-Key", submissionKey).build();
+            }
             try (var response = client.newCall(request).execute()) {
                 if (!response.isSuccessful() || response.body() == null) {
                     throw new IllegalStateException("视觉预审请求失败");
                 }
                 root = objectMapper.readTree(response.body().byteStream());
+                if (selected.selected() != null) {
+                    var usage = root.path("usage");
+                    billing.inferenceResult(submissionKey, root.path("id").asText(response.header("x-request-id")), usage,
+                            usage.path("prompt_tokens").asLong(-1), usage.path("completion_tokens").asLong(-1));
+                }
+            } catch (IOException | RuntimeException failure) {
+                if (selected.selected() != null) {
+                    billing.freezeUnknown(submissionKey);
+                }
+                throw failure;
             }
             String content = root.at("/choices/0/message/content").asText("");
             JsonNode parsed = objectMapper.readTree(content);

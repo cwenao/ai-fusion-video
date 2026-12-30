@@ -137,7 +137,7 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionWave72Support {
         scenario(pair, steps, source);
         // 本地供应商没有账单回调，按事前约定的封顶价结清所有已受理作业。
         for (var job : after(before)) {
-            if ("ACCEPTED".equals(job.getStatus())) {
+            if ("ACCEPTED".equals(job.getStatus()) || ChargeLedgerService.ACCRUED.equals(job.getStatus())) {
                 charges.settle(job.getProjectId(), job.getSubmissionKey(), new ChargeLedgerService.Bill(
                         "local-" + job.getSubmissionKey(), job.getQuoteUpperBound(), "CHARGED"));
             }
@@ -267,6 +267,7 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionWave72Support {
         var owner = user();
         var actor = new CanvasActor(owner.getId(), null);
         var f = fixture(owner, 1);
+        budgets.updateBudgetConfig(f.project(), 1000, null, null, null, true, null);
         int count = 12;
         long run = run(f, owner);
         var media = ingest(f, actor, clip);

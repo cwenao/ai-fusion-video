@@ -127,7 +127,7 @@ class TrackedAgentChatModelTests {
                         .isInstanceOf(BusinessException.class).hasMessageContaining(scenario.equals("length") ? "长度上限" : "参数不完整");
             }
             assertThat(sent).hasValue(1);
-            verify(ledger).completed(eq(claim), any());
+            verify(ledger).completed(eq(claim.withResponse("output-validation")), any());
             verify(ledger, never()).uncertain(any(), eq(false));
             verify(ledger, never()).uncertain(any(), eq(true));
         } finally { server.stop(0); }

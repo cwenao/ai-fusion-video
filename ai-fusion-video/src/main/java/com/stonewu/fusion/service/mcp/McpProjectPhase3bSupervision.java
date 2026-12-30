@@ -54,7 +54,8 @@ class McpProjectPhase3bSupervision {
                         args.hasNonNull("priorAlpha") ? args.path("priorAlpha").intValue() : null,
                         args.hasNonNull("priorBeta") ? args.path("priorBeta").intValue() : null,
                         args.path("fallbackModelCode").asText(null),
-                        args.hasNonNull("enabled") ? args.path("enabled").asBoolean() : Boolean.TRUE);
+                        args.hasNonNull("enabled") ? args.path("enabled").asBoolean() : Boolean.TRUE,
+                        args.hasNonNull("supportedSeconds") ? readIntList(args.get("supportedSeconds")) : null);
                 return json.object(Map.of("profile", routerService.upsertProfile(projectId, req)));
             });
             case MODEL_PROFILE_LIST -> json.object(Map.of("profiles", routerService.listProfiles(projectId)));

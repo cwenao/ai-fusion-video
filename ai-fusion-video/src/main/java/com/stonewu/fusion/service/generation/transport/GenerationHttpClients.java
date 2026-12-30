@@ -90,6 +90,7 @@ public final class GenerationHttpClients {
                         throw new IOException("生成传输禁止自动重复发送，请由任务状态重新调度");
                     }
                     var response = chain.proceed(chain.request());
+                    ProviderBilling.received(response);
                     var observed = BACKOFF.get();
                     if (observed != null && (response.code() == 429 || response.code() == 503)) {
                         observed.response = GenerationProviderFailure.http(response.code(), "渠道繁忙", response.header("Retry-After"));

@@ -19,6 +19,9 @@ public class StageKeyframeAnchorPairEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long projectId;
+    private String firstFrameMediaId;
+    private String lastFrameMediaId;
+
     private Long shotId;
     private Long blockingPlanId;
     private String stageGuideMediaId;

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
+import com.stonewu.fusion.service.supervision.ShotFrames;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -626,7 +627,9 @@ public class SpatialStageBlockingService {
                         .shotId(req.shotId())
                         .blockingPlanId(plan.getId())
                         .stageGuideMediaId(stageGuideMediaId)
+                        .firstFrameMediaId(firstMediaId)
                         .firstKeyframeMediaId(firstMediaId)
+                        .lastFrameMediaId(lastMediaId)
                         .lastKeyframeMediaId(lastMediaId)
                         .compiledFramingAxisClause(planView.projection().compiledFramingAxisClause())
                         .compiledInitialStateClause(planView.projection().compiledInitialStateClause())
@@ -642,7 +645,9 @@ public class SpatialStageBlockingService {
             } else {
                 existing.setBlockingPlanId(plan.getId());
                 existing.setStageGuideMediaId(stageGuideMediaId);
+                existing.setFirstFrameMediaId(firstMediaId);
                 existing.setFirstKeyframeMediaId(firstMediaId);
+                existing.setLastFrameMediaId(lastMediaId);
                 existing.setLastKeyframeMediaId(lastMediaId);
                 existing.setCompiledFramingAxisClause(planView.projection().compiledFramingAxisClause());
                 existing.setCompiledInitialStateClause(planView.projection().compiledInitialStateClause());
@@ -945,8 +950,8 @@ public class SpatialStageBlockingService {
                 e.getShotId(),
                 e.getBlockingPlanId(),
                 e.getStageGuideMediaId(),
-                e.getFirstKeyframeMediaId(),
-                e.getLastKeyframeMediaId(),
+                ShotFrames.anchor(e.getFirstFrameMediaId(), e.getFirstKeyframeMediaId(), true),
+                ShotFrames.anchor(e.getLastFrameMediaId(), e.getLastKeyframeMediaId(), false),
                 e.getCompiledFramingAxisClause(),
                 e.getCompiledInitialStateClause(),
                 e.getCompiledEndStateClause(),

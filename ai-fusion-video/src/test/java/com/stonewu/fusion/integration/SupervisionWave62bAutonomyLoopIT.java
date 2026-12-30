@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
+import com.stonewu.fusion.entity.supervision.ProjectBudgetEntity;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -467,6 +469,11 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
 
     @Test
     void unpricedDialogueRollsBackQueueAndPersistsRunHold() throws Exception {
+        // 历史项目可能缺少音频上界，新项目默认有价，显式构造历史记录。
+        var pools = labelContext.getBean(ProjectBudgetMapper.class);
+        pools.ensurePool(f.project());
+        pools.update(null, Wrappers.<ProjectBudgetEntity>lambdaUpdate()
+                .eq(ProjectBudgetEntity::getProjectId, f.project()).set(ProjectBudgetEntity::getAudioQuoteUpperBound, null));
         var item = emptyShot(f);
         item.setDialogue("等待听审");
         storyboardItemMapper.updateById(item);

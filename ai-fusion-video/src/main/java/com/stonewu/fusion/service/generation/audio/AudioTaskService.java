@@ -68,7 +68,35 @@ public class AudioTaskService {
         var input = executionCompiler.voice(compiled, request.input().text(), request.input().voice());
         var task = prepare(new AudioTaskData.Create(request.modelId(), request.requestId(), input, request.projectId(),
                 request.productionRunId(), request.runEpoch()), actor, shot, version, purpose);
+        if (task.getCreateTime() == null) {
+            tasks.bindCast(task, compiled, input);
+        }
         return task;
+    }
+
+    public String retryDialogue(long project, long shot, int version, long modelId, String requestId,
+                                String text, String provider, String modelCode, CanvasActor actor) {
+        var existing = tasks.findRequest(actor.userId(), requestId);
+        if (existing != null) {
+            if (existing.getRetryOf() == null || !Long.valueOf(project).equals(existing.getProjectId())
+                    || !Long.valueOf(shot).equals(existing.getShotId()) || !Long.valueOf(modelId).equals(existing.getModelId())
+                    || !Objects.equals(actor.teamId(), existing.getTeamId())) {
+                throw new BusinessException(409, "配音重试请求不一致");
+            }
+            return existing.getId();
+        }
+        var original = tasks.original(project, shot, actor);
+        var old = json.read(original.getInputJson(), AudioTaskData.Input.class);
+        if (!provider.equals("api:" + original.getApiConfigId())
+                || !modelCode.equals(json.read(original.getModelSnapshotJson(), AiModel.class).getCode())
+                || !original.getShotVersion().equals(version) || !text.equals(old.text())) {
+            throw new BusinessException(409, "原配音通道或镜头已变化，请重新提交");
+        }
+        String source = original.getSourceVoice() == null ? old.voice() : original.getSourceVoice();
+        var request = new AudioTaskData.Create(modelId, requestId, new AudioTaskData.Input(text, List.of(), source),
+                project, original.getProductionRunId(), original.getRunEpoch());
+        var task = prepareDialogue(request, actor, shot, version, ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT);
+        return tasks.retry(task, original);
     }
 
     private AudioTask prepare(AudioTaskData.Create request, CanvasActor actor,
@@ -90,7 +118,7 @@ public class AudioTaskService {
         dispatchGuard.requireOpen();
         var channel = requireChannel(request.modelId());
         var model = channel.model();
-        if (shot != null && !model.getCode().contains("tts")) {
+        if (shot != null && !model.getCode().contains("tts") && !DialogueTtsProvider.minimax(channel.api(), model)) {
             throw new BusinessException("请选择对白配音模型");
         }
         var api = channel.api();

@@ -61,7 +61,8 @@ record OpenAiCompatibleDialogueTtsProvider(CanvasJson json) implements DialogueT
                     throw new GoogleAudioProtocol.InvalidOutput("配音渠道未返回有效的 WAV 音频");
                 }
                 var audio = new GoogleAudioProtocol.Audio(Base64.getEncoder().encodeToString(wav), "audio/wav");
-                return new AudioTaskData.Received("normalized", json.write(new GoogleAudioProtocol.Output("", List.of(audio))));
+                return new AudioTaskData.Received("normalized", json.write(new GoogleAudioProtocol.Output("", List.of(audio))),
+                        response.header("x-request-id"), null);
             } catch (IOException failure) {
                 throw new BusinessException(502, "配音结果待确认，请核对渠道账单");
             }

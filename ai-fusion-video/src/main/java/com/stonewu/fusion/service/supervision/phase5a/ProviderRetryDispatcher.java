@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase5a;
 
+import com.stonewu.fusion.service.supervision.ShotFrames;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
 import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
@@ -19,7 +20,6 @@ import com.stonewu.fusion.entity.generation.VideoTask;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.generation.GenerationKind;
-import com.stonewu.fusion.service.generation.audio.AudioTaskData;
 import com.stonewu.fusion.service.generation.audio.AudioTaskService;
 import com.stonewu.fusion.service.generation.job.GenerationModelSnapshot;
 import com.stonewu.fusion.service.generation.job.GenerationSubmissionService;
@@ -32,7 +32,6 @@ import lombok.RequiredArgsConstructor;
 
 import org.springframework.stereotype.Component;
 
-import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -129,9 +128,9 @@ class ProviderRetryDispatcher {
         }
         gateway.approveRetry(row, retry, shot);
         if (tts) {
-            return audio.create(new AudioTaskData.Create(modelId, request, new AudioTaskData.Input(prompt, List.of(), null),
-                    project, null, null),
-                    actor).id();
+            var dialogue = guard.shot(project, row.getTargetId());
+            return audio.retryDialogue(project, dialogue.getId(), dialogue.getVersion(), modelId, request, prompt,
+                    row.getPrimaryProviderCode(), row.getPrimaryModelCode(), actor);
         }
         var context = ResourceCommandContext.user(actor, null);
         if ("IMAGE".equals(row.getModality())) {
@@ -140,15 +139,14 @@ class ProviderRetryDispatcher {
         }
         var video = VideoTask.builder().shotId(shot.getId()).targetVersion(shot.getVersion()).modelId(modelId).projectId(project).prompt(prompt).count(1)
                 .firstFrameImageUrl(shot.getFirstFrameImageUrl()).lastFrameImageUrl(shot.getLastFrameImageUrl())
-                .duration(shot.getDuration().intValueExact()).build();
+                .duration(ShotFrames.of(shot.getDuration().doubleValue(), 24).purchase(ShotFrames.defaults(model.getCode()))).build();
         return submissions.videoFrozen(video, request, context, null, model, apiHash).publicTaskId();
     }
 
     private StoryboardItem requireVideo(Long project, Long target) {
         var shot = guard.shot(project, target);
         var duration = shot.getDuration();
-        check(duration != null && duration.signum() > 0 && duration.stripTrailingZeros().scale() <= 0
-                && duration.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) <= 0, "重试需要有效的整秒镜头时长");
+        check(duration != null && duration.signum() > 0, "重试需要有效的镜头时长");
         for (String frame : new String[]{shot.getFirstFrameImageUrl(), shot.getLastFrameImageUrl()}) {
             if (frame != null && !frame.isBlank()) {
                 media.normalizeAndVerifyProjectMedia(project, frame);

@@ -5,11 +5,11 @@
         INSERT INTO afv_project_budget (
             project_id, max_compute_units, warning_threshold_pct, consumed_units,
             image_unit_cost, video_unit_cost, image_runs, video_runs,
-            hard_stop_enabled, version, update_time
+            audio_quote_upper_bound, hard_stop_enabled, version, update_time
         ) VALUES (
-            #{projectId}, 1000, 80, 0,
+            #{projectId}, 20000, 80, 0,
             10, 50, 0, 0,
-            1, 0, NOW()
+            20, 1, 0, NOW()
         ) ON DUPLICATE KEY UPDATE project_id = #{projectId}
     </insert>
 

@@ -1,5 +1,11 @@
 package com.stonewu.fusion.service.supervision.kernel;
 
+import com.stonewu.fusion.service.generation.job.RemoteGenerationJob;
+import com.stonewu.fusion.service.generation.job.RemoteGenerationResult;
+import java.math.BigDecimal;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import okhttp3.Response;
 import com.stonewu.fusion.service.ai.ProviderBaseUrl;
 import java.util.function.BooleanSupplier;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -26,7 +32,47 @@ public class ProviderBilling {
     private final ChargeLedgerService charges;
     private final CanvasJson json;
 
-    private record Submission(HttpUrl api, String key) {
+    private record Submission(HttpUrl api, String key, AtomicReference<String> nativeId) {
+    }
+
+    public static void received(Response response) {
+        var current = CURRENT.get();
+        if (current == null || !current.key().equals(response.request().header("X-Fusion-Submission-Key"))) {
+            return;
+        }
+        for (String header : new String[]{"x-request-id", "request-id", "x-trace-id", "x-goog-request-id"}) {
+            if (response.header(header) != null) {
+                current.nativeId().compareAndSet(null, response.header(header));
+                return;
+            }
+        }
+    }
+
+    public void terminal(RemoteGenerationJob job) {
+        var row = charges.find(job.id());
+        if (row == null || job.result().state() != RemoteGenerationResult.State.SUCCEEDED) {
+            return;
+        }
+        var outputs = job.result().outputs();
+        int count = outputs.size();
+        var durations = outputs.stream().map(RemoteGenerationResult.Output::durationSeconds).toList();
+        BigDecimal quantity = BigDecimal.valueOf(count);
+        if (row.getSpecKey() != null && row.getSpecKey().endsWith("/second")) {
+            quantity = durations.stream().anyMatch(s -> s == null || s <= 0) ? null
+                    : BigDecimal.valueOf(durations.stream().mapToLong(Integer::longValue).sum());
+        }
+        String id = job.providerTaskId() == null ? row.getProviderRequestId() : job.providerTaskId();
+        charges.observe(job.id(), id, Map.of("count", count, "durationSeconds", durations,
+                "size", job.input().path("size").asText(), "resolution", job.input().path("resolution").asText()), quantity);
+    }
+
+    public <T> T submitTracked(ApiConfig api, String key, Supplier<T> action) {
+        var id = new AtomicReference<String>();
+        var result = submit(api, key, action, id);
+        if (id.get() != null) {
+            charges.identify(key, id.get());
+        }
+        return result;
     }
 
     public static Request identify(Request request) {
@@ -41,12 +87,16 @@ public class ProviderBilling {
     }
 
     public static <T> T submit(ApiConfig api, String key, Supplier<T> action) {
+        return submit(api, key, action, new AtomicReference<>());
+    }
+
+    private static <T> T submit(ApiConfig api, String key, Supplier<T> action, AtomicReference<String> id) {
         GenerationHttpClients.requireNoTransaction();
         var previous = CURRENT.get();
         // 没有 HTTP 账单源的通道仍执行其原生提交，并隔离外层的提交键。
         var origin = ProviderBaseUrl.http(api);
         if (origin.isPresent()) {
-            CURRENT.set(new Submission(origin.get(), key));
+            CURRENT.set(new Submission(origin.get(), key, id));
         } else {
             CURRENT.remove();
         }
@@ -64,7 +114,8 @@ public class ProviderBilling {
     public void verify(ApiConfig api, String config, String key, boolean uncertain) {
         GenerationHttpClients.requireNoTransaction();
         var row = charges.find(key);
-        if (row == null || !("SUBMITTING".equals(row.getStatus()) || "ACCEPTED".equals(row.getStatus()))) {
+        if (row == null || !("SUBMITTING".equals(row.getStatus()) || "ACCEPTED".equals(row.getStatus())
+                || ChargeLedgerService.ACCRUED.equals(row.getStatus()))) {
             return;
         }
         try {

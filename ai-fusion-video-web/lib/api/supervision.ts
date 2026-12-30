@@ -375,6 +375,8 @@ export const supervisionApi = {
       overrideTtlMinutes?: number;
       approvedBudgetUnits?: number;
       expectedVersion?: number;
+      targetVersion: number | null;
+      dependencyDigest: string | null;
     },
   ) {
     return http.post<never, DecisionView>(

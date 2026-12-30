@@ -210,6 +210,7 @@ public class RemoteGenerationWorker {
                 throw new IllegalStateException("未登记的生成执行阶段");
             }
             if (job.projectId() != null) {
+                billing.terminal(job);
                 billing.verify(api, submission.model().getConfig(), job.id(), false);
             }
             if (job.cancelRequested() || job.result().state() == RemoteGenerationResult.State.CANCELLED) {
@@ -262,7 +263,7 @@ public class RemoteGenerationWorker {
             try {
                 var submitting = job;
                 receipt = GenerationHttpClients.scheduled(() -> submitting.projectId() == null ? prepared.submit()
-                        : ProviderBilling.submit(api, submitting.id(), prepared::submit));
+                        : billing.submitTracked(api, submitting.id(), prepared::submit));
             } catch (RuntimeException failure) {
                 paidDispatch.outcome(submission, failure);
                 // 配置已核验且确实进入传输才查单。预分配任务号由原轮询协议确认。

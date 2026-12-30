@@ -36,7 +36,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - 关联生产批次时，首次认领携带 `linkedRunId` 和 `runEpoch`。用同一认证凭证回填原 `linkedRunId`、`attempt`、`leaseToken` 和 `runEpoch`。遇到 `STALE_EPOCH_SUPERSEDED` 或 `STALE_ATTEMPT_SUPERSEDED` 后停止原请求，读取当前批次并重新领取。遇到 `FROZEN_UNKNOWN_CHARGE` 后交由管理员核账，禁止重发。
 - 项目图像和视频生成可携带 `productionRunId` 和 `runEpoch`。收到 `QUEUED` 时保存原 `runId`，通过 `fusion_generation_get` 查询受理和执行状态。
 - 每道工序推进与修订计数统一同步到 `fusion_run_stage_advance`（内置 5 轮上限自动升级至人类决策台），确保平台台账与 Orca Run 双侧一致。
-- 跨机或并行写入前必须先通过 `fusion_governance_lease_acquire`（或 `fusion_workbench_checkout`）申请目标级带 TTL 写入租约（长任务用 `fusion_governance_lease_renew` 续期，完工用 `fusion_governance_lease_release` 释放，状态用 `fusion_governance_lease_list` 核查），并在写工具携带原 `holderId`、`leaseToken`（多目标用 `leaseTokens`）及可选 `dispatchId`；已锁稿对象（`LOCKED`）未经人类决策台签发 `overrideToken` 严禁覆写。状态读回使用 `fusion_governance_state_get` / `fusion_governance_state_transition`，决策单管理使用 `fusion_decision_submit` / `fusion_decision_list` / `fusion_decision_get`，算力漏斗使用 `fusion_observability_funnel_get`。
+- 跨机或并行写入前必须先通过 `fusion_governance_lease_acquire`（或 `fusion_workbench_checkout`）申请目标级带 TTL 写入租约（长任务用 `fusion_governance_lease_renew` 续期，完工用 `fusion_governance_lease_release` 释放，状态用 `fusion_governance_lease_list` 核查），并在写工具携带原 `holderId`、`leaseToken`（多目标用 `leaseTokens`）及可选 `dispatchId`；已锁稿对象（`LOCKED`）未经人类决策台签发 `overrideToken` 严禁覆写。状态读回使用 `fusion_governance_state_get` / `fusion_governance_state_transition`，模型画像可传 supportedSeconds 指定可购买整秒集合。冻结交付时使用 fusion_decision_submit，传 action=freezeDelivery、episodeId、decisionType=MILESTONE_LOCK、category=EPISODE_CUT 和标题，可传 runId。只发起待办，冻结与签收由授权真人逐项确认。决策单管理使用 `fusion_decision_submit` / `fusion_decision_list` / `fusion_decision_get`，算力漏斗使用 `fusion_observability_funnel_get`。
 
 #### 统一入口与审批边界
 

@@ -53,19 +53,20 @@ class TrackedAgentStreamingTests {
                         finish.tryEmitEmpty();
                     })
                     .expectNextCount(2).expectComplete().verify(Duration.ofSeconds(3));
-            verify(ledger).completed(claim, usage);
+            verify(ledger).completed(claim.withResponse(text.getId()), usage);
         }
     }
 
     @Test
     void keepsParallelToolArgumentsSeparateAndRejectsTruncatedOutputAfterVisibleText() {
-        try (var tracked = tracked(Flux.just(text("正在处理"), tool("a", "one", "{\"value\":"),
+        var start = text("正在处理");
+        try (var tracked = tracked(Flux.just(start, tool("a", "one", "{\"value\":"),
                 tool("b", "two", "{\"value\":"), tool("a", "one", "1}"), tool("b", "two", "2"), terminal("tool_calls")))) {
             StepVerifier.create(tracked.stream(List.of(), List.of(), null))
                     .expectNextCount(6)
                     .expectErrorSatisfies(error -> assertThat(error).isInstanceOf(BusinessException.class).hasMessageContaining("two"))
                     .verify(Duration.ofSeconds(3));
-            verify(ledger).completed(claim, usage);
+            verify(ledger).completed(claim.withResponse(start.getId()), usage);
             verify(ledger, never()).uncertain(any(), any(Boolean.class));
         }
     }

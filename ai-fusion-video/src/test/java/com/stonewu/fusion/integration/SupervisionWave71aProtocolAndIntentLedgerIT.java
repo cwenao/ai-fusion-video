@@ -264,7 +264,7 @@ class SupervisionWave71aProtocolAndIntentLedgerIT extends Wave71aSupport {
     @Test
     void threeEntrancesShareOnePaidDispatchAndOnePrepayment() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.30");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.31");
         var api = ApiConfig.builder().name("本地受理").platform("openai_compatible")
                 .apiUrl("http://127.0.0.1:" + port + "/admission-only").apiKey(UUID.randomUUID().toString()).build();
         labelContext.getBean(ApiConfigMapper.class).insert(api);
@@ -392,14 +392,14 @@ class SupervisionWave71aProtocolAndIntentLedgerIT extends Wave71aSupport {
             assertThat(submissions.get()).isOne();
             assertThat(queries.get()).isOne();
             assertThat(charges.find(key).getStatus()).isEqualTo(ChargeLedgerService.UNKNOWN);
-            var audit = new Reconciliation(new Bill("local-" + key, 1100, "CHARGED"), "沙盒回执", "复核迟到实扣");
+            var audit = new Reconciliation(new Bill("local-" + key, 20100, "CHARGED"), "沙盒回执", "复核迟到实扣");
             var path = "/api/projects/" + f.project() + "/supervision/phase2b/charges/" + key + "/reconcile";
             assertThat(rawPost(jwt(owner), path, audit).statusCode()).isEqualTo(403);
             var admin = admin();
             restPost(admin, path, audit);
             restPost(admin, path, audit);
             assertThat(charges.find(key).getLateChargeExceeded()).isTrue();
-            assertThat(budgets.getBudgetStatus(f.project()).consumedUnits()).isEqualTo(1100);
+            assertThat(budgets.getBudgetStatus(f.project()).consumedUnits()).isEqualTo(20100);
             assertThat(labelContext.getBean(ChargeReconciliationMapper.class).selectList(
                     Wrappers.<ChargeReconciliation>lambdaQuery().eq(ChargeReconciliation::getProjectId, f.project())))
                     .singleElement().satisfies(row -> assertThat(row.getAuditJson()).contains("BUDGET_EXCEEDED", key));
