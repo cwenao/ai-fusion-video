@@ -194,6 +194,14 @@ export function directorApi(id: number) {
       return get<Snapshot>(`/director/bootstrap?${query}`);
     },
     decide,
+    decideSeason: (action: string, items: DecisionLink[]) =>
+      post<{ id: string; status: string; differences?: Record<string, unknown> }[]>("/decisions/batch", {
+        action,
+        scopeIds: items.map(row => ({
+          id: row.decisionId, expectedVersion: row.decisionVersion,
+          targetVersion: row.targetVersion, dependencyDigest: row.dependencyDigest,
+        })),
+      }),
     requestFreeze: (episode: number) => post("/delivery/" + episode + "/freeze", {}),
     history: (id: number) => get<Round[]>(`/self-heal/candidates/shot:${id}/history`),
     preview: (target: Target) => post<ImpactPreview>("/overrides/preview", target),

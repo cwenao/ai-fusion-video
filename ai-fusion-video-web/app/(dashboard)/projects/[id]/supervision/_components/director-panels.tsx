@@ -87,7 +87,31 @@ function CauseCard({ card, projectId, navigate, query, data, reload }: PanelProp
   const topUp = (amount: number | null) => amount && amount > 0 ? amount : Number(units);
   const total = items.reduce((sum, row) => sum + topUp(row.requestedBudgetUnits), 0);
   const priced = !unpriced || (/^[1-9]\d*$/.test(units) && total <= 2147483647);
+  const season = category === "SEASON_REVIEW";
+  const paused = items.find(item => item.evidence?.paused === true);
+  async function seasonAction(action: string) {
+    setBusy(true);
+    try {
+      const selected = action === "RESUME" && paused ? [paused] : action === "PAUSE" ? [items[0]] : items;
+      const results = await api.decideSeason(action, selected);
+      const failed = results.filter(row => !["APPROVED_LOCKED", "REJECTED", "PENDING"].includes(row.status));
+      if (failed.length) {
+        const names = selected.filter(item => failed.some(row => row.id === String(item.decisionId)));
+        toast.error(`${names.map(row => row.title).join("、")}未处理，请核对最新审阅证据`);
+      } else {
+        toast.success(action === "PAUSE" ? "整季已暂停" : action === "RESUME" ? "整季已恢复" : "已提交审阅结果");
+      }
+      await reload();
+    } catch (error) {
+      toastApiError(error);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function resolve(reject: boolean) {
+    if (season) {
+      return seasonAction(reject ? "REJECT_WITH_INSTRUCTIONS" : "APPROVE_AND_LOCK");
+    }
     setBusy(true);
     try {
       const results = await Promise.allSettled(items.map(row => {
@@ -123,9 +147,12 @@ function CauseCard({ card, projectId, navigate, query, data, reload }: PanelProp
             <Input className="w-40" type="number" min={1} value={units} disabled={busy}
               aria-invalid={!!units && !priced} onChange={event => setUnits(event.target.value)} />
           </label>}
-          {!schedule && <Button variant="outline" disabled={busy} onClick={() => resolve(true)}>整组打回</Button>}
-          <Button disabled={busy || (budget && !priced)} onClick={() => resolve(false)}>
-            {budget ? priced ? `批准追加 ${total} 单元` : "待核定额度" : schedule ? "确认排期" : "整组批准并锁稿"}
+          {season && <Button variant="outline" disabled={busy} onClick={() => seasonAction(paused ? "RESUME" : "PAUSE")}>
+            {paused ? "恢复整季" : "暂停整季"}
+          </Button>}
+          {!schedule && <Button variant="outline" disabled={busy || !!paused} onClick={() => resolve(true)}>整组打回</Button>}
+          <Button disabled={busy || !!paused || (budget && !priced)} onClick={() => resolve(false)}>
+            {budget ? priced ? `批准追加 ${total} 单元` : "待核定额度" : schedule ? "确认排期" : season ? "整组签收" : "整组批准并锁稿"}
           </Button>
         </div>}
       </div>

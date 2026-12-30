@@ -169,7 +169,7 @@ public class FormalAdmissionService {
             for (var clip : json.read(row.getVideoClipsJson(), JsonNode.class)) {
                 if (shot.getId().equals(clip.path("shotId").asLong())
                         && decisions.approvedAnimatic(project, row.getAnimaticDecisionId(), row.getId(),
-                        row.getAnimaticMediaId(), run)) {
+                        row.getAnimaticMediaId(), run, shot.getId())) {
                     return true;
                 }
             }

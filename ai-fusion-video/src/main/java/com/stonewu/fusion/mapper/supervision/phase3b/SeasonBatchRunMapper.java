@@ -8,4 +8,8 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 public interface SeasonBatchRunMapper extends BaseMapper<SeasonBatchRunEntity> {
     SeasonBatchRunEntity selectByIdForUpdate(@Param("id") Long id);
+
+    long databaseSeconds();
+
+    SeasonBatchRunEntity takeBatch();
 }

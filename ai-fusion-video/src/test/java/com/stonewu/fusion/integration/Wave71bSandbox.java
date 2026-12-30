@@ -184,8 +184,12 @@ abstract class Wave71bSandbox extends SupervisionPhase5IntegrationSupport {
         voiceModel = model("gemini-2.5-flash-preview-tts", 4);
     }
 
-    private byte[] vision(JsonNode input) throws IOException {
+    void verifyVisionInput(JsonNode input) {
         assertThat(input.toString()).contains("input_audio", "image/png");
+    }
+
+    private byte[] vision(JsonNode input) throws IOException {
+        verifyVisionInput(input);
         var result = mapper.createObjectNode();
         for (String key : List.of("characterConsistency", "sceneLightingContinuity", "framingCameraAdherence",
                 "actionBeatCompletion", "motionAnatomyIntegrity", "overallScore")) {

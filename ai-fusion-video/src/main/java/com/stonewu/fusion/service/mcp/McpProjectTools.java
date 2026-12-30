@@ -20,6 +20,9 @@ import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.StoryboardFields;
 import com.stonewu.fusion.service.resource.model.*;
 import com.stonewu.fusion.service.supervision.BusinessIntentLedger;
+import com.stonewu.fusion.service.supervision.season.SeasonChanges;
+import com.stonewu.fusion.service.supervision.season.SeasonIntent;
+import com.stonewu.fusion.service.supervision.season.SeasonProvider;
 import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
@@ -58,6 +61,10 @@ class McpProjectTools {
             "fusion://projects/([1-9][0-9]{0,18})/media/([0-9a-f-]{36})/chunks/([0-9]{1,3})");
     @Autowired
     private McpWorkCommands work;
+    @Autowired
+    private SeasonIntent season;
+    @Autowired
+    private SeasonChanges changes;
     @Autowired
     private BusinessIntentLedger intents;
 
@@ -312,6 +319,16 @@ class McpProjectTools {
                 McpSupervisionArguments.omitOptionalNulls(args, contract.definition());
             }
             McpProjectToolSchemas.validate(contract.validator(), args, "arguments");
+            if ((tool == McpProjectTool.SEASON_SUBMIT || tool == McpProjectTool.SEASON_CHANGES)
+                    && args.has("project")) {
+                if (args.has("projectId") && !args.get("projectId").equals(args.get("project"))) {
+                    throw McpProjectFailure.invalid("project", "项目编号不一致");
+                }
+                args.set("projectId", args.remove("project"));
+            }
+            if (tool == McpProjectTool.SEASON_SUBMIT) {
+                args.set("requestId", args.get("idempotencyKey"));
+            }
             if (args.has("overrideGrantId")) {
                 if (args.has("overrideToken") || !args.path("overrideGrantId").asText().matches("grant-[0-9a-f]{32}")) {
                     throw McpProjectFailure.invalid("overrideGrantId", "请提供一个有效的覆写授权编号");
@@ -395,7 +412,8 @@ class McpProjectTools {
                         }
                         return output(execute(tool, target, args, key));
                     }));
-            if (tool == McpProjectTool.EVENT_OUTBOX_PULL && args.path("waitMs").asInt() > 0) {
+            if (tool == McpProjectTool.SEASON_CHANGES
+                    || tool == McpProjectTool.EVENT_OUTBOX_PULL && args.path("waitMs").asInt() > 0) {
                 credentials.recheckRead(grant, projectId);
             }
             if (tool.write) {
@@ -428,9 +446,27 @@ class McpProjectTools {
         return output;
     }
 
+    ObjectNode seasonAction(SeasonProvider.Action action, ProjectGrant target, ObjectNode args) {
+        var tool = McpProjectTool.valueOf(action.name());
+        args.put("projectId", Long.toString(target.projectId()));
+        McpProjectToolSchemas.validate(schemas.contract(tool).validator(), args, "arguments");
+        var key = tool.write ? McpProjectValues.requestKey(json, target.projectId(), tool.toolName(),
+                args.required("requestId").asText()) : null;
+        return execute(tool, target, args, key).data();
+    }
+
     private Outcome execute(McpProjectTool tool, ProjectGrant grant, ObjectNode args, String key) {
         String kind = args.path("kind").asText();
         return switch (tool) {
+            case SEASON_SUBMIT -> {
+                var request = new SeasonIntent.Request(id(args, "scriptRef"), args.get("policyRef").asText(),
+                        args.get("cap").intValue(), args.get("deadline").asText(), args.get("idempotencyKey").asText());
+                yield Outcome.read("check".equals(args.get("mode").asText())
+                        ? season.check(grant.projectId(), grant.principal(), request)
+                        : season.start(grant.projectId(), grant.principal(), request, args.path("planHash").asText()));
+            }
+            case SEASON_CHANGES -> Outcome.read(changes.read(grant.projectId(), id(args, "runId"),
+                    args.get("cursor").longValue(), args.path("limit").asInt(50), args.path("wait").asInt()));
             case PRODUCTION_SCENE, PRODUCTION_CAPABILITIES, PRODUCTION_PLAN, PRODUCTION_TAKE,
                  PRODUCTION_PROPOSE, EDITOR_CAMERA_LIST, EDITOR_CAMERA_SUGGEST,
                  EDITOR_DOCUMENT_LIST, EDITOR_DOCUMENT_GET,

@@ -49,7 +49,8 @@ record McpFacet(String profile, String role, String stage, List<String> active) 
         }
         boolean visible = switch (profile) {
             case "" -> true;
-            case "BOOTSTRAP", "ORCHESTRATOR" -> GUIDE.contains(tool);
+            case "BOOTSTRAP" -> GUIDE.contains(tool);
+            case "ORCHESTRATOR" -> GUIDE.contains(tool) || tool == SEASON_SUBMIT || tool == SEASON_CHANGES;
             case "MEDIA" -> tool == MEDIA_GET || tool == MEDIA_TRANSFER || tool == MEDIA_BATCH_GET;
             default -> stageAllows(profile, tool);
         };
@@ -66,6 +67,7 @@ record McpFacet(String profile, String role, String stage, List<String> active) 
         return code.isEmpty() || STAGE_CURATED_TOOLS.containsKey(code)
                 && (GUIDE.contains(tool) || COMMON.contains(tool) || tool == MEDIA_TRANSFER && UPLOAD_STAGES.contains(code)
                 || "MASTER_RELEASE".equals(code) && tool == CRITIQUE_RULE_QUERY
+                || "VIDEO_PROMPT".equals(code) && (tool == AESTHETIC_CONTEXT_GET || tool == TASTE_CALIBRATION_PACK_GET)
                 || STAGE_CURATED_TOOLS.get(code).contains(tool.toolName()));
     }
 

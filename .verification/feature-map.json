@@ -139,13 +139,35 @@
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/**",
         "ai-fusion-video/src/main/java/com/stonewu/fusion/controller/project/**",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/ObjectAuthorizationIT.java",
-        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8AuditIT.java"
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8AuditIT.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/season/**",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/DecisionInboxService.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/OrcaApprovalBridge.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase4b/AgentWorkbenchAndWorldContinuityService.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3b/SeasonBatchDagAndCircuitBreakerService.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/kernel/EpisodeBudgets.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/mapper/supervision/phase3b/Season*",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/supervision/phase3b/Season*",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/controller/supervision/**",
+        "ai-fusion-video/src/main/resources/mapper/supervision/phase3b/Season*",
+        "ai-fusion-video/src/main/resources/db/migration/V1.1.4.4.34__wave8b2_season_orchestrator_and_facets.sql",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8SeasonIT.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/ApprovalDependencyDigestService.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3b/ModelTierCapabilityRouterService.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SeasonAdmissionIT.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/FormalAdmissionService.java"
       ],
       "assertions": {
         "mcp-schemas": "McpProjectToolSchemasTests",
         "mcp-skill-sync": "McpSkillRegistrySyncTest",
         "mcp-auth": "McpProjectCredentialsTests",
         "mcp-audit": "Wave8AuditIT",
+        "season-intent": "Wave8SeasonIT#intent",
+        "season-ten": "Wave8SeasonIT#tenEpisodes",
+        "season-lease": "Wave8SeasonIT#leases",
+        "season-decisions": "Wave8SeasonIT#decisions",
+        "season-facets": "Wave8SeasonIT#facets",
+        "season-real-admission": "SeasonAdmissionIT",
         "object-authorization": "ObjectAuthorizationIT"
       }
     }

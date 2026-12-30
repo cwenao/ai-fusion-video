@@ -163,6 +163,8 @@ enum McpProjectTool {
     TASTE_CALIBRATION_RECORD(true, "记录人类推翻 VLM 的正负视觉审美校准样本并同步沉淀至项目审美记忆库"),
     TASTE_CALIBRATION_PACK_GET(false, "获取项目当前生效的正负审美校准标尺、维度偏移与 Few-Shot 判例提示词"),
     SCREENING_WORKSPACE_GET(false, "单次聚合获取总导演沉浸看片室（最新粗剪/预演、候选对照、五轨对齐镜头时间轴与省审统计）"),
+    SEASON_SUBMIT(true, "预检季计划或凭预检摘要幂等开工"),
+    SEASON_CHANGES(false, "按游标获取整季节点变化、异常和待审证据"),
     SEASON_BATCH_DRY_RUN(true, "执行整季多集开工前零算力试算沙盒，输出算力区间、预算缺口与人类停靠点清单"),
     SEASON_BATCH_CREATE_AND_START(true, "创建并启动整季多集并行制片 DAG 批次（含跨集衔接依赖与共享资产清单）"),
     SEASON_DAG_CLAIM_NEXT(true, "并发安全领活下一个 READY 的整季 DAG 节点（严格受 max_parallel_episodes 约束）"),

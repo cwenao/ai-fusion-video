@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { ManagedAudio } from "@/components/media/managed-audio";
+import { ManagedVideo } from "@/components/media/managed-video";
 import { SafeImage } from "@/components/media/managed-image";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -13,6 +15,8 @@ const reasons: Record<string, string> = {
 };
 
 export function DecisionEvidence({ project, row }: { project: number; row: DecisionLink }) {
+  const group = row.evidence?.group;
+  const renders = group && typeof group === "object" && "renders" in group ? group.renders : undefined;
   const [open, setOpen] = useState(false);
   const [rounds, setRounds] = useState<Round[]>();
   const [error, setError] = useState(false);
@@ -38,7 +42,32 @@ export function DecisionEvidence({ project, row }: { project: number; row: Decis
       {row.targetKind === "shot" && <Button variant="outline" onClick={history}>自愈回放</Button>}
     </div>
     {row.overrides?.map(g => <p key={g.allowedAction + g.expiresAt}>{g.allowedAction} · {g.status} · {g.expiresAt}</p>)}
-    {row.evidence && <details>
+    {row.targetKind === "SEASON_NODE" && row.evidence?.artifacts && typeof row.evidence.artifacts === "object" ? (
+      <details>
+        <summary className="cursor-pointer">查看定调与预演</summary>
+        {renders && typeof renders === "object" && "audio" in renders && "animatic" in renders
+          && typeof renders.audio === "string" && typeof renders.animatic === "string" ? (
+          <div className="flex max-w-xl flex-col gap-2 p-1">
+            整集听审
+            <ManagedAudio controls preload="none" className="w-full" src={`media://${renders.audio}`} />
+            有声动态预演
+            <ManagedVideo controls preload="none" className="w-full rounded-lg" src={`media://${renders.animatic}`} />
+          </div>
+        ) : null}
+        <ol className="flex flex-col gap-3 p-1">
+          {Object.entries(row.evidence.artifacts).map(([id, value]) => (
+            <li className="flex flex-col gap-2" key={id}>
+              镜头 #{id}
+              {value.preview ? <ManagedVideo controls preload="none" className="w-full max-w-xl rounded-lg"
+                src={`media://${value.preview}`} /> : <div className="flex flex-wrap gap-2">
+                <SafeImage width={240} height={135} alt="定调首帧" src={`media://${value.first}`} />
+                <SafeImage width={240} height={135} alt="定调尾帧" src={`media://${value.last}`} />
+              </div>}
+            </li>
+          ))}
+        </ol>
+      </details>
+    ) : row.evidence && <details>
       <summary className="cursor-pointer">审阅证据</summary>
       <pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(row.evidence, null, 2)}</pre>
     </details>}

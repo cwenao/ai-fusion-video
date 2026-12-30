@@ -8,4 +8,22 @@
         WHERE id = #{id}
         FOR UPDATE
     </select>
+    <select id="databaseSeconds" resultType="long">
+        SELECT UNIX_TIMESTAMP()
+    </select>
+
+    <!-- 子查询只筛选候选，持有批次锁后按批次、运行、节点顺序重新确认。 -->
+    <select id="takeBatch" resultType="com.stonewu.fusion.entity.supervision.phase3b.SeasonBatchRunEntity">
+        SELECT b.* FROM afv_season_batch_run b
+        WHERE b.plan_hash IS NOT NULL AND b.status = 'RUNNING' AND b.active_circuit_breaks = 0
+          AND EXISTS (SELECT 1 FROM afv_production_run r WHERE r.id = b.production_run_id AND r.status = 'RUNNING')
+          AND (b.deadline_epoch &lt;= UNIX_TIMESTAMP() OR b.consumed_units >= b.budget_cap_units OR (
+              (SELECT COUNT(*) FROM afv_season_episode_dag_node n
+                WHERE n.batch_id = b.id AND n.status = 'RUNNING' AND n.lease_expires_at >= NOW(6))
+                &lt; b.max_parallel_episodes
+              AND EXISTS (SELECT 1 FROM afv_season_episode_dag_node n WHERE n.batch_id = b.id AND
+                (n.status IN ('READY','STALE') OR (n.status IN ('FAILED','WAITING_PROVIDER') AND n.retry_after &lt;= NOW(6))
+                OR (n.status = 'RUNNING' AND n.lease_expires_at &lt; NOW(6))))))
+        ORDER BY b.update_time, b.id LIMIT 1 FOR UPDATE SKIP LOCKED
+    </select>
 </mapper>

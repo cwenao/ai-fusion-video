@@ -573,6 +573,11 @@ public class ModelTierCapabilityRouterService {
         if (stageLastKeyframeId != null && !stageLastKeyframeId.isBlank()) {
             refBindings.put("lastKeyframeMediaId", ShotFrames.anchor(lastFrameId, stageLastKeyframeId, false));
         }
+        // 单首帧模型仍保留尾帧交接证据，但不能把它作为供应商输入。
+        if ("FIRST_FRAME_I2V".equals(chosen.getGenerationMode()) && lastFrameId != null) {
+            refBindings.put("handoffMediaId", refBindings.remove("lastFrameMediaId"));
+            refBindings.remove("lastKeyframeMediaId");
+        }
         if (!linkedBeatTypes.isEmpty()) {
             refBindings.put("linkedNarrativeBeatTypes", linkedBeatTypes);
         }

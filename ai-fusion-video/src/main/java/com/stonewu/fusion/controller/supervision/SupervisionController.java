@@ -35,6 +35,7 @@ import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.supervision.AestheticMemoryService;
 import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
 import com.stonewu.fusion.service.supervision.DecisionInboxService;
+import com.stonewu.fusion.service.supervision.season.DecisionCommands;
 import com.stonewu.fusion.service.supervision.DefectTag;
 import com.stonewu.fusion.service.supervision.DeterministicGateService;
 import com.stonewu.fusion.service.supervision.ImpactLineageService;
@@ -360,6 +361,16 @@ public class SupervisionController {
         CanvasActor actor = actors.current();
         access.requireProjectEditor(projectId, actor);
         return CommonResult.success(decisionService.submit(projectId, req, actor.userId()));
+    }
+
+    @Autowired
+    private DecisionCommands decisionCommands;
+
+    @PostMapping("/decisions/batch")
+    public CommonResult<List<Map<String, Object>>> decideBatch(@PathVariable Long projectId,
+                                                               @RequestBody DecisionCommands.Batch request) {
+        SupervisionApproval.requireManager(access.canManageProject(projectId, actors.current()));
+        return CommonResult.success(decisionCommands.submit(projectId, request));
     }
 
     @Operation(summary = "人类执行决策裁决动作")

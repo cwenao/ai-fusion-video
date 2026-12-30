@@ -1,11 +1,13 @@
 package com.stonewu.fusion.service.supervision;
 
 import com.stonewu.fusion.mapper.supervision.phase2a.TimelineManifestMapper;
+import com.stonewu.fusion.mapper.supervision.phase4a.TableReadSessionMapper;
 import com.stonewu.fusion.mapper.supervision.phase2b.ProductionRunMapper;
 import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticService;
 import com.stonewu.fusion.service.supervision.phase4a.Phase4aOwnershipHelper;
 import com.stonewu.fusion.service.system.UserService;
 import com.stonewu.fusion.security.SecurityUtils;
+import com.stonewu.fusion.service.supervision.season.SeasonQueue;
 import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -35,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Map;
 import java.util.Set;
 
@@ -45,11 +48,15 @@ import java.util.Set;
 public class DecisionInboxService {
     @Autowired
     private ObjectProvider<DeliverySnapshotService> delivery;
+    @Autowired
+    private ObjectProvider<SeasonQueue> seasons;
 
     @Autowired
     private ApprovalDependencyDigestService dependencies;
     @Autowired
     private TimelineManifestMapper manifests;
+    @Autowired
+    private TableReadSessionMapper tableReads;
     @Autowired
     private ProductionRunMapper reviewRuns;
     @Autowired
@@ -376,6 +383,11 @@ public class DecisionInboxService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public boolean approvedAnimatic(Long projectId, Long decisionId, Long manifestId, String mediaId, String run) {
+        return approvedAnimatic(projectId, decisionId, manifestId, mediaId, run, null);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public boolean approvedAnimatic(Long projectId, Long decisionId, Long manifestId, String mediaId, String run, Long subject) {
         var entity = requireEntity(projectId, decisionId);
         if (!"APPROVED_LOCKED".equals(entity.getStatus()) || !"ANIMATIC_PRE_VIZ".equals(entity.getCategory())
                 || !ApprovalScope.EPISODE_CUT.name().equals(entity.getApprovalScope())
@@ -389,7 +401,7 @@ public class DecisionInboxService {
             return false;
         }
         try {
-            return dependencies.current(entity, collectTargetIds(entity), run);
+            return dependencies.current(entity, collectTargetIds(entity), run, subject);
         } catch (CanvasException missing) {
             if (missing.getErrorCode() == CanvasErrorCode.RESOURCE_DELETED) {
                 return false;
@@ -445,7 +457,61 @@ public class DecisionInboxService {
         return resolve(projectId, decisionId, req, actorId, true);
     }
 
+    // 合审的两个子单仅可随摘要绑定的父单一起裁决，不能从单项入口独立签收。
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public JsonNode groupReviews(long project, long run, long episode, long actor, JsonNode renders) {
+        long manifestId = renders.required("manifestId").longValue();
+        var manifest = manifests.selectForUpdateById(project, manifestId);
+        if (manifest == null || !Objects.equals(manifest.getEpisodeId(), episode)
+                || !renders.required("animatic").asText().equals(manifest.getAnimaticMediaId())) {
+            throw ApprovalDependencyDigestService.stale();
+        }
+        var table = tableReads.selectForUpdate(project, episode);
+        if (table == null || !renders.required("audio").asText().equals(table.getRenderedAudioMediaId())) {
+            throw ApprovalDependencyDigestService.stale();
+        }
+        var reading = requestReview(project, run, true, episode, renders.required("readingVersion").intValue(), actor);
+        var animatic = requestReview(project, run, false, manifestId, renders.required("manifestVersion").intValue(), actor);
+        var group = json.object(Map.of("renders", renders, "episodeId", episode, "runId", run));
+        var children = group.putArray("children");
+        for (var ticket : List.of(reading, animatic)) {
+            var child = requireEntity(project, ticket.id());
+            child.setStatus("GROUPED");
+            decisionMapper.updateById(child);
+            children.addObject().put("decisionId", child.getId()).put("category", child.getCategory())
+                    .put("version", child.getVersion()).put("targetVersion", child.getTargetVersion())
+                    .put("dependencyDigest", child.getDependencyDigest());
+        }
+        return group;
+    }
+
+    private void resolveGroup(DecisionInboxEntity parent, String action, Long actor, boolean external, String note) {
+        var snapshot = json.read(parent.getEvidenceSnapshotJson(), JsonNode.class);
+        var group = snapshot.path("group");
+        if (group.isMissingNode() || !Set.of("APPROVE_AND_LOCK", "REJECT_WITH_INSTRUCTIONS").contains(action)) {
+            return;
+        }
+        var project = parent.getProjectId();
+        for (var proof : group.required("children")) {
+            long id = proof.required("decisionId").longValue();
+            var child = requireEntity(project, id);
+            if (!"GROUPED".equals(child.getStatus()) || !proof.required("category").asText().equals(child.getCategory())
+                    || !Objects.equals(child.getTargetId(), group.required("episodeId").longValue())
+                    || !Objects.equals(child.getReviewRunId(), group.required("runId").longValue())) {
+                throw ApprovalDependencyDigestService.stale();
+            }
+            var command = new DecideRequest(action, note, List.of(), null, null, null, proof.required("version").intValue(),
+                    null, null, proof.required("targetVersion").intValue(), proof.required("dependencyDigest").asText());
+            resolve(project, id, command, actor, external, true);
+        }
+    }
+
     private DecisionView resolve(Long projectId, Long decisionId, DecideRequest req, Long actorId, boolean external) {
+        return resolve(projectId, decisionId, req, actorId, external, false);
+    }
+
+    private DecisionView resolve(Long projectId, Long decisionId, DecideRequest req, Long actorId, boolean external,
+                                 boolean grouped) {
         SupervisionApproval.requireManager(PrincipalScope.current() == null);
         DecisionInboxEntity entity = lockDecision(projectId, decisionId);
         if ("SNAPSHOT_SIGNOFF".equals(entity.getDecisionType())) {
@@ -454,9 +520,18 @@ public class DecisionInboxService {
         if ("CANCELLED".equals(entity.getStatus())) {
             throw ApprovalDependencyDigestService.stale();
         }
-        if (!"PENDING".equals(entity.getStatus())) {
+        if (!(grouped ? "GROUPED" : "PENDING").equals(entity.getStatus())) {
             throw new SupervisionException(409, "ALREADY_DECIDED", "该决策已处理，请刷新",
                     Map.of("status", entity.getStatus(), "version", entity.getVersion()));
+        }
+        if ("SEASON_REVIEW".equals(entity.getCategory())) {
+            SupervisionApproval.requireManager(external || actorId.equals(SecurityUtils.requireCurrentUserId()));
+            requireProof(entity, req);
+            String action = req.action() == null ? "" : req.action().trim().toUpperCase();
+            var outcome = seasons.getObject().resolve(entity, action);
+            resolveGroup(entity, action, actorId, external, req.note());
+            return complete(projectId, entity, actorId, outcome, action, req.note(), null, entity.getVersion(),
+                    collectTargetIds(entity));
         }
         boolean freeze = "FREEZE_DELIVERY".equals(entity.getCategory());
         if (freeze || entity.getReviewRunId() != null || req.dependencyDigest() != null || req.targetVersion() != null) {
@@ -632,6 +707,13 @@ public class DecisionInboxService {
             default -> throw SupervisionException.invalid("不支持的裁决动作: " + action);
         }
 
+        return complete(projectId, entity, actorId, nextStatus, action, note, overrideGrantId, currentVersion, affectedIds);
+    }
+
+    private DecisionView complete(Long projectId, DecisionInboxEntity entity, Long actorId, String nextStatus,
+                                  String action, String note, String overrideGrantId, int currentVersion,
+                                  List<Long> affectedIds) {
+        var decisionId = entity.getId();
         LocalDateTime now = LocalDateTime.now();
         entity.setStatus(nextStatus);
         entity.setDecisionAction(action);
@@ -745,7 +827,21 @@ public class DecisionInboxService {
         if ("SCHEDULE_DEADLINE_BREACH".equals(before.getCategory())) {
             reviewRuns.selectByIdForUpdate(json.read(before.getEvidenceJson(), JsonNode.class).required("runId").asLong());
         }
-        if ("SNAPSHOT_SIGNOFF".equals(before.getDecisionType())) {
+        if ("SEASON_REVIEW".equals(before.getCategory())) {
+            seasons.getObject().lockReview(before);
+            var group = json.read(before.getEvidenceSnapshotJson(), JsonNode.class).path("group");
+            if (group.isObject()) {
+                manifests.selectForUpdateById(project, group.at("/renders/manifestId").longValue());
+                tableReads.selectForUpdate(project, group.required("episodeId").longValue());
+                for (var child : group.required("children")) {
+                    var target = requireEntity(project, child.required("decisionId").longValue());
+                    if (!Set.of("TABLE_READ", "ANIMATIC_PRE_VIZ").contains(target.getCategory())) {
+                        throw ApprovalDependencyDigestService.stale();
+                    }
+                    lockDecision(project, target.getId());
+                }
+            }
+        } else if ("SNAPSHOT_SIGNOFF".equals(before.getDecisionType())) {
             delivery.getObject().lockSignoff(project, before.getTargetId());
         } else {
             dependencies.lockTargets(before, collectTargetIds(before));

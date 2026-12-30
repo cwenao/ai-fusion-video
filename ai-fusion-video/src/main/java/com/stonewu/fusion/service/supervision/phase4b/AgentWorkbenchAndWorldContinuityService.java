@@ -109,6 +109,7 @@ public class AgentWorkbenchAndWorldContinuityService {
                     "fusion_epistemic_state_upsert",
                     "fusion_narrative_gate_evaluate"),
             "ASSET_ANCHOR", List.of(
+                    "fusion_anchor_matrix_upsert",
                     "fusion_asset_create",
                     "fusion_asset_batch_create",
                     "fusion_asset_image_batch_generate",
@@ -123,6 +124,7 @@ public class AgentWorkbenchAndWorldContinuityService {
                     "fusion_tournament_create",
                     "fusion_tournament_resolve"),
             "SHOT_PLAN", List.of(
+                    "fusion_world_state_delta_apply",
                     "fusion_storyboard_create",
                     "fusion_storyboard_batch_create",
                     "fusion_storyboard_frame_generate",
@@ -137,6 +139,8 @@ public class AgentWorkbenchAndWorldContinuityService {
                     "fusion_stage_keyframe_pair_compose",
                     "fusion_world_state_continuity_gate"),
             "VIDEO_PROMPT", List.of(
+                    "fusion_performance_dialogue_route",
+                    "fusion_view_aware_ref_pack_compile",
                     "fusion_animatic_request",
                     "fusion_animatic_render",
                     "fusion_table_read_request",
@@ -149,9 +153,7 @@ public class AgentWorkbenchAndWorldContinuityService {
                     "fusion_video_prompt_compile",
                     "fusion_video_prompt_completeness_gate",
                     "fusion_shot_tier_classify_and_route",
-                    "fusion_dead_end_memory_record_or_list",
-                    "fusion_aesthetic_context_get",
-                    "fusion_taste_calibration_pack_get"),
+                    "fusion_dead_end_memory_record_or_list"),
             "VIDEO_SUBMIT", List.of(
                     "fusion_storyboard_video_batch_generate",
                     "fusion_provider_gateway_execute_or_record",

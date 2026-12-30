@@ -17,4 +17,44 @@
         ORDER BY id ASC
         FOR UPDATE
     </select>
+    <select id="takeNode" resultType="com.stonewu.fusion.entity.supervision.phase3b.SeasonEpisodeDagNodeEntity">
+        SELECT * FROM afv_season_episode_dag_node WHERE batch_id = #{batch}
+          AND (status IN ('READY','STALE') OR (status IN ('FAILED','WAITING_PROVIDER') AND retry_after &lt;= NOW(6))
+               OR (status = 'RUNNING' AND lease_expires_at &lt; NOW(6)))
+        ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="claim">
+        UPDATE afv_season_episode_dag_node
+           SET failure_count = COALESCE(failure_count, 0) + IF(status IN ('RUNNING','STALE'), 1, 0),
+               `fencing_token` = COALESCE(`fencing_token`, 0) + 1, claimed_run_epoch = #{epoch},
+               heartbeat_at = NOW(6), lease_expires_at = DATE_ADD(NOW(6), INTERVAL 30 SECOND),
+               status = 'RUNNING', retry_after = NULL, updated_at = NOW(6)
+         WHERE id = #{id}
+    </update>
+
+    <sql id="fence">
+        id = #{node.id} AND batch_id = #{node.batchId} AND status = 'RUNNING'
+        AND `fencing_token` = #{node.fencingToken} AND lease_expires_at >= NOW(6)
+        AND claimed_run_epoch = #{node.claimedRunEpoch}
+        AND EXISTS (SELECT 1 FROM afv_season_batch_run b JOIN afv_production_run r ON r.id = b.production_run_id
+          WHERE b.id = #{node.batchId} AND b.status = 'RUNNING' AND b.active_circuit_breaks = 0
+          AND b.deadline_epoch > UNIX_TIMESTAMP() AND b.consumed_units &lt; b.budget_cap_units
+          AND r.status = 'RUNNING' AND r.run_epoch = #{node.claimedRunEpoch})
+    </sql>
+
+    <update id="heartbeat">
+        UPDATE afv_season_episode_dag_node SET heartbeat_at = NOW(6),
+               lease_expires_at = DATE_ADD(NOW(6), INTERVAL 30 SECOND)
+         WHERE <include refid="fence"/>
+    </update>
+
+    <update id="finish">
+        UPDATE afv_season_episode_dag_node
+           SET status = #{state}, progress_json = #{progress}, decision_id = #{decision},
+               failure_count = IF(#{state} = 'FAILED', failure_count + 1, 0),
+               lease_expires_at = NULL, updated_at = NOW(6),
+               retry_after = IF(#{retry}, DATE_ADD(NOW(6), INTERVAL 1 SECOND), NULL)
+         WHERE <include refid="fence"/>
+    </update>
 </mapper>

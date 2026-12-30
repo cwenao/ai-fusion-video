@@ -260,6 +260,25 @@ class McpProjectToolSchemas {
                     "requestId", pattern(REQUEST_PATTERN)), "name", "requestId");
         }
         Map<String, Object> params = properties("projectId", ID);
+        if (tool == McpProjectTool.SEASON_SUBMIT || tool == McpProjectTool.SEASON_CHANGES) {
+            params.put("project", ID);
+            Map<String, Object> definition;
+            if (tool == McpProjectTool.SEASON_SUBMIT) {
+                params.putAll(properties("scriptRef", ID, "policyRef", SHORT_TOKEN, "cap", integer(1, Integer.MAX_VALUE),
+                        "deadline", SHORT_TOKEN, "idempotencyKey", pattern(REQUEST_PATTERN),
+                        "mode", choice("check", "run"), "planHash", pattern("^[0-9a-f]{64}$")));
+                definition = new LinkedHashMap<>(object(params, "mode", "scriptRef", "policyRef", "cap", "deadline",
+                        "idempotencyKey"));
+                definition.put("if", Map.of("properties", Map.of("mode", choice("run"))));
+                definition.put("then", Map.of("required", List.of("planHash")));
+            } else {
+                params.putAll(properties("runId", ID, "cursor", Map.of("type", "integer", "minimum", 0,
+                        "maximum", Long.MAX_VALUE), "limit", integer(1, 100), "wait", integer(0, 15)));
+                definition = new LinkedHashMap<>(object(params, "runId", "cursor"));
+            }
+            definition.put("anyOf", List.of(Map.of("required", List.of("projectId")), Map.of("required", List.of("project"))));
+            return definition;
+        }
         var required = new ArrayList<>(List.of("projectId"));
         if (tool.write) {
             params.put("requestId", pattern(REQUEST_PATTERN));
@@ -608,7 +627,11 @@ class McpProjectToolSchemas {
                 required(params, required, "targetId", ID);
             }
             case DECISION_SUBMIT -> {
-                params.put("action", choice("freezeDelivery"));
+                params.put("action", choice("freezeDelivery", "REQUEST_REVIEW", "APPROVE_AND_LOCK",
+                        "REJECT_WITH_INSTRUCTIONS", "PAUSE", "RESUME"));
+                params.put("scopeIds", array(object(properties("id", ID, "targetVersion", VERSION,
+                        "expectedVersion", VERSION, "dependencyDigest", pattern("^[a-f0-9]{64}$")),
+                        "id", "targetVersion", "dependencyDigest"), 1, 50));
                 params.put("episodeId", ID);
                 params.put("runId", ID);
                 required(params, required, "decisionType", DECISION_TYPE);
@@ -665,9 +688,15 @@ class McpProjectToolSchemas {
         }
         if (tool.write && tool != McpProjectTool.PRODUCTION_PLAN && tool != McpProjectTool.PRODUCTION_EXECUTE
                 && tool != McpProjectTool.PRODUCTION_PROPOSE && tool != McpProjectTool.EDITOR_CAMERA_SUGGEST) {
-            params.putIfAbsent("holderId", described(SHORT_TOKEN, "可选并发租约持有者标识"));
-            params.putIfAbsent("dispatchId", described(SHORT_TOKEN, "可选派工批次标识"));
-            params.putIfAbsent("overrideToken", described(SHORT_TOKEN, "覆写授权编号（旧参数）"));
+            params.putIfAbsent("holderId", SHORT_TOKEN);
+            params.putIfAbsent("dispatchId", SHORT_TOKEN);
+            params.putIfAbsent("overrideToken", SHORT_TOKEN);
+        }
+        if (tool == McpProjectTool.DECISION_SUBMIT) {
+            var schema = new LinkedHashMap<>(object(params, "projectId", "requestId"));
+            schema.put("anyOf", List.of(Map.of("required", required), Map.of("required", List.of("scopeIds")),
+                    Map.of("required", List.of("action", "episodeId"))));
+            return schema;
         }
         return object(params, required.toArray(String[]::new));
     }
