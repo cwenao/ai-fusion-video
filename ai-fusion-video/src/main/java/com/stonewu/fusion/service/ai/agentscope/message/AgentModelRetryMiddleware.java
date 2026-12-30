@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.ai.agentscope.message;
 
+import com.stonewu.fusion.service.ai.run.model.AgentModelRequests.InferenceTurn;
+import java.util.UUID;
 import com.stonewu.fusion.service.ai.agentscope.context.CancellationContext;
 import com.stonewu.fusion.service.ai.agentscope.state.StateStoreFailureGuard;
 import com.stonewu.fusion.service.ai.agentscope.state.StateStoreSlot;
@@ -46,6 +48,7 @@ public final class AgentModelRetryMiddleware implements MiddlewareBase {
                                     Function<AgentInput, Flux<AgentEvent>> next) {
         return Flux.defer(() -> {
             Attempt state = new Attempt(input);
+            context.put(InferenceTurn.class, new InferenceTurn(UUID.randomUUID().toString()));
             return Flux.defer(() -> {
                 state.retry = false;
                 return attempt(context, next, state);
@@ -59,6 +62,7 @@ public final class AgentModelRetryMiddleware implements MiddlewareBase {
             if (event instanceof ModelCallStartEvent start) {
                 state.replyId = start.getReplyId();
             } else if (event instanceof ModelCallEndEvent) {
+                context.put(InferenceTurn.class, new InferenceTurn(UUID.randomUUID().toString()));
                 state.retries = 0;
                 state.replyId = null;
             }

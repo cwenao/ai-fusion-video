@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.ai.ProviderAuthorization;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -129,7 +130,8 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
     private long sse(long project, long after, boolean header) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/projects/" + project
                 + "/supervision/phase2b/events/stream?afterCursor=" + (header ? 0 : after)))
-                .header("Authorization", "Bearer " + administrator).timeout(Duration.ofSeconds(10));
+                .header("Authorization", ProviderAuthorization.bearer(ApiConfig.builder().apiKey(administrator).build()))
+                .timeout(Duration.ofSeconds(10));
         if (header) {
             request.header("Last-Event-ID", Long.toString(after));
         }
@@ -396,7 +398,17 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
             assertThat(videoSubmits.get() - before).isOne();
             assertThat(ledger.selectCount(Wrappers.<ComputeLedgerEntity>lambdaQuery()
                     .eq(ComputeLedgerEntity::getProjectId, Long.valueOf(j.project)))).isEqualTo(1L);
-            assertThat(budgets.getBudgetStatus(Long.valueOf(j.project)).consumedUnits()).isEqualTo(10);
+            // 三种入口共用一次视频单，编排推理的预占独立于视频成本。
+            var ledgerRows = charges.recent(Long.parseLong(j.project), null);
+            assertThat(ledgerRows).filteredOn(order -> "VIDEO".equals(order.getModality()))
+                    .singleElement().satisfies(order -> assertThat(order.getQuoteUpperBound()).isEqualTo(10));
+            var inference = ledgerRows.stream().filter(order -> "LLM".equals(order.getModality())).toList();
+            assertThat(inference).isNotEmpty().allSatisfy(order -> {
+                assertThat(order.getQuoteUpperBound()).isOne();
+                assertThat(order.getActualUnits()).isNull();
+            });
+            assertThat(ledgerRows).hasSize(1 + inference.size());
+            assertThat(budgets.getBudgetStatus(Long.valueOf(j.project)).consumedUnits()).isEqualTo(10 + inference.size());
         }
     }
 

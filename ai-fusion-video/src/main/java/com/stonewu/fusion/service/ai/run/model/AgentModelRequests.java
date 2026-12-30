@@ -63,6 +63,10 @@ public class AgentModelRequests {
     @Lazy
     private ChargeLedgerService billing;
 
+    /** 一次模型回复的自动重试共享目标；同一运行中的下一次独立调用不复用该目标。 */
+    public record InferenceTurn(String id) {
+    }
+
     public record Claim(String id, String runId, String owner, long epoch, String responseId) {
         public Claim(String id, String runId, String owner, long epoch) {
             this(id, runId, owner, epoch, null);
@@ -130,8 +134,9 @@ public class AgentModelRequests {
             throw new BusinessException(409, "模型调用已受理，不能再次发送");
         }
         if (run.getProjectId() != null) {
-            billing.beginInference(run.getProjectId(), "llm:" + id, "agent:" + run.getRunId(), "LLM",
-                    currentModel, run.getUserId());
+            var turn = runtime.get(InferenceTurn.class);
+            String target = turn == null ? id : turn.id();
+            billing.beginInference(run.getProjectId(), "llm:" + id, "agent:" + target, "LLM", currentModel, run.getUserId());
         }
         usages.startCall(run.getRunId(), id, modelMetadata.resolve(model).modelProtocol(), model.getCode());
         requests.admit(id, run.getRunId(), model.getId(), context.ownerInstanceId(), context.ownerEpoch());
