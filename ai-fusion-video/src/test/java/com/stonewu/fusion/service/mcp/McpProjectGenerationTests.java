@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.mapper.supervision.ChargeReservationMapper;
 import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.service.generation.job.PaidDispatchService;
@@ -100,6 +101,7 @@ class McpProjectGenerationTests {
         var generation = new McpProjectGeneration(pipelines, runs, resources, videos, json,
                 mock(TargetGovernanceService.class), mock(TargetLeaseService.class),
                 idempotencyLedger, mock(BudgetObservabilityService.class));
+        ReflectionTestUtils.setField(generation, "auditRows", mock(ChargeReservationMapper.class));
         ReflectionTestUtils.setField(generation, "dispatchGuard", mock(DispatchGuard.class));
         // 未冻结场景仍应继续执行归属、锁态和整批准入校验。
         ReflectionTestUtils.setField(generation, "reshoots", mock(ReshootPlanService.class));

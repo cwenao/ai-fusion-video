@@ -73,6 +73,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 ### 3. 防割裂分镜、2.5D 舞台走位、前置 Table Read 听审门禁与 S/A/B 路由
 - 分镜拆场工序必须先调用 `fusion_shot_plan_validate` 校验单节拍遵循时长窗口（推荐 2.0s–5.0s）及显式连续性接力契约（`TAIL_TO_HEAD_FRAME` / `AXIS_EYELINE_MATCH_CUT` / `AUDIO_JL_BRIDGE`）。
 - **2.5D 舞台走位与首尾双关键帧锚定**：对白与正反打场次必须调用 `fusion_stage_blocking_upsert` 登记角色平面坐标、朝向、持物手与机位视锥，调用 `fusion_stage_blocking_validate_scene` 拦截 180° 越轴跳轴（`STAGE_AXIS_CROSS_BLOCKED`）；通过 `fusion_stage_keyframe_pair_compose` 合成双联空间引导图，后续用 `fusion_stage_blocking_get` 读回。
+- 听审提交返回 `renderJobId` 和 `renderKind=TABLE_READ`。使用 `fusion_event_outbox_pull` 轮询，完成后用 `fusion_table_read_approve_or_get` 的 GET 读取会话版本，再发起听审。
 - **视频生成前 1 分钟 `Table Read` 听审门禁**：对白场次先调用 `fusion_performance_dialogue_route` 指定口型模式，通过 `fusion_voice_cast_upsert` / `fusion_dialogue_audio_bind` 绑定配音后，调用 `fusion_vocal_acting_score_upsert` 录入可执行对白表演谱（情绪标签、唤醒度、语速、气口、`-250ms` 抢白叠音模式），调用 `fusion_scene_acoustic_rig_upsert` 配置场次声学空间（混响干湿比、高/低通滤波与距离衰减）。强制通过 `fusion_vocal_prosody_emotion_gate`（事务外解码 PCM 测算 RMS 与动态范围，拦截情绪能量错位台词），随后调用 `fusion_table_read_render` 生成整集声学滤波与抢白叠音混音预览，用 `fusion_table_read_approve_or_get` 的 GET 查询听审版本，经 `fusion_table_read_request` 送签。真人在站内或绑定的 Orca 渠道签收，系统发布 `TABLE_READ_APPROVED` 和 `DECISION_RESOLVED`。
 - **8 维提示词编译与 S/A/B 异构多模型路由**：先通过 `fusion_video_prompt_compile` 编译 8 维槽位并强制通过 `fusion_video_prompt_completeness_gate`（≥ 85 分，0 BLOCKER）；随后调用 `fusion_model_profile_list` / `fusion_model_profile_upsert` 与 `fusion_shot_tier_classify_and_route` 执行分级与方言编译（B 级静帧过渡镜走 `fusion_shot_b_tier_25d_render`，故障回报走 `fusion_shot_route_report_outcome` 触发 `MODEL_ROUTE_DEGRADED` 自动降级）。
 - **生视频前必经 Animatic 里程碑**：调用 `fusion_timeline_manifest_upsert` 建声明式时间线并调用 `fusion_animatic_render`（`submitMilestoneLock: true`）产出 2D Animatic 预演，待人类在决策台批准 `ANIMATIC_PRE_VIZ` 锁稿后再放行批量视频生成。
@@ -349,7 +350,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | `fusion_vocal_acting_score_upsert` | 写 | 新增或更新可执行对白表演谱（情绪唤醒度、语速、气口、抢白接力模式）并重置门禁 |
 | `fusion_scene_acoustic_rig_upsert` | 写 | 新增或更新场次声学空间预设（混响干湿比、高/低通滤波与距离衰减） |
 | `fusion_vocal_prosody_emotion_gate` | 写 | 事务外真实解码 PCM 测算 RMS 与动态范围，拦截情绪能量错位台词 |
-| `fusion_table_read_render` | 写 | 提交听审混音和预览作业。使用返回的 `renderJobId` 和 `renderKind=TABLE_READ` 调用 `fusion_event_outbox_pull`，完成后用 `fusion_table_read_approve_or_get` 的 GET 读取会话版本，再发起听审 |
+| `fusion_table_read_render` | 写 | 提交听审混音，按 TABLE_READ 作业轮询终态后读取会话 |
 | `fusion_table_read_approve_or_get` | 写 | 读取 Table Read 会话，签收请通过站内真人审批 |
 | `fusion_workbench_checkout` | 写 | 检出指定工序精简 MCP 工具白名单工作台、申请目标租约并聚合裁剪上下文包 |
 | `fusion_workbench_commit_stage` | 写 | 校验工序门禁核对单后提交或中止工作台会话并安全释放目标租约 |

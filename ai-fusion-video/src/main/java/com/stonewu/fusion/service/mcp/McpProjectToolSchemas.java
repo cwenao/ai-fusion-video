@@ -102,7 +102,7 @@ class McpProjectToolSchemas {
                     fields.putIfAbsent("overrideToken", SHORT_TOKEN);
                 }
                 if (fields.containsKey("overrideToken")) {
-                    fields.put("overrideGrantId", pattern("^grant-[0-9a-f]{32}$"));
+                    fields.put("overrideGrantId", Map.of("type", "string"));
                 }
                 if (McpWorkRoutes.submittable(tool) || BusinessIntentLedger.paid(tool.toolName())) {
                     fields.put("businessIntentKey", pattern(REQUEST_PATTERN));
@@ -667,7 +667,7 @@ class McpProjectToolSchemas {
                 && tool != McpProjectTool.PRODUCTION_PROPOSE && tool != McpProjectTool.EDITOR_CAMERA_SUGGEST) {
             params.putIfAbsent("holderId", described(SHORT_TOKEN, "可选并发租约持有者标识"));
             params.putIfAbsent("dispatchId", described(SHORT_TOKEN, "可选派工批次标识"));
-            params.putIfAbsent("overrideToken", described(SHORT_TOKEN, "旧版参数名，仅接受决策台签发的覆写授权编号"));
+            params.putIfAbsent("overrideToken", described(SHORT_TOKEN, "覆写授权编号（旧参数）"));
         }
         return object(params, required.toArray(String[]::new));
     }

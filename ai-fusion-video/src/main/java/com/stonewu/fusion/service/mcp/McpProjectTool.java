@@ -184,7 +184,7 @@ enum McpProjectTool {
     VOCAL_ACTING_SCORE_UPSERT(true, "新增或更新可执行对白表演谱（情绪唤醒度、语速、气口、抢白接力模式）并重置门禁"),
     SCENE_ACOUSTIC_RIG_UPSERT(true, "新增或更新场次声学空间预设（混响干湿比、高/低通滤波与距离衰减）"),
     VOCAL_PROSODY_EMOTION_GATE(true, "事务外真实解码 PCM 测算 RMS 与动态范围，拦截情绪能量错位台词"),
-    TABLE_READ_RENDER(true, "事务外执行声学滤波与 -250ms 抢白叠音混音，渲染整集 Table Read 音轨与轻量预览"),
+    TABLE_READ_RENDER(true, "提交听审混音，按 TABLE_READ 作业轮询终态后读取会话"),
     TABLE_READ_APPROVE_OR_GET(true, "读取 Table Read 会话，签收请通过站内真人审批"),
     // === END PHASE 4A ===
     // === BEGIN PHASE 4B ===
