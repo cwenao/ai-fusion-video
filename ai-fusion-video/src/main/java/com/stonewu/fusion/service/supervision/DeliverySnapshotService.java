@@ -173,10 +173,10 @@ public class DeliverySnapshotService {
             }
             var target = new LinkedHashMap<String, Object>();
             var source = Phase2aManagedMediaHelper.shotVideoReference(item);
-            if (source == null || source.isBlank()) {
+            if (manifest.isNull() && (source == null || source.isBlank())) {
                 throw HonestDeliveryHardGate.missing();
             }
-            target.put("sourceType", "STORYBOARD");
+            target.put("sourceType", manifest.isNull() ? "STORYBOARD" : "TIMELINE");
             target.put("shotId", item.getId());
             target.put("version", item.getVersion());
             target.put("mediaId", MediaReference.managed(source) ? MediaReference.id(source) : source);
@@ -281,7 +281,18 @@ public class DeliverySnapshotService {
         row.setRequiredSignoffsJson(json.write(List.of("SHOWRUNNER")));
         health.requireBinding(project, List.of(caption, targets, dialogue, timeline, manifest), mode == AuditMode.RECORD);
         compliance.bind(row, targets, mode);
-        hardGate.sources(row, files);
+        if (manifest.isNull()) {
+            hardGate.sources(row, files);
+        } else {
+            // 剪辑签署依据是经 ProductionTimelines 校验的选段，允许静帧和独立音轨。
+            for (var span : manifest.required("spans")) {
+                var source = span.required("source");
+                var file = files.get(source.required("mediaId").asText());
+                if (file == null || !file.getContentHash().equals(source.required("sha256").asText())) {
+                    throw HonestDeliveryHardGate.missing();
+                }
+            }
+        }
         row.setSnapshotDigest(digest(row));
         row.setStatus("FROZEN");
         return row;
@@ -384,11 +395,27 @@ public class DeliverySnapshotService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Ticket freeze(long project, long episode, Long run, Object manifest) {
+        if (manifest != null) {
+            throw HonestDeliveryHardGate.blocked();
+        }
+        return createSnapshot(project, episode, run, json.read("null", JsonNode.class));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Ticket freezeEdit(long project, long episode, Object edit) {
+        var manifest = json.read(json.write(edit), JsonNode.class);
+        if (!manifest.path("spans").isArray() || manifest.path("spans").isEmpty()) {
+            throw HonestDeliveryHardGate.missing();
+        }
+        return createSnapshot(project, episode, null, manifest);
+    }
+
+    private Ticket createSnapshot(long project, long episode, Long run, JsonNode manifest) {
         charges.lockForRelease(project);
         project(project, episode);
         var prior = latest(project, episode);
         var row = capture(project, episode, run, prior == null ? 1 : prior.getSnapshotVersion() + 1,
-                json.read(json.write(manifest), JsonNode.class), AuditMode.RECORD);
+                manifest, AuditMode.RECORD);
         if (prior != null && !"INVALIDATED".equals(prior.getStatus())) {
             transition(prior, "SUPERSEDED", "NEW_VERSION");
         }
@@ -488,7 +515,7 @@ public class DeliverySnapshotService {
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = HonestDeliveryHardGate.Rejected.class)
     public boolean publish(long project, long episode, Ticket expected, String manifest, String mediaId) {
         charges.lockForRelease(project);
-        if (expected == null) {
+        if (expected == null || manifest != null) {
             throw HonestDeliveryHardGate.blocked();
         }
         var row = assertDelivery(project, episode, expected, manifest, mediaId);

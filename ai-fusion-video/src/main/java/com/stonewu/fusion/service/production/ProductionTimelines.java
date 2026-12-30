@@ -345,7 +345,7 @@ public class ProductionTimelines {
             }
             var manifest = build(s, input, captions).manifest();
             var row = db.draft(s, "TIMELINE", subject, "PENDING", manifest);
-            var ticket = snapshots.freeze(s.project(), input.storyboardEpisode().number(), null, manifest);
+            var ticket = snapshots.freezeEdit(s.project(), input.storyboardEpisode().number(), manifest);
             row.setDeliverySnapshotId(ticket.deliverySnapshotId());
             row.setSnapshotDigest(ticket.snapshotDigest());
             db.insert(row);
