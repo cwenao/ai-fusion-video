@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.kernel.EpisodeBudgets;
 import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.HonestDeliveryHardGate;
 import com.stonewu.fusion.security.SecurityUserDetails;
@@ -109,7 +110,7 @@ class MediaJobIT extends MediaResourceTestContext {
                 SnapshotCompliance.class, SnapshotApprovals.class, ComplianceSignOffGate.class,
                 ComplianceVideo.class, FrameSubtitleOcrVerifier.class);
         context.register(DeliverySnapshotService.class, DeliveryEvidenceExporter.class,
-                ChargeLedgerService.class, AuthoritativePricingService.class,
+                EpisodeBudgets.class, ChargeLedgerService.class, AuthoritativePricingService.class,
                 RunEpochService.class, EpisodeScheduleCircuitBreakerService.class);
         context.register(StoryboardReadRepository.class, ResourceHistoryCache.class, StoryboardResourceQueryService.class,
                 DispatchGuard.class, EpisodeBgmProperties.class, EpisodeBgmService.class, VideoComposeService.class,
