@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.production;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +36,7 @@ public class ProductionTimelines {
     @Autowired
     private ArtifactProvenance provenance;
 
+    private final HealthReviewBoundary health;
     private final ProductionStore db;
     private final ProductionScenes scenes;
     private final ShotSelections selections;
@@ -335,7 +337,8 @@ public class ProductionTimelines {
             }
         }
         audioSources.validate(s, input.audioTracks());
-        var captions = subtitles.freeze(s, input);
+        var cues = subtitles.cues(s, input);
+        var captions = subtitles.summarize(cues);
         return db.commands.write(s, "timeline.save", input, () -> authorizeEdit(s, input), () -> {
             String subject = input.storyboardEpisode().id();
             var latest = requireRevision(s, input);
@@ -344,6 +347,7 @@ public class ProductionTimelines {
                 db.access.installed(db.access.project(s, true), "fusion.sound", "proposal.create");
             }
             var manifest = build(s, input, captions).manifest();
+            health.observe(s.project(), cues);
             var row = db.draft(s, "TIMELINE", subject, "PENDING", manifest);
             var ticket = snapshots.freezeEdit(s.project(), input.storyboardEpisode().number(), manifest);
             row.setDeliverySnapshotId(ticket.deliverySnapshotId());

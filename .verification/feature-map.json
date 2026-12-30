@@ -64,7 +64,8 @@
     "ai-fusion-video/src/main/java/com/stonewu/fusion/service/production/ProductionQueue.java",
     "ai-fusion-video/src/main/java/com/stonewu/fusion/service/production/ProductionTimelines.java",
     "scripts/test-verify-milestone-a-episode.py",
-    "scripts/verify-milestone-a-episode.py"
+    "scripts/verify-milestone-a-episode.py",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/generation/audio/AudioTaskRepository.java"
   ],
   "always": {
     "architecture-boundaries": "ArchitectureBoundaryTest",
@@ -92,7 +93,8 @@
         "honest-master": "Wave8HonestDeliveryIT",
         "async-render": "Wave8AsyncRenderIT",
         "real-provider": "Wave8ProviderGuardTests",
-        "health-escalation": "Wave8HealthIT"
+        "health-escalation": "Wave8HealthIT",
+        "render-authority": "Wave8RenderAuthorityIT"
       }
     },
     {

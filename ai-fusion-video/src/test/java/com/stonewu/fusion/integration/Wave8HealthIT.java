@@ -1,5 +1,21 @@
 package com.stonewu.fusion.integration;
 
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService.DialogueAudioBindRequest;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService.TimelineManifestUpsertRequest;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService.SubtitleCue;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService.VideoClip;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService.L1TimelinePatchRequest;
+import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMasteringService.DialogueRouteRequest;
+import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticService.VocalActingScoreUpsertRequest;
+import com.stonewu.fusion.service.supervision.phase2b.SurgicalRepairRouterService;
+import com.stonewu.fusion.service.supervision.phase2b.SurgicalRepairRouterService.AnnotateAndCompileRequest;
+import org.springframework.transaction.support.TransactionTemplate;
+import java.util.List;
+import java.util.Map;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.asset.AssetItem;
 import com.stonewu.fusion.mapper.asset.AssetItemMapper;
@@ -20,6 +36,55 @@ import static org.assertj.core.api.Assertions.*;
 class Wave8HealthIT extends CommercialSignOffSupport {
     @Autowired ResourceCommandService commands;
     @Autowired ProjectMapper projects;
+    @Autowired AnimaticAndTimelineService cuts;
+    @Autowired StoryboardMutationGateway gateway;
+    @Autowired TransactionTemplate tx;
+    @Autowired SurgicalRepairRouterService repairs;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"revise", "audio", "sync", "subtitle", "clip", "patch", "route", "score", "prescription"})
+    void directEditsAreStickyEvenWhenReplaced(String entry) throws Exception {
+        var source = video(3);
+        var item = shot(f, 1, source);
+        long project = f.project();
+        long episode = f.episode();
+        long shot = item.getId();
+        long user = actor.userId();
+        var initial = new VideoClip(shot, "1", f.scene(), source, "VIDEO", 0, 3, 1, "STATIC", "CUT", null);
+        var manifest = cuts.upsertTimelineManifest(project, new TimelineManifestUpsertRequest(episode, null, "预演",
+                24, 320, 180, List.of(initial), List.of(), List.of(), List.of(), null), user);
+        assertThat(projects.selectById(project).getHealthReviewRequired()).isNotEqualTo(true);
+        for (String text : List.of("调理内分泌", "回家吃饭")) {
+            switch (entry) {
+                case "revise" -> tx.executeWithoutResult(status -> {
+                    var current = storyboardItemMapper.selectById(shot);
+                    gateway.revise(project, shot, current.getVersion(), Map.of("dialogue", text), user);
+                });
+                case "audio", "sync" -> cuts.bindDialogueAudio(project, new DialogueAudioBindRequest(
+                        episode, f.scene(), shot, null, null, text, source, false, null, null, entry.equals("sync"), null),
+                        actor, true);
+                case "subtitle", "clip" -> {
+                    var clip = new VideoClip(shot, "1", f.scene(), source, "VIDEO", 0, 3, 1, "STATIC", "CUT",
+                            entry.equals("clip") ? text : null);
+                    var cues = entry.equals("subtitle") ? List.of(new SubtitleCue(shot, 0, 3, text, null)) : List.<SubtitleCue>of();
+                    cuts.upsertTimelineManifest(project, new TimelineManifestUpsertRequest(episode, null,
+                            "预演", 24, 320, 180, List.of(clip), List.of(), List.of(), cues, null), user);
+                }
+                case "patch" -> cuts.applyL1SurgicalPatch(project, new L1TimelinePatchRequest(manifest.id(), episode,
+                        shot, null, null, null, null, null, text), user, true);
+                case "route" -> mastering.routeDialoguePerformance(project, new DialogueRouteRequest(shot,
+                        null, "OFF_SCREEN_VO", text, null, Map.of(), null, null, false, null, null, null), user, true);
+                case "score" -> acting.upsertVocalActingScore(project, new VocalActingScoreUpsertRequest(episode,
+                        shot, 0, null, text, "JOY", null, null, null, null, null, null, null, null, null, null), user, true);
+                case "prescription" -> repairs.annotateAndCompile(project, new AnnotateAndCompileRequest("shot", shot,
+                        500L, null, "字幕改为" + text, List.of("CAPTION_ERROR"), null,
+                        SurgicalRepairRouterService.LEVEL_L1, null, null, null, null, null), user, true);
+                default -> throw new AssertionError(entry);
+            }
+            assertThat(projects.selectById(project).getHealthReviewRequired()).as(entry).isTrue();
+            assertThatThrownBy(this::director).extracting("code", "errorCode").containsExactly(409, "DELIVERY_QC_BLOCKED");
+        }
+    }
 
     private void amend(long shot, String line) {
         var row = storyboardItemMapper.selectById(shot);
@@ -34,6 +99,22 @@ class Wave8HealthIT extends CommercialSignOffSupport {
         }
         commands.patch(new ResourcePatchCommand(UUID.randomUUID().toString(), CanvasValueType.SHOT, shot,
                 row.getVersion(), mapper.createObjectNode().put("dialogue", line)), ResourceCommandContext.user(actor, null));
+    }
+
+    @Test
+    void rejectedSubtitleRevisionDoesNotEscalateAnUnchangedProject() throws Exception {
+        var source = video(3);
+        var item = shot(f, 1, source);
+        var clip = new VideoClip(item.getId(), "1", f.scene(), source, "VIDEO", 0, 3, 1, "STATIC", "CUT", null);
+        var first = cuts.upsertTimelineManifest(f.project(), new TimelineManifestUpsertRequest(f.episode(), null,
+                "预演", 24, 320, 180, List.of(clip), List.of(), List.of(), List.of(), null), actor.userId());
+        var cue = new SubtitleCue(item.getId(), 0, 3, "调理内分泌", null);
+        var stale = new TimelineManifestUpsertRequest(f.episode(), null, "预演", 24, 320, 180,
+                List.of(clip), List.of(), List.of(), List.of(cue), first.version() + 1);
+        assertThatThrownBy(() -> cuts.upsertTimelineManifest(f.project(), stale, actor.userId()))
+                .extracting("errorCode").isEqualTo("VERSION_CONFLICT");
+        assertThat(projects.selectById(f.project()).getHealthReviewRequired()).isNotEqualTo(true);
+        director();
     }
 
     @Test

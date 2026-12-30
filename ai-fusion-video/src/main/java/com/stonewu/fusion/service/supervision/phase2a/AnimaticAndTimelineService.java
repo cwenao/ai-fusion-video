@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.phase3a.RenderSegmentCache;
 import com.stonewu.fusion.entity.supervision.RenderSegment;
 import com.stonewu.fusion.service.supervision.LocalRenderJobs;
@@ -78,6 +79,9 @@ import java.util.Objects;
 public class AnimaticAndTimelineService {
     @Autowired
     private ComplianceLexicon lexicon;
+
+    @Autowired
+    private HealthReviewBoundary health;
 
     @Autowired
     private LocalRenderJobs renders;
@@ -598,6 +602,7 @@ public class AnimaticAndTimelineService {
             BigDecimal measured = BigDecimal.valueOf(probe.durationSec()).setScale(3, RoundingMode.HALF_UP);
             LocalDateTime now = LocalDateTime.now();
 
+            health.observe(projectId, req.dialogueText());
             VoiceDialogueAudioEntity existing = dialogueAudioMapper.selectForUpdate(projectId, req.shotId());
             VoiceDialogueAudioEntity saved;
             if (existing != null) {
@@ -693,6 +698,7 @@ public class AnimaticAndTimelineService {
                 ? "时间线 " + scopeKey : req.title().trim();
         LocalDateTime now = LocalDateTime.now();
 
+        health.observe(projectId, List.of(title, verifiedVideos, subtitles));
         TimelineManifestEntity existing = manifestMapper.selectForUpdateByScope(projectId, scopeKey);
         if (existing != null) {
             int currentVersion = existing.getVersion() == null ? 0 : existing.getVersion();
@@ -787,7 +793,8 @@ public class AnimaticAndTimelineService {
 
     private Long queue(long projectId, TimelineManifestView manifest, CanvasActor actor, String kind,
                        AnimaticRenderRequest request) {
-        var input = new LocalRenderJobs.Input(actor, manifest.version(), request, null, false, false);
+        var input = new LocalRenderJobs.Input(actor, manifest.version(), request, null, false, false,
+                renders.submittingPrincipal(projectId, actor), null);
         var job = TimelineRenderJobEntity.builder().projectId(projectId).manifestId(manifest.id())
                 .renderKind(kind).status("QUEUED").actorId(actor.userId()).requestJson(json.write(input))
                 .clipCount(manifest.videoClips().size()).createTime(LocalDateTime.now()).build();
@@ -1186,6 +1193,7 @@ public class AnimaticAndTimelineService {
             updatedCues.addAll(cues);
         }
 
+        health.observe(target.getProjectId(), subtitlePatch);
         target.setVideoClipsJson(json.write(updatedClips));
         target.setDialogueClipsJson(json.write(updatedDialogues));
         target.setSubtitleCuesJson(json.write(updatedCues));
@@ -1559,9 +1567,10 @@ public class AnimaticAndTimelineService {
             cursor += dur;
         }
 
-        return upsertTimelineManifest(projectId, new TimelineManifestUpsertRequest(
-                req.episodeId(), req.sceneId(), req.title(), req.fps(), req.width(), req.height(),
-                vClips, dClips, List.of(), cues, null), actorId);
+        var request = new TimelineManifestUpsertRequest(req.episodeId(), req.sceneId(), req.title(),
+                req.fps(), req.width(), req.height(), vClips, dClips, List.of(), cues, null);
+        // 自动预演由类内调用创建时间线，显式确保清单和升域标记在同一短事务提交。
+        return new TransactionTemplate(transactionManager).execute(status -> upsertTimelineManifest(projectId, request, actorId));
     }
 
     private BufferedImage loadClipVisualAsImage(Long projectId, VideoClip clip, int width, int height,

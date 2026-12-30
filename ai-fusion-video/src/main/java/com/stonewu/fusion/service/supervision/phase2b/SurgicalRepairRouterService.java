@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2b;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -63,6 +64,8 @@ public class SurgicalRepairRouterService {
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
 
+    @Autowired
+    private HealthReviewBoundary health;
     private final RepairPinpointAnnotationMapper annotationMapper;
     private final RepairPrescriptionMapper prescriptionMapper;
     private final ImpactLineageService lineageService;
@@ -274,6 +277,9 @@ public class SurgicalRepairRouterService {
                 .createTime(now)
                 .updateTime(now)
                 .build();
+        if (timelinePatch != null && timelinePatch.get("subtitlePatch") != null) {
+            health.observe(projectId, timelinePatch.get("subtitlePatch"));
+        }
         prescriptionMapper.insert(prescription);
 
         // 跨阶段闭环 C：若 L1 处方请求立即直通多轨粗剪时间线，则在同一事务更新 Manifest 并标记待重渲染

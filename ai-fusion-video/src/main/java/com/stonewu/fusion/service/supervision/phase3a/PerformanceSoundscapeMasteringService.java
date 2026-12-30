@@ -1,12 +1,13 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
+import com.stonewu.fusion.service.supervision.RenderAuthorization;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import com.stonewu.fusion.service.supervision.ShotFrames;
 import com.stonewu.fusion.service.supervision.HonestDeliveryHardGate;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.ComplianceVideo;
@@ -83,7 +84,13 @@ public class PerformanceSoundscapeMasteringService {
     private ComplianceLexicon lexicon;
 
     @Autowired
+    private HealthReviewBoundary health;
+
+    @Autowired
     private LocalRenderJobs renders;
+
+    @Autowired
+    private RenderAuthorization renderAuthorization;
 
     @Autowired
     private RenderSegmentCache cache;
@@ -378,6 +385,7 @@ public class PerformanceSoundscapeMasteringService {
             ownership.requireControlledWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(),
                     false, false, req.holderId(), req.overrideToken(), humanAction);
         }
+        health.observe(projectId, req.dialogueText());
         String mouthClause = buildMouthGuardClause(deliveryMode);
         String prosodyJson = req.prosodyMarkers() == null ? "{}" : json.write(req.prosodyMarkers());
         LocalDateTime now = LocalDateTime.now();
@@ -945,11 +953,11 @@ public class PerformanceSoundscapeMasteringService {
         if (manifest != null && manifest.getEpisodeId() != null && !req.episodeId().equals(manifest.getEpisodeId())) {
             throw SupervisionException.invalid("timelineManifestId 与当前 episodeId 不匹配");
         }
-        if (syncManifest && manifest != null) {
-            String targetKind = ownership.resolveEpisodeTargetKind(projectId, req.episodeId());
-            ownership.verifyControlledWriteAllowedWithoutConsume(projectId, targetKind, req.episodeId(),
-                    false, false, req.holderId(), req.overrideToken(), humanAction);
-        }
+        var principal = renders.submittingPrincipal(projectId, actor);
+        var permit = syncManifest && manifest != null
+                ? renderAuthorization.prepare(projectId, ownership.resolveEpisodeTargetKind(projectId, req.episodeId()),
+                        req.episodeId(), principal, req.holderId(), req.overrideToken(), humanAction)
+                : null;
 
         for (var shot : frozen.shots()) {
             if (shot.getDuration() == null || shot.getDuration().signum() <= 0) {
@@ -966,7 +974,7 @@ public class PerformanceSoundscapeMasteringService {
                 : manifest != null ? manifest.getHeight() > manifest.getWidth()
                 : req.height() != null && req.width() != null && req.height() > req.width();
         var input = new LocalRenderJobs.Input(actor, manifest == null ? null : manifest.getVersion(),
-                null, frozen.ticket(), portrait, syncManifest);
+                null, frozen.ticket(), portrait, syncManifest, principal, permit);
         var job = MasteredEpisodeJobEntity.builder().projectId(projectId).episodeId(req.episodeId())
                 .mixPlanId(mixPlan == null ? null : mixPlan.getId()).status("QUEUED").actorId(actor.userId())
                 .requestJson(json.write(input)).createdAt(LocalDateTime.now()).build();
@@ -1229,9 +1237,7 @@ public class PerformanceSoundscapeMasteringService {
                 }
                 String episodeTargetKind = ownership.resolveEpisodeTargetKind(projectId, queued.getEpisodeId());
                 if (syncManifest && manifestId != null) {
-                    ownership.requireControlledWriteAllowed(projectId, episodeTargetKind, queued.getEpisodeId(),
-                            false, false, SupervisionRequestContext.current().holderId(),
-                            SupervisionRequestContext.current().overrideToken(), false);
+                    renderAuthorization.confirm(projectId, episodeTargetKind, queued.getEpisodeId(), input.principal(), input.permit());
                     var current = timelineManifestMapper.selectForUpdateById(projectId, manifestId);
                     if (current == null || !input.version().equals(current.getVersion())) {
                         throw new DeliverySnapshotService.Stale();

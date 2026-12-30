@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
+import java.util.Objects;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -7,7 +9,6 @@ import com.stonewu.fusion.entity.supervision.phase2a.TimelineRenderJobEntity;
 import com.stonewu.fusion.entity.supervision.phase3a.MasteredEpisodeJobEntity;
 import com.stonewu.fusion.mapper.supervision.phase2a.TimelineRenderJobMapper;
 import com.stonewu.fusion.mapper.supervision.phase3a.MasteredEpisodeJobMapper;
-import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
@@ -42,13 +43,28 @@ public class LocalRenderJobs {
     private final ObjectProvider<AnimaticAndTimelineService> cuts;
     private final ObjectProvider<PerformanceSoundscapeMasteringService> mastering;
     private final ObjectProvider<ReactiveEventOutboxService> events;
-    private final CanvasAccessPolicy access;
+    private final SupervisionPrincipalResolver principals;
     private final TransactionTemplate tx;
     private final CanvasJson json;
     private final Set<Claim> active = ConcurrentHashMap.newKeySet();
 
     public record Input(CanvasActor actor, Integer version, AnimaticRenderRequest animatic,
-                        DeliverySnapshotService.Ticket ticket, boolean portrait, boolean sync) {
+                        DeliverySnapshotService.Ticket ticket, boolean portrait, boolean sync,
+                        ExecutionPrincipal principal, RenderAuthorization.Permit permit) {
+    }
+
+    public ExecutionPrincipal submittingPrincipal(long project, CanvasActor actor) {
+        var binding = PrincipalScope.current();
+        var principal = binding == null ? new ExecutionPrincipal(actor.userId(), actor.teamId(), null)
+                : binding.principal();
+        requireActor(principal, actor);
+        return PrincipalScope.runWith(principal, null, () -> principals.require(project, true));
+    }
+
+    private void requireActor(ExecutionPrincipal principal, CanvasActor actor) {
+        if (principal == null || principal.userId() != actor.userId() || !Objects.equals(principal.teamId(), actor.teamId())) {
+            throw new SupervisionException(403, "ACCESS_DENIED", "请使用原提交身份重新提交渲染", Map.of());
+        }
     }
 
     public record Status(long renderJobId, String renderKind, String status, String outputMediaId,
@@ -87,19 +103,8 @@ public class LocalRenderJobs {
 
     public void submit(long project, String kind, long id) {
         var claim = new Claim(project, kind, id, UUID.randomUUID().toString());
-        var binding = PrincipalScope.current();
-        var scope = SupervisionRequestContext.current();
         try {
-            localRenderExecutor.execute(() -> SupervisionRequestContext.runWith(scope, () -> {
-                if (binding == null) {
-                    execute(claim);
-                } else {
-                    PrincipalScope.runWith(binding.principal(), binding.receiptHolder(), () -> {
-                        execute(claim);
-                        return null;
-                    });
-                }
-            }));
+            localRenderExecutor.execute(() -> execute(claim));
         } catch (RejectedExecutionException busy) {
             // 保留持久排队状态，下一轮调度重新投递，禁止在调用线程执行。
             log.info("本地渲染池繁忙，保留排队作业 {} {}", kind, id);
@@ -120,15 +125,22 @@ public class LocalRenderJobs {
         }
         active.add(c);
         try {
-            if (c.master()) {
-                var job = masters.selectById(c.id());
-                var input = authorized(c, job.getRequestJson());
-                mastering.getObject().runMaster(c, input, job);
-            } else {
-                var job = timeline.selectById(c.id());
-                var input = authorized(c, job.getRequestJson());
-                cuts.getObject().runCut(c, input, job.getManifestId());
+            var master = c.master() ? masters.selectById(c.id()) : null;
+            var cut = c.master() ? null : timeline.selectById(c.id());
+            var input = json.read(c.master() ? master.getRequestJson() : cut.getRequestJson(), Input.class);
+            requireActor(input.principal(), input.actor());
+            if (input.actor().userId() != (c.master() ? master.getActorId() : cut.getActorId())) {
+                throw SupervisionException.invalid("渲染作业提交身份不匹配");
             }
+            PrincipalScope.runWith(input.principal(), null, () -> {
+                principals.require(c.project(), true);
+                if (c.master()) {
+                    mastering.getObject().runMaster(c, input, master);
+                } else {
+                    cuts.getObject().runCut(c, input, cut.getManifestId());
+                }
+                return null;
+            });
         } catch (RuntimeException ex) {
             String code = ex instanceof SupervisionException error ? error.getErrorCode() : "RENDER_FAILED";
             log.warn("渲染失败 {} {} {}", c.kind(), c.id(), code, ex);
@@ -143,12 +155,6 @@ public class LocalRenderJobs {
         }
     }
 
-    private Input authorized(Claim c, String raw) {
-        var input = json.read(raw, Input.class);
-        access.requireProjectEditor(c.project(), input.actor());
-        return input;
-    }
-
     private <T> UpdateWrapper<T> failed(Claim c, String code) {
         return c.<T>fence().set("status", "FAILED").set("error_message", code);
     }
@@ -157,6 +163,8 @@ public class LocalRenderJobs {
         if (affected != 1) {
             throw new DeliverySnapshotService.Stale();
         }
+        // 同一写回事务中检查成员权限和 MCP 撤权，失败则回滚成片、清单、令牌消费与事件。
+        principals.require(c.project(), true);
         notifyTerminal(c, "COMPLETED");
     }
 
