@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import java.util.ArrayList;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.mapper.supervision.SelfHealCandidateMapper;
 import com.stonewu.fusion.entity.supervision.SelfHealCandidate;
@@ -234,8 +235,10 @@ class Wave8ProtectionIT extends SupervisionWave72Support {
     void boundaries() throws Exception {
         var tools = callMcpRpc(token, "tools/list", Map.of()).path("tools");
         // 按项目权限过滤的发现结果与全部注册枚举分开核验，枚举总数由技能同步测试锁定。
-        assertThat(tools.findValuesAsText("name")).contains("fusion_season_submit", "fusion_season_changes")
-                .doesNotHaveDuplicates();
+        var names = new ArrayList<String>();
+        tools.forEach(tool -> names.add(tool.required("name").textValue()));
+        assertThat(names).contains("fusion_season_submit", "fusion_season_changes")
+                .doesNotContainNull().doesNotHaveDuplicates();
         try (var migrations = Files.list(Path.of("src/main/resources/db/migration"))) {
             assertThat(migrations.filter(p -> p.getFileName().toString().contains("wave8b3")).toList()).isEmpty();
         }
