@@ -221,7 +221,8 @@
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave63bPairedBenchmarkIT.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave72aMultimodalCompilerSnapshotIT.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave73cCommercialBenchmarkIT.java",
-        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave71bDelivery.java"
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave71bDelivery.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionPhase4bCapabilitiesIT.java"
       ],
       "assertions": {
         "all-dialects": "DialectGuardTests",

@@ -204,6 +204,14 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Su
         assertThat(mastering.getDialogueTrack(f.project(), shot.getId()).evidenceGrade()).isEqualTo("REAL_VLM_AUDIO");
         assertThat(acting.listVocalScores(f.project(), f.episode(), shot.getId()).getFirst().evidenceGrade())
                 .isEqualTo("REAL_VLM_AUDIO");
+        // 远程视觉复核不能代替独立转写和字幕识别。先验证缺项保留，补齐双路实测再复验。
+        assertThat(precheck.getLatest(f.project(), "shot", shot.getId()).missingMandatoryChecksJson())
+                .contains("TRANSCRIPTION", "SUBTITLE_OCR");
+        RenderAwait.recognizeFixture(speech, captions, "再见");
+        var measured = precheck.runPrecheck(new MediaPrecheckService.PrecheckRequest(f.project(), "shot", shot.getId(),
+                video, null, 3.0, "再见", null, true, actor.userId()), actor);
+        assertThat(measured.passed()).isTrue();
+        assertThat(review(shot, video).evidenceGrade()).isEqualTo("REAL_VLM_AUDIO");
         assertThat(precheck.getLatest(f.project(), "shot", shot.getId()).missingMandatoryChecksJson()).isEqualTo("[]");
         assertThat(labelContext.getBean(RecheckEvidence.class).list(f.project(), shot.getId(), 0, 100)).anyMatch(r -> r.getCheckItem().equals("PRECHECK")
                 && r.getMissingChecksJson().contains("SUBTITLE_OCR") && r.getVerdict().equals("DEGRADED_BLOCKED"));
