@@ -490,11 +490,23 @@ class SupervisionWave71aProtocolAndIntentLedgerIT extends Wave71aSupport {
         var expected = new HashMap<Long, JsonNode>();
         for (boolean audio : List.of(true, false)) {
             var tool = audio ? "table_read_request" : "animatic_request";
-            var response = call(tool, Map.of("requestId", tool, "runId", Long.toString(run),
+            var args = new HashMap<String, Object>(Map.of("requestId", tool, "runId", Long.toString(run),
                     audio ? "episodeId" : "manifestId", audio ? Long.toString(f.episode()) : manifest.getId().toString(),
                     "expectedVersion", audio ? read.getTargetVersion() : manifest.getVersion()));
+            var response = call(tool, args);
             assertThat(response.path("status").asText()).as(response.toString()).isEqualTo("PENDING_HUMAN");
             var data = response.required("data");
+            if (secret != null) {
+                // 已送达的旧卡片也必须拒签，不能将已替代单当作成功重放。
+                labelContext.getBean(OrcaApprovalBridge.class).dispatch();
+                args.put("requestId", tool + "-refresh");
+                var refreshed = call(tool, args).required("data");
+                assertThat(refreshed.required("decisionId")).isNotEqualTo(data.required("decisionId"));
+                var stale = callback(secret, "director", data, 0, 0, data.required("dependencyDigest").asText());
+                assertThat(stale.statusCode()).as(stale.body()).isEqualTo(409);
+                assertThat(stale.body()).contains("APPROVAL_EVIDENCE_STALE");
+                data = refreshed;
+            }
             String path = "/api/supervision/projects/" + f.project() + "/decisions/" + data.path("decisionId").asText() + "/decide";
             var body = new HashMap<String, Object>(Map.of("action", "APPROVE_AND_LOCK", "expectedVersion", 0,
                     "targetVersion", data.required("targetVersion").intValue(), "dependencyDigest", "stale"));

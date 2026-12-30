@@ -39,7 +39,7 @@ public class RenderSegmentCache {
         key.setVideoHash(hash(project, video));
         key.setAudioHash(audio == null ? key.getVideoHash() : hash(project, audio));
         key.setSubtitleHash(json.hash(subtitle));
-        key.setRenderProfileHash(json.hash(List.of("h264-alac-v1", profile)));
+        key.setRenderProfileHash(json.hash(List.of("h264-alac-v2-captions", profile)));
         return key;
     }
 

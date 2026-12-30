@@ -1,10 +1,10 @@
 {
   "schema": "work-contract.v1",
   "item": "item:244",
-  "revision": "afv-wave8a2-r1-v3",
+  "revision": "afv-wave8a3-r1-v1",
   "domain": "engineering",
   "project": "ai-fusion-video",
-  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域，按 PR #55 前移自验器锁定合并树，修复异步回写授权恢复和功效文本直接写入遗漏",
+  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域，按 PR #55 前移自验器锁定合并树，修复异步回写授权恢复和功效文本直接写入遗漏，确保运镜字幕安全、首版对白可见和同目标里程碑换单防误签",
   "scope": {
     "allow": [
       ".verification/**",
@@ -26,7 +26,13 @@
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/RenderAuthorization.java",
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/generation/audio/AudioTaskRepository.java",
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/production/ProductionTimelines.java",
-      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase2b/SurgicalRepairRouterService.java"
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase2b/SurgicalRepairRouterService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/RenderSubtitles.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/DeliverySnapshotService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/DecisionInboxService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/OrcaApprovalBridge.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3a/Phase3aMediaSignalHelper.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3a/RenderSegmentCache.java"
     ],
     "deny": [
       ".github/workflows/docker-publish.yml",
@@ -196,6 +202,27 @@
       "id": "render-authority",
       "verifier": "scripts/verify-ai-fusion-video run --all",
       "expect": "锁稿分集同步在正常与恢复时正确重验权限，租约替换后拒绝写回且不消费批准",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "subtitle-render",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "预演、粗剪及横竖母版在首次渲染时烧出完整对白，真实推镜三点抽帧字幕框固定，软字幕文本一致且提示轨生效",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "milestone-supersede",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "并发及连续重渲仅保留同目标最新待办，旧单拒签、最新单可签，不影响其他集或类别，冻结证据变动时换单",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "orca-supersede",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "听审和预演刷新后已送达的旧卡片回签返回审批证据过期，最新卡片按授权签收",
       "required": true,
       "read_only_cross_boundary": true
     }

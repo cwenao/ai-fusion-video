@@ -117,18 +117,6 @@ public class DecisionInboxService {
     public DecisionView requestFreeze(long project, long episode, Long run, long actor) {
         charges.lockDispatch();
         var proof = delivery.getObject().previewFreeze(project, episode, run);
-        var pending = decisionMapper.selectOne(Wrappers.<DecisionInboxEntity>lambdaQuery()
-                .eq(DecisionInboxEntity::getProjectId, project).eq(DecisionInboxEntity::getTargetId, episode)
-                .eq(DecisionInboxEntity::getCategory, "FREEZE_DELIVERY").eq(DecisionInboxEntity::getStatus, "PENDING")
-                .orderByDesc(DecisionInboxEntity::getId).last("LIMIT 1 FOR UPDATE"));
-        if (pending != null && proof.matches(pending.getTargetVersion(), pending.getDependencyDigest())) {
-            return toView(pending);
-        }
-        if (pending != null) {
-            pending.setStatus("CANCELLED");
-            pending.setVersion(pending.getVersion() + 1);
-            decisionMapper.updateById(pending);
-        }
         var now = LocalDateTime.now();
         var evidence = new LinkedHashMap<String, Object>();
         evidence.put("episodeId", episode);
@@ -140,7 +128,14 @@ public class DecisionInboxService {
                 .approvalScope(proof.scope().name()).evidenceJson(json.write(evidence))
                 .requestedBy(actor).requesterRole(PrincipalScope.current() == null ? "USER" : "AGENT")
                 .version(0).createTime(now).updateTime(now).build();
+        var pending = pendingMilestones(row);
+        if (!pending.isEmpty() && proof.matches(pending.getLast().getTargetVersion(), pending.getLast().getDependencyDigest())) {
+            var current = pending.getLast();
+            cancelOlder(pending.subList(0, pending.size() - 1), current);
+            return toView(current);
+        }
         decisionMapper.insert(row);
+        cancelOlder(pending, row);
         return toView(row);
     }
 
@@ -325,8 +320,37 @@ public class DecisionInboxService {
                 .updateTime(now)
                 .build();
         dependencies.bind(entity, collectTargetIds(entity));
+        var pending = pendingMilestones(entity);
         decisionMapper.insert(entity);
+        cancelOlder(pending, entity);
         return toView(entity);
+    }
+
+    // 各入口已持有全局派单锁和相关批次锁。按主键升序锁全量旧单，批量目标须完全相同。
+    private List<DecisionInboxEntity> pendingMilestones(DecisionInboxEntity next) {
+        if (!"MILESTONE_LOCK".equals(next.getDecisionType()) || next.getTargetKind() == null) {
+            return List.of();
+        }
+        var ids = collectTargetIds(next);
+        var query = Wrappers.<DecisionInboxEntity>lambdaQuery()
+                .eq(DecisionInboxEntity::getProjectId, next.getProjectId())
+                .eq(DecisionInboxEntity::getDecisionType, next.getDecisionType())
+                .eq(DecisionInboxEntity::getCategory, next.getCategory())
+                .eq(DecisionInboxEntity::getTargetKind, next.getTargetKind())
+                .eq(DecisionInboxEntity::getStatus, "PENDING")
+                .orderByAsc(DecisionInboxEntity::getId).last("FOR UPDATE");
+        return decisionMapper.selectList(query).stream()
+                .filter(row -> ids.equals(collectTargetIds(row))).toList();
+    }
+
+    private void cancelOlder(List<DecisionInboxEntity> pending, DecisionInboxEntity replacement) {
+        for (var row : pending) {
+            row.setStatus("CANCELLED");
+            row.setDecisionNote("已由审批单 #" + replacement.getId() + " 替代");
+            row.setVersion(row.getVersion() + 1);
+            row.setUpdateTime(LocalDateTime.now());
+            decisionMapper.updateById(row);
+        }
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -425,6 +449,9 @@ public class DecisionInboxService {
         DecisionInboxEntity entity = lockDecision(projectId, decisionId);
         if ("SNAPSHOT_SIGNOFF".equals(entity.getDecisionType())) {
             throw SupervisionException.invalid("请在交付快照中按角色签署");
+        }
+        if ("CANCELLED".equals(entity.getStatus())) {
+            throw ApprovalDependencyDigestService.stale();
         }
         if (!"PENDING".equals(entity.getStatus())) {
             throw new SupervisionException(409, "ALREADY_DECIDED", "该决策已处理，请刷新",

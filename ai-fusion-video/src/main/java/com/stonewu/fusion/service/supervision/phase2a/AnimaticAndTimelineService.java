@@ -1,6 +1,10 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
 import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
+import com.stonewu.fusion.service.supervision.RenderSubtitles;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import com.stonewu.fusion.mapper.supervision.phase3a.PerformanceDialogueTrackMapper;
+import com.stonewu.fusion.entity.supervision.phase3a.PerformanceDialogueTrackEntity;
 import com.stonewu.fusion.service.supervision.phase3a.RenderSegmentCache;
 import com.stonewu.fusion.entity.supervision.RenderSegment;
 import com.stonewu.fusion.service.supervision.LocalRenderJobs;
@@ -88,6 +92,15 @@ public class AnimaticAndTimelineService {
 
     @Autowired
     private RenderSegmentCache cache;
+
+    @Autowired
+    private RenderSubtitles subtitles;
+
+    @Autowired
+    private PerformanceDialogueTrackMapper performances;
+
+    @Autowired
+    private ChargeLedgerService charges;
 
     @Autowired
     private DeliverySnapshotService delivery;
@@ -815,14 +828,37 @@ public class AnimaticAndTimelineService {
         }
     }
 
+    private List<RenderSubtitles.Segment> captions(long project, TimelineManifestView manifest, List<TimecodeEntry> time) {
+        var results = new ArrayList<RenderSubtitles.Segment>();
+        for (int i = 0; i < time.size(); i++) {
+            var clip = manifest.videoClips().get(i);
+            var window = time.get(i);
+            var segment = RenderSubtitles.resolve(clip.shotId(), window.startSec(), window.durationSec(),
+                    clip.subtitleText(), manifest.subtitleCues(), null);
+            if (segment.lines().isEmpty() && clip.shotId() != null) {
+                var shot = ownershipValidator.findOwnedShot(project, clip.shotId());
+                var performance = performances.selectOne(Wrappers.<PerformanceDialogueTrackEntity>lambdaQuery()
+                        .eq(PerformanceDialogueTrackEntity::getProjectId, project)
+                        .eq(PerformanceDialogueTrackEntity::getShotId, clip.shotId()));
+                var audio = dialogueAudioMapper.selectOne(Wrappers.<VoiceDialogueAudioEntity>lambdaQuery()
+                        .eq(VoiceDialogueAudioEntity::getProjectId, project)
+                        .eq(VoiceDialogueAudioEntity::getShotId, clip.shotId()));
+                segment = RenderSubtitles.resolve(clip.shotId(), window.startSec(), window.durationSec(), null,
+                        List.of(), null, performance == null ? null : performance.getDialogueText(),
+                        shot == null ? null : shot.getDialogue(), audio == null ? null : audio.getDialogueText());
+            }
+            results.add(segment);
+        }
+        return results;
+    }
+
     private RenderSegment previewKey(LocalRenderJobs.Claim claim, VideoClip clip, int number,
-                                     int width, int height, int fps) {
+                                     int width, int height, int fps, RenderSubtitles.Segment segment) {
         if (clip.shotId() == null || clip.mediaResourceId() == null) {
             return null;
         }
-        // 预演和粗剪在总轨混音，缓存只绑定实际影响画面的参数。
-        return cache.key(claim.project(), clip.shotId(), clip.mediaResourceId(), null, clip,
-                List.of(claim.kind(), number, width, height, fps));
+        return cache.key(claim.project(), clip.shotId(), clip.mediaResourceId(), null, segment.lines(),
+                List.of(claim.kind(), number, width, height, fps, clip));
     }
 
     private AnimaticRenderResult animatic(LocalRenderJobs.Claim claim, TimelineManifestView manifest,
@@ -832,6 +868,7 @@ public class AnimaticAndTimelineService {
         int height = req.height() == null ? manifest.height() : Math.max(180, Math.min(720, req.height()));
         int fps = req.fps() == null ? manifest.fps() : Math.max(12, Math.min(30, req.fps()));
         List<TimecodeEntry> timecodeMap = buildTimecodeMap(manifest.videoClips());
+        var captions = captions(projectId, manifest, timecodeMap);
 
         List<Path> cleanup = new ArrayList<>();
         try {
@@ -841,7 +878,7 @@ public class AnimaticAndTimelineService {
                 double clipDur = computeClipDuration(clip);
                 Path segMp4 = Files.createTempFile("afv-animatic-seg-" + i + "-", ".mp4");
                 cleanup.add(segMp4);
-                var key = previewKey(claim, clip, i, width, height, fps);
+                var key = previewKey(claim, clip, i, width, height, fps, captions.get(i));
                 if (key != null && cache.restore(key, actor, segMp4)) {
                     clipSegments.add(segMp4);
                     continue;
@@ -853,7 +890,7 @@ public class AnimaticAndTimelineService {
                 drawAnimaticOverlay(sourceImg, clip, i + 1);
                 ImageIO.write(sourceImg, "png", baseImage.toFile());
 
-                renderAnimaticSegment(baseImage, segMp4, clipDur, width, height, fps, clip.cameraPreset());
+                renderAnimaticSegment(baseImage, segMp4, clipDur, width, height, fps, clip.cameraPreset(), captions.get(i), cleanup);
                 if (key != null) {
                     cache.save(key, actor, segMp4);
                 }
@@ -868,7 +905,7 @@ public class AnimaticAndTimelineService {
             Path finalMp4 = Files.createTempFile("afv-animatic-final-", ".mp4");
             cleanup.add(finalMp4);
             mixAudioTracksIntoVideo(projectId, concatVideo, finalMp4, totalDur,
-                    manifest.dialogueClips(), manifest.bgmSfxClips(), actor, cleanup);
+                    manifest.dialogueClips(), manifest.bgmSfxClips(), captions, actor, cleanup);
 
             Phase2aManagedMediaHelper.ProbeSummary outProbe = mediaHelper.probeFile(finalMp4);
             double measuredTotal = outProbe.durationSec() > 0 ? outProbe.durationSec() : totalDur;
@@ -1248,6 +1285,7 @@ public class AnimaticAndTimelineService {
         int height = manifest.height();
         int fps = manifest.fps();
         List<TimecodeEntry> timecodeMap = buildTimecodeMap(manifest.videoClips());
+        var captions = captions(projectId, manifest, timecodeMap);
         double totalDur = timecodeMap.getLast().endSec();
 
         List<Path> cleanup = new ArrayList<>();
@@ -1258,7 +1296,7 @@ public class AnimaticAndTimelineService {
                 double clipDur = computeClipDuration(clip);
                 Path segOut = Files.createTempFile("afv-rc-seg-" + i + "-", ".mp4");
                 cleanup.add(segOut);
-                var key = previewKey(claim, clip, i, width, height, fps);
+                var key = previewKey(claim, clip, i, width, height, fps, captions.get(i));
                 if (key != null && cache.restore(key, actor, segOut)) {
                     segments.add(segOut);
                     continue;
@@ -1272,33 +1310,30 @@ public class AnimaticAndTimelineService {
                     if (probe.hasVideo() && probe.durationSec() > 0.25 && !"IMAGE".equalsIgnoreCase(clip.mediaKind())) {
                         double trimIn = Math.max(0.0, clip.trimInSec());
                         double rate = clip.playbackRate() > 0.2 ? clip.playbackRate() : 1.0;
-                        String vf = String.format(Locale.ROOT,
+                        String geometry = String.format(Locale.ROOT,
                                 "setpts=(PTS-STARTPTS)/%.3f,scale=%d:%d:force_original_aspect_ratio=decrease,"
-                                        + "pad=%d:%d:(ow-iw)/2:(oh-ih)/2,fps=%d,format=yuv420p",
-                                rate, width, height, width, height, fps);
-                        mediaHelper.runFfmpeg(List.of(
-                                "-ss", String.format(Locale.ROOT, "%.3f", trimIn),
-                                "-i", src.toAbsolutePath().toString(),
-                                "-frames:v", Integer.toString(ShotFrames.of(clipDur, fps).frames()),
-                                "-an",
-                                "-vf", vf,
-                                "-c:v", "libx264",
-                                "-preset", "ultrafast",
-                                "-pix_fmt", "yuv420p",
-                                segOut.toAbsolutePath().toString()), 60);
+                                        + "pad=%d:%d:(ow-iw)/2:(oh-ih)/2", rate, width, height, width, height);
+                        var args = new ArrayList<>(List.of("-ss", String.format(Locale.ROOT, "%.3f", trimIn),
+                                "-i", src.toAbsolutePath().toString()));
+                        subtitles.picture(args, geometry, clip.cameraPreset(), width, height, fps, captions.get(i),
+                                "CINEMATIC_CLEAN", i, cleanup);
+                        args.addAll(List.of("-frames:v", Integer.toString(ShotFrames.of(clipDur, fps).frames()),
+                                "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                                segOut.toAbsolutePath().toString()));
+                        mediaHelper.runFfmpeg(args, 60);
                     } else {
                         BufferedImage img = loadClipVisualAsImage(projectId, clip, width, height, actor, cleanup);
                         Path png = Files.createTempFile("afv-rc-img-" + i + "-", ".png");
                         cleanup.add(png);
                         ImageIO.write(img, "png", png.toFile());
-                        renderAnimaticSegment(png, segOut, clipDur, width, height, fps, clip.cameraPreset());
+                        renderAnimaticSegment(png, segOut, clipDur, width, height, fps, clip.cameraPreset(), captions.get(i), cleanup);
                     }
                 } else {
                     BufferedImage slate = createSlateImage(width, height, clip);
                     Path png = Files.createTempFile("afv-rc-slate-" + i + "-", ".png");
                     cleanup.add(png);
                     ImageIO.write(slate, "png", png.toFile());
-                    renderAnimaticSegment(png, segOut, clipDur, width, height, fps, "STATIC");
+                    renderAnimaticSegment(png, segOut, clipDur, width, height, fps, "STATIC", captions.get(i), cleanup);
                 }
                 if (key != null) {
                     cache.save(key, actor, segOut);
@@ -1313,7 +1348,7 @@ public class AnimaticAndTimelineService {
             Path finalMp4 = Files.createTempFile("afv-rc-final-", ".mp4");
             cleanup.add(finalMp4);
             mixAudioTracksIntoVideo(projectId, concatVideo, finalMp4, totalDur,
-                    manifest.dialogueClips(), manifest.bgmSfxClips(), actor, cleanup);
+                    manifest.dialogueClips(), manifest.bgmSfxClips(), captions, actor, cleanup);
 
             Phase2aManagedMediaHelper.ProbeSummary finalProbe = mediaHelper.probeFile(finalMp4);
             double measuredTotal = finalProbe.durationSec() > 0 ? finalProbe.durationSec() : totalDur;
@@ -1368,6 +1403,9 @@ public class AnimaticAndTimelineService {
                                                         boolean submitMilestoneLock, Long actorId) {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         return tx.execute(status -> {
+            if (submitMilestoneLock) {
+                charges.lockDispatch();
+            }
             TimelineManifestEntity manifest = manifestMapper.selectForUpdateById(projectId, manifestId);
             if (manifest == null) {
                 throw SupervisionException.notFound("时间线清单不存在");
@@ -1650,48 +1688,20 @@ public class AnimaticAndTimelineService {
                     clip.transitionMode() != null ? clip.transitionMode() : "CUT");
             g.drawString(header, 16, 28);
 
-            if (clip.subtitleText() != null && !clip.subtitleText().isBlank()) {
-                g.setColor(new Color(0, 0, 0, 175));
-                g.fillRect(20, h - 42, w - 40, 30);
-                g.setColor(new Color(250, 246, 224));
-                g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 14));
-                String sub = clip.subtitleText().trim();
-                if (sub.length() > 42) {
-                    sub = sub.substring(0, 42) + "...";
-                }
-                g.drawString(sub, 30, h - 22);
-            }
         } finally {
             g.dispose();
         }
     }
 
     private void renderAnimaticSegment(Path basePng, Path outMp4, double durationSec,
-                                       int width, int height, int fps, String cameraPreset) throws IOException {
-        int totalFrames = Math.max(1, (int) Math.round(durationSec * fps));
-        String preset = cameraPreset == null ? "STATIC" : cameraPreset.trim().toUpperCase(Locale.ROOT);
-        String vf;
-        if ("ZOOM_IN".equals(preset)) {
-            vf = String.format(Locale.ROOT,
-                    "zoompan=z='min(zoom+0.0012,1.12)':d=%d:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,format=yuv420p",
-                    totalFrames, width, height, fps);
-        } else if ("ZOOM_OUT".equals(preset)) {
-            vf = String.format(Locale.ROOT,
-                    "zoompan=z='max(1.12-0.0012*on,1.0)':d=%d:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,format=yuv420p",
-                    totalFrames, width, height, fps);
-        } else {
-            vf = String.format(Locale.ROOT, "scale=%d:%d,fps=%d,format=yuv420p", width, height, fps);
-        }
-
-        List<String> args = new ArrayList<>();
-        args.add("-loop");
-        args.add("1");
-        args.add("-i");
-        args.add(basePng.toAbsolutePath().toString());
+                                       int width, int height, int fps, String cameraPreset,
+                                       RenderSubtitles.Segment segment, List<Path> cleanup) throws IOException {
+        var args = new ArrayList<>(List.of("-loop", "1", "-framerate", Integer.toString(fps),
+                "-i", basePng.toAbsolutePath().toString()));
+        subtitles.picture(args, "scale=" + width + ":" + height, cameraPreset, width, height, fps,
+                segment, "CINEMATIC_CLEAN", 0, cleanup);
         args.add("-t");
         args.add(String.format(Locale.ROOT, "%.3f", durationSec));
-        args.add("-vf");
-        args.add(vf);
         args.add("-c:v");
         args.add("libx264");
         args.add("-preset");
@@ -1725,6 +1735,7 @@ public class AnimaticAndTimelineService {
 
     private void mixAudioTracksIntoVideo(Long projectId, Path videoOnlyMp4, Path finalMp4, double totalDurationSec,
                                          List<DialogueClip> dialogueClips, List<BgmSfxClip> bgmClips,
+                                         List<RenderSubtitles.Segment> captions,
                                          CanvasActor actor, List<Path> cleanup) throws IOException {
         List<String> args = new ArrayList<>();
         args.add("-i");
@@ -1792,6 +1803,7 @@ public class AnimaticAndTimelineService {
             }
         }
 
+        RenderSubtitles.softTrack(args, captions, cleanup);
         if (mixLabels.size() == 1) {
             args.add("-map");
             args.add("0:v:0");
@@ -1807,6 +1819,7 @@ public class AnimaticAndTimelineService {
             args.add("-map");
             args.add("[aout]");
         }
+        RenderSubtitles.mapTrack(args, inputIdx, captions);
         args.add("-c:v");
         args.add("copy");
         args.add("-c:a");

@@ -552,19 +552,29 @@ public class Phase3aMediaSignalHelper {
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             String normalizedTheme = theme == null ? "COMIC_CHARACTER_BADGE" : theme.trim().toUpperCase(Locale.ROOT);
             String cleanText = safeText(text, "");
-            if (cleanText.length() > 46) {
-                cleanText = cleanText.substring(0, 46) + "...";
-            }
             String cleanSpeaker = safeText(speaker, "");
-            int fontSize = Math.max(18, Math.min(34, height / 24));
-            g.setFont(new Font("Noto Sans CJK SC", Font.BOLD, fontSize));
-            FontMetrics fm = g.getFontMetrics();
-            int textW = fm.stringWidth(cleanText);
-            int padX = 28;
-            int boxH = fontSize + 28;
-            int boxW = Math.min(width - 64, Math.max(220, textW + padX * 2));
+            int padX = Math.max(10, width / 60);
+            int maxWidth = width - 2 * (width / 16 + padX);
+            int fontSize = Math.max(14, Math.min(width, height) / 22);
+            FontMetrics fm;
+            List<String> lines;
+            int boxH;
+            while (true) {
+                g.setFont(new Font("Noto Sans CJK SC", Font.BOLD, fontSize));
+                fm = g.getFontMetrics();
+                lines = wrap(cleanText, fm, maxWidth);
+                boxH = fm.getHeight() * lines.size() + fontSize;
+                if (boxH <= height / 3) {
+                    break;
+                }
+                if (--fontSize < 12) {
+                    throw SupervisionException.invalid("字幕过长，请拆分为多条时间提示");
+                }
+            }
+            int textW = lines.stream().mapToInt(fm::stringWidth).max().orElse(0);
+            int boxW = Math.max(Math.min(220, width / 2), textW + padX * 2);
             int boxX = (width - boxW) / 2;
-            int boxY = height - boxH - Math.max(24, height / 14);
+            int boxY = height - boxH - height / 12;
 
             if ("VERTICAL_DRAMA_HIGHLIGHT".equals(normalizedTheme)) {
                 g.setColor(new Color(15, 23, 42, 215));
@@ -586,9 +596,10 @@ public class Phase3aMediaSignalHelper {
                 g.setStroke(new BasicStroke(2.2f));
                 g.draw(new RoundRectangle2D.Double(boxX, boxY, boxW, boxH, 16, 16));
                 if (!cleanSpeaker.isBlank()) {
-                    g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, Math.max(13, fontSize - 8)));
+                    g.setFont(new Font("Noto Sans CJK SC", Font.BOLD, Math.max(13, fontSize - 8)));
                     FontMetrics bfm = g.getFontMetrics();
-                    int badgeW = Math.min(200, bfm.stringWidth(cleanSpeaker) + 26);
+                    cleanSpeaker = wrap(cleanSpeaker, bfm, boxW - 54).getFirst();
+                    int badgeW = bfm.stringWidth(cleanSpeaker) + 26;
                     int badgeH = Math.max(24, fontSize - 2);
                     int badgeY = Math.max(8, boxY - badgeH + 6);
                     g.setColor(badgeColor);
@@ -599,13 +610,30 @@ public class Phase3aMediaSignalHelper {
                 }
                 g.setColor(Color.WHITE);
             }
-            int tx = boxX + Math.max(padX, (boxW - textW) / 2);
-            int ty = boxY + (boxH + fm.getAscent() - fm.getDescent()) / 2;
-            g.drawString(cleanText, tx, ty);
+            int baseline = boxY + fontSize / 2 + fm.getAscent();
+            for (String line : lines) {
+                g.drawString(line, (width - fm.stringWidth(line)) / 2, baseline);
+                baseline += fm.getHeight();
+            }
         } finally {
             g.dispose();
         }
         ImageIO.write(canvas, "png", outPng.toFile());
+    }
+
+    private List<String> wrap(String text, FontMetrics metrics, int width) {
+        var lines = new ArrayList<String>();
+        int start = 0;
+        for (int i = 0; i < text.length();) {
+            int next = text.offsetByCodePoints(i, 1);
+            if (i > start && metrics.stringWidth(text.substring(start, next)) > width) {
+                lines.add(text.substring(start, i));
+                start = i;
+            }
+            i = next;
+        }
+        lines.add(text.substring(start));
+        return lines;
     }
 
     private StageGuideActor findActor(List<StageGuideActor> actors, Long assetId) {

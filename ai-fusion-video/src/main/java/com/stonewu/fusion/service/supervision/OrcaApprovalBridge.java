@@ -659,7 +659,8 @@ public class OrcaApprovalBridge {
                 .eq(ExternalDelivery::getStatus, "DELIVERED"))) {
             throw denied(project, id);
         }
-        if (input.targetVersion() == null || !input.targetVersion().equals(decision.getTargetVersion())
+        if ("CANCELLED".equals(decision.getStatus()) || input.targetVersion() == null
+                || !input.targetVersion().equals(decision.getTargetVersion())
                 || input.dependencyDigest() == null || !input.dependencyDigest().equals(decision.getDependencyDigest())) {
             throw ApprovalDependencyDigestService.stale();
         }

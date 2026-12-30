@@ -52,6 +52,7 @@ const STATUS_OPTIONS = [
   { value: "ALL", label: "全部状态" },
   { value: "PENDING", label: "待裁决" },
   { value: "APPROVED_LOCKED", label: "已批准锁稿" },
+  { value: "CANCELLED", label: "已取消" },
   { value: "REJECTED", label: "已打回" },
   { value: "OVERRIDE_GRANTED", label: "已签发覆写授权" },
   { value: "BUDGET_APPROVED", label: "已批准提额" },
@@ -85,7 +86,7 @@ const TARGET_KIND_OPTIONS = [
 ];
 
 export function DecisionInboxPanel({ projectId, decisions, loading, onRefresh }: Props) {
-  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [statusFilter, setStatusFilter] = useState("PENDING");
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [notesById, setNotesById] = useState<Record<number, string>>({});
   const [budgetUnitsById, setBudgetUnitsById] = useState<Record<number, string>>({});
