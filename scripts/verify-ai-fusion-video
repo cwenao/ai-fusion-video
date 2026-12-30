@@ -409,7 +409,16 @@ def reports(run, state):
                 30, "未执行指定测试 " + selector)
         target = diagnostics(run) / xml.name
         shutil.copyfile(xml, target)
-        failed = any(int(suite.attrib[k]) for k in ("errors", "failures", "skipped"))
+        # 同一套件中的计费、审批方法可分别绑定不同断言。先核对整份报告，再按选择器归属失败。
+        for total, tag in (("errors", "error"), ("failures", "failure"), ("skipped", "skipped")):
+            require(int(suite.attrib[total]) == sum(case.find(tag) is not None for case in cases),
+                    30, "测试报告计数不一致 " + name)
+        if method:
+            selectors = {item["selector"] for item in state["plan"]["selectors"]}
+            require(name in selectors or all(name + "#" + case.attrib["name"] in selectors for case in cases),
+                    30, "报告含未归属的测试 " + name)
+            cases = [case for case in cases if case.get("name") == method]
+        failed = any(case.find(tag) is not None for case in cases for tag in ("error", "failure", "skipped"))
         state["results"].append(dict(id=key, command="backend", status="FAIL" if failed else "PASS",
                                      case_names=[case.attrib["name"] for case in cases],
                                      cases=len(cases), xml=str(target), sha256=digest(target)))
