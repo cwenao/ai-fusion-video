@@ -568,6 +568,13 @@ export const supervisionPhase3bApi = {
     return http.post<never, SeasonBatchView>(`${base(projectId)}/season/batches`, body);
   },
 
+  redistributeBudget(projectId: number, batchId: number, limits: Record<number, number>) {
+    return http.put<never, Record<number, number>>(
+      `${base(projectId)}/season/batches/${batchId}/allocations`,
+      limits,
+    );
+  },
+
   claimNextReadyNode(projectId: number, batchId: number, workerId: string) {
     return http.post<never, ClaimNodeResult>(`${base(projectId)}/season/batches/${batchId}/claim-next`, {
       workerId,
