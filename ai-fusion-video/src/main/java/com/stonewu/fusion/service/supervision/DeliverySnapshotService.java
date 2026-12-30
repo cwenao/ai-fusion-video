@@ -11,6 +11,8 @@ import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.mapper.asset.AssetMapper;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService.VideoClip;
+import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService.SubtitleCue;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.stonewu.fusion.entity.supervision.*;
 import com.stonewu.fusion.entity.supervision.phase2a.*;
@@ -300,7 +302,8 @@ public class DeliverySnapshotService {
 
     public record MasterInput(Ticket ticket, List<StoryboardItem> shots, Map<Long, PerformanceDialogueTrackEntity> tracks,
                               Map<Long, String> names, SoundscapeEpisodeMixPlanEntity mix,
-                              Map<Long, SoundscapeCueAssetEntity> soundtrack) {
+                              Map<Long, SoundscapeCueAssetEntity> soundtrack, Map<Long, String> voiceText,
+                              List<VideoClip> clips, List<SubtitleCue> subtitles) {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
@@ -313,16 +316,41 @@ public class DeliverySnapshotService {
             ordered.add(json.read(target.required("shot").toString(), StoryboardItem.class));
         }
         var byShot = new HashMap<Long, PerformanceDialogueTrackEntity>();
-        for (var entry : json.read(row.getDialogueVerbatimJson(), JsonNode.class).required("performance")) {
+        var dialogue = json.read(row.getDialogueVerbatimJson(), JsonNode.class);
+        for (var entry : dialogue.required("performance")) {
             var track = json.read(entry.toString(), PerformanceDialogueTrackEntity.class);
             byShot.put(track.getShotId(), track);
         }
+        var voiceText = new HashMap<Long, String>();
+        for (var entry : dialogue.required("audio")) {
+            voiceText.put(entry.required("shotId").asLong(), entry.path("dialogueText").textValue());
+        }
         var mix = body.required("mix");
+        var plan = mix.isEmpty() ? null : json.read(mix.get(0).toString(), SoundscapeEpisodeMixPlanEntity.class);
+        List<VideoClip> clips = List.of();
+        List<SubtitleCue> cues = List.of();
+        // 只用作用域定位清单，字幕内容取自已签署的时间线快照。
+        Long id = plan == null ? null : plan.getTimelineManifestId();
+        if (id == null && !body.required("timeline").isEmpty()) {
+            var cut = manifests.selectOne(Wrappers.<TimelineManifestEntity>lambdaQuery()
+                    .select(TimelineManifestEntity::getId).eq(TimelineManifestEntity::getProjectId, project)
+                    .eq(TimelineManifestEntity::getScopeKey, "EP:" + episode));
+            id = cut == null ? null : cut.getId();
+        }
+        for (var cut : body.required("timeline")) {
+            if (Objects.equals(id, cut.required(0).asLong())) {
+                clips = json.read(cut.required(2).textValue(), new TypeReference<>() {
+                });
+                if (cut.hasNonNull(5)) {
+                    cues = json.read(cut.get(5).textValue(), new TypeReference<>() {
+                    });
+                }
+            }
+        }
         return new MasterInput(ticket(row), ordered, byShot,
                 json.read(body.required("speakers").toString(), new TypeReference<>() {
-                }), mix.isEmpty() ? null : json.read(mix.get(0).toString(), SoundscapeEpisodeMixPlanEntity.class),
-                json.read(body.required("soundtrack").toString(), new TypeReference<>() {
-                }));
+                }), plan, json.read(body.required("soundtrack").toString(), new TypeReference<>() {
+                }), voiceText, clips, cues);
     }
 
     private String digest(DeliverySnapshot row) {

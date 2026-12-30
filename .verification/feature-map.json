@@ -74,7 +74,7 @@
   "features": [
     {
       "id": "afv-signoff-snapshot-approval",
-      "goal": "按冻结摘要完成单签和双签，重复回调 REPLAY，内容变动后 REJECTED_STALE，校验诚实母版、异步续渲、实证防伪与大健康升域",
+      "goal": "按冻结摘要完成单签和双签，重复回调 REPLAY，内容变动后 REJECTED_STALE，校验诚实母版、异步续渲、实证防伪与大健康升域，验证字幕安全框、对白来源与审批单替代",
       "paths": [
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/*SignOff*.java",
         "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/supervision/DeliverySnapshot.java",
@@ -82,7 +82,10 @@
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SubstrateV1ProductionWiringIT.java",
         "scripts/verify-milestone-a-episode.py",
         "scripts/test-verify-milestone-a-episode.py",
-        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/**"
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/**",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8SubtitleIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8MilestoneIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave71aProtocolAndIntentLedgerIT.java"
       ],
       "assertions": {
         "signoff-snapshot-approval": "CrossProjectSignOffContractIT",
@@ -94,7 +97,10 @@
         "async-render": "Wave8AsyncRenderIT",
         "real-provider": "Wave8ProviderGuardTests",
         "health-escalation": "Wave8HealthIT",
-        "render-authority": "Wave8RenderAuthorityIT"
+        "render-authority": "Wave8RenderAuthorityIT",
+        "subtitle-render": "Wave8SubtitleIT",
+        "milestone-supersede": "Wave8MilestoneIT",
+        "orca-supersede": "SupervisionWave71aProtocolAndIntentLedgerIT#signedOrcaReviewRequiresCurrentSystemAdminAndTheDeliveredEvidence"
       }
     },
     {

@@ -2,6 +2,7 @@ package com.stonewu.fusion.service.supervision.phase3a;
 
 import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.RenderAuthorization;
+import com.stonewu.fusion.service.supervision.RenderSubtitles;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import com.stonewu.fusion.service.supervision.ShotFrames;
@@ -94,6 +95,9 @@ public class PerformanceSoundscapeMasteringService {
 
     @Autowired
     private RenderSegmentCache cache;
+
+    @Autowired
+    private RenderSubtitles subtitles;
 
     @Autowired
     private ProjectMapper projects;
@@ -356,8 +360,9 @@ public class PerformanceSoundscapeMasteringService {
 
     private record ShotRenderSegment(
             Long shotId,
-            String speaker,
-            String dialogueText,
+            RenderSubtitles.Segment captions,
+            String camera,
+            boolean spoken,
             String videoMediaId,
             String imageMediaId,
             String audioMediaId,
@@ -1030,11 +1035,15 @@ public class PerformanceSoundscapeMasteringService {
             String speaker = track != null && track.getCharacterAssetId() != null
                     ? charNames.getOrDefault(track.getCharacterAssetId(), "角色")
                     : null;
-            String dialogue = track != null && track.getDialogueText() != null && !track.getDialogueText().isBlank()
-                    ? track.getDialogueText()
-                    : shot.getDialogue();
+            var clip = frozen.clips().stream().filter(c -> shot.getId().equals(c.shotId())).findFirst().orElse(null);
+            String camera = clip == null ? shot.getCameraMovement() : clip.cameraPreset();
+            String performance = track == null ? null : track.getDialogueText();
+            String voice = frozen.voiceText().get(shot.getId());
+            var captions = RenderSubtitles.resolve(shot.getId(), cursorSec, dur, clip == null ? null : clip.subtitleText(),
+                    frozen.subtitles(), speaker, performance, shot.getDialogue(), voice);
+            boolean spoken = firstNonBlank(performance, firstNonBlank(shot.getDialogue(), voice)) != null;
             segments.add(new ShotRenderSegment(
-                    shot.getId(), speaker, dialogue, videoRef, imageRef, audioRef, dur, cursorSec));
+                    shot.getId(), captions, camera, spoken, videoRef, imageRef, audioRef, dur, cursorSec));
             if (audioRef != null && !audioRef.isBlank()) {
                 int spStart = orZero(track.getSpeechStartMs());
                 int spEnd = orZero(track.getSpeechEndMs());
@@ -1059,7 +1068,7 @@ public class PerformanceSoundscapeMasteringService {
             for (int i = 0; i < segments.size(); i++) {
                 ShotRenderSegment seg = segments.get(i);
                 Path partMp4 = workDir.resolve("part-" + i + ".mp4");
-                if (renderNormalizedVideoPart(projectId, seg, i, width, height, fps, subtitleTheme, actor, workDir, partMp4)) {
+                if (renderNormalizedVideoPart(projectId, seg, i, width, height, fps, subtitleTheme, actor, workDir, partMp4, temps)) {
                     cacheHits++;
                 }
                 videoParts.add(partMp4);
@@ -1152,12 +1161,15 @@ public class PerformanceSoundscapeMasteringService {
                     mixLabels.size(), loudnorm));
 
             Path masteredMp4 = workDir.resolve("mastered-episode-" + queued.getEpisodeId() + ".mp4");
+            var captions = segments.stream().map(ShotRenderSegment::captions).toList();
+            RenderSubtitles.softTrack(mixCmd, captions, temps);
             mixCmd.add("-filter_complex");
             mixCmd.add(String.join(";", filterParts));
             mixCmd.add("-map");
             mixCmd.add("0:v");
             mixCmd.add("-map");
             mixCmd.add("[aout]");
+            RenderSubtitles.mapTrack(mixCmd, nextInputIdx, captions);
             mixCmd.add("-c:v");
             mixCmd.add("copy");
             mixCmd.add("-c:a");
@@ -1177,7 +1189,8 @@ public class PerformanceSoundscapeMasteringService {
             double gain = Math.min(targetLufs - initial.integratedLufs(), -1.5 - initial.truePeakDb());
             if (Math.abs(gain) > 0.3) {
                 var calibrated = workDir.resolve("calibrated.mp4");
-                mediaHelper.runFfmpeg(List.of("-i", masteredMp4.toString(), "-c:v", "copy", "-af",
+                mediaHelper.runFfmpeg(List.of("-i", masteredMp4.toString(), "-map", "0",
+                        "-c:s", "copy", "-c:v", "copy", "-af",
                         String.format(Locale.ROOT, "volume=%.2fdB", gain), "-c:a", "aac", "-b:a", "192k",
                         "-movflags", "+faststart", calibrated.toString()), 180);
                 Files.move(calibrated, masteredMp4, StandardCopyOption.REPLACE_EXISTING);
@@ -1329,11 +1342,11 @@ public class PerformanceSoundscapeMasteringService {
 
     private boolean renderNormalizedVideoPart(Long projectId, ShotRenderSegment seg, int index,
                                               int width, int height, int fps, String subtitleTheme,
-                                              CanvasActor actor, Path workDir, Path output) throws IOException {
+                                              CanvasActor actor, Path workDir, Path output, List<Path> temps) throws IOException {
         int frames = ShotFrames.of(seg.durationSec(), fps).frames();
         var key = cache.key(projectId, seg.shotId(), seg.videoMediaId(), seg.audioMediaId(),
-                Arrays.asList(seg.dialogueText(), seg.speaker(), subtitleTheme, index, "Noto Sans CJK SC"),
-                List.of(width, height, fps, frames, 48000, 2));
+                seg.captions().lines(),
+                Arrays.asList(width, height, fps, frames, 48000, 2, seg.camera(), seg.spoken(), subtitleTheme, index, "Noto Sans CJK SC"));
         if (cache.restore(key, actor, output)) {
             return true;
         }
@@ -1343,17 +1356,10 @@ public class PerformanceSoundscapeMasteringService {
             var picture = workDir.resolve("picture-" + index + ".mp4");
             var cmd = new ArrayList<>(List.of("-xerror", "-threads", "2", "-i", source.toString()));
             String scale = String.format(Locale.ROOT,
-                    "scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=%d,format=yuv420p",
-                    width, height, width, height, fps);
-            boolean dialogue = seg.dialogueText() != null && !seg.dialogueText().isBlank();
-            if (dialogue) {
-                Path png = workDir.resolve("sub-" + index + ".png");
-                signalHelper.renderSubtitleOverlayPng(width, height, seg.speaker(), seg.dialogueText(), subtitleTheme, index, png);
-                cmd.addAll(List.of("-i", png.toString(), "-filter_complex", "[0:v]" + scale
-                        + "[base];[base][1:v]overlay=0:0[out]", "-map", "[out]"));
-            } else {
-                cmd.addAll(List.of("-vf", scale));
-            }
+                    "scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2",
+                    width, height, width, height);
+            boolean dialogue = seg.spoken();
+            subtitles.picture(cmd, scale, seg.camera(), width, height, fps, seg.captions(), subtitleTheme, index, temps);
             cmd.addAll(List.of("-an", "-frames:v", Integer.toString(frames), "-c:v", "libx264", "-threads", "3",
                     "-preset", "ultrafast", "-pix_fmt", "yuv420p", picture.toString()));
             mediaHelper.runFfmpeg(cmd, 120);

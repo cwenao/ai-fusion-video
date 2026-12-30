@@ -61,8 +61,10 @@ abstract class Wave71bDelivery extends Wave71bSandbox {
             Files.write(file, bytes);
             var probe = client.codec.readTree(process("ffprobe", "-v", "error", "-count_frames", "-show_entries",
                     "stream=codec_type,codec_name,nb_read_frames:format=duration", "-of", "json", file.toString()));
-            assertThat(probe.required("streams").findValuesAsText("codec_type")).containsExactlyInAnyOrder("video", "audio");
-            assertThat(probe.required("streams").findValuesAsText("codec_name")).containsExactlyInAnyOrder("h264", "aac");
+            assertThat(probe.required("streams").findValuesAsText("codec_type"))
+                    .containsExactlyInAnyOrder("video", "audio", "subtitle");
+            assertThat(probe.required("streams").findValuesAsText("codec_name"))
+                    .containsExactlyInAnyOrder("h264", "aac", "mov_text");
             for (var stream : probe.required("streams")) {
                 assertThat(stream.required("nb_read_frames").asInt()).isPositive();
             }
