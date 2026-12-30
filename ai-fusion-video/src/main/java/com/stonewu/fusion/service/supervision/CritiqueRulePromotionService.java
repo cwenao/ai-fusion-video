@@ -74,6 +74,32 @@ public class CritiqueRulePromotionService {
         }
     }
 
+    public record Promotion(Draft draft, String blastRadiusDigest, boolean confirmBlastRadius) {
+    }
+
+    @Transactional(noRollbackFor = ConfirmationRequired.class)
+    public View promote(long project, Promotion input, long actor) {
+        if (input.draft() == null || !"CANVAS_REDLINE".equals(input.draft().sourceKind())) {
+            throw SupervisionException.invalid("请选择已复验的画框批注");
+        }
+        charges.lockForRelease(project);
+        projects.lock(project);
+        SupervisionApproval.requireManager(PrincipalScope.current() == null);
+        var draft = draft(project, input.draft(), actor);
+        if ("ACTIVE".equals(draft.rule().getStatus())) {
+            return draft;
+        }
+        // 仅在等待二次确认时保留草案，确保重试绑定原始规则编号、报价和回放。
+        return change(project, draft.rule().getId(), new Confirmation(draft.rule().getVersion(), draft.replayDigest(),
+                input.blastRadiusDigest(), input.confirmBlastRadius()), true);
+    }
+
+    private static final class ConfirmationRequired extends SupervisionException {
+        ConfirmationRequired(Map<String, Object> details) {
+            super(409, "BLAST_RADIUS_CONFIRMATION_REQUIRED", "请核对受影响分集和预计用量", details);
+        }
+    }
+
     public record Impact(Long shotId, String shotNumber, String lockState, int targetVersion, String reason) {
     }
 
@@ -230,7 +256,8 @@ public class CritiqueRulePromotionService {
         if (input.conflictGroupKey() != null && !input.conflictGroupKey().matches("[A-Za-z0-9_.-]{1,96}")) {
             throw SupervisionException.invalid("请填写有效的互斥域");
         }
-        if (input.characterIds() == null || input.sceneIds() == null
+        if (input.constraintText() == null || input.constraintText().isBlank()
+                || input.characterIds() == null || input.sceneIds() == null
                 || input.effectiveFromEpisode() < 1 || input.effectiveToEpisode() < input.effectiveFromEpisode()) {
             throw SupervisionException.invalid("请填写约束、正反例、角色场景和有效集数");
         }
@@ -260,7 +287,13 @@ public class CritiqueRulePromotionService {
                         && prior.getConstraintText().strip().equals(input.constraintText().strip())
                         && prior.getEffectiveFromEpisode() == input.effectiveFromEpisode()
                         && prior.getEffectiveToEpisode() == input.effectiveToEpisode()
-                        && scope(prior).equals(new Scope(input.characterIds(), input.sceneIds()))) {
+                        && scope(prior).equals(new Scope(input.characterIds(), input.sceneIds()))
+                        && json.read(prior.getPositiveExamplesJson(), JsonNode.class).equals(json.read(json.write(input.positiveExamples()), JsonNode.class))
+                        && json.read(prior.getNegativeExamplesJson(), JsonNode.class).equals(json.read(json.write(input.negativeExamples()), JsonNode.class))
+                        && Objects.equals(prior.getConflictGroupKey(), input.conflictGroupKey())
+                        && Objects.equals(prior.getPriorityWeight(), Objects.requireNonNullElse(input.priorityWeight(), 0))
+                        && prior.getPriorityTier().equals(Objects.requireNonNullElse(input.priorityTier(),
+                                CritiqueRuleResolver.Tier.STYLE_PREFERENCE).name())) {
                     return view(prior);
                 }
             }
@@ -478,8 +511,7 @@ public class CritiqueRulePromotionService {
         var impact = saved.blastRadius();
         if (impact.confirmationRequired() && (!confirm.confirmBlastRadius()
                 || !impact.blastRadiusDigest().equals(confirm.blastRadiusDigest()))) {
-            throw new SupervisionException(409, "BLAST_RADIUS_CONFIRMATION_REQUIRED", "请核对受影响分集和预计用量",
-                    json.read(json.write(impact), new TypeReference<Map<String, Object>>() {
+            throw new ConfirmationRequired(json.read(json.write(impact), new TypeReference<Map<String, Object>>() {
                     }));
         }
         rule.setStatus(activate ? "ACTIVE" : "REVOKED");

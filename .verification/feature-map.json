@@ -214,7 +214,9 @@
         "ai-fusion-video/src/test/java/com/stonewu/fusion/service/supervision/BurnRateBreakerTests.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/service/supervision/DialectGuardTests.java",
         "scripts/test-verify-milestone-b-season.py",
-        "scripts/verify-milestone-b-season.py"
+        "scripts/verify-milestone-b-season.py",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/controller/supervision/SupervisionController.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionPhase5bCapabilitiesIT.java"
       ],
       "assertions": {
         "all-dialects": "DialectGuardTests",

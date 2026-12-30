@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import java.time.Duration;
+import org.awaitility.Awaitility;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -264,10 +266,15 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
                 "decision", "AUTHORIZE_PAID_L15", "humanAction", true)).statusCode()).isEqualTo(409);
         result = restPost(jwt(owner), f.url("attention-triage/build"), Map.of("episodeId", f.episode())).path("data");
         long updatedPreview = result.at("/previews/0/id").asLong();
-        restPost(jwt(owner), redline, Map.of("episodeId", f.episode(), "previewId", updatedPreview,
+        var authorizedPlan = restPost(jwt(owner), redline, Map.of("episodeId", f.episode(), "previewId", updatedPreview,
                 "frameTimeMs", 2500, "defect", "IDENTITY_BLEED", "box", List.of(.1, .2, .3, .4)));
         restPost(jwt(owner), f.url("attention-triage/decide"), Map.of("episodeId", f.episode(), "previewId", updatedPreview,
                 "revision", result.path("revision").asText(), "decision", "AUTHORIZE_PAID_L15", "humanAction", true));
+        // 本用例没有外部视觉复验服务，异步返修必须交回人工，不能伪造晋升。
+        Awaitility.await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            long planId = authorizedPlan.at("/data/compiledL15PlanId").asLong();
+            assertThat(surgeryPlanMapper.selectById(planId).getStatus()).isEqualTo("REVIEW_REQUIRED");
+        });
         long second = result.at("/previews/1/id").asLong();
         var fx = restPost(jwt(owner), redline, Map.of("episodeId", f.episode(), "previewId", second,
                 "frameTimeMs", 1050, "defect", "MOMENTUM_REVERSE", "box", List.of(.2, .3, .3, .4))).path("data");

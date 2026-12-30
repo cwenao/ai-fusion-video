@@ -734,6 +734,12 @@ public class SupervisionController {
         return CommonResult.success(rules.get(projectId, ruleId));
     }
 
+    @PostMapping("/critique-rules/promote-redline")
+    public CommonResult<CritiqueRulePromotionService.View> promoteRedline(@PathVariable long projectId,
+            @RequestBody CritiqueRulePromotionService.Promotion input) {
+        return CommonResult.success(rules.promote(projectId, input, manager(projectId).userId()));
+    }
+
     @PostMapping("/critique-rules/{ruleId}/activate")
     public CommonResult<CritiqueRulePromotionService.View> activate(@PathVariable long projectId,
             @PathVariable long ruleId, @RequestBody CritiqueRulePromotionService.Confirmation input) {

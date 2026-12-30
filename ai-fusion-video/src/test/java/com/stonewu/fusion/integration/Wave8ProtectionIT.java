@@ -1,5 +1,9 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.TargetKinds;
+import com.stonewu.fusion.mapper.supervision.SelfHealCandidateMapper;
+import com.stonewu.fusion.entity.supervision.SelfHealCandidate;
+import com.stonewu.fusion.entity.supervision.phase2b.RepairPinpointAnnotationEntity;
 import java.util.Set;
 import com.stonewu.fusion.service.supervision.phase5a.ProviderHealthWindow;
 import com.stonewu.fusion.service.generation.transport.GenerationProviderFailure;
@@ -189,6 +193,41 @@ class Wave8ProtectionIT extends SupervisionWave72Support {
         assertThat(rules.constraints(f.project(), next.getId())).containsExactly("暖光");
         assertThat(rules.constraints(f.project(), locked.getId())).isEmpty();
         assertThat(frozen.selectById(frozenTicket.deliverySnapshotId()).getStatus()).isEqualTo("FROZEN");
+
+        var annotation = RepairPinpointAnnotationEntity.builder().projectId(f.project()).targetKind(TargetKinds.SHOT)
+                .targetId(locked.getId()).directorComment("保持人物外观").mediaResourceId(clip).build();
+        annotations.insert(annotation);
+        var draftInput = new CritiqueRulePromotionService.Draft("CANVAS_REDLINE", annotation.getId(),
+                "保持人物外观", List.of("深色短发"), List.of("金发"), List.of(), List.of(), 2, 3);
+        var promote = url + "/promote-redline";
+        assertThat(rawPost(jwt(owner), promote, Map.of("draft", draftInput)).body()).contains("REDLINE_NOT_VERIFIED");
+        // 以已晋升的候选为前置证据，验证重复点击不会产生第二条季规则。
+        var approved = new SelfHealCandidate();
+        approved.setProjectId(f.project());
+        approved.setEpisodeId(f.episode());
+        approved.setShotId(locked.getId());
+        approved.setShotVersion(locked.getVersion());
+        approved.setRunId(run);
+        approved.setRunEpoch(1L);
+        approved.setRequestId("canvas:" + annotation.getId() + ":1");
+        approved.setRequestDigest("a".repeat(64));
+        approved.setFaultCode("IDENTITY_BLEED");
+        approved.setTimecodeStartMs(50L);
+        approved.setTimecodeEndMs(300L);
+        approved.setRegionJson("{}");
+        approved.setDependenciesJson("{}");
+        approved.setAllowedJson("[]");
+        approved.setStatus("PROMOTED");
+        approved.setEvidenceGrade("REAL_VLM_AUDIO");
+        approved.setMediaId(clip);
+        labelContext.getBean(SelfHealCandidateMapper.class).insert(approved);
+        var result = restPost(jwt(owner), promote, Map.of("draft", draftInput)).required("data");
+        assertThat(result.at("/rule/status").asText()).isEqualTo("ACTIVE");
+        assertThat(restPost(jwt(owner), promote, Map.of("draft", draftInput)).at("/data/rule/id"))
+                .isEqualTo(result.at("/rule/id"));
+        assertThat(rules.constraints(f.project(), next.getId())).containsExactly("暖光");
+        var pending = emptyShot(new Fixture(f.project(), ep.getId(), scene.getId(), f.board()));
+        assertThat(rules.constraints(f.project(), pending.getId())).contains("保持人物外观");
     }
 
     @Test
