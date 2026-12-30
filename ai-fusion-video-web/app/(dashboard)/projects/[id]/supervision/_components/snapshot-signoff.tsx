@@ -29,8 +29,8 @@ export function SnapshotSignoff({ project, row, compliance, reload, manage }: {
     setBusy(true);
     try {
       if (!decision) {
-        const result = await http.get<never, Signature>(url);
-        setView(result);
+        const result = await http.get<never, { data: Signature }>(url);
+        setView(result.data);
         return;
       }
       if (compliance && view) {

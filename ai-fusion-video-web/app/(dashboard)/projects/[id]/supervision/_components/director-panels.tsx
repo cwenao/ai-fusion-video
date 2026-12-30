@@ -171,7 +171,7 @@ export function Decisions(props: PanelProps) {
   const { data, query } = props;
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      {data.overview.canManage && data.episode != null && <FreezeDelivery project={props.projectId}
+      {data.overview.canManage && data.episode != null && <FreezeDelivery key={data.episode} project={props.projectId}
         episode={data.episode} reload={props.reload} pending={data.cards
           .filter(card => card.causeGroupKey.startsWith("FREEZE_DELIVERY:"))
           .flatMap(card => card.items).find(row => row.targetId === data.episode)} />}
