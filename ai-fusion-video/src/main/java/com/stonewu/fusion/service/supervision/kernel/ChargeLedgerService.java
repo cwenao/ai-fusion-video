@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.kernel;
 
+import java.math.RoundingMode;
+import java.util.Arrays;
+import java.util.TreeMap;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.entity.ai.AiModel;
@@ -37,6 +40,7 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class ChargeLedgerService {
+    public static final String ACCRUED = "ACCRUED_PENDING_RECONCILE";
     public static final String UNKNOWN = "FROZEN_UNKNOWN_CHARGE";
     private final AuthoritativePricingService pricing;
     private final ChargeReservationMapper ledger;
@@ -194,6 +198,10 @@ public class ChargeLedgerService {
         if (quote == null || quote <= 0) {
             throw epochs.suspend(project, run, "QUOTE_UNBOUNDED", intent.actorId());
         }
+        if ("AUDIO".equals(intent.modality()) && pool.getAudioQuoteUpperBound() != null
+                && quote > pool.getAudioQuoteUpperBound()) {
+            throw epochs.suspend(project, run, "AUDIO_QUOTE_EXCEEDED", intent.actorId());
+        }
         // MCP 入口已按根运行预扣。只转用同一运行尚未分配的额度，不能复用已派发的预扣。
         var credit = prepaidRun == null ? null : credits.selectOne(Wrappers.<ComputeLedgerEntity>lambdaQuery()
                 .eq(ComputeLedgerEntity::getProjectId, project).eq(ComputeLedgerEntity::getRunId, prepaidRun)
@@ -233,6 +241,12 @@ public class ChargeLedgerService {
             row.setSpecKey(intent.quote().spec());
             row.setBaseUnitPrice(intent.quote().base());
             row.setPricingQuantity(intent.quote().quantity());
+            // 算力单元是内部账本币种，不能标作云商现金扣款。
+            row.setCurrency("AFV_UNIT");
+            var snapshot = Map.of("provider", row.getProviderCode(), "spec", row.getSpecKey(),
+                    "unitPrice", intent.quote().effective(), "currency", row.getCurrency(), "rounding", "CEILING");
+            row.setRateCardSnapshotJson(json.write(snapshot));
+            row.setRateCardVersion("v1-" + json.hash(snapshot));
         }
         row.setAmountUpperBoundProven(true);
         row.setPrepaidRun(used > 0 ? prepaidRun : null);
@@ -315,7 +329,7 @@ public class ChargeLedgerService {
             return;
         }
         lockExisting(row);
-        transition(key, UNKNOWN, "SUBMITTING", "ACCEPTED");
+        transition(key, UNKNOWN, "SUBMITTING", "ACCEPTED", ACCRUED);
     }
 
     private int transition(String key, String status, String... from) {
@@ -359,16 +373,21 @@ public class ChargeLedgerService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ChargeReservation reconcile(long project, String key, Reconciliation audit, ExecutionPrincipal principal) {
         lockDispatch();
-        if (PrincipalScope.current() != null || principal.credentialId() != null || SecurityUtils.requireCurrentUserId() != principal.userId()
-                || !users.getObject().isAdmin(principal.userId())) {
-            throw new SupervisionException(403, "ACCESS_DENIED", "请联系管理员核账", Map.of());
-        }
-        access.getObject().requireProject(project, new CanvasActor(principal.userId(), principal.teamId()));
+        requireAccountant(project, principal);
         if (audit == null || audit.evidence() == null || audit.evidence().isBlank() || audit.evidence().length() > 512
                 || audit.note() == null || audit.note().isBlank() || audit.note().length() > 512) {
             throw SupervisionException.invalid("请填写核账凭据与备注");
         }
         return post(project, key, audit.bill(), audit, principal.userId());
+    }
+
+    private void requireAccountant(long project, ExecutionPrincipal principal) {
+        if (PrincipalScope.current() != null || principal.credentialId() != null
+                || SecurityUtils.requireCurrentUserId() != principal.userId()
+                || !users.getObject().isAdmin(principal.userId())) {
+            throw new SupervisionException(403, "ACCESS_DENIED", "请联系管理员核账", Map.of());
+        }
+        access.getObject().requireProject(project, new CanvasActor(principal.userId(), principal.teamId()));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -428,6 +447,7 @@ public class ChargeLedgerService {
         row.setStatus("SETTLED");
         row.setExternalBillingId(bill.externalBillingId());
         row.setActualUnits(bill.actualUnits());
+        row.setBillingEvidenceHash(evidenceHash(row));
         row.setUpdatedAt(LocalDateTime.now());
         ledger.updateById(row);
         update(pool, total);
@@ -449,6 +469,147 @@ public class ChargeLedgerService {
         row.setAuditNote(audit.note());
         row.setEvidence(audit.evidence());
         row.setReviewedBy(actor);
+    }
+
+    private String evidenceHash(ChargeReservation row) {
+        return json.hash(Arrays.asList(row.getSubmissionKey(), row.getProviderCode(), row.getProviderRequestId(),
+                row.getRawUsageJson() == null ? null : json.read(row.getRawUsageJson(), JsonNode.class),
+                row.getRateCardVersion(), row.getCurrency(), row.getAccruedUnits(), row.getActualUnits(),
+                row.getExternalBillingId(), row.getTerminalState()));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void identify(String key, String id) {
+        lockDispatch();
+        if (id.isBlank() || id.length() > 191) {
+            throw SupervisionException.invalid("云商请求编号无效");
+        }
+        ledger.update(null, Wrappers.<ChargeReservation>lambdaUpdate().eq(ChargeReservation::getSubmissionKey, key)
+                .eq(ChargeReservation::getStatus, "SUBMITTING").isNull(ChargeReservation::getProviderRequestId)
+                .set(ChargeReservation::getProviderRequestId, id));
+    }
+
+    /** 远端用量不释放预占。只有原生回执或管理员核销能写 actualUnits。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void observe(String key, String requestId, Object usage, BigDecimal quantity) {
+        lockDispatch();
+        var row = find(key);
+        if (row == null || row.getRateCardSnapshotJson() == null || UNKNOWN.equals(row.getStatus())) {
+            return;
+        }
+        if (requestId != null && (requestId.isBlank() || requestId.length() > 191)) {
+            throw SupervisionException.invalid("云商请求编号无效");
+        }
+        if (row.getRawUsageJson() != null) {
+            if (!Objects.equals(row.getProviderRequestId(), requestId)
+                    || !json.hash(json.read(row.getRawUsageJson(), JsonNode.class)).equals(json.hash(usage))) {
+                throw SupervisionException.invalid("同一订单的用量证据不一致");
+            }
+            return;
+        }
+        if (!Set.of("SUBMITTING", "ACCEPTED", "SETTLED").contains(row.getStatus())) {
+            throw frozen();
+        }
+        row.setProviderRequestId(requestId);
+        row.setRawUsageJson(json.write(usage));
+        if (quantity != null && quantity.signum() > 0) {
+            var price = json.read(row.getRateCardSnapshotJson(), JsonNode.class).required("unitPrice").decimalValue();
+            int accrued = price.multiply(quantity).setScale(0, RoundingMode.CEILING).intValueExact();
+            row.setAccruedUnits(accrued);
+            if (!"SETTLED".equals(row.getStatus())) {
+                row.setStatus(ACCRUED);
+            }
+        }
+        row.setBillingEvidenceHash(evidenceHash(row));
+        row.setUpdatedAt(LocalDateTime.now());
+        ledger.updateById(row);
+    }
+
+    public record Line(String providerRequestId, Bill bill) {
+    }
+
+    public record Statement(String provider, LocalDateTime start, LocalDateTime end, String currency,
+                            String evidence, long total, List<Line> lines) {
+    }
+
+    public record Difference(long accrued, long actual, long delta, int entries) {
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Difference reconcileWindow(long project, Statement statement, ExecutionPrincipal principal) {
+        lockDispatch();
+        requireAccountant(project, principal);
+        if (statement == null || statement.provider() == null || statement.start() == null || statement.end() == null
+                || !statement.start().isBefore(statement.end()) || statement.end().isAfter(LocalDateTime.now())
+                || statement.evidence() == null || statement.evidence().isBlank() || statement.evidence().length() > 512
+                || statement.lines() == null || statement.lines().isEmpty()) {
+            throw SupervisionException.invalid("请提供完整的独占子账户对账单与已结束时窗");
+        }
+        var rows = ledger.selectList(Wrappers.<ChargeReservation>lambdaQuery()
+                .eq(ChargeReservation::getProviderCode, statement.provider())
+                .ge(ChargeReservation::getCreatedAt, statement.start()).lt(ChargeReservation::getCreatedAt, statement.end())
+                .notIn(ChargeReservation::getStatus, "RELEASED", "RESERVED").orderByAsc(ChargeReservation::getId));
+        var index = new TreeMap<String, Bill>();
+        long actual = 0;
+        for (var line : statement.lines()) {
+            if (line == null || line.providerRequestId() == null || line.bill() == null
+                    || index.put(line.providerRequestId(), line.bill()) != null) {
+                throw SupervisionException.invalid("对账明细缺失或重复");
+            }
+            actual = Math.addExact(actual, line.bill().actualUnits());
+        }
+        if (index.size() != rows.size() || actual != statement.total()) {
+            throw SupervisionException.invalid("对账明细与时窗总额不一致");
+        }
+        long accrued = 0;
+        for (var row : rows) {
+            if (row.getProjectId() != project || row.getProviderRequestId() == null
+                    || !index.containsKey(row.getProviderRequestId()) || !Objects.equals(row.getCurrency(), statement.currency())
+                    || !Set.of(ACCRUED, "SETTLED", UNKNOWN).contains(row.getStatus())) {
+                throw SupervisionException.invalid("请核对独占子账户、订单状态、请求编号及币种");
+            }
+            accrued = Math.addExact(accrued, row.getAccruedUnits() == null ? 0 : row.getAccruedUnits());
+            var bill = index.get(row.getProviderRequestId());
+            var note = statement.start() + " 至 " + statement.end() + "，全额 " + actual + " " + statement.currency();
+            post(project, row.getSubmissionKey(), bill,
+                    new Reconciliation(bill, statement.evidence(), note), principal.userId());
+        }
+        return new Difference(accrued, actual, actual - accrued, rows.size());
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void beginInference(long project, String key, String target, String kind, AiModel model, long actor) {
+        lockDispatch();
+        var price = pricing.find(AuthoritativePricingService.provider(model.getApiConfigId()), kind,
+                model.getCode() + "/token");
+        boolean tokens = price != null;
+        if (tokens && (model.getContextWindow() == null || model.getContextWindow() <= 0)) {
+            throw SupervisionException.invalid("请配置模型上下文上限");
+        }
+        var rate = pricing.quote(model, kind, price == null ? "request" : "token",
+                tokens ? price.getBaseUnitPrice() : BigDecimal.ONE,
+                tokens ? BigDecimal.valueOf(model.getContextWindow()) : BigDecimal.ONE);
+        reserveAndBegin(new Intent(project, null, null, key, target, kind, rate.upperBound(), actor, rate), null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void inferenceResult(String key, String requestId, JsonNode nativeUsage, long input, long output) {
+        lockDispatch();
+        var row = find(key);
+        if (row == null) {
+            return;
+        }
+        boolean tokens = row.getSpecKey().endsWith("/token");
+        var usage = json.object(Map.of("requests", 1));
+        if (nativeUsage != null && nativeUsage.isObject()) {
+            usage.set("native", nativeUsage);
+        }
+        var amount = tokens ? input < 0 || output < 0 ? null : BigDecimal.valueOf(Math.addExact(input, output))
+                : BigDecimal.ONE;
+        observe(key, requestId, usage, amount);
+        if (amount == null) {
+            freezeUnknown(key);
+        }
     }
 
     public Intent audioIntent(long project, String key, String target, long actor, Long runId, Long epoch,

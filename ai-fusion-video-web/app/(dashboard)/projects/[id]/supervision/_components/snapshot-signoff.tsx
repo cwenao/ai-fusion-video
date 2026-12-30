@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { http } from "@/lib/api/client";
-import type { DecisionLink } from "@/lib/api/supervision-director";
+import { approvalDifference } from "@/lib/approval-evidence";
+import { directorApi, type DecisionLink } from "@/lib/api/supervision-director";
 import { toastApiError } from "@/lib/api/toast-api-error";
 
 interface Signature {
@@ -64,4 +65,51 @@ export function SnapshotSignoff({ project, row, compliance, reload, manage }: {
         </div> : manage && <Button disabled={busy} onClick={() => act("SIGN")}>签署交付快照</Button>}
     </>}
   </div>;
+}
+
+export function FreezeDelivery({ project, episode, pending, reload }: {
+  project: number;
+  episode: number;
+  pending?: DecisionLink;
+  reload: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [snapshot, setSnapshot] = useState<{ episode: number; digest: string }>();
+  const [error, setError] = useState<string | null>(null);
+  async function submit() {
+    setBusy(true);
+    setError(null);
+    try {
+      const api = directorApi(project);
+      if (pending?.decisionId != null && pending.decisionVersion != null && !error) {
+        const result = await api.decide(pending.decisionId, pending.decisionVersion, "freezeDelivery", pending);
+        if (result.evidence.snapshotDigest) {
+          setSnapshot({ episode, digest: result.evidence.snapshotDigest });
+        }
+      } else {
+        await api.requestFreeze(episode);
+      }
+      await reload();
+    } catch (failure) {
+      const diff = approvalDifference(failure);
+      if (diff) {
+        setError(diff);
+      } else {
+        toastApiError(failure, "冻结失败，请核对分集与交付条件");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/30 bg-card p-4">
+    <h2 className="font-semibold">分集 #{episode} · 交付版本</h2>
+    {pending && <p className="break-all text-sm">待冻结 v{pending.targetVersion} · {pending.dependencyDigest}</p>}
+    {snapshot?.episode === episode && <p role="status" className="break-all text-sm">
+      已冻结 · {snapshot.digest}。请在签署交付快照中核对并签收。
+    </p>}
+    {error && <p role="alert">{error}</p>}
+    <Button className="self-start" disabled={busy} onClick={submit}>
+      {busy ? "处理中…" : error ? "刷新审批依据" : pending ? "确认冻结交付版本" : "冻结交付版本"}
+    </Button>
+  </section>;
 }

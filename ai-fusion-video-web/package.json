@@ -16,6 +16,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test:approval": "pnpm dlx vitest@3.2.6 run scripts/approval-evidence.spec.mjs",
     "test:asset-view": "node scripts/asset-view-switch.browser.mjs",
     "test:media-delete": "node scripts/project-media-delete.browser.mjs",
     "test:storyboard": "node --test scripts/storyboard-refresh.test.mjs",

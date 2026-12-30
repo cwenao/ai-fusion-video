@@ -10,7 +10,6 @@ import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
-import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
 import org.springframework.beans.factory.ObjectProvider;
 import com.stonewu.fusion.entity.supervision.director.RepresentativeTrial;
 import com.stonewu.fusion.mapper.supervision.director.RepresentativeTrialMapper;
@@ -45,7 +44,7 @@ import java.util.Set;
 @Service
 public class DecisionInboxService {
     @Autowired
-    private ObjectProvider<AnimaticAndTimelineService> timelineDelivery;
+    private ObjectProvider<DeliverySnapshotService> delivery;
 
     @Autowired
     private ApprovalDependencyDigestService dependencies;
@@ -75,7 +74,7 @@ public class DecisionInboxService {
     @Autowired
     private RepresentativeTrialMapper trials;
 
-    public static final Set<String> ACTIONS = Set.of("APPROVE_SCHEDULE", "SELECT_WINNER",
+    public static final Set<String> ACTIONS = Set.of("FREEZEDELIVERY", "APPROVE_SCHEDULE", "SELECT_WINNER",
             "APPROVE_AND_LOCK", "REJECT_WITH_INSTRUCTIONS", "GRANT_OVERRIDE", "UNLOCK", "APPROVE_BUDGET_TOPUP");
     private static final TypeReference<List<Long>> LONG_LIST = new TypeReference<>() {
     };
@@ -114,8 +113,48 @@ public class DecisionInboxService {
         this.budgetPoolMapper = budgetPoolMapperProvider == null ? null : budgetPoolMapperProvider.getIfAvailable();
     }
 
-    public DeliverySnapshotService.Ticket submitDelivery(long project, long episode, Long run) {
-        return timelineDelivery.getObject().freezeDelivery(project, episode, run);
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public DecisionView requestFreeze(long project, long episode, Long run, long actor) {
+        charges.lockDispatch();
+        var proof = delivery.getObject().previewFreeze(project, episode, run);
+        var pending = decisionMapper.selectOne(Wrappers.<DecisionInboxEntity>lambdaQuery()
+                .eq(DecisionInboxEntity::getProjectId, project).eq(DecisionInboxEntity::getTargetId, episode)
+                .eq(DecisionInboxEntity::getCategory, "FREEZE_DELIVERY").eq(DecisionInboxEntity::getStatus, "PENDING")
+                .orderByDesc(DecisionInboxEntity::getId).last("LIMIT 1 FOR UPDATE"));
+        if (pending != null && proof.matches(pending.getTargetVersion(), pending.getDependencyDigest())) {
+            return toView(pending);
+        }
+        if (pending != null) {
+            pending.setStatus("CANCELLED");
+            pending.setVersion(pending.getVersion() + 1);
+            decisionMapper.updateById(pending);
+        }
+        var now = LocalDateTime.now();
+        var evidence = new LinkedHashMap<String, Object>();
+        evidence.put("episodeId", episode);
+        evidence.put("runId", run);
+        var row = DecisionInboxEntity.builder().projectId(project).decisionType("MILESTONE_LOCK")
+                .category("FREEZE_DELIVERY").title("冻结交付版本").status("PENDING")
+                .targetKind(TargetKinds.STORYBOARD_EPISODE).targetId(episode)
+                .targetVersion(proof.targetVersion()).dependencyDigest(proof.dependencyDigest())
+                .approvalScope(proof.scope().name()).evidenceJson(json.write(evidence))
+                .requestedBy(actor).requesterRole(PrincipalScope.current() == null ? "USER" : "AGENT")
+                .version(0).createTime(now).updateTime(now).build();
+        decisionMapper.insert(row);
+        return toView(row);
+    }
+
+    private void requireProof(DecisionInboxEntity row, DecideRequest request) {
+        if (row.getTargetVersion() == null || row.getDependencyDigest() == null) {
+            throw ApprovalDependencyDigestService.stale();
+        }
+        var proof = new ApprovalDependencyDigestService.Evidence(ApprovalScope.valueOf(row.getApprovalScope()),
+                row.getTargetVersion(), row.getDependencyDigest(), null);
+        proof.require(request.targetVersion(), request.dependencyDigest());
+        if (!row.getVersion().equals(request.expectedVersion())) {
+            throw new SupervisionException(409, "APPROVAL_EVIDENCE_STALE", "决策版本已变化，请刷新",
+                    Map.of("currentVersion", row.getVersion(), "currentDigest", row.getDependencyDigest()));
+        }
     }
 
     public record SubmitDecisionRequest(
@@ -391,12 +430,16 @@ public class DecisionInboxService {
             throw new SupervisionException(409, "ALREADY_DECIDED", "该决策已处理，请刷新",
                     Map.of("status", entity.getStatus(), "version", entity.getVersion()));
         }
+        boolean freeze = "FREEZE_DELIVERY".equals(entity.getCategory());
+        if (freeze || entity.getReviewRunId() != null || req.dependencyDigest() != null || req.targetVersion() != null) {
+            requireProof(entity, req);
+        }
         int currentVersion = entity.getVersion() == null ? 0 : entity.getVersion();
         if (req.expectedVersion() != null && !req.expectedVersion().equals(currentVersion)) {
             throw SupervisionException.versionConflict("decision", decisionId, req.expectedVersion(), currentVersion);
         }
         String action = req.action() == null ? "" : req.action().trim().toUpperCase();
-        if (!ACTIONS.contains(action)) {
+        if (!ACTIONS.contains(action) || freeze != "FREEZEDELIVERY".equals(action)) {
             throw SupervisionException.invalid("不支持的裁决动作: " + req.action());
         }
 
@@ -416,9 +459,7 @@ public class DecisionInboxService {
         if (entity.getReviewRunId() != null) {
             SupervisionApproval.requireManager(users.getObject().isAdmin(actorId)
                     && (external || actorId.equals(SecurityUtils.requireCurrentUserId())));
-            if (req.expectedVersion() == null || !entity.getTargetVersion().equals(req.targetVersion())
-                    || !entity.getDependencyDigest().equals(req.dependencyDigest())
-                    || !Set.of("APPROVE_AND_LOCK", "REJECT_WITH_INSTRUCTIONS").contains(action)) {
+            if (!Set.of("APPROVE_AND_LOCK", "REJECT_WITH_INSTRUCTIONS").contains(action)) {
                 throw ApprovalDependencyDigestService.stale();
             }
             if (!audio) {
@@ -433,7 +474,9 @@ public class DecisionInboxService {
                 }
             }
         }
-        dependencies.verify(entity, affectedIds);
+        if (!freeze) {
+            dependencies.verify(entity, affectedIds);
+        }
         boolean review = "APPROVE_AND_LOCK".equals(action) || "REJECT_WITH_INSTRUCTIONS".equals(action);
         if (external && ("GRANT_OVERRIDE".equals(action) || "UNLOCK".equals(action))) {
             throw new SupervisionException(403, "RETURN_TO_SITE", "请回站申请覆写", Map.of());
@@ -460,6 +503,21 @@ public class DecisionInboxService {
         String note = req.note() == null ? "" : req.note().trim();
 
         switch (action) {
+            case "FREEZEDELIVERY" -> {
+                var proof = json.object(json.read(entity.getEvidenceJson(), JsonNode.class));
+                Long run = proof.hasNonNull("runId") ? proof.get("runId").longValue() : null;
+                var service = delivery.getObject();
+                service.previewFreeze(projectId, entity.getTargetId(), run)
+                        .require(req.targetVersion(), req.dependencyDigest());
+                var ticket = service.freeze(projectId, entity.getTargetId(), run, null);
+                if (!ticket.snapshotDigest().equals(req.dependencyDigest())) {
+                    throw ApprovalDependencyDigestService.stale();
+                }
+                proof.put("deliverySnapshotId", ticket.deliverySnapshotId());
+                proof.put("snapshotDigest", ticket.snapshotDigest());
+                entity.setEvidenceJson(json.write(proof));
+                nextStatus = "FROZEN";
+            }
             case "APPROVE_SCHEDULE" -> nextStatus = "SCHEDULE_APPROVED";
             case "SELECT_WINNER" -> {
                 var proof = json.read(entity.getEvidenceJson(), JsonNode.class);

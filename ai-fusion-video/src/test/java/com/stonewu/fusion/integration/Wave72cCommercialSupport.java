@@ -154,10 +154,12 @@ abstract class Wave72cCommercialSupport extends Wave71bSandbox {
         completed(sample.id());
         audit(sample.id(), "AUDIO", 5, 4);
         refused(j);
+        // 供应商实际扣费为 5，显式提高硬顶后才允许后续报价。
+        budgets.updateBudgetConfig(project, 1000, null, null, null, true, 5);
         for (int index = 0; index < primaryCount; index++) {
             String key = j.call("dialogue_tts_submit", args(j, voiceModel)).required("jobId").asText();
             completed(key);
-            audit(key, "AUDIO", 5, index == 0 ? 4 : 5);
+            audit(key, "AUDIO", 5, 5);
         }
         restPost(administrator, path(project) + "tts/auditions", Map.of("shotId", j.shot,
                 "auditionTaskId", sample.id(), "expiresAt", LocalDateTime.now().plusDays(1)));

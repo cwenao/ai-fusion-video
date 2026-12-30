@@ -219,7 +219,11 @@ public class RemoteGenerationWorker {
                 lifecycle.fail(claim, "FAILED", "PROVIDER_FAILED", job.result().error());
             } else {
                 log.debug("生成结果开始保存: jobId={}, outputs={}", job.id(), job.result().outputs().size());
-                lifecycle.succeed(claim, intake.receive(job, submission, api));
+                var outputs = intake.receive(job, submission, api);
+                if (job.projectId() != null) {
+                    billing.terminal(job, submission, outputs);
+                }
+                lifecycle.succeed(claim, outputs);
                 log.debug("生成结果保存完成: jobId={}", job.id());
             }
         } catch (Exception failure) {
@@ -262,7 +266,7 @@ public class RemoteGenerationWorker {
             try {
                 var submitting = job;
                 receipt = GenerationHttpClients.scheduled(() -> submitting.projectId() == null ? prepared.submit()
-                        : ProviderBilling.submit(api, submitting.id(), prepared::submit));
+                        : billing.submitTracked(api, submitting.id(), prepared::submit));
             } catch (RuntimeException failure) {
                 paidDispatch.outcome(submission, failure);
                 // 配置已核验且确实进入传输才查单。预分配任务号由原轮询协议确认。

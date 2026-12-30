@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.SupervisionApproval;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
@@ -134,6 +135,14 @@ class McpProjectSupervision {
                 yield json.object(result);
             }
             case DECISION_SUBMIT -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
+                SupervisionApproval.requireManager(!args.hasNonNull("requesterRole")
+                        || "AGENT".equals(args.path("requesterRole").asText()));
+                if (args.hasNonNull("action")) {
+                    SupervisionApproval.requireManager("freezeDelivery".equals(args.path("action").asText()));
+                    var request = decisionService.requestFreeze(projectId, id(args, "episodeId"),
+                            args.hasNonNull("runId") ? id(args, "runId") : null, actorId);
+                    return json.object(Map.of("decision", request));
+                }
                 List<Long> targetIds = null;
                 if (args.hasNonNull("targetIds")) {
                     targetIds = new ArrayList<>();
@@ -154,7 +163,7 @@ class McpProjectSupervision {
                         args.hasNonNull("targetId") ? id(args, "targetId") : null,
                         targetIds,
                         evidence,
-                        args.path("requesterRole").asText("AGENT"),
+                        "AGENT",
                         args.hasNonNull("requestedBudgetUnits") ? args.path("requestedBudgetUnits").intValue() : null,
                         args.path("enforceGateCheck").asBoolean(false));
                 var created = decisionService.submit(projectId, req, actorId);

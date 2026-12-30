@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.ai.ProviderAuthorization;
 import com.stonewu.fusion.service.ai.ProviderBaseUrl;
 import cn.hutool.json.JSONObject;
 import com.stonewu.fusion.entity.ai.AiModel;
@@ -44,7 +45,7 @@ record OpenAiCompatibleDialogueTtsProvider(CanvasJson json) implements DialogueT
             body.set("speed", input.speechRate());
         }
         var request = new Request.Builder().url(speechUrl(api))
-                .header("Authorization", "Bearer " + api.getApiKey())
+                .header("Authorization", ProviderAuthorization.bearer(api))
                 .post(RequestBody.create(body.toString(), MediaType.get("application/json"))).build();
         var client = AiProxySupport.applyToOkHttp(GenerationHttpClients.providerRequestBuilder(), api)
                 .callTimeout(90, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).build();
@@ -61,7 +62,8 @@ record OpenAiCompatibleDialogueTtsProvider(CanvasJson json) implements DialogueT
                     throw new GoogleAudioProtocol.InvalidOutput("配音渠道未返回有效的 WAV 音频");
                 }
                 var audio = new GoogleAudioProtocol.Audio(Base64.getEncoder().encodeToString(wav), "audio/wav");
-                return new AudioTaskData.Received("normalized", json.write(new GoogleAudioProtocol.Output("", List.of(audio))));
+                return new AudioTaskData.Received("normalized", json.write(new GoogleAudioProtocol.Output("", List.of(audio))),
+                        response.header("x-request-id"), null);
             } catch (IOException failure) {
                 throw new BusinessException(502, "配音结果待确认，请核对渠道账单");
             }

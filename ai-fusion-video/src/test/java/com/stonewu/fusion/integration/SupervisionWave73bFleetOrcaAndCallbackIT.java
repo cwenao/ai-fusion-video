@@ -180,7 +180,7 @@ class SupervisionWave73bFleetOrcaAndCallbackIT extends SupervisionWave72Support 
         }
         long before = global.consumed();
         assertThatThrownBy(() -> charges.reserve(new ChargeLedgerService.Intent(f.project(), null, null,
-                UUID.randomUUID().toString(), "shot:1", "VIDEO", 1001, owner.getId()), null))
+                UUID.randomUUID().toString(), "shot:1", "VIDEO", 20001, owner.getId()), null))
                 .isInstanceOf(SupervisionException.class);
         assertThat(global.consumed()).isEqualTo(before);
     }

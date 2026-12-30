@@ -20,6 +20,10 @@ public class ShotTierRoutingPlanEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long projectId;
+    private Integer targetFrames;
+    private Integer targetFps;
+    private Integer purchasedSeconds;
+
     private Long episodeId;
     private Long shotId;
     private String shotTier;

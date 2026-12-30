@@ -869,7 +869,7 @@ public class VlmContinuityCriticService {
                     input.targetKind(), input.targetId(), input.isVideo(), length, input.width(), input.height(),
                     sheet, frames, input.referenceAnchorImages(), input.promptSpec(), instructions,
                     audio ? wav(source, start, length, files) : null, samples,
-                    compiled == null ? List.of() : compiled.constraints(), input.plan(), start));
+                    compiled == null ? List.of() : compiled.constraints(), input.plan(), start), actor.userId());
             windows.add(evaluation);
             ranges.add(Map.of("start", start, "end", start + length, "checks", evaluation.signalMetrics()));
             if (lastWindow) {

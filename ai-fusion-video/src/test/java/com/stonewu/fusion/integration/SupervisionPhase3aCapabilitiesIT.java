@@ -145,7 +145,7 @@ class SupervisionPhase3aCapabilitiesIT {
         Project foreignProject = createProject(user.getId(), "Phase 3A 跨项目隔离");
 
         var mcpCred = mcpCredentials.issue(projectId.toString(), actor, "phase3a-rw", McpProjectCredentials.READ_WRITE, 3600);
-        String mcpToken = mcpCred.token();
+        String projectCredential = mcpCred.token();
 
         Asset lin = Asset.builder().userId(user.getId()).projectId(projectId).type("character").name("林舟")
                 .ownerType(1).ownerId(user.getId()).version(0).build();
@@ -309,7 +309,13 @@ class SupervisionPhase3aCapabilitiesIT {
                 "subtitleTheme", "COMIC_CHARACTER_BADGE")).statusCode()).isEqualTo(200);
 
         String delivery = "/api/supervision/projects/" + projectId + "/delivery/" + sbEp.getId();
-        var ticket = objectMapper.readTree(postJson(delivery + "/freeze", jwt, Map.of()).body()).required("data");
+        var freeze = objectMapper.readTree(postJson(delivery + "/freeze", jwt, Map.of()).body()).required("data");
+        var proof = freeze.required("evidence");
+        String decide = "/api/supervision/projects/" + projectId + "/decisions/" + freeze.required("id").asText() + "/decide";
+        var ticket = objectMapper.readTree(postJson(decide, jwt, Map.of("action", "freezeDelivery",
+                "expectedVersion", freeze.required("version"), "targetVersion", proof.required("targetVersion"),
+                "dependencyDigest", proof.required("dependencyDigest"))).body()).at("/data/evidence");
+        assertThat(ticket.required("snapshotDigest")).isEqualTo(proof.required("dependencyDigest"));
         assertThat(postJson(delivery + "/sign", jwt, Map.of(
                 "deliverySnapshotId", ticket.required("deliverySnapshotId").asLong(),
                 "snapshotDigest", ticket.required("snapshotDigest").asText())).statusCode()).isEqualTo(200);
@@ -325,13 +331,13 @@ class SupervisionPhase3aCapabilitiesIT {
         assertThat(masterJob.path("qcPassed").asBoolean()).isTrue();
 
         // 6. 验证 Fusion MCP JSON-RPC 暴露完整 65 个工具（50 + 15）并可真实调用 Phase 3A 工具
-        JsonNode listResp = callMcp(mcpToken, "tools/list", Map.of());
+        JsonNode listResp = callMcp(projectCredential, "tools/list", Map.of());
         assertThat(listResp.path("tools").findValuesAsText("name")).contains(
                 "fusion_narrative_gate_evaluate",
                 "fusion_stage_blocking_validate_scene",
                 "fusion_soundscape_cue_search",
                 "fusion_episode_master_render");
-        JsonNode cueSearch = callMcp(mcpToken, "tools/call", Map.of(
+        JsonNode cueSearch = callMcp(projectCredential, "tools/call", Map.of(
                 "name", "fusion_soundscape_cue_search",
                 "arguments", Map.of("projectId", projectId.toString(), "category", "BGM")));
         assertThat(cueSearch.path("isError").asBoolean()).isFalse();
@@ -394,20 +400,26 @@ class SupervisionPhase3aCapabilitiesIT {
                 ResourceCommandContext.user(actor, null)).id();
     }
 
+    private String bearer(String value) {
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(value);
+        return headers.getFirst(HttpHeaders.AUTHORIZATION);
+    }
+
     private HttpResponse<String> postJson(String path, String jwt, Map<String, Object> body) throws Exception {
         HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + port + path))
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwt)
+                .header(HttpHeaders.AUTHORIZATION, bearer(jwt))
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
                 .build();
         return http.send(req, HttpResponse.BodyHandlers.ofString());
     }
 
-    private JsonNode callMcp(String mcpToken, String method, Map<String, Object> params) throws Exception {
+    private JsonNode callMcp(String projectCredential, String method, Map<String, Object> params) throws Exception {
         HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + port + McpProjectSecurity.ENDPOINT))
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + mcpToken)
+                .header(HttpHeaders.AUTHORIZATION, bearer(projectCredential))
                 .header(HttpHeaders.ACCEPT, "application/json, text/event-stream")
                 .header("MCP-Protocol-Version", "2025-06-18")
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)

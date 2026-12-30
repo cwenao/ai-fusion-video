@@ -1,5 +1,11 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.ai.ProviderAuthorization;
+import com.stonewu.fusion.security.SecurityUtils;
+import java.io.IOException;
+import cn.hutool.core.util.StrUtil;
+import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
+import java.util.UUID;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
@@ -44,15 +50,18 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
     @Autowired
     @Lazy
     private ShotExecutionCompiler compiler;
+    @Autowired
+    @Lazy
+    private ChargeLedgerService billing;
     private final ObjectMapper objectMapper;
     private final String endpoint;
-    private final String apiKey;
+    private final ApiConfig configuredChannel;
     private final String model;
     private final ApiConfigService configs;
     private final AiModelMapper models;
     private final OutboundPolicy policy;
 
-    private record Channel(ApiConfig config, String url, String model) {
+    private record Channel(ApiConfig config, String url, String model, AiModel selected) {
     }
 
     public String evaluationVersion() {
@@ -79,14 +88,13 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                     }
                     base += "/chat/completions";
                 }
-                return new Channel(config, base, candidate.getCode());
+                return new Channel(config, base, candidate.getCode(), candidate);
             }
         }
-        if (endpoint.isBlank() || apiKey.isBlank()) {
+        if (endpoint.isBlank() || configuredChannel.getApiKey().isBlank()) {
             return null;
         }
-        return new Channel(ApiConfig.builder().apiKey(apiKey).apiUrl(endpoint).outboundPolicy(policy).build(),
-                endpoint, model);
+        return new Channel(configuredChannel, endpoint, model, null);
     }
 
     public OpenAiCompatibleVisionProvider(
@@ -96,7 +104,8 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
             @Value("${app.supervision.vlm.model:gemini-2.5-flash}") String model) {
         this.objectMapper = objectMapper;
         this.endpoint = endpoint == null ? "" : endpoint.trim();
-        this.apiKey = apiKey == null ? "" : apiKey.trim();
+        this.configuredChannel = ApiConfig.builder().apiUrl(this.endpoint).outboundPolicy(policy)
+                .apiKey(StrUtil.trimToEmpty(apiKey)).build();
         this.model = model == null || model.isBlank() ? "gemini-2.5-flash" : model.trim();
         this.models = models;
         this.configs = configs;
@@ -115,6 +124,10 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
 
     @Override
     public VisionEvaluation evaluate(VisionEvaluationInput input) {
+        return evaluate(input, null);
+    }
+
+    public VisionEvaluation evaluate(VisionEvaluationInput input, Long actor) {
         MediaIoBoundary.requireOutsideTransaction();
         var selected = channel();
         if (selected == null) {
@@ -163,15 +176,31 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                     Map.of("role", "user", "content", contentParts)));
 
             Request request = new Request.Builder().url(selected.url())
-                    .header("Authorization", "Bearer " + selected.config().getApiKey())
+                    .header("Authorization", ProviderAuthorization.bearer(selected.config()))
                     .post(RequestBody.create(objectMapper.writeValueAsBytes(body), MediaType.get("application/json")))
                     .build();
             JsonNode root;
+            String submissionKey = "vlm:" + UUID.randomUUID();
+            if (selected.selected() != null) {
+                billing.beginInference(input.projectId(), submissionKey, "vision:" + input.targetKind() + ":" + input.targetId(),
+                        "VLM", selected.selected(), actor == null ? SecurityUtils.requireCurrentUserId() : actor);
+                request = request.newBuilder().header("X-Fusion-Submission-Key", submissionKey).build();
+            }
             try (var response = client.newCall(request).execute()) {
                 if (!response.isSuccessful() || response.body() == null) {
                     throw new IllegalStateException("视觉预审请求失败");
                 }
                 root = objectMapper.readTree(response.body().byteStream());
+                if (selected.selected() != null) {
+                    var usage = root.path("usage");
+                    billing.inferenceResult(submissionKey, root.path("id").asText(response.header("x-request-id")), usage,
+                            usage.path("prompt_tokens").asLong(-1), usage.path("completion_tokens").asLong(-1));
+                }
+            } catch (IOException | RuntimeException failure) {
+                if (selected.selected() != null) {
+                    billing.freezeUnknown(submissionKey);
+                }
+                throw failure;
             }
             String content = root.at("/choices/0/message/content").asText("");
             JsonNode parsed = objectMapper.readTree(content);

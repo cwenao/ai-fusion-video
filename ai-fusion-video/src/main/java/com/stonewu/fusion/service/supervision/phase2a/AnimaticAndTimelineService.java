@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
+import com.stonewu.fusion.service.supervision.ShotFrames;
+import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
 import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.media.model.MediaKind;
@@ -92,6 +95,9 @@ public class AnimaticAndTimelineService {
     };
     private static final TypeReference<List<TimecodeEntry>> TIMECODE_LIST = new TypeReference<>() {
     };
+
+    @Autowired
+    private ShotTierRoutingPlanMapper routes;
 
     private final VoiceCastBindingMapper voiceCastMapper;
     private final VoiceDialogueAudioMapper dialogueAudioMapper;
@@ -1195,7 +1201,7 @@ public class AnimaticAndTimelineService {
                         mediaHelper.runFfmpeg(List.of(
                                 "-ss", String.format(Locale.ROOT, "%.3f", trimIn),
                                 "-i", src.toAbsolutePath().toString(),
-                                "-t", String.format(Locale.ROOT, "%.3f", clipDur),
+                                "-frames:v", Integer.toString(ShotFrames.of(clipDur, fps).frames()),
                                 "-an",
                                 "-vf", vf,
                                 "-c:v", "libx264",
@@ -1442,9 +1448,16 @@ public class AnimaticAndTimelineService {
             double dur = shot.getDuration() != null && shot.getDuration().doubleValue() > 0.2
                     ? shot.getDuration().doubleValue()
                     : (audio != null ? audio.getMeasuredDurationSec().doubleValue() : 3.0);
-            String mediaId = extractFirstManagedId(shot.getFirstFrameImageUrl(), shot.getImageUrl(),
-                    shot.getGeneratedImageUrl(), shot.getGeneratedVideoUrl(), shot.getVideoUrl());
-            String mediaKind = (shot.getGeneratedVideoUrl() != null && MediaReference.managed(shot.getGeneratedVideoUrl()))
+            var route = routes.selectOne(Wrappers.<ShotTierRoutingPlanEntity>lambdaQuery()
+                    .eq(ShotTierRoutingPlanEntity::getProjectId, projectId)
+                    .eq(ShotTierRoutingPlanEntity::getShotId, shot.getId()));
+            if (route != null && route.getTargetFrames() != null && shot.getVersion().equals(route.getTargetVersion())) {
+                var target = new ShotFrames(route.getTargetFrames(), route.getTargetFps());
+                dur = (double) target.frames() / target.fps();
+            }
+            String mediaId = extractFirstManagedId(shot.getGeneratedVideoUrl(), shot.getVideoUrl(),
+                    shot.getFirstFrameImageUrl(), shot.getImageUrl(), shot.getGeneratedImageUrl());
+            String mediaKind = MediaReference.managed(shot.getGeneratedVideoUrl()) || MediaReference.managed(shot.getVideoUrl())
                     ? "VIDEO" : "IMAGE";
             String transitionMode = incomingLink == null ? "SCENE_HARD_CUT" : incomingLink.getTransitionLinkMode();
 

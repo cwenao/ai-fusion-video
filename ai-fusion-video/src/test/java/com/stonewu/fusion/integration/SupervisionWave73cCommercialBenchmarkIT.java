@@ -38,9 +38,9 @@ class SupervisionWave73cCommercialBenchmarkIT extends Wave72cCommercialSupport {
         for (int index = 0; index < 35; index++) {
             for (boolean video : new boolean[]{true, false}) {
                 String intent = (video ? "video-" : "image-") + index;
-                String token = mcpCredentials.issue("all", new CanvasActor(actorId, null), intent,
+                String credentialValue = mcpCredentials.issue("all", new CanvasActor(actorId, null), intent,
                         McpProjectCredentials.READ_WRITE, 3600).token();
-                try (var client = new Wave71bClient.Jdk(port, token)) {
+                try (var client = new Wave71bClient.Jdk(port, credentialValue)) {
                     var j = new Wave71bJourney(client);
                     String key = submit(j, intent, video);
                     // 回单由订单序号和模态决定，不引用动态预占价格。
@@ -58,7 +58,23 @@ class SupervisionWave73cCommercialBenchmarkIT extends Wave72cCommercialSupport {
                         assertThat(charges.find(key).getStatus()).isEqualTo("SETTLED");
                         audit(key, video ? "VIDEO" : "IMAGE", actual, row.getQuoteUpperBound());
                     }
-                    assertThat(budgets.getBudgetStatus(row.getProjectId()).consumedUnits()).isEqualTo(actual);
+                    // 视频编排的模型调用另有预占，既不能漏计，也不能混入已实扣的媒体款。
+                    var inference = charges.recent(row.getProjectId(), null).stream()
+                            .filter(order -> !key.equals(order.getSubmissionKey())).toList();
+                    if (video) {
+                        assertThat(inference).isNotEmpty();
+                    } else {
+                        assertThat(inference).isEmpty();
+                    }
+                    assertThat(inference).allSatisfy(order -> {
+                        assertThat(order.getModality()).isEqualTo("LLM");
+                        assertThat(order.getStatus()).isEqualTo(ChargeLedgerService.ACCRUED);
+                        assertThat(order.getActualUnits()).isNull();
+                        assertThat(order.getAccruedUnits()).isOne();
+                        assertThat(order.getProviderRequestId()).isNotBlank();
+                    });
+                    assertThat(budgets.getBudgetStatus(row.getProjectId()).consumedUnits())
+                            .isEqualTo(actual + inference.size());
                 }
             }
         }

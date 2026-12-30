@@ -165,7 +165,8 @@ public class BudgetObservabilityService {
     private ProjectBudgetEntity initial(Long projectId) {
         return ProjectBudgetEntity.builder()
                 .projectId(projectId)
-                .maxComputeUnits(1000)
+                .maxComputeUnits(20000)
+                .audioQuoteUpperBound(20)
                 .warningThresholdPct(80)
                 .consumedUnits(0)
                 .imageUnitCost(DEFAULT_IMAGE_COST)
@@ -304,7 +305,7 @@ public class BudgetObservabilityService {
         int required = Math.multiplyExact(safeCount, unitCost);
         charges.requireGlobalCapacity(required);
         int consumed = budget.getConsumedUnits() == null ? 0 : budget.getConsumedUnits();
-        int maxUnits = budget.getMaxComputeUnits() == null ? 1000 : budget.getMaxComputeUnits();
+        int maxUnits = budget.getMaxComputeUnits() == null ? 20000 : budget.getMaxComputeUnits();
         boolean hardStop = budget.getHardStopEnabled() == null || budget.getHardStopEnabled() == 1;
 
         if (hardStop && (long) consumed + required > maxUnits) {

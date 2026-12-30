@@ -51,7 +51,7 @@ class NarrativeAndApprovalBoundaryTest extends Wave71aSupport {
         var blocked = call("self_heal", fields);
         assertThat(blocked.at("/data/status").asText()).as(blocked.path("error").toString()).isEqualTo("TIER_BLOCKED");
         var charges = labelContext.getBean(ChargeLedgerService.class);
-        charges.reserve(new Intent(f.project(), run, 1L, "full", "other", "VIDEO", 1000, owner.getId()), null);
+        charges.reserve(new Intent(f.project(), run, 1L, "full", "other", "VIDEO", 20000, owner.getId()), null);
         fields.put("requestId", "repair2");
         fields.put("modelTiers", List.of("A_CORE"));
         assertThat(call("self_heal", fields).at("/error/code").asText()).isEqualTo("BUDGET_EXCEEDED");

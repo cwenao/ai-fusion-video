@@ -49,7 +49,7 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Su
     @Test
     void realRecheckReplacesDegradedProjectionWithoutLosingHistoricalEvidenceOrLeakingLabels() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.30");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.31");
         String video = video(3);
         var shot = shot(f, 1, video);
         var req = new MediaPrecheckService.PrecheckRequest(f.project(), "shot", shot.getId(), video,

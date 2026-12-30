@@ -137,6 +137,8 @@ class SupervisionWave62aAutonomyKernelIT extends SupervisionPhase5IntegrationSup
         owner = user();
         fixture = fixture(owner, 1);
         project = fixture.project();
+        // 固定旧项目额度，验证退费与分支不能突破已配置的 1000 单元。
+        budgets.updateBudgetConfig(project, 1000, null, null, null, true, null);
         principal = new ExecutionPrincipal(owner.getId(), null, "credential-1");
         var created = runtime.createOrGetRun(project, new ProductionRunRuntimeService.CreateOrGetRunRequest(
                 "first", "E01", "director", "reviewer"), owner.getId());
@@ -451,7 +453,7 @@ class SupervisionWave62aAutonomyKernelIT extends SupervisionPhase5IntegrationSup
             assertThat(freeze.get(10, TimeUnit.SECONDS).budgetPoolId())
                     .isEqualTo(reserve.get(10, TimeUnit.SECONDS).getBudgetPoolId());
         }
-        assertThat(budgets.getBudgetStatus(project).remainingUnits()).isEqualTo(950);
+        assertThat(budgets.getBudgetStatus(project).remainingUnits()).isEqualTo(19950);
     }
 
     @ParameterizedTest

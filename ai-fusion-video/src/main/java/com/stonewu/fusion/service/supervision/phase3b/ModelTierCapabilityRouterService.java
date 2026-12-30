@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.ShotFrames;
 import com.stonewu.fusion.service.supervision.kernel.AuthoritativePricingService;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -216,7 +217,12 @@ public class ModelTierCapabilityRouterService {
             Integer priorAlpha,
             Integer priorBeta,
             String fallbackModelCode,
-            Boolean enabled) {
+            Boolean enabled, List<Integer> supportedSeconds) {
+        public ModelProfileUpsertRequest(String code, String mode, String dialect, String name,
+                                         BigDecimal min, BigDecimal max, BigDecimal cost, Integer alpha,
+                                         Integer beta, String fallback, Boolean enabled) {
+            this(code, mode, dialect, name, min, max, cost, alpha, beta, fallback, enabled, null);
+        }
     }
 
     public record ModelProfileView(
@@ -237,6 +243,7 @@ public class ModelTierCapabilityRouterService {
             BigDecimal smoothedWinRate,
             String fallbackModelCode,
             boolean enabled,
+            List<Integer> supportedSeconds,
             LocalDateTime updateTime) {
     }
 
@@ -365,6 +372,9 @@ public class ModelTierCapabilityRouterService {
         }
         LocalDateTime now = LocalDateTime.now();
 
+        if (req.supportedSeconds() != null) {
+            new ShotFrames(1, 24).purchase(req.supportedSeconds());
+        }
         ModelCapabilityProfileEntity existing = profileMapper.selectByKeyForUpdate(projectId, modelCode, mode);
         if (existing == null) {
             ModelCapabilityProfileEntity created = ModelCapabilityProfileEntity.builder()
@@ -373,6 +383,7 @@ public class ModelTierCapabilityRouterService {
                     .generationMode(mode)
                     .dialectFamily(dialect)
                     .displayName(trimToNull(req.displayName()))
+                    .supportedSecondsJson(req.supportedSeconds() == null ? null : json.write(req.supportedSeconds()))
                     .minDurationSec(scale2(minDur))
                     .maxDurationSec(scale2(maxDur))
                     .costUnitsPerSec(scale3(cost))
@@ -406,6 +417,9 @@ public class ModelTierCapabilityRouterService {
         }
         existing.setDialectFamily(dialect);
         existing.setDisplayName(trimToNull(req.displayName()));
+        if (req.supportedSeconds() != null) {
+            existing.setSupportedSecondsJson(json.write(req.supportedSeconds()));
+        }
         existing.setMinDurationSec(scale2(minDur));
         existing.setMaxDurationSec(scale2(maxDur));
         existing.setCostUnitsPerSec(scale3(cost));
@@ -554,10 +568,10 @@ public class ModelTierCapabilityRouterService {
         Map<String, Object> refBindings = buildReferenceBindings(
                 firstFrameId, lastFrameId, sceneMediaId, req.subjectMediaIds());
         if (stageFirstKeyframeId != null && !stageFirstKeyframeId.isBlank()) {
-            refBindings.put("firstKeyframeMediaId", stageFirstKeyframeId);
+            refBindings.put("firstKeyframeMediaId", ShotFrames.anchor(firstFrameId, stageFirstKeyframeId, true));
         }
         if (stageLastKeyframeId != null && !stageLastKeyframeId.isBlank()) {
-            refBindings.put("lastKeyframeMediaId", stageLastKeyframeId);
+            refBindings.put("lastKeyframeMediaId", ShotFrames.anchor(lastFrameId, stageLastKeyframeId, false));
         }
         if (!linkedBeatTypes.isEmpty()) {
             refBindings.put("linkedNarrativeBeatTypes", linkedBeatTypes);
@@ -1152,6 +1166,7 @@ public class ModelTierCapabilityRouterService {
                     .generationMode(generationMode)
                     .dialectFamily(base == null ? "STRUCTURED_8SLOT_H3" : base.getDialectFamily())
                     .displayName(base == null ? modelCode : base.getDisplayName())
+                    .supportedSecondsJson(base == null ? null : base.getSupportedSecondsJson())
                     .minDurationSec(base == null ? BigDecimal.valueOf(1.50) : base.getMinDurationSec())
                     .maxDurationSec(base == null ? BigDecimal.valueOf(6.00) : base.getMaxDurationSec())
                     .costUnitsPerSec(base == null ? AuthoritativePricingService.VIDEO_SECOND : base.getCostUnitsPerSec())
@@ -1172,6 +1187,7 @@ public class ModelTierCapabilityRouterService {
                         .generationMode(generationMode)
                         .dialectFamily(base == null ? "STRUCTURED_8SLOT_H3" : base.getDialectFamily())
                         .displayName(base == null ? modelCode : base.getDisplayName())
+                    .supportedSecondsJson(base == null ? null : base.getSupportedSecondsJson())
                         .minDurationSec(base == null ? BigDecimal.valueOf(1.50) : base.getMinDurationSec())
                         .maxDurationSec(base == null ? BigDecimal.valueOf(6.00) : base.getMaxDurationSec())
                         .costUnitsPerSec(base == null ? AuthoritativePricingService.VIDEO_SECOND : base.getCostUnitsPerSec())
@@ -1319,7 +1335,18 @@ public class ModelTierCapabilityRouterService {
         plan.setPurpose(ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name());
         plan.setTargetVersion(shot.getVersion());
         var quote = new LinkedHashMap<String, Object>();
-        quote.put("duration", seconds);
+        var target = ShotFrames.of(seconds, 24);
+        var supported = model.getSupportedSecondsJson() == null ? ShotFrames.defaults(model.getModelCode())
+                : List.of(json.read(model.getSupportedSecondsJson(), Integer[].class));
+        int purchased = "STATIC_25D_MOTION".equals(model.getGenerationMode())
+                ? (int) Math.ceil(seconds) : target.purchase(supported);
+        plan.setTargetFrames(target.frames());
+        plan.setTargetFps(target.fps());
+        plan.setPurchasedSeconds(purchased);
+        quote.put("targetFrames", target.frames());
+        quote.put("targetFps", target.fps());
+        quote.put("purchasedSeconds", purchased);
+        quote.put("duration", (double) target.frames() / target.fps());
         quote.put("unitPrice", model.getCostUnitsPerSec());
         quote.put("estimatedUnits", plan.getEstimatedComputeUnits());
         quote.put("branches", plan.getTournamentBranchCount());
@@ -1344,7 +1371,7 @@ public class ModelTierCapabilityRouterService {
             var selected = policy.video(plan.getProjectId(), plan.getSelectedModelCode())
                     .orElseThrow(() -> SupervisionException.invalid("请重新核对路由授权"));
             BigDecimal base = model.getCostUnitsPerSec();
-            BigDecimal quantity = BigDecimal.valueOf(seconds)
+            BigDecimal quantity = BigDecimal.valueOf(purchased)
                     .multiply(BigDecimal.valueOf(Math.max(1, plan.getTournamentBranchCount())));
             var resolved = pricing.quote(selected, "VIDEO", "second", base, quantity);
             quote.put("baseUnitPrice", base);
@@ -1700,6 +1727,8 @@ public class ModelTierCapabilityRouterService {
                 e.getSmoothedWinRate() == null ? BigDecimal.ZERO : e.getSmoothedWinRate(),
                 e.getFallbackModelCode(),
                 e.getEnabled() != null && e.getEnabled() == 1,
+                e.getSupportedSecondsJson() == null ? ShotFrames.defaults(e.getModelCode())
+                        : List.of(json.read(e.getSupportedSecondsJson(), Integer[].class)),
                 e.getUpdateTime());
     }
 

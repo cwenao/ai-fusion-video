@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import java.util.Map;
+import java.math.BigDecimal;
+import java.util.LinkedHashMap;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.service.generation.transport.GenerationHttpClients;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.kernel.ProviderBilling;
@@ -80,17 +84,28 @@ public class AudioTaskRunner {
             return new AudioTaskData.Received("normalized", json.write(response));
         }
         boolean backup = DialogueTtsProvider.backup(api);
-        DialogueTtsProvider provider = backup ? new OpenAiCompatibleDialogueTtsProvider(json)
+        boolean minimax = DialogueTtsProvider.minimax(api, model);
+        DialogueTtsProvider provider = minimax ? new MiniMaxDialogueTtsProvider(json)
+                : backup ? new OpenAiCompatibleDialogueTtsProvider(json)
                 : new GoogleDialogueTtsProvider(google);
         var call = provider.prepare(api, model, input, sources, config);
         tasks.acquire(task, input);
         begin(task, input);
         boolean billable = task.getProjectId() != null && config.getBool("submissionBilling", false)
-                && (backup || google.developerApi(api));
+                && (minimax || backup || google.developerApi(api));
         try {
-            var response = GenerationHttpClients.scheduled(() -> backup || billable
+            var response = GenerationHttpClients.scheduled(() -> minimax || backup || billable
                     ? ProviderBilling.submit(api, task.getId(), call) : call.get());
             tasks.outcome(task, null);
+            if (task.getProjectId() != null) {
+                var usage = new LinkedHashMap<String, Object>();
+                usage.put("characters", input.text().codePointCount(0, input.text().length()));
+                usage.put("requests", 1);
+                if (response.usageJson() != null) {
+                    usage.put("native", json.read(response.usageJson(), JsonNode.class));
+                }
+                charges.observe(task.getId(), response.requestId(), usage, BigDecimal.ONE);
+            }
             if (billable) {
                 billing.verify(api, config.toString(), task.getId(), false);
             }
@@ -98,6 +113,9 @@ public class AudioTaskRunner {
         } catch (RuntimeException failure) {
             tasks.outcome(task, failure);
             if (task.getProjectId() != null) {
+                if (failure instanceof MiniMaxDialogueTtsProvider.Rejected rejected) {
+                    charges.observe(task.getId(), rejected.trace, Map.of("status_code", rejected.status), null);
+                }
                 billing.verify(api, billable ? config.toString() : null, task.getId(), true);
             }
             throw failure;
@@ -109,7 +127,7 @@ public class AudioTaskRunner {
         var model = json.read(task.getModelSnapshotJson(), AiModel.class);
         var config = capabilities.getMergedModelConfig(model);
         var api = api(task, config);
-        billing.verify(api, DialogueTtsProvider.backup(api) || google.developerApi(api)
+        billing.verify(api, DialogueTtsProvider.minimax(api, model) || DialogueTtsProvider.backup(api) || google.developerApi(api)
                 ? config.toString() : null, task.getId(), true);
     }
 
@@ -128,7 +146,7 @@ public class AudioTaskRunner {
     private ApiConfig api(AudioTask task, JSONObject config) {
         var original = configs.getById(task.getApiConfigId());
         if (original == null || !Integer.valueOf(1).equals(original.getStatus())
-                || !(GoogleModelFamily.googlePlatform(original.getPlatform()) || DialogueTtsProvider.backup(original))) {
+                || !(GoogleModelFamily.googlePlatform(original.getPlatform()) || "minimax".equals(original.getPlatform()) || DialogueTtsProvider.backup(original))) {
             throw new BusinessException("配音渠道已停用，请检查 API 配置");
         }
         var route = json.read(task.getApiRouteJson(), AudioTaskData.Route.class);
@@ -136,7 +154,7 @@ public class AudioTaskRunner {
             throw new BusinessException("任务的 API 配置已变更，请重新发起");
         }
         var target = BeanUtil.copyProperties(original, ApiConfig.class);
-        if (!DialogueTtsProvider.backup(target) && !google.developerApi(target) && config.containsKey("googleLocation")) {
+        if (!"minimax".equals(target.getPlatform()) && !DialogueTtsProvider.backup(target) && !google.developerApi(target) && config.containsKey("googleLocation")) {
             target.setApiUrl(config.getStr("googleLocation"));
         }
         return target;

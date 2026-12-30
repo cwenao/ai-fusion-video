@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import java.util.Map;
 import com.stonewu.fusion.service.supervision.phase5a.ProviderHealthWindow;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,7 +44,52 @@ public class AudioTaskRepository {
     @Autowired
     private ShotExecutionCompiler executionCompiler;
 
+    private final ProjectBudgetMapper budgets;
     private final DialogueAuditions auditions;
+
+    public AudioTask original(long project, long shot, CanvasActor actor) {
+        var task = tasks.selectOne(new LambdaQueryWrapper<AudioTask>()
+                .eq(AudioTask::getProjectId, project).eq(AudioTask::getShotId, shot)
+                .eq(AudioTask::getPurpose, ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name())
+                .orderByDesc(AudioTask::getCreateTime).last("LIMIT 1"));
+        if (task == null || !Objects.equals(task.getUserId(), actor.userId())
+                || !Objects.equals(task.getTeamId(), actor.teamId()) || task.getOutputJson() != null) {
+            throw new SupervisionException(409, "DIALOGUE_RETRY_STALE", "请核对原镜头配音订单", Map.of());
+        }
+        return task;
+    }
+
+    public void bindCast(AudioTask task, ShotExecutionCompiler.Compilation compiled, AudioTaskData.Input input) {
+        task.setVoiceCastId(DialogueAuditions.cast(compiled, input.voice()));
+        task.setEpisodeId(admission.owned(task.getProjectId(), task.getShotId()).getStoryboardEpisodeId());
+    }
+
+    public void validateRetry(AudioTask task, AudioTask original) {
+        var input = json.read(task.getInputJson(), AudioTaskData.Input.class);
+        var old = json.read(original.getInputJson(), AudioTaskData.Input.class);
+        if (!Objects.equals(old.compiledDigest(), input.compiledDigest())
+                || !Objects.equals(task.getEpisodeId(), original.getEpisodeId()) && original.getEpisodeId() != null
+                || !Objects.equals(task.getVoiceCastId(), original.getVoiceCastId()) && original.getVoiceCastId() != null) {
+            throw new BusinessException(409, "镜头或声线已变化，请重新提交");
+        }
+        auditions.bindRetry(task, original, input);
+        task.setMcpCredentialId(original.getMcpCredentialId());
+        auditions.require(task, json.read(task.getInputJson(), AudioTaskData.Input.class));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @CacheEvict(value = "audioGenerationTasks", allEntries = true)
+    public String retry(AudioTask task) {
+        charges.lockDispatch();
+        requireAudition(task, json.read(task.getInputJson(), AudioTaskData.Input.class));
+        insert(task);
+        charges.reserve(charges.audioIntent(task.getProjectId(), task.getId(), "dialogue:" + task.getShotId(),
+                task.getUserId(), task.getProductionRunId(), task.getRunEpoch(),
+                json.read(task.getModelSnapshotJson(), AiModel.class),
+                budgets.ensurePool(task.getProjectId()).getAudioQuoteUpperBound()), null);
+        return task.getId();
+    }
+
     private final ProviderHealthWindow health;
     private final GenerationSnapshots snapshots;
     private final FormalAdmissionService admission;

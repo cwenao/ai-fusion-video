@@ -246,7 +246,7 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
     @Test
     void twelveEpisodesThenTwoPreserveCanonAndBlockEverySeededDrift() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.30");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.31");
         director = jwt(owner);
         channel();
         image = AiModel.builder().name("分镜通道").modelProtocol("openai").apiConfigId(vision.getApiConfigId())

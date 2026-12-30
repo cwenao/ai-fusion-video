@@ -35,6 +35,10 @@ public class AudioTask extends BaseEntity {
     private LocalDateTime deadlineAt;
     private String purpose;
     private Long shotId;
+    private Long voiceCastId;
+    private Long episodeId;
+    private String retryOf;
+    private String sourceVoice;
     private String mcpCredentialId;
     private Integer shotVersion;
     private Long projectId;

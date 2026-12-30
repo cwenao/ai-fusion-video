@@ -62,6 +62,7 @@ final class McpProjectPhase3bSchemas {
                 params.put("priorAlpha", integer(1, 1000));
                 params.put("priorBeta", integer(1, 1000));
                 params.put("fallbackModelCode", SHORT_TOKEN);
+                params.put("supportedSeconds", array(integer(1, 60), 1, 60));
                 params.put("enabled", BOOLEAN);
             }
             case MODEL_PROFILE_LIST, TASTE_CALIBRATION_PACK_GET -> {

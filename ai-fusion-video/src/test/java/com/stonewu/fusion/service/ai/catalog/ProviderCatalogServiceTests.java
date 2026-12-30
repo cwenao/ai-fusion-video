@@ -36,18 +36,19 @@ class ProviderCatalogServiceTests {
         for (String id : List.of("minimax-cn", "minimax-global")) {
             var provider = catalog.require(id);
             assertThat(provider.quickSetup()).isTrue();
-            assertThat(provider.supportedModelTypes()).containsExactly(1, 2, 3);
+            assertThat(provider.supportedModelTypes()).containsExactly(1, 2, 3, 4);
             var result = discovery.discover(ApiConfig.builder().build(), provider);
             assertThat(result.keyVerified()).isFalse();
             assertThat(result.models()).extracting(ProviderModelCandidate::id)
                     .containsExactly("MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-H3-Image",
                             "MiniMax-H3-Image-Highspeed", "MiniMax-H3", "MiniMax-H3-Highspeed",
-                            "MiniMax-H3-Lite", "MiniMax-H3-Max");
+                            "MiniMax-H3-Lite", "MiniMax-H3-Max", "speech-02-hd", "speech-02-turbo");
             assertThat(result.models()).allSatisfy(model -> {
                 String expected = switch (model.modelType()) {
                     case 1 -> provider.textProtocol();
                     case 2 -> provider.imageProtocol();
                     case 3 -> provider.videoProtocol();
+                    case 4 -> "minimax_t2a";
                     default -> throw new AssertionError("模型类型无效");
                 };
                 assertThat(model.modelProtocol()).isEqualTo(expected);

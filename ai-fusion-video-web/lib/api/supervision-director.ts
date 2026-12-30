@@ -1,3 +1,4 @@
+import { decisionBody, type ApprovalEvidence } from "../approval-evidence";
 import { http } from "./client";
 import type { Overview } from "./supervision-phase5b";
 
@@ -165,8 +166,8 @@ export function directorApi(id: number) {
   const base = `/api/supervision/projects/${id}`;
   const get = <T>(path: string) => http.get<never, T>(base + path);
   const post = <T>(path: string, data: object) => http.post<never, T>(base + path, data, { timeout: 180000 });
-  const decide = (decisionId: number, expectedVersion: number, action: string, fields?: object) =>
-    post<{ overrideToken: string | null }>(`/decisions/${decisionId}/decide`, { action, expectedVersion, ...fields });
+  const decide = (decisionId: number, expectedVersion: number, action: string, proof: ApprovalEvidence, fields?: object) =>
+    post<{ overrideToken: string | null; evidence: { snapshotDigest?: string } }>(`/decisions/${decisionId}/decide`, decisionBody(action, expectedVersion, proof, fields));
   const requestOverride = (target: Target) =>
     post<{ id: number; version: number; evidence: { targetVersion: number } }>("/decisions", {
       decisionType: "EXCEPTION_ESCALATION", category: "LOCKED_OVERRIDE",
@@ -193,6 +194,7 @@ export function directorApi(id: number) {
       return get<Snapshot>(`/director/bootstrap?${query}`);
     },
     decide,
+    requestFreeze: (episode: number) => post("/delivery/" + episode + "/freeze", {}),
     history: (id: number) => get<Round[]>(`/self-heal/candidates/shot:${id}/history`),
     preview: (target: Target) => post<ImpactPreview>("/overrides/preview", target),
     confirm: (target: Target, previewDigest: string) =>

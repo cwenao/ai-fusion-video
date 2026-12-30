@@ -13,6 +13,14 @@ public class ChargeReservation {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long projectId;
+    private String providerRequestId;
+    private String rawUsageJson;
+    private String currency;
+    private String rateCardVersion;
+    private String rateCardSnapshotJson;
+    private String billingEvidenceHash;
+    private Integer accruedUnits;
+
     private Long budgetPoolId;
     private Long runId;
     private Long runEpoch;

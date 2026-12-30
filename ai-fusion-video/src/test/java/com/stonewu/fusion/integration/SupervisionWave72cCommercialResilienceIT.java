@@ -30,7 +30,7 @@ class SupervisionWave72cCommercialResilienceIT extends Wave72cCommercialSupport 
     @Test
     void commercialLoop() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.30");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.31");
         operations();
         traffic();
         speechRoutes();
@@ -120,7 +120,8 @@ class SupervisionWave72cCommercialResilienceIT extends Wave72cCommercialSupport 
         assertThat(notify(provider, timestamp, raw + "{}", secret).statusCode()).isEqualTo(400);
         assertThat(notify(provider, timestamp, raw, UUID.randomUUID().toString()).statusCode()).isEqualTo(403);
         assertThat(notify(provider, timestamp - 301, raw, secret).statusCode()).isEqualTo(403);
-        assertThat(charges.find(key).getStatus()).isEqualTo("ACCEPTED");
+        assertThat(charges.find(key).getStatus()).isEqualTo("ACCRUED_PENDING_RECONCILE");
+        assertThat(charges.find(key).getActualUnits()).isNull();
         var accepted = notify(provider, timestamp, raw, secret);
         assertThat(accepted.statusCode()).isEqualTo(200);
         assertThat(mapper.readTree(accepted.body()).required("data").booleanValue()).isTrue();

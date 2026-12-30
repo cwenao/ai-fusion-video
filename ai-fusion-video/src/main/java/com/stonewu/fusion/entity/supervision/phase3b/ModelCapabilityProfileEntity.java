@@ -20,6 +20,8 @@ public class ModelCapabilityProfileEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long projectId;
+    private String supportedSecondsJson;
+
     private String modelCode;
     private String generationMode;
     private String dialectFamily;

@@ -605,6 +605,9 @@ class McpProjectToolSchemas {
                 required(params, required, "targetId", ID);
             }
             case DECISION_SUBMIT -> {
+                params.put("action", choice("freezeDelivery"));
+                params.put("episodeId", ID);
+                params.put("runId", ID);
                 required(params, required, "decisionType", DECISION_TYPE);
                 required(params, required, "category", DECISION_CATEGORY);
                 required(params, required, "title", Map.of("type", "string", "minLength", 1, "maxLength", 255));

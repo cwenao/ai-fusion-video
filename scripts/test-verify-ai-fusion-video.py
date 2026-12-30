@@ -119,13 +119,13 @@ class VerificationTest(unittest.TestCase):
         print(self.run_dir, expected, state.get("plan", {}).get("expansion"), flush=True)
         return result, state
 
-    def fault(self, failed, reason):
+    def fault(self, reason, *failed):
         self.commit()
         result, state = self.result(10, "FAIL")
         self.assertEqual(set(state["plan"]["features"]), IDS)
         self.assertTrue(any(r.startswith(reason) for r in state["plan"]["expansion"]))
-        self.assertEqual([a["id"] for a in result["assertions"] if a["status"] != "PASS"], [failed])
-        self.assertEqual([r["id"] for r in state["results"] if r["status"] == "FAIL"], [failed])
+        self.assertCountEqual([a["id"] for a in result["assertions"] if a["status"] != "PASS"], failed)
+        self.assertCountEqual([r["id"] for r in state["results"] if r["status"] == "FAIL"], failed)
         self.assertNotEqual(state["commands"]["backend"]["exit_code"], 0)
 
     def missing(self, expected, path):
@@ -296,15 +296,16 @@ class InjectedController {
     TeamMemberMapper mapper;
 }
 """)
-        self.fault("architecture-boundaries", "unmapped:")
+        self.fault("unmapped:", "architecture-boundaries")
 
     def test_lost_unknown_charge(self):
         file = self.repo / MAIN / "service/supervision/kernel/ChargeLedgerService.java"
         source = file.read_text()
-        old = 'transition(key, UNKNOWN, "SUBMITTING", "ACCEPTED");'
+        old = 'transition(key, UNKNOWN, "SUBMITTING", "ACCEPTED", ACCRUED);'
         self.assertEqual(source.count(old), 1)
-        file.write_text(source.replace(old, 'transition(key, "RELEASED", "SUBMITTING", "ACCEPTED");'))
-        self.fault("billing-freeze-readonly", "shared:")
+        file.write_text(source.replace(old, old.replace("UNKNOWN", '"RELEASED"')))
+        # 原单防重与配音渠道拒绝后的冻结用例都必须检出错误释放。
+        self.fault("shared:", "billing-freeze-readonly", "tts-voice")
 
     def test_zero_scenarios_denied(self):
         file = self.repo / ".verification/feature-map.json"

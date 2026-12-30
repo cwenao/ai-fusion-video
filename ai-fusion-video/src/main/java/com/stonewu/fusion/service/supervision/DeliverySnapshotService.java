@@ -365,6 +365,17 @@ public class DeliverySnapshotService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ApprovalDependencyDigestService.Evidence previewFreeze(long project, long episode, Long run) {
+        charges.lockForRelease(project);
+        project(project, episode);
+        var prior = latest(project, episode);
+        int next = prior == null ? 1 : prior.getSnapshotVersion() + 1;
+        var row = capture(project, episode, run, next, json.read("null", JsonNode.class), AuditMode.READ_ONLY);
+        return new ApprovalDependencyDigestService.Evidence(ApprovalScope.EPISODE_CUT, next,
+                row.getSnapshotDigest(), row.getShotTargetsJson());
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Ticket freeze(long project, long episode, Long run, Object manifest) {
         charges.lockForRelease(project);
         project(project, episode);

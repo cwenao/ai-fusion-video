@@ -176,7 +176,7 @@ export function ImpactTrial({ projectId, data, query, reload }: PanelProps) {
         <SynchronizedTrial key={current.sessionId} comparison={current}
           disabled={!overview.canManage || busy || version == null || row?.decisionId !== current.decisionId}
           choose={winnerCandidateId => run(async () => {
-            await api.decide(current.decisionId!, version!, "SELECT_WINNER", { winnerCandidateId });
+            await api.decide(current.decisionId!, version!, "SELECT_WINNER", row!, { winnerCandidateId });
             setComparison(await load(current.sessionId));
             await reload();
           })} />

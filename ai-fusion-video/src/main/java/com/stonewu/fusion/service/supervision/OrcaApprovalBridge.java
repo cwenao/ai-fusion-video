@@ -293,6 +293,7 @@ public class OrcaApprovalBridge {
         return switch (row.getCategory()) {
             case "COMPLIANCE_REVIEW", "CSO_REVIEW" -> List.of("APPROVE_COMPLIANCE", "VETO");
             case "DELIVERY_SNAPSHOT" -> List.of("SIGN_DELIVERY");
+            case "FREEZE_DELIVERY" -> List.of("freezeDelivery");
             case "STOP_LOSS" -> List.of("RETURN_TO_SITE");
             case "BUDGET_EXCEEDED" -> row.getRequestedBudgetUnits() == null
                     ? List.of("RETURN_TO_SITE") : List.of("APPROVE_BUDGET_TOPUP", "REJECT_WITH_INSTRUCTIONS");

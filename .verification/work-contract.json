@@ -4,7 +4,7 @@
   "revision": "afv-wave-s2f-v1",
   "domain": "engineering",
   "project": "ai-fusion-video",
-  "goal": "只读验证交付合规、外发、计费防重和项目权限，拒绝架构退化",
+  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线",
   "scope": {
     "allow": [
       ".verification/**",
@@ -15,7 +15,10 @@
       "ai-fusion-video/src/main/**",
       ".github/workflows/docker-publish.yml",
       "**/SOUL.md",
-      "生产计费、合规、外发和权限变更"
+      "生产计费、合规、外发和权限变更",
+      ".github/**",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/ComplianceSignOffGate.java",
+      "生产写入、真实付费、外发、合规规则变更、推送及部署"
     ]
   },
   "acceptance": [
@@ -102,6 +105,48 @@
       "expect": "前端类型检查通过",
       "required": false,
       "read_only_cross_boundary": true
+    },
+    {
+      "id": "billing-dual",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "原生用量乘锁价只能为 ACCRUED_PENDING_RECONCILE，扣费回执或全量核销才能 SETTLED，permit-unknown-freeze/v1 未知单冻结禁止双扣",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "approval-cas",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "freezeDelivery 与审批逐项 CAS 拒绝过期证据，Agent 代签和角色伪造均返回 403",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "health-readonly",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "大健康 BioFood-CSO 独立复签与 GB45438 红线跨边界只读核验，不能放宽合规与外发",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "tts-voice",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "声线审批跨镜复用，换版本换语言阻断，未批准等效声线禁止换路",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "frame-contract",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "84 帧按 24fps 购买 4 秒裁回 84 帧，冲突首帧拒绝",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "cjk-check",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "缺失真实中文字体禁止启动，JVM 收到 JAVA_OPTS",
+      "required": true,
+      "read_only_cross_boundary": true
     }
   ],
   "delivery": {
@@ -126,6 +171,8 @@
   },
   "invariants": [
     "T0_shadow，仅在临时副本和独占测试容器中运行",
-    "禁止生产写入、推送和部署"
+    "禁止生产写入、推送和部署",
+    "禁止删除生产源码，新增物理表为零，既有 213 工具与 enc:v1: 兼容",
+    "审批人由服务端认证，禁止代签，独立复签和 GB45438 不可降级"
   ]
 }

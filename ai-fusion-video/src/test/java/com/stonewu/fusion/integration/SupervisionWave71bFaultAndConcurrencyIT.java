@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.ai.ProviderAuthorization;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -129,7 +130,8 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
     private long sse(long project, long after, boolean header) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/projects/" + project
                 + "/supervision/phase2b/events/stream?afterCursor=" + (header ? 0 : after)))
-                .header("Authorization", "Bearer " + administrator).timeout(Duration.ofSeconds(10));
+                .header("Authorization", ProviderAuthorization.bearer(ApiConfig.builder().apiKey(administrator).build()))
+                .timeout(Duration.ofSeconds(10));
         if (header) {
             request.header("Last-Event-ID", Long.toString(after));
         }
@@ -298,7 +300,8 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
             var terminal = j.event("MEDIA_GENERATION_TERMINAL");
             String submission = terminal.required("submissionKey").asText();
             var bill = new Bill("order-" + job, 3, "CHARGED");
-            assertThat(charges.find(job).getStatus()).isEqualTo("ACCEPTED");
+            assertThat(charges.find(job).getStatus()).isEqualTo("ACCRUED_PENDING_RECONCILE");
+            assertThat(charges.find(job).getActualUnits()).isNull();
             Callable<String> callback = () -> {
                 transactions.executeWithoutResult(status -> {
                     charges.lockDispatch();
@@ -354,10 +357,10 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
         assertThat(charges.find(job).getStatus()).isEqualTo(ChargeLedgerService.UNKNOWN);
         assertThatThrownBy(() -> charges.reserve(new Intent(project, null, null, key(), "shot:8", "VIDEO", 25, actorId),
                 null)).isInstanceOf(SupervisionException.class);
-        var receipt = new Reconciliation(new Bill("late-" + job, 1100, "CHARGED"), "沙盒回单", "确认迟到实扣");
+        var receipt = new Reconciliation(new Bill("late-" + job, 20100, "CHARGED"), "沙盒回单", "确认迟到实扣");
         restPost(administrator, "/api/projects/" + project + "/supervision/phase2b/charges/" + job + "/reconcile", receipt);
         assertThat(charges.find(job).getLateChargeExceeded()).isTrue();
-        assertThat(budgets.getBudgetStatus(project).consumedUnits()).isEqualTo(1100);
+        assertThat(budgets.getBudgetStatus(project).consumedUnits()).isEqualTo(20100);
         assertThat(audits.selectList(Wrappers.<ChargeReconciliation>lambdaQuery()
                 .eq(ChargeReconciliation::getProjectId, project))).singleElement()
                 .satisfies(row -> assertThat(row.getAuditJson()).contains("BUDGET_EXCEEDED", job));
@@ -395,7 +398,17 @@ class SupervisionWave71bFaultAndConcurrencyIT extends Wave71bSandbox {
             assertThat(videoSubmits.get() - before).isOne();
             assertThat(ledger.selectCount(Wrappers.<ComputeLedgerEntity>lambdaQuery()
                     .eq(ComputeLedgerEntity::getProjectId, Long.valueOf(j.project)))).isEqualTo(1L);
-            assertThat(budgets.getBudgetStatus(Long.valueOf(j.project)).consumedUnits()).isEqualTo(10);
+            // 三种入口共用一次视频单，编排推理的预占独立于视频成本。
+            var ledgerRows = charges.recent(Long.parseLong(j.project), null);
+            assertThat(ledgerRows).filteredOn(order -> "VIDEO".equals(order.getModality()))
+                    .singleElement().satisfies(order -> assertThat(order.getQuoteUpperBound()).isEqualTo(10));
+            var inference = ledgerRows.stream().filter(order -> "LLM".equals(order.getModality())).toList();
+            assertThat(inference).isNotEmpty().allSatisfy(order -> {
+                assertThat(order.getQuoteUpperBound()).isOne();
+                assertThat(order.getActualUnits()).isNull();
+            });
+            assertThat(ledgerRows).hasSize(1 + inference.size());
+            assertThat(budgets.getBudgetStatus(Long.valueOf(j.project)).consumedUnits()).isEqualTo(10 + inference.size());
         }
     }
 

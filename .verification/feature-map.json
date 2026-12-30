@@ -34,7 +34,22 @@
     "scripts/verify-ai-fusion-video",
     "scripts/test-verify-ai-fusion-video.py",
     ".github/workflows/ci-verify.yml",
-    "ai-fusion-video/src/test/java/com/stonewu/fusion/architecture/ArchitectureBoundaryTest.java"
+    "ai-fusion-video/src/test/java/com/stonewu/fusion/architecture/ArchitectureBoundaryTest.java",
+    "ai-fusion-video/Dockerfile",
+    "ai-fusion-video/src/test/**",
+    "ai-fusion-video/src/main/resources/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/config/CjkFontHealth.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/controller/supervision/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/generation/AudioTask.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/supervision/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/ai/ProviderAuthorization.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/ai/agentscope/message/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/ai/run/model/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/generation/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProject*Supervision.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/**",
+    "ai-fusion-video-web/**",
+    "dev-docs/3-completed/**"
   ],
   "always": {
     "architecture-boundaries": "ArchitectureBoundaryTest",
@@ -53,7 +68,9 @@
       "assertions": {
         "signoff-snapshot-approval": "CrossProjectSignOffContractIT",
         "signoff-stale-replay": "SubstrateV1ProductionWiringIT",
-        "substrate-conformance": "SubstrateV1ConformanceTest"
+        "substrate-conformance": "SubstrateV1ConformanceTest",
+        "approval-cas": "Wave8ApprovalIT",
+        "health-readonly": "SupervisionWave72bCommercialComplianceIT"
       }
     },
     {
@@ -66,7 +83,11 @@
       ],
       "assertions": {
         "billing-freeze-readonly": "SupervisionWave71aProtocolAndIntentLedgerIT#unknownOutcomeFreezesBothLedgersAndNeverPostsTwice",
-        "substrate-conformance": "SubstrateV1ConformanceTest"
+        "substrate-conformance": "SubstrateV1ConformanceTest",
+        "billing-dual": "Wave8BillingIT",
+        "tts-voice": "Wave8VoiceIT",
+        "frame-contract": "Wave8FrameTests",
+        "cjk-check": "CjkFontTests"
       }
     },
     {
