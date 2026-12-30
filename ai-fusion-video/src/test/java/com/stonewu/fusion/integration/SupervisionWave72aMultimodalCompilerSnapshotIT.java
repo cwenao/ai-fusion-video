@@ -1,5 +1,8 @@
 package com.stonewu.fusion.integration;
 
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
+import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
 import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import com.stonewu.fusion.entity.supervision.director.RepresentativeTrial;
 import com.stonewu.fusion.mapper.supervision.director.RepresentativeTrialMapper;
@@ -47,6 +50,9 @@ import static org.awaitility.Awaitility.await;
 import static org.assertj.core.api.Assertions.*;
 
 class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Support {
+    @MockitoSpyBean AsrTranscriptVerifier speech;
+    @MockitoSpyBean SubtitleOcrVerifier captions;
+
     @Test
     void realRecheckReplacesDegradedProjectionWithoutLosingHistoricalEvidenceOrLeakingLabels() throws Exception {
         flyway.validate();
@@ -442,6 +448,7 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Su
         assertThatThrownBy(this::render).isInstanceOf(DeliverySnapshotService.Stale.class);
         assertThat(frozen.selectById(first.deliverySnapshotId()).getStatus()).isEqualTo("INVALIDATED");
         var second = sign();
+        RenderAwait.recognizeFixture(speech, captions, "改过的原文");
         var output = render();
         assertThat(output.masteredVideoMediaId()).isNotBlank();
         assertThat(frozen.selectById(second.deliverySnapshotId()).getStatus()).isEqualTo("DELIVERED");

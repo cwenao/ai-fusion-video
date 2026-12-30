@@ -216,7 +216,12 @@
         "scripts/test-verify-milestone-b-season.py",
         "scripts/verify-milestone-b-season.py",
         "ai-fusion-video/src/main/java/com/stonewu/fusion/controller/supervision/SupervisionController.java",
-        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionPhase5bCapabilitiesIT.java"
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionPhase5bCapabilitiesIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/RenderAwait.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave63bPairedBenchmarkIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave72aMultimodalCompilerSnapshotIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave73cCommercialBenchmarkIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave71bDelivery.java"
       ],
       "assertions": {
         "all-dialects": "DialectGuardTests",

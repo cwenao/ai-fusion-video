@@ -1,5 +1,8 @@
 package com.stonewu.fusion.integration;
 
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
+import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.supervision.BusinessIntent;
 import com.stonewu.fusion.mapper.supervision.BusinessIntentMapper;
@@ -22,6 +25,9 @@ import java.util.TreeMap;
 import static org.assertj.core.api.Assertions.*;
 
 class SupervisionWave73cCommercialBenchmarkIT extends Wave72cCommercialSupport {
+    @MockitoSpyBean AsrTranscriptVerifier speech;
+    @MockitoSpyBean SubtitleOcrVerifier captions;
+
     @Autowired ProviderBilling billing;
     @Autowired BusinessIntentMapper intents;
     @Autowired DeliverySnapshotService delivery;
@@ -111,6 +117,7 @@ class SupervisionWave73cCommercialBenchmarkIT extends Wave72cCommercialSupport {
         long episode = Long.parseLong(j.episode);
         long run = Long.parseLong(j.run);
         reviewDelivery(j.project, j.episode, j.run);
+        RenderAwait.recognizeFixture(speech, captions, "再见");
         String media = publishMaster(j.project, j.episode, j.write("episode_master_render", Map.of("episodeId", j.episode, "width", 640, "height", 360,
                 "fps", 24)).required("job")).required("masteredVideoMediaId").asText();
         assertThat(media).isNotBlank();
