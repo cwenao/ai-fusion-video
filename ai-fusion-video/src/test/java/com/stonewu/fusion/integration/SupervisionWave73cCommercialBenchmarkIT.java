@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import java.time.Duration;
+import org.awaitility.Awaitility;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
 import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
@@ -65,22 +67,25 @@ class SupervisionWave73cCommercialBenchmarkIT extends Wave72cCommercialSupport {
                         audit(key, video ? "VIDEO" : "IMAGE", actual, row.getQuoteUpperBound());
                     }
                     // 视频编排的模型调用另有预占，既不能漏计，也不能混入已实扣的媒体款。
-                    var inference = charges.recent(row.getProjectId(), null).stream()
-                            .filter(order -> !key.equals(order.getSubmissionKey())).toList();
-                    if (video) {
-                        assertThat(inference).isNotEmpty();
-                    } else {
-                        assertThat(inference).isEmpty();
-                    }
-                    assertThat(inference).allSatisfy(order -> {
-                        assertThat(order.getModality()).isEqualTo("LLM");
-                        assertThat(order.getStatus()).isEqualTo(ChargeLedgerService.ACCRUED);
-                        assertThat(order.getActualUnits()).isNull();
-                        assertThat(order.getAccruedUnits()).isOne();
-                        assertThat(order.getProviderRequestId()).isNotBlank();
+                    // 媒体完成和并行编排回执可以交错，在有界窗口内等待全部原始对账断言同时成立。
+                    Awaitility.await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
+                        var inference = charges.recent(row.getProjectId(), null).stream()
+                                .filter(order -> !key.equals(order.getSubmissionKey())).toList();
+                        if (video) {
+                            assertThat(inference).isNotEmpty();
+                        } else {
+                            assertThat(inference).isEmpty();
+                        }
+                        assertThat(inference).allSatisfy(order -> {
+                            assertThat(order.getModality()).isEqualTo("LLM");
+                            assertThat(order.getStatus()).isEqualTo(ChargeLedgerService.ACCRUED);
+                            assertThat(order.getActualUnits()).isNull();
+                            assertThat(order.getAccruedUnits()).isOne();
+                            assertThat(order.getProviderRequestId()).isNotBlank();
+                        });
+                        assertThat(budgets.getBudgetStatus(row.getProjectId()).consumedUnits())
+                                .isEqualTo(actual + inference.size());
                     });
-                    assertThat(budgets.getBudgetStatus(row.getProjectId()).consumedUnits())
-                            .isEqualTo(actual + inference.size());
                 }
             }
         }

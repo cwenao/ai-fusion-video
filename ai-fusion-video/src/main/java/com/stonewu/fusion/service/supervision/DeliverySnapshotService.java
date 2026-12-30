@@ -260,7 +260,12 @@ public class DeliverySnapshotService {
                     RenderTracks.requireCloud(item);
                 }
                 target.put("renderTrackType", local ? RenderTracks.LOCAL : RenderTracks.CLOUD);
-                target.put("targetFrames", ShotFrames.of(item.getDuration().doubleValue(), 24).frames());
+                // 直接合成原片的历史分镜没有剪辑时长，按入库时实测的完整片长计帧。
+                if (item.getDuration() == null && source.getDurationMs() == null) {
+                    throw HonestDeliveryHardGate.missing();
+                }
+                double seconds = item.getDuration() == null ? source.getDurationMs() / 1000.0 : item.getDuration().doubleValue();
+                target.put("targetFrames", ShotFrames.of(seconds, 24).frames());
                 checks.put(shot, ModalityCheckPlan.plan("VIDEO".equals(source.getMediaKind()),
                         Boolean.TRUE.equals(source.getHasAudio()), lines.get(shot)).required());
             }
