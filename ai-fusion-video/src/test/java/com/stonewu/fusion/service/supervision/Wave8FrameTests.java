@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
@@ -15,6 +16,13 @@ class Wave8FrameTests {
         assertThat(frames.purchase(List.of(8, 4, 6, 5, 10))).isEqualTo(4);
         assertThat(new ShotFrames(97, 24).purchase(List.of(4, 5))).isEqualTo(5);
         assertThatThrownBy(() -> frames.purchase(List.of(2, 3))).isInstanceOf(SupervisionException.class);
+    }
+
+    @Test
+    void retryKeepsThePurchasedTierEvenWhenTheModelDefaultsOfferShorterClips() {
+        var quote = new ObjectMapper().createObjectNode().put("targetFrames", 84).put("targetFps", 24)
+                .put("purchasedSeconds", 6);
+        assertThat(ShotFrames.purchased(quote, "veo")).isEqualTo(6);
     }
 
     @Test

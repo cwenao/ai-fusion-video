@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AudioLines, CheckCircle2, Disc3, Mic2, Music2, RefreshCw, ShieldAlert } from "lucide-react";
+import { useRenderStatus } from "./useRenderStatus";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,6 @@ import {
 } from "@/lib/api/supervision-phase3a";
 import { toastApiError } from "@/lib/api/toast-api-error";
 import {
-  evaluateLoudnessTargetStatus,
   formatMsRange,
 } from "@/lib/supervision-phase3a-helpers";
 
@@ -60,6 +60,7 @@ const SUBTITLE_THEMES = [
 ];
 
 export function PerformanceSoundscapeMasteringPanel({ projectId }: Props) {
+  const waitForRender = useRenderStatus(projectId);
   const [loading, setLoading] = useState(false);
   const [dialogues, setDialogues] = useState<DialogueTrackView[]>([]);
   const [cues, setCues] = useState<SoundscapeCueView[]>([]);
@@ -79,7 +80,7 @@ export function PerformanceSoundscapeMasteringPanel({ projectId }: Props) {
 
   const [episodeId, setEpisodeId] = useState("");
   const [duckingEnabled, setDuckingEnabled] = useState(true);
-  const [targetLufs, setTargetLufs] = useState("-14");
+  const [rendering, setRendering] = useState(false);
   const [subtitleTheme, setSubtitleTheme] = useState<"COMIC_CHARACTER_BADGE" | "CINEMATIC_CLEAN" | "VERTICAL_DRAMA_HIGHLIGHT">(
     "COMIC_CHARACTER_BADGE",
   );
@@ -161,7 +162,7 @@ export function PerformanceSoundscapeMasteringPanel({ projectId }: Props) {
     }
   };
 
-  const handleSaveMixAndRender = async () => {
+  const handleSaveMix = async () => {
     const epId = Number(episodeId);
     if (!epId) {
       toast.warning("请填写分集 ID");
@@ -174,26 +175,50 @@ export function PerformanceSoundscapeMasteringPanel({ projectId }: Props) {
       const sfxEvents = sfxCueId.trim()
         ? [{ cueId: Number(sfxCueId), triggerMs: 2500, gainDb: 0 }]
         : [];
-      const plan = await supervisionPhase3aApi.upsertMixPlan(projectId, {
+      await supervisionPhase3aApi.upsertMixPlan(projectId, {
         episodeId: epId,
         bgmSegments,
         sfxEvents,
         duckingEnabled,
         duckingAttenuationDb: -10,
-        targetLufs: Number(targetLufs) || -14,
+        targetLufs: -16,
         subtitleTheme,
       });
-      const job = await supervisionPhase3aApi.renderMastered(projectId, {
-        episodeId: epId,
-        mixPlanId: plan.id,
-        width: 1280,
-        height: 720,
-        fps: 24,
-      });
-      toast.success(`母带成片已渲染：${job.measuredLufs ?? "—"} LUFS`);
+      toast.success("编排已保存，请重新冻版并签署");
+    } catch (error) {
+      toastApiError(error, "保存混音编排失败");
+    }
+  };
+
+  const handleRender = async () => {
+    try {
+      setRendering(true);
+      const job = await supervisionPhase3aApi.renderMastered(projectId, { episodeId: Number(episodeId) });
+      setJobs((current) => [job, ...current]);
+      toast.info(`母版已排队 #${job.renderJobId}`);
+      const result = await waitForRender("MASTER", job.renderJobId);
+      if (!result) {
+        return;
+      }
+      if (result.status === "FAILED" || !result.qcPassed) {
+        toast.error("母版未通过，请检查镜头和混音后重试");
+      } else {
+        toast.success("母版质检通过，可确认交付");
+      }
       await loadAll();
     } catch (error) {
-      toastApiError(error, "渲染母带成片失败");
+      toastApiError(error, "请检查母版作业状态");
+    } finally {
+      setRendering(false);
+    }
+  };
+
+  const publish = async (job: MasteredEpisodeJobView) => {
+    try {
+      await supervisionPhase3aApi.publishMaster(projectId, job);
+      toast.success("母版已交付");
+    } catch (error) {
+      toastApiError(error, "请核对质检结果和签署版本");
     }
   };
 
@@ -299,9 +324,9 @@ export function PerformanceSoundscapeMasteringPanel({ projectId }: Props) {
       <section className="space-y-4 rounded-xl border border-border/30 bg-card/50 p-4 backdrop-blur-sm">
         <div className="flex items-center gap-2">
           <Disc3 className="size-4 text-primary" />
-          <h3 className="text-base font-semibold">整集 -14 LUFS 声景闪避母带成片管线</h3>
+          <h3 className="text-base font-semibold">整集母版 · -16 LUFS</h3>
         </div>
-        <div className="grid gap-3 md:grid-cols-5 items-end">
+        <div className="grid gap-3 md:grid-cols-4 items-end">
           <div className="flex flex-col gap-1.5 min-w-0">
             <Label htmlFor="p3a-master-ep">分集 ID</Label>
             <Input id="p3a-master-ep" type="number" value={episodeId} onChange={(e) => setEpisodeId(e.target.value)} />
@@ -327,22 +352,25 @@ export function PerformanceSoundscapeMasteringPanel({ projectId }: Props) {
               </SelectContent>
             </Select>
           </div>
-          <div className="flex flex-col gap-1.5 min-w-0">
-            <Label htmlFor="p3a-lufs">目标 LUFS</Label>
-            <Input id="p3a-lufs" type="number" value={targetLufs} onChange={(e) => setTargetLufs(e.target.value)} />
-          </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             <input type="checkbox" checked={duckingEnabled} onChange={(e) => setDuckingEnabled(e.target.checked)} />
             启用人声优先平滑闪避（Dialogue Ducking -10dB）
           </label>
-          <Button onClick={handleSaveMixAndRender}>保存编排并渲染母带成片</Button>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={handleSaveMix}>保存编排</Button>
+            <Button disabled={rendering || !Number(episodeId)} onClick={handleRender}>渲染已签母版</Button>
+          </div>
         </div>
 
         <div className="grid gap-2 md:grid-cols-2">
           {jobs.map((job) => {
-            const lufsStatus = evaluateLoudnessTargetStatus(job.measuredLufs, -14.0);
+            if (job.status !== "COMPLETED") {
+              const state = job.status === "QUEUED" ? "排队中" : job.status === "RUNNING" ? "渲染中"
+                : job.status === "FAILED" ? "渲染失败，请检查素材后重试" : "历史作业，需重新渲染";
+              return <p key={job.id} className="text-sm">母版 #{job.id} · {state}</p>;
+            }
             return (
               <div key={job.id} className="space-y-1 rounded-lg border border-border/20 bg-background/70 p-3 text-xs">
                 <div className="flex items-center justify-between gap-2">
@@ -355,7 +383,7 @@ export function PerformanceSoundscapeMasteringPanel({ projectId }: Props) {
                     分集 #{job.episodeId} 母带 #{job.id}
                   </span>
                   <Badge variant={job.qcPassed ? "secondary" : "destructive"}>
-                    {job.measuredLufs ?? "—"} LUFS · {lufsStatus.label}
+                    {job.measuredLufs ?? "—"} LUFS · {job.qcPassed ? "质检通过" : "质检未通过"}
                   </Badge>
                 </div>
                 <div className="flex flex-wrap gap-3 text-muted-foreground">
@@ -364,7 +392,9 @@ export function PerformanceSoundscapeMasteringPanel({ projectId }: Props) {
                   <span>SFX {job.sfxMixedCount}</span>
                   <span>时长 {(job.durationMs / 1000).toFixed(1)}s</span>
                 </div>
-                <div className="truncate font-mono text-muted-foreground">mediaId: {job.masteredVideoMediaId}</div>
+                {job.qcPassed && (
+                  <Button variant="outline" onClick={() => publish(job)}>确认交付</Button>
+                )}
               </div>
             );
           })}

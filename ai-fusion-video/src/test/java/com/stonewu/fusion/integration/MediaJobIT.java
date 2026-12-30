@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
+import com.stonewu.fusion.service.supervision.HonestDeliveryHardGate;
 import com.stonewu.fusion.security.SecurityUserDetails;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
@@ -85,6 +87,7 @@ class MediaJobIT extends MediaResourceTestContext {
     static CanvasJson json;
     static EpisodeAudioJobs audio;
     static EpisodeAudioReviewService reviews;
+    static String singleMedia;
     static String silentMedia;
     static String audioMedia;
     static Path silentFile;
@@ -102,7 +105,8 @@ class MediaJobIT extends MediaResourceTestContext {
         context.getBeanFactory().registerSingleton("providerMediaFetcher", fetcher);
         RetakeChecks.register(context);
         context.getBeanFactory().registerSingleton("commercialAdmission", mock(CommercialAdmission.class));
-        context.register(SnapshotCompliance.class, SnapshotApprovals.class, ComplianceSignOffGate.class,
+        context.register(HealthReviewBoundary.class, HonestDeliveryHardGate.class,
+                SnapshotCompliance.class, SnapshotApprovals.class, ComplianceSignOffGate.class,
                 ComplianceVideo.class, FrameSubtitleOcrVerifier.class);
         context.register(DeliverySnapshotService.class, DeliveryEvidenceExporter.class,
                 ChargeLedgerService.class, AuthoritativePricingService.class,
@@ -128,10 +132,14 @@ class MediaJobIT extends MediaResourceTestContext {
         silentFile = directory.resolve("silent.mp4");
         Path withAudio = directory.resolve("with-audio.mp4");
         musicFile = directory.resolve("music.m4a");
-        ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=96x64:r=12:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", silentFile.toString());
-        ffmpeg("-f", "lavfi", "-i", "color=c=red:s=64x96:r=25:d=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=96x64:r=12:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", silentFile.toString());
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=64x96:r=25:d=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", withAudio.toString());
         ffmpeg("-f", "lavfi", "-i", "sine=frequency=880:duration=1", "-c:a", "aac", musicFile.toString());
+        Path single = directory.resolve("single.mp4");
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=96x64:r=12:d=1", "-f", "lavfi", "-i",
+                "sine=frequency=330:duration=1", "-c:v", "libx264", "-c:a", "aac", single.toString());
+        singleMedia = intake.result(single, "single.mp4", "video/mp4", id(), 71L, USER).id();
         silentMedia = intake.result(silentFile, "silent.mp4", "video/mp4", id(), 71L, USER).id();
         audioMedia = intake.result(withAudio, "with-audio.mp4", "video/mp4", id(), 71L, USER).id();
     }
@@ -198,7 +206,7 @@ class MediaJobIT extends MediaResourceTestContext {
 
         var inspect = retakes.execute(RetakeOperation.INSPECT, scope, OWNER);
         assertThat(inspect.get("videoLocked").booleanValue()).isTrue();
-        var open = scope.deepCopy().put("baseId", silentMedia).put("expectedVersion", 2)
+        var open = scope.deepCopy().put("baseId", singleMedia).put("expectedVersion", 2)
                 .put("baseVersion", inspect.at("/base/version").intValue()).put("requestId", id());
         open.putObject("work").put("start", 0).put("end", 12);
         open.putArray("cuts").add(6);
@@ -264,14 +272,14 @@ class MediaJobIT extends MediaResourceTestContext {
             assertThat(worker.runOne()).isTrue();
             assertThat(jobs.get(job).status()).isEqualTo("FAILED");
             assertThat(jobs.get(job).checkpoint().hasNonNull("video")).isFalse();
-            assertThatThrownBy(() -> guard.requireEditableMedia(71L, List.of(silentMedia)))
+            assertThatThrownBy(() -> guard.requireEditableMedia(71L, List.of(singleMedia)))
                     .hasMessageContaining("已锁定");
         } finally {
             // 原片也供其他补拍用例使用，按版本解锁，避免锁跨用例生效。
             commands.patch(new ResourcePatchCommand(id(), CanvasValueType.SHOT, fixture.shot(), 1,
                     json.object(Map.of("videoLocked", false))), USER);
         }
-        guard.requireEditableMedia(71L, List.of(silentMedia));
+        guard.requireEditableMedia(71L, List.of(singleMedia));
     }
 
     @Test void admissionIsAtomicVersionedIdempotentAndNeverSkipsAMissingShot() {
@@ -627,7 +635,7 @@ class MediaJobIT extends MediaResourceTestContext {
     @Test
     void multiRetakeConfirmsOnceAndTracksFailedAndReadyCandidatesIndependently() {
         var fixture = episode(false);
-        RetakeBatchChecks.confirmBatch(fixture.shot(), silentMedia);
+        RetakeBatchChecks.confirmBatch(fixture.shot(), singleMedia);
     }
 
     @Test
@@ -637,7 +645,7 @@ class MediaJobIT extends MediaResourceTestContext {
         ffmpeg("-f", "lavfi", "-i", "testsrc2=size=96x64:rate=12:duration=1", "-c:v", "libx264",
                 "-pix_fmt", "yuv420p", take.toString());
         var candidate = intake.result(take, "take.mp4", "video/mp4", id(), 71L, USER);
-        RetakeChecks.verify(context, fixture.shot(), silentMedia, candidate, worker);
+        RetakeChecks.verify(context, fixture.shot(), singleMedia, candidate, worker);
     }
 
     private void successfulAudio(ApiConfig config, String remote) throws Exception {
@@ -660,7 +668,7 @@ class MediaJobIT extends MediaResourceTestContext {
     }
     private void expire(String id) { jdbc.update("UPDATE afv_media_job SET lease_until = TIMESTAMPADD(SECOND, -1, UTC_TIMESTAMP(6)) WHERE id = ?", id); }
     private Fixture episode(boolean second) {
-        return episode(second, silentMedia);
+        return episode(second, second ? silentMedia : singleMedia);
     }
 
     private Fixture episode(boolean second, String firstMedia) {

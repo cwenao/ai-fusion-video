@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMasteringService;
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -259,6 +261,15 @@ abstract class Wave71bSandbox extends SupervisionPhase5IntegrationSupport {
                 .modelProtocol(type == 4 ? "gemini" : "openai").config(config).build();
         models.insert(model);
         return model.getId().toString();
+    }
+
+    JsonNode publishMaster(String project, String episode, JsonNode queued) {
+        var job = RenderAwait.complete(labelContext.getBean(PerformanceSoundscapeMasteringService.class),
+                Long.parseLong(project), Long.parseLong(episode), queued.required("renderJobId").asLong());
+        var service = labelContext.getBean(DeliverySnapshotService.class);
+        var ticket = service.require(job.projectId(), job.episodeId(), null, null);
+        assertThat(service.publish(job.projectId(), job.episodeId(), ticket, null, job.masteredVideoMediaId())).isTrue();
+        return mapper.valueToTree(job);
     }
 
     void reviewDelivery(String project, String episode, String run) throws Exception {

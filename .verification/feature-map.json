@@ -41,7 +41,9 @@
     "ai-fusion-video/src/main/java/com/stonewu/fusion/**",
     "ai-fusion-video-web/**",
     "dev-docs/3-completed/**",
-    ".agents/skills/fusion-multi-model-orchestration/SKILL.md"
+    ".agents/skills/fusion-multi-model-orchestration/SKILL.md",
+    "scripts/verify-milestone-a-episode.py",
+    "scripts/test-verify-milestone-a-episode.py"
   ],
   "always": {
     "architecture-boundaries": "ArchitectureBoundaryTest",
@@ -50,19 +52,26 @@
   "features": [
     {
       "id": "afv-signoff-snapshot-approval",
-      "goal": "按冻结摘要完成单签和双签，重复回调 REPLAY，内容变动后 REJECTED_STALE",
+      "goal": "按冻结摘要完成单签和双签，重复回调 REPLAY，内容变动后 REJECTED_STALE，校验诚实母版、异步续渲、实证防伪与大健康升域",
       "paths": [
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/*SignOff*.java",
         "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/supervision/DeliverySnapshot.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/CrossProjectSignOffContractIT.java",
-        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SubstrateV1ProductionWiringIT.java"
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SubstrateV1ProductionWiringIT.java",
+        "scripts/verify-milestone-a-episode.py",
+        "scripts/test-verify-milestone-a-episode.py",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/**"
       ],
       "assertions": {
         "signoff-snapshot-approval": "CrossProjectSignOffContractIT",
         "signoff-stale-replay": "SubstrateV1ProductionWiringIT",
         "substrate-conformance": "SubstrateV1ConformanceTest",
         "approval-cas": "Wave8ApprovalIT",
-        "health-readonly": "SupervisionWave72bCommercialComplianceIT"
+        "health-readonly": "SupervisionWave72bCommercialComplianceIT",
+        "honest-master": "Wave8HonestDeliveryIT",
+        "async-render": "Wave8AsyncRenderIT",
+        "real-provider": "Wave8ProviderGuardTests",
+        "health-escalation": "Wave8HealthIT"
       }
     },
     {

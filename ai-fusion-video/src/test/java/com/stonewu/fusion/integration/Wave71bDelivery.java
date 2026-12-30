@@ -54,6 +54,7 @@ abstract class Wave71bDelivery extends Wave71bSandbox {
             reviewDelivery(journey.project, journey.episode, journey.run);
             var master = journey.write("episode_master_render", Map.of("episodeId", journey.episode,
                     "width", 640, "height", 360, "fps", 24)).required("job");
+            master = publishMaster(journey.project, journey.episode, master);
             assertThat(master.required("qcPassed").asBoolean()).isTrue();
             byte[] bytes = journey.download(master.required("masteredVideoMediaId").asText());
             var file = Files.createTempFile(tempDir, "master-", ".mp4");

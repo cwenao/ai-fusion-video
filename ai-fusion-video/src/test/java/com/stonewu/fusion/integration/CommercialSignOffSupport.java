@@ -118,7 +118,7 @@ abstract class CommercialSignOffSupport extends SupervisionWave72Support {
             var file = Files.createTempFile(tempDir, "clip-", ".mp4");
             mediaHelper.runFfmpeg(List.of("-loop", "1", "-framerate", "12", "-i", png.toString(),
                     "-f", "lavfi", "-i", "sine=frequency=440", "-t", String.valueOf(seconds), "-vf",
-                    "drawbox=x=235:y=50:w=20:h=50:color=" + (i == 0 ? "gray" : "blue") + ":t=fill",
+                    "drawbox=x=235:y=50:w=20:h=50:color=" + (i == 0 ? "gray" : "blue") + ":t=fill,drawbox=x=15:y=20:w=55:h=20:color=white:t=fill:enable='lt(mod(t,1),0.5)'",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", file.toString()), 60);
             String id = ingest(file, MediaKind.VIDEO, type);
             var item = shot(f, i + 1, id);
@@ -194,9 +194,9 @@ abstract class CommercialSignOffSupport extends SupervisionWave72Support {
     }
 
     PerformanceSoundscapeMasteringService.MasteredEpisodeJobView render() {
-        return mastering.renderMasteredEpisode(f.project(),
+        return RenderAwait.publish(mastering, delivery, mastering.renderMasteredEpisode(f.project(),
                 new PerformanceSoundscapeMasteringService.MasterRenderRequest(f.episode(), null, 320, 180, 12,
-                        false, null, null), actor, true);
+                        false, null, null), actor, true));
     }
 
 

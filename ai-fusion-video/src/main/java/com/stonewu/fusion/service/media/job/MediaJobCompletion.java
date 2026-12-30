@@ -48,7 +48,7 @@ public class MediaJobCompletion {
             fence.require(claim, job.context(), false);
             throw MediaException.invalid("合成任务缺少成片，请检查处理进度");
         }
-        boolean valid = delivery.publish(job.projectId(), job.targetId(), input.delivery(), null,
+        boolean valid = delivery.validateArtifact(job.projectId(), job.targetId(), input.delivery(), null,
                 job.checkpoint().required("video").asText());
         fence.require(claim, job.context(), false);
         if (!valid) {

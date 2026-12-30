@@ -1,5 +1,7 @@
 package com.stonewu.fusion.controller.supervision.phase3a;
 
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.common.CommonResult;
 import com.stonewu.fusion.service.canvas.CanvasAccessPolicy;
 import com.stonewu.fusion.service.canvas.CanvasActorResolver;
@@ -30,6 +32,26 @@ import java.util.List;
 @RequiredArgsConstructor
 public class Phase3aSupervisionController {
     private final CanvasActorResolver actors;
+    private final LocalRenderJobs renders;
+    private final DeliverySnapshotService delivery;
+
+    @GetMapping("/renders/{kind}/{id}")
+    public CommonResult<LocalRenderJobs.Status> status(@PathVariable long projectId, @PathVariable String kind,
+                                                       @PathVariable long id) {
+        access.requireProject(projectId, actors.current());
+        return CommonResult.success(renders.read(projectId, kind, id));
+    }
+
+    public record Publication(DeliverySnapshotService.Ticket ticket, String mediaId) {
+    }
+
+    @PostMapping("/mastering/{episodeId}/publish")
+    public CommonResult<Boolean> publish(@PathVariable long projectId, @PathVariable long episodeId,
+                                         @RequestBody Publication request) {
+        access.requireProjectManager(projectId, actors.current());
+        return CommonResult.success(delivery.publish(projectId, episodeId, request.ticket(), null, request.mediaId()));
+    }
+
     private final CanvasAccessPolicy access;
     private final NarrativeBeatEpistemicService narrativeService;
     private final SpatialStageBlockingService stageBlockingService;
@@ -272,7 +294,7 @@ public class Phase3aSupervisionController {
         return CommonResult.success(soundscapeService.listMasterJobs(projectId, episodeId));
     }
 
-    @Operation(summary = "渲染整集 -14 LUFS 声景闪避母带成片（Java2D 漫剧字幕叠层）")
+    @Operation(summary = "渲染整集 -16 LUFS 声景闪避母带成片（Java2D 漫剧字幕叠层）")
     @PostMapping("/mastering/render")
     public CommonResult<PerformanceSoundscapeMasteringService.MasteredEpisodeJobView> renderMastered(
             @PathVariable Long projectId,

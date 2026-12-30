@@ -1,5 +1,6 @@
 package com.stonewu.fusion.config;
 
+import java.util.concurrent.ThreadPoolExecutor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -39,6 +40,17 @@ public class AsyncConfig {
      */
     @Value("${app.video-compose.max-concurrent:0}")
     private int maxConcurrent;
+
+    @Bean
+    public ThreadPoolTaskExecutor localRenderExecutor() {
+        var executor = new ThreadPoolTaskExecutor();
+        executor.setThreadNamePrefix("local-render-");
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(2);
+        executor.setQueueCapacity(16);
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+        return executor;
+    }
 
     @Bean(name = "videoComposeExecutor")
     public Executor videoComposeExecutor() {

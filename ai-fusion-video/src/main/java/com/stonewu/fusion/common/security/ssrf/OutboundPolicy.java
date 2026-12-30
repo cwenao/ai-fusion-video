@@ -41,17 +41,20 @@ public final class OutboundPolicy {
     public static final OutboundPolicy PUBLIC_ONLY = new OutboundPolicy("");
 
     private final DnsResolver resolver;
+    private final boolean rejectMocks;
     private final List<Network> networks = new ArrayList<>();
     private final List<Endpoint> endpoints = new ArrayList<>();
 
     public static OutboundPolicy configured(String allowlist, String hosts) {
-        if (hosts.isBlank()) {
-            return new OutboundPolicy(allowlist);
-        }
+        return configured(allowlist, hosts, false);
+    }
+
+    public static OutboundPolicy configured(String allowlist, String hosts, boolean allowMockProviders) {
         if (hosts.contains("/")) {
             throw new Denied();
         }
-        return new OutboundPolicy(allowlist.isBlank() ? hosts : allowlist + "," + hosts);
+        String entries = hosts.isBlank() ? allowlist : allowlist.isBlank() ? hosts : allowlist + "," + hosts;
+        return new OutboundPolicy(entries, name -> List.of(InetAddress.getAllByName(name)), !allowMockProviders);
     }
 
     public OutboundPolicy(String allowlist) {
@@ -59,6 +62,11 @@ public final class OutboundPolicy {
     }
 
     public OutboundPolicy(String allowlist, DnsResolver resolver) {
+        this(allowlist, resolver, false);
+    }
+
+    private OutboundPolicy(String allowlist, DnsResolver resolver, boolean rejectMocks) {
+        this.rejectMocks = rejectMocks;
         this.resolver = resolver;
         if (allowlist.isBlank()) {
             return;
@@ -85,6 +93,10 @@ public final class OutboundPolicy {
             throw new Denied();
         }
         boolean local = LOCAL.contains(host) || host.endsWith(".localhost");
+        if (rejectMocks && (local || host.endsWith(".local") || host.endsWith(".invalid")
+                || host.matches(".*(?:^|[.-])(mock|stub|fixture)(?:[.-]|$).*"))) {
+            throw new Denied();
+        }
         boolean named = endpoints.contains(new Endpoint(host, port)) || endpoints.contains(new Endpoint(host, -1));
         try {
             InetAddress literal = literal(host);
@@ -93,6 +105,9 @@ public final class OutboundPolicy {
                 throw new Denied();
             }
             for (InetAddress address : addresses) {
+                if (rejectMocks && (address.isLoopbackAddress() || address.isAnyLocalAddress())) {
+                    throw new Denied();
+                }
                 byte[] bytes = address.getAddress();
                 check(bytes, local, named);
                 boolean mapped = bytes.length == 16 && Arrays.equals(bytes, 0, 12, MAPPED, 0, 12);
@@ -118,6 +133,9 @@ public final class OutboundPolicy {
     }
 
     private void check(byte[] bytes, boolean local, boolean named) {
+        if (rejectMocks && bytes.length == 4 && bytes[0] == 127) {
+            throw new Denied();
+        }
         if (matches(HARD, bytes) || ((local || matches(PRIVATE, bytes)) && !named && !matches(networks, bytes))) {
             throw new Denied();
         }

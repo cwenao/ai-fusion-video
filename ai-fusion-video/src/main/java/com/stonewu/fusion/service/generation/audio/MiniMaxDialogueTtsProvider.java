@@ -63,9 +63,11 @@ record MiniMaxDialogueTtsProvider(CanvasJson json) implements DialogueTtsProvide
         GenerationHttpClients.requireNoTransaction();
         try (var response = client.newCall(request).execute()) {
             var result = json.read(new String(read(response, LIMIT * 2 + 65536), StandardCharsets.UTF_8), JsonNode.class);
+            String trace = result.path("trace_id").asText("");
+            String requestId = trace.isBlank() ? response.header("x-request-id") : trace;
             int code = result.at("/base_resp/status_code").asInt(-1);
             if (code != 0) {
-                throw new Rejected(code, result.path("trace_id").asText(response.header("x-request-id")));
+                throw new Rejected(code, requestId);
             }
             if (result.at("/data/status").asInt(2) != 2) {
                 throw invalid();
@@ -93,7 +95,7 @@ record MiniMaxDialogueTtsProvider(CanvasJson json) implements DialogueTtsProvide
             }
             var part = new GoogleAudioProtocol.Audio(Base64.getEncoder().encodeToString(audio), "audio/mpeg");
             return new AudioTaskData.Received("normalized", json.write(new GoogleAudioProtocol.Output("", List.of(part))),
-                    result.path("trace_id").asText(response.header("x-request-id")),
+                    requestId,
                     result.has("extra_info") ? result.get("extra_info").toString() : null);
         } catch (IOException | IllegalArgumentException failure) {
             throw invalid();

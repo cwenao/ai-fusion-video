@@ -28,6 +28,9 @@ public class TimelineRenderJobEntity {
     private Integer clipCount;
     private String timecodeMapJson;
     private String errorMessage;
+    private String requestJson;
+    private LocalDateTime leaseUntil;
+    private String renderAttemptId;
     private Long actorId;
     private LocalDateTime createTime;
 }

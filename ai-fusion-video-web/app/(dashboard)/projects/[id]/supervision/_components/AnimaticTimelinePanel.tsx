@@ -10,6 +10,7 @@ import {
   Replace,
   Volume2,
 } from "lucide-react";
+import { useRenderStatus } from "./useRenderStatus";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ interface Props {
 }
 
 export function AnimaticTimelinePanel({ projectId }: Props) {
+  const waitForRender = useRenderStatus(projectId);
   const [loading, setLoading] = useState(false);
   const [voiceCasts, setVoiceCasts] = useState<VoiceCastView[]>([]);
   const [dialogueAudios, setDialogueAudios] = useState<DialogueAudioView[]>([]);
@@ -170,12 +172,17 @@ export function AnimaticTimelinePanel({ projectId }: Props) {
         sceneId: scId,
         submitMilestoneLock,
       });
+      toast.info(`预演已排队 #${res.renderJobId}`);
+      const result = await waitForRender("ANIMATIC_2D", res.renderJobId);
+      if (!result) {
+        return;
+      }
+      if (result.status === "FAILED") {
+        toast.error("预演失败，请检查时间线素材后重试");
+        return;
+      }
       setPlayerMode("ANIMATIC");
-      toast.success(
-        submitMilestoneLock
-          ? `2D Animatic 合成完成（${res.totalDurationSec.toFixed(1)}s），已提交锁稿决策单 #${res.animaticDecisionId ?? ""}`
-          : `2D Animatic 预演合成完成（${res.totalDurationSec.toFixed(1)}s）`,
-      );
+      toast.success(submitMilestoneLock ? "预演完成，已提交锁稿审批" : "预演完成");
       await loadData();
     } catch (error) {
       toastApiError(error, "2D Animatic 合成失败");
@@ -194,6 +201,15 @@ export function AnimaticTimelinePanel({ projectId }: Props) {
       const res = await supervisionPhase2aApi.renderRoughCut(projectId, {
         manifestId: selectedManifest.id,
       });
+      toast.info(`粗剪已排队 #${res.renderJobId}`);
+      const result = await waitForRender("ROUGH_CUT", res.renderJobId);
+      if (!result) {
+        return;
+      }
+      if (result.status === "FAILED") {
+        toast.error("粗剪失败，请检查时间线素材后重试");
+        return;
+      }
       setPlayerMode("ROUGH_CUT");
       toast.success(`多轨粗剪成片渲染完成（${res.totalDurationSec.toFixed(1)}s，${res.clipCount} 镜）`);
       await loadData();

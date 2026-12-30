@@ -193,7 +193,8 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                 root = objectMapper.readTree(response.body().byteStream());
                 if (selected.selected() != null) {
                     var usage = root.path("usage");
-                    billing.inferenceResult(submissionKey, root.path("id").asText(response.header("x-request-id")), usage,
+                    String requestId = root.path("id").asText("");
+                    billing.inferenceResult(submissionKey, requestId.isBlank() ? response.header("x-request-id") : requestId, usage,
                             usage.path("prompt_tokens").asLong(-1), usage.path("completion_tokens").asLong(-1));
                 }
             } catch (IOException | RuntimeException failure) {

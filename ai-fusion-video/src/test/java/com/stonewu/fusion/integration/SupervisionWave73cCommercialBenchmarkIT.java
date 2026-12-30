@@ -111,8 +111,8 @@ class SupervisionWave73cCommercialBenchmarkIT extends Wave72cCommercialSupport {
         long episode = Long.parseLong(j.episode);
         long run = Long.parseLong(j.run);
         reviewDelivery(j.project, j.episode, j.run);
-        String media = j.write("episode_master_render", Map.of("episodeId", j.episode, "width", 640, "height", 360,
-                "fps", 24)).at("/job/masteredVideoMediaId").asText();
+        String media = publishMaster(j.project, j.episode, j.write("episode_master_render", Map.of("episodeId", j.episode, "width", 640, "height", 360,
+                "fps", 24)).required("job")).required("masteredVideoMediaId").asText();
         assertThat(media).isNotBlank();
         var ticket = delivery.release(project, episode, media, null).ticket();
         var approval = new AdvanceStageRequest("FINAL_REVIEW_DELIVERY", "APPROVE", "reviewer", null, 1L);

@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase5a;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -51,6 +53,8 @@ import static com.stonewu.fusion.service.supervision.phase5a.Phase5aOwnershipHel
 @Service
 @RequiredArgsConstructor
 public class ExecutableScriptIrAndBudgetGateService {
+    @Autowired
+    private HealthReviewBoundary health;
     private final ComplianceLexicon lexicon;
 
     private final EpisodeScriptIrMapper scripts;
@@ -105,6 +109,7 @@ public class ExecutableScriptIrAndBudgetGateService {
             ir.setDerivedBeatCount(0);
         }
         ScriptPhysics.verify(lexicon, project, episode.getId(), req.blocks());
+        health.observe(project, req.blocks());
         var report = ScriptPhysics.assess(req, ir, existingAssets(project));
         validateReferences(project, episode.getEpisodeNumber(), req.blocks());
         ir.setScriptVersion(version + 1);

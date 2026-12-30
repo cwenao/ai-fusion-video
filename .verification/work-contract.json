@@ -1,10 +1,10 @@
 {
   "schema": "work-contract.v1",
   "item": "item:230",
-  "revision": "afv-wave8a1-v1",
+  "revision": "afv-wave8a2-v1",
   "domain": "engineering",
   "project": "ai-fusion-video",
-  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线",
+  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域",
   "scope": {
     "allow": [
       "ai-fusion-video/Dockerfile",
@@ -14,7 +14,9 @@
       "ai-fusion-video-web/**",
       "dev-docs/3-completed/**",
       ".agents/skills/fusion-multi-model-orchestration/SKILL.md",
-      ".verification/**"
+      ".verification/**",
+      "scripts/verify-milestone-a-episode.py",
+      "scripts/test-verify-milestone-a-episode.py"
     ],
     "deny": [
       ".github/**",
@@ -149,6 +151,34 @@
       "expect": "缺失真实中文字体禁止启动，JVM 收到 JAVA_OPTS",
       "required": true,
       "read_only_cross_boundary": true
+    },
+    {
+      "id": "honest-master",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "缺镜 409 BLOCKED_MISSING_MEDIA，假片、静音、未通过质检、过期签署 409 DELIVERY_QC_BLOCKED，核验 1080p/24fps/48kHz 立体声/-16±1 LUFS/≤-1 dBTP",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "async-render",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "三种渲染提交 < 200ms 返回 renderJobId，重试按镜头内容哈希复用标准化段",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "real-provider",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "FUSION_ALLOW_MOCK_PROVIDERS=false 拒绝回环和桩，FUSION_DISABLE_HEURISTIC_PASS=true 拒绝降级 PASS",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "health-escalation",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "功效改稿强制升域，BioFood-CSO 独立复签一票否决",
+      "required": true,
+      "read_only_cross_boundary": true
     }
   ],
   "delivery": {
@@ -174,7 +204,7 @@
   "invariants": [
     "T0_shadow，仅在临时副本和独占测试容器中运行",
     "禁止生产写入、推送和部署",
-    "禁止删除生产源码，新增物理表为零，既有 213 工具与 enc:v1: 兼容",
+    "禁止删除生产源码，8A.1 新增物理表为零，8A.2 仅允许新增 afv_render_segment_cache，既有 213 工具与 enc:v1: 兼容",
     "审批人由服务端认证，禁止代签，独立复签和 GB45438 不可降级"
   ]
 }

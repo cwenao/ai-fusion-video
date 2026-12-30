@@ -460,12 +460,20 @@ class SupervisionPhase3UnifiedSynergyIT {
                         sbEp.getId(), null,
                         List.of(new PerformanceSoundscapeMasteringService.BgmSegment(cue.id(), 0, 4000, -8.0, 200, 300)),
                         List.of(), true, -10.0, -14.0, "COMIC_CHARACTER_BADGE", null), user.getId());
+        // 旧试拍曾触发红牌，正式交付使用另行拍摄且覆盖完整时长的素材。
+        String retake = ingestSampleVideo(projectId, actor, "retake.mp4", 4.0);
+        for (var item : List.of(shot1, shot2)) {
+            var current = storyboardItemMapper.selectById(item.getId());
+            current.setVideoUrl(MediaReference.of(retake));
+            storyboardItemMapper.updateById(current);
+        }
         var delivery = labelContext.getBean(DeliverySnapshotService.class);
         var ticket = delivery.freeze(projectId, sbEp.getId(), null, null);
         delivery.sign(projectId, sbEp.getId(), ticket, null, actor.userId());
-        var masterJob = soundscapeService.renderMasteredEpisode(projectId,
+        var masterJob = RenderAwait.publish(soundscapeService, delivery,
+                soundscapeService.renderMasteredEpisode(projectId,
                 new PerformanceSoundscapeMasteringService.MasterRenderRequest(
-                        sbEp.getId(), mixPlan.id(), 320, 180, 24, false, null, null), actor, true);
+                        sbEp.getId(), mixPlan.id(), 320, 180, 24, false, null, null), actor, true));
         assertThat(masterJob.masteredVideoMediaId()).isNotBlank();
         assertThat(countEvents(projectId, Phase2bEventTypes.EPISODE_MASTER_RENDERED)).isEqualTo(1L);
         EventOutboxEntity masterEvent = outboxMapper.selectOne(Wrappers.<EventOutboxEntity>lambdaQuery()
@@ -817,6 +825,7 @@ class SupervisionPhase3UnifiedSynergyIT {
         String ffmpeg = System.getProperty("test.ffmpeg.path", "ffmpeg");
         runProcess(List.of(ffmpeg, "-y", "-f", "lavfi",
                 "-i", "testsrc2=size=320x180:rate=24:duration=" + durSec,
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=" + durSec,
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
                 file.toAbsolutePath().toString()));
         return mediaIntakeService.result(

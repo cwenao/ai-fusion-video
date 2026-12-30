@@ -237,7 +237,7 @@ class SupervisionPhase4bCapabilitiesIT {
 
         Path sampleVideo = tempDir.resolve("master-9x16.mp4");
         mediaHelper.runFfmpeg(List.of(
-                "-f", "lavfi", "-i", "color=c=0x1e293b:s=360x640:r=15:d=5",
+                "-f", "lavfi", "-i", "testsrc2=s=360x640:r=15:d=5",
                 "-f", "lavfi", "-i", "sine=frequency=440:duration=5",
                 "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-shortest",

@@ -149,7 +149,7 @@ enum McpProjectTool {
     PERFORMANCE_LIPSYNC_VERIFY(true, "事务外执行真实PCM声压包络与下半脸口部运动对齐分析，拦截腹语静止或OS张嘴穿帮"),
     SOUNDSCAPE_CUE_REGISTER(true, "注册同项目托管BGM/SFX声景素材，或通过FFmpeg合成标准原型声景音频"),
     SOUNDSCAPE_CUE_SEARCH(false, "按类别与情绪关键词检索项目声景库"),
-    SOUNDSCAPE_MIX_PLAN_UPSERT(true, "新增或更新单集多轨声景混音编排（BGM段落、卡点SFX、人声闪避与-14 LUFS母带配置）"),
+    SOUNDSCAPE_MIX_PLAN_UPSERT(true, "新增或更新单集多轨声景混音编排（BGM段落、卡点SFX、人声闪避与-16 LUFS母带配置）"),
     EPISODE_MASTER_RENDER(true, "按总导演已签快照渲染母带，含配乐闪避、音效、响度核验与字幕"),
     // === END PHASE 3A ===
     // === BEGIN PHASE 3B ===

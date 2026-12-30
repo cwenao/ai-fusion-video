@@ -196,13 +196,24 @@ public class Phase2aManagedMediaHelper {
     }
 
     public ProbeSummary probeFile(Path file) throws IOException {
+        return probe(file, 0);
+    }
+
+    public ProbeSummary probeMaster(Path file, int frames) throws IOException {
+        return probe(file, frames);
+    }
+
+    private ProbeSummary probe(Path file, int frames) throws IOException {
         MediaIoBoundary.requireOutsideTransaction();
         Path outFile = Files.createTempFile("afv-p2a-probe-", ".json");
         Process process = null;
         try {
-            ProcessBuilder pb = new ProcessBuilder(
-                    ffprobePath, "-v", "error", "-show_format", "-show_streams", "-of", "json",
-                    file.toAbsolutePath().toString());
+            var command = new ArrayList<>(List.of(ffprobePath, "-v", "error", "-show_format", "-show_streams", "-of", "json"));
+            if (frames > 0) {
+                command.add("-count_frames");
+            }
+            command.add(file.toAbsolutePath().toString());
+            ProcessBuilder pb = new ProcessBuilder(command);
             pb.redirectOutput(outFile.toFile());
             pb.redirectError(ProcessBuilder.Redirect.DISCARD);
             process = pb.start();
@@ -229,6 +240,12 @@ public class Phase2aManagedMediaHelper {
                 }
                 if ("video".equals(type) && stream.path("disposition").path("attached_pic").asInt(0) == 0) {
                     if (!hasVideo) {
+                        if (frames > 0 && (stream.path("nb_read_frames").asInt() != frames
+                                || !"24/1".equals(stream.path("avg_frame_rate").asText())
+                                || Math.abs(streamDur - frames / 24.0) > 0.001)) {
+                            throw new IOException("母版帧率或解码帧数不匹配，期望 " + frames + "，实测 "
+                                    + stream.path("nb_read_frames") + "，帧率 " + stream.path("avg_frame_rate"));
+                        }
                         hasVideo = true;
                         width = stream.path("width").asInt(0);
                         height = stream.path("height").asInt(0);

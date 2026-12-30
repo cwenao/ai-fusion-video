@@ -309,9 +309,10 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionWave72Support {
         var delivery = labelContext.getBean(DeliverySnapshotService.class);
         var ticket = delivery.freeze(f.project(), f.episode(), run, null);
         delivery.sign(f.project(), f.episode(), ticket, null, actor.userId());
-        var master = mastering.renderMasteredEpisode(f.project(),
+        var master = RenderAwait.publish(mastering, delivery,
+                mastering.renderMasteredEpisode(f.project(),
                 new PerformanceSoundscapeMasteringService.MasterRenderRequest(f.episode(), null,
-                        320, 180, 12, false, null, null), actor, false);
+                        320, 180, 12, false, null, null), actor, false));
         var output = mediaHelper.copyManagedMediaToTemp(f.project(), MediaReference.of(master.masteredVideoMediaId()),
                 actor, "blind-", ".mp4");
         int seconds = count * 3;
@@ -333,7 +334,8 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionWave72Support {
 
     private boolean blind(Path file, int seconds) throws Exception {
         var probe = mediaHelper.probeFile(file);
-        return probe.hasVideo() && probe.hasAudio() && probe.width() == 320 && probe.height() == 180
+        return probe.hasVideo() && probe.hasAudio() && probe.width() == 1920 && probe.height() == 1080 && probe.channels() == 2
+                && probe.sampleRate() == 48000
                 && Math.abs(probe.durationSec() - seconds) < 0.5;
     }
 

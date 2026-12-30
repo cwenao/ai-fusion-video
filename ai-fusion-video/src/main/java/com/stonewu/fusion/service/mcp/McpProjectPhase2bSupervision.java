@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -34,6 +36,8 @@ class McpProjectPhase2bSupervision {
     private final VariantTournamentService tournamentService;
     private final SurgicalRepairRouterService repairRouterService;
     private final ProductionRunRuntimeService runRuntimeService;
+    @Autowired
+    private LocalRenderJobs renders;
     private final ReactiveEventOutboxService eventOutboxService;
     private final TrajectoryLedgerService trajectoryLedgerService;
     private final ShotRecipeFlywheelService recipeFlywheelService;
@@ -179,6 +183,9 @@ class McpProjectPhase2bSupervision {
                 return json.object(Map.of("subscription", sub));
             });
             case EVENT_OUTBOX_PULL -> {
+                if (args.hasNonNull("renderJobId")) {
+                    yield json.object(renders.read(projectId, args.path("renderKind").asText(), id(args, "renderJobId")));
+                }
                 String cursor = args.hasNonNull("afterCursor") ? "afterCursor" : "afterEventId";
                 Long afterEventId = args.hasNonNull(cursor) ? args.path(cursor).longValue() : null;
                 List<String> eventTypes = readStringList(args.get("eventTypes"));

@@ -156,7 +156,7 @@ test("Phase 4A (21) and Phase 4B (24) REST controllers match TS API clients verb
   assert.match(p4bApi, /dryRunDirective[\s\S]*panelLayout\?:\s*string[\s\S]*speedlineStyle\?:\s*string[\s\S]*acousticSpacePreset\?:\s*string/);
 });
 
-test("SKILL.md is 100% verbatim aligned with all 213/137 MCP tools and 31 Phase2bEventTypes events", () => {
+test("SKILL.md is 100% verbatim aligned with all 213/137 MCP tools and 32 Phase2bEventTypes events", () => {
   const toolJava = fs.readFileSync(
     path.join(repoRoot, "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectTool.java"),
     "utf8",
@@ -231,7 +231,7 @@ test("SKILL.md is 100% verbatim aligned with all 213/137 MCP tools and 31 Phase2
   }
   // BEGIN PHASE 5A
   // BEGIN PHASE 5B
-  assert.equal(events.length, 31);
+  assert.equal(events.length, 32);
   for (const ev of events) {
     assert.ok(skill.includes(ev), `SKILL.md missing event ${ev}`);
   }

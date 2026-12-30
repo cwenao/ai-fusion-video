@@ -350,7 +350,7 @@ public class MediaPrecheckService {
         var defects = new ArrayList<String>();
         if (video) {
             defects.addAll(analyzeMediaFile(file, new PrecheckRequest(project, null, null, null, null, null,
-                    null, null, plan.required().contains("AUDIO"), null)).defectCodes());
+                    plan.dialogue(), null, plan.required().contains("AUDIO"), null)).defectCodes());
         } else if (plan.required().contains("AUDIO")) {
             defects.add("MISSING_AUDIO_TRACK");
         }

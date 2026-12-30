@@ -192,7 +192,7 @@ public class ProductionQueue {
         var file = register.get();
         if ("EXPORT".equals(row.getKindCode())) {
             var delivery = db.read(row, ProductionTimelines.Delivery.class);
-            if (!snapshots.publish(row.getProjectId(), Long.parseLong(row.getSubjectId()), delivery.ticket(),
+            if (!snapshots.validateArtifact(row.getProjectId(), Long.parseLong(row.getSubjectId()), delivery.ticket(),
                     delivery.request().manifestDigest(), file.id())) {
                 settle(row, "LATE_RESULT", null, false);
                 return file;

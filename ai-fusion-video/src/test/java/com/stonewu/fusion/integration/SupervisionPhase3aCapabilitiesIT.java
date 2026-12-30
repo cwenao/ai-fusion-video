@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMasteringService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.asset.Asset;
@@ -69,6 +70,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionPhase3aCapabilitiesIT {
+    @Autowired PerformanceSoundscapeMasteringService renderer;
 
     @Container
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.6")
@@ -308,6 +310,12 @@ class SupervisionPhase3aCapabilitiesIT {
                 "targetLufs", -14.0,
                 "subtitleTheme", "COMIC_CHARACTER_BADGE")).statusCode()).isEqualTo(200);
 
+        String signedTake = ingestStaticVideo(projectId, actor, 3.0, "take.mp4");
+        for (var item : List.of(shot1, shot2)) {
+            var current = storyboardItemMapper.selectById(item.getId());
+            current.setVideoUrl(MediaReference.of(signedTake));
+            storyboardItemMapper.updateById(current);
+        }
         String delivery = "/api/supervision/projects/" + projectId + "/delivery/" + sbEp.getId();
         var freeze = objectMapper.readTree(postJson(delivery + "/freeze", jwt, Map.of()).body()).required("data");
         var proof = freeze.required("evidence");
@@ -324,10 +332,12 @@ class SupervisionPhase3aCapabilitiesIT {
                 "width", 640,
                 "height", 360,
                 "fps", 24)).body()).path("data");
+        masterJob = objectMapper.valueToTree(RenderAwait.complete(renderer, projectId, sbEp.getId(),
+                masterJob.required("renderJobId").asLong()));
         assertThat(masterJob.path("masteredVideoMediaId").asText()).isNotBlank();
         assertThat(masterJob.path("duckingWindowsCount").asInt()).isEqualTo(1);
         assertThat(masterJob.path("sfxMixedCount").asInt()).isEqualTo(1);
-        assertThat(masterJob.path("measuredLufs").asDouble()).isBetween(-18.5, -10.5);
+        assertThat(masterJob.path("measuredLufs").asDouble()).isBetween(-17.0, -15.0);
         assertThat(masterJob.path("qcPassed").asBoolean()).isTrue();
 
         // 6. 验证 Fusion MCP JSON-RPC 暴露完整 65 个工具（50 + 15）并可真实调用 Phase 3A 工具
@@ -392,7 +402,8 @@ class SupervisionPhase3aCapabilitiesIT {
         Path file = tempDir.resolve(name);
         Process p = new ProcessBuilder(
                 "ffmpeg", "-hide_banner", "-nostdin", "-y",
-                "-f", "lavfi", "-i", "color=c=0x283848:s=320x180:r=10:d=" + durSec,
+                "-f", "lavfi", "-i", (name.equals("static.mp4") ? "color=c=0x283848:s=320x180" : "testsrc2=s=320x180") + ":r=10:d=" + durSec,
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=" + durSec,
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", file.toString()).start();
         assertThat(p.waitFor()).isEqualTo(0);
         return mediaIntakeService.result(

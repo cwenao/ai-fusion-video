@@ -637,6 +637,9 @@ class SupervisionWave61bAdmissionRoutingReplayIT extends SupervisionPhase5Integr
     void voiceLinesCannotEnterCuesAndCopiesRetainPurpose() throws Exception {
         var preview = approve();
         long id = project.project();
+        var updated = storyboardItemMapper.selectById(shot.getId());
+        updated.setVideoUrl(MediaReference.of(footage(ArtifactPurpose.ORIGINAL_SOURCE)));
+        storyboardItemMapper.updateById(updated);
         var line = scores.selectOne(Wrappers.<VocalActingScoreEntity>lambdaQuery()
                 .eq(VocalActingScoreEntity::getShotId, shot.getId()));
         var sample = line.getProcessedAudioMediaId();

@@ -102,6 +102,8 @@ public class MediaResourceEntity {
      * 是否包含音轨
      */
     private Boolean hasAudio;
+    private Boolean motionDetected;
+    private Boolean audible;
 
     /**
      * 登记状态
