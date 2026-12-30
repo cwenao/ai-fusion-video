@@ -210,7 +210,6 @@ public class RemoteGenerationWorker {
                 throw new IllegalStateException("未登记的生成执行阶段");
             }
             if (job.projectId() != null) {
-                billing.terminal(job);
                 billing.verify(api, submission.model().getConfig(), job.id(), false);
             }
             if (job.cancelRequested() || job.result().state() == RemoteGenerationResult.State.CANCELLED) {
@@ -220,7 +219,11 @@ public class RemoteGenerationWorker {
                 lifecycle.fail(claim, "FAILED", "PROVIDER_FAILED", job.result().error());
             } else {
                 log.debug("生成结果开始保存: jobId={}, outputs={}", job.id(), job.result().outputs().size());
-                lifecycle.succeed(claim, intake.receive(job, submission, api));
+                var outputs = intake.receive(job, submission, api);
+                if (job.projectId() != null) {
+                    billing.terminal(job, submission, outputs);
+                }
+                lifecycle.succeed(claim, outputs);
                 log.debug("生成结果保存完成: jobId={}", job.id());
             }
         } catch (Exception failure) {

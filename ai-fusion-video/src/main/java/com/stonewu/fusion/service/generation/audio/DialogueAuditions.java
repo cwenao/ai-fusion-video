@@ -172,12 +172,15 @@ public class DialogueAuditions {
 
     public void require(AudioTask task, AudioTaskData.Input input) {
         var previous = task.getRetryOf() == null ? null : tasks.selectById(task.getRetryOf());
+        if (task.getRetryOf() != null && previous == null) {
+            throw unapproved();
+        }
         boolean changed = previous != null && (!previous.getModelId().equals(task.getModelId())
                 || !previous.getApiConfigId().equals(task.getApiConfigId())
                 || !version(task).equals(version(previous)) || !language(task).equals(language(previous)));
         boolean openAi = DialogueTtsProvider.backupPlatform(platform(task)) && !model(task).getCode().startsWith("speech-02-");
+        var prior = lastOrder(task);
         if (!openAi && !changed && previous == null) {
-            var prior = lastOrder(task);
             if (prior == null) {
                 return;
             }
@@ -202,7 +205,6 @@ public class DialogueAuditions {
                 throw unapproved();
             }
         }
-        var prior = lastOrder(task);
         if (prior == null || previous != null && !previous.getId().equals(prior.getSubmissionKey())
                 || !("RELEASED".equals(prior.getStatus())
                 || "SETTLED".equals(prior.getStatus()) && Integer.valueOf(0).equals(prior.getActualUnits()))) {

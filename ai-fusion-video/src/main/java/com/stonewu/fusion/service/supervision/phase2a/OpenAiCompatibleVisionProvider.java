@@ -1,7 +1,9 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.ai.ProviderAuthorization;
 import com.stonewu.fusion.security.SecurityUtils;
 import java.io.IOException;
+import cn.hutool.core.util.StrUtil;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import java.util.UUID;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -53,7 +55,7 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
     private ChargeLedgerService billing;
     private final ObjectMapper objectMapper;
     private final String endpoint;
-    private final String apiKey;
+    private final ApiConfig configuredChannel;
     private final String model;
     private final ApiConfigService configs;
     private final AiModelMapper models;
@@ -89,11 +91,10 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                 return new Channel(config, base, candidate.getCode(), candidate);
             }
         }
-        if (endpoint.isBlank() || apiKey.isBlank()) {
+        if (endpoint.isBlank() || configuredChannel.getApiKey().isBlank()) {
             return null;
         }
-        return new Channel(ApiConfig.builder().apiKey(apiKey).apiUrl(endpoint).outboundPolicy(policy).build(),
-                endpoint, model, null);
+        return new Channel(configuredChannel, endpoint, model, null);
     }
 
     public OpenAiCompatibleVisionProvider(
@@ -103,7 +104,8 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
             @Value("${app.supervision.vlm.model:gemini-2.5-flash}") String model) {
         this.objectMapper = objectMapper;
         this.endpoint = endpoint == null ? "" : endpoint.trim();
-        this.apiKey = apiKey == null ? "" : apiKey.trim();
+        this.configuredChannel = ApiConfig.builder().apiUrl(this.endpoint).outboundPolicy(policy)
+                .apiKey(StrUtil.trimToEmpty(apiKey)).build();
         this.model = model == null || model.isBlank() ? "gemini-2.5-flash" : model.trim();
         this.models = models;
         this.configs = configs;
@@ -122,10 +124,10 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
 
     @Override
     public VisionEvaluation evaluate(VisionEvaluationInput input) {
-        return evaluate(input, SecurityUtils.requireCurrentUserId());
+        return evaluate(input, null);
     }
 
-    public VisionEvaluation evaluate(VisionEvaluationInput input, long actor) {
+    public VisionEvaluation evaluate(VisionEvaluationInput input, Long actor) {
         MediaIoBoundary.requireOutsideTransaction();
         var selected = channel();
         if (selected == null) {
@@ -174,14 +176,14 @@ public class OpenAiCompatibleVisionProvider implements MultimodalVisionProvider 
                     Map.of("role", "user", "content", contentParts)));
 
             Request request = new Request.Builder().url(selected.url())
-                    .header("Authorization", "Bearer " + selected.config().getApiKey())
+                    .header("Authorization", ProviderAuthorization.bearer(selected.config()))
                     .post(RequestBody.create(objectMapper.writeValueAsBytes(body), MediaType.get("application/json")))
                     .build();
             JsonNode root;
             String submissionKey = "vlm:" + UUID.randomUUID();
             if (selected.selected() != null) {
                 billing.beginInference(input.projectId(), submissionKey, "vision:" + input.targetKind() + ":" + input.targetId(),
-                        "VLM", selected.selected(), actor);
+                        "VLM", selected.selected(), actor == null ? SecurityUtils.requireCurrentUserId() : actor);
                 request = request.newBuilder().header("X-Fusion-Submission-Key", submissionKey).build();
             }
             try (var response = client.newCall(request).execute()) {

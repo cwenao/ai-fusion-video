@@ -111,6 +111,16 @@ class ProviderRetryDispatcher {
         String apiHash = snapshots.fingerprint(snapshots.requireApi(model.getApiConfigId()));
         String prompt = row.getSanitizedPromptCopy() == null ? original : row.getSanitizedPromptCopy();
         String request = "phase5a-retry-" + row.getId();
+        var dialogue = tts ? guard.shot(project, row.getTargetId()) : null;
+        var prepared = tts ? audio.prepareRetry(project, dialogue.getId(), dialogue.getVersion(), modelId,
+                request, prompt, row.getPrimaryProviderCode(), row.getPrimaryModelCode(), actor) : null;
+        if (prepared != null) {
+            if (prepared.getCreateTime() != null) {
+                return prepared.getId();
+            }
+            apiHash = json.hash(List.of(apiHash, prepared.getRetryOf(), prepared.getInputJson(),
+                    prepared.getModelSnapshotJson(), prepared.getInputHash()));
+        }
         if (expectedApi == null) {
             var binding = PrincipalScope.current();
             var principal = binding == null ? new ExecutionPrincipal(actor.userId(), actor.teamId(), null)
@@ -128,9 +138,7 @@ class ProviderRetryDispatcher {
         }
         gateway.approveRetry(row, retry, shot);
         if (tts) {
-            var dialogue = guard.shot(project, row.getTargetId());
-            return audio.retryDialogue(project, dialogue.getId(), dialogue.getVersion(), modelId, request, prompt,
-                    row.getPrimaryProviderCode(), row.getPrimaryModelCode(), actor);
+            return audio.retryDialogue(prepared);
         }
         var context = ResourceCommandContext.user(actor, null);
         if ("IMAGE".equals(row.getModality())) {

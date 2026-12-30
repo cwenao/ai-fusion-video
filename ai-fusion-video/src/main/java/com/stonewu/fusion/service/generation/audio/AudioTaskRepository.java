@@ -64,15 +64,7 @@ public class AudioTaskRepository {
         task.setEpisodeId(admission.owned(task.getProjectId(), task.getShotId()).getStoryboardEpisodeId());
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    @CacheEvict(value = "audioGenerationTasks", allEntries = true)
-    public String retry(AudioTask task, AudioTask original) {
-        charges.lockDispatch();
-        var prior = charges.find(original.getId());
-        if (prior == null || !("RELEASED".equals(prior.getStatus())
-                || "SETTLED".equals(prior.getStatus()) && Integer.valueOf(0).equals(prior.getActualUnits()))) {
-            throw new BusinessException(409, "请先确认原配音订单未扣费");
-        }
+    public void validateRetry(AudioTask task, AudioTask original) {
         var input = json.read(task.getInputJson(), AudioTaskData.Input.class);
         var old = json.read(original.getInputJson(), AudioTaskData.Input.class);
         if (!Objects.equals(old.compiledDigest(), input.compiledDigest())
@@ -82,6 +74,13 @@ public class AudioTaskRepository {
         }
         auditions.bindRetry(task, original, input);
         task.setMcpCredentialId(original.getMcpCredentialId());
+        auditions.require(task, json.read(task.getInputJson(), AudioTaskData.Input.class));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @CacheEvict(value = "audioGenerationTasks", allEntries = true)
+    public String retry(AudioTask task) {
+        charges.lockDispatch();
         requireAudition(task, json.read(task.getInputJson(), AudioTaskData.Input.class));
         insert(task);
         charges.reserve(charges.audioIntent(task.getProjectId(), task.getId(), "dialogue:" + task.getShotId(),

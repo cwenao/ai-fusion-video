@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.generation.image.strategy.minimax;
 
 import cn.hutool.core.util.StrUtil;
+import com.stonewu.fusion.service.supervision.kernel.ProviderBilling;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
@@ -63,7 +64,9 @@ public final class MiniMaxImageStrategy implements ImageGenerationStrategy {
             String response = client.post().uri(url).contentType(MediaType.APPLICATION_JSON)
                     .headers(headers -> headers.setBearerAuth(config.getApiKey())).body(payload)
                     .retrieve().body(String.class);
-            return GenerationProviderReceipt.completed(result(JSONUtil.parseObj(response)));
+            var payloadJson = JSONUtil.parseObj(response);
+            ProviderBilling.nativeId(payloadJson.getStr("trace_id", payloadJson.getStr("request_id")));
+            return GenerationProviderReceipt.completed(result(payloadJson));
         });
     }
 

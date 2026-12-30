@@ -74,8 +74,8 @@ public class AudioTaskService {
         return task;
     }
 
-    public String retryDialogue(long project, long shot, int version, long modelId, String requestId,
-                                String text, String provider, String modelCode, CanvasActor actor) {
+    public AudioTask prepareRetry(long project, long shot, int version, long modelId, String requestId,
+                                  String text, String provider, String modelCode, CanvasActor actor) {
         var existing = tasks.findRequest(actor.userId(), requestId);
         if (existing != null) {
             if (existing.getRetryOf() == null || !Long.valueOf(project).equals(existing.getProjectId())
@@ -83,7 +83,7 @@ public class AudioTaskService {
                     || !Objects.equals(actor.teamId(), existing.getTeamId())) {
                 throw new BusinessException(409, "配音重试请求不一致");
             }
-            return existing.getId();
+            return existing;
         }
         var original = tasks.original(project, shot, actor);
         var old = json.read(original.getInputJson(), AudioTaskData.Input.class);
@@ -96,7 +96,15 @@ public class AudioTaskService {
         var request = new AudioTaskData.Create(modelId, requestId, new AudioTaskData.Input(text, List.of(), source),
                 project, original.getProductionRunId(), original.getRunEpoch());
         var task = prepareDialogue(request, actor, shot, version, ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT);
-        return tasks.retry(task, original);
+        tasks.validateRetry(task, original);
+        return task;
+    }
+
+    public String retryDialogue(AudioTask prepared) {
+        if (prepared.getCreateTime() != null) {
+            return prepared.getId();
+        }
+        return tasks.retry(prepared);
     }
 
     private AudioTask prepare(AudioTaskData.Create request, CanvasActor actor,

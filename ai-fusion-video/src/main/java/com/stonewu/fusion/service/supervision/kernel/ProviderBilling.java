@@ -1,9 +1,16 @@
 package com.stonewu.fusion.service.supervision.kernel;
 
+import com.stonewu.fusion.service.ai.ProviderAuthorization;
 import com.stonewu.fusion.service.generation.job.RemoteGenerationJob;
 import com.stonewu.fusion.service.generation.job.RemoteGenerationResult;
 import java.math.BigDecimal;
 import java.util.Map;
+import java.util.List;
+import com.stonewu.fusion.service.generation.job.GenerationSubmission;
+import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.media.MediaResourceQueries;
+import com.stonewu.fusion.service.media.model.MediaFacts;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.util.concurrent.atomic.AtomicReference;
 import okhttp3.Response;
 import com.stonewu.fusion.service.ai.ProviderBaseUrl;
@@ -48,22 +55,35 @@ public class ProviderBilling {
         }
     }
 
-    public void terminal(RemoteGenerationJob job) {
+    @Autowired
+    private MediaResourceQueries media;
+
+    public void terminal(RemoteGenerationJob job, GenerationSubmission submission,
+                         List<RemoteGenerationResult.Output> outputs) {
         var row = charges.find(job.id());
-        if (row == null || job.result().state() != RemoteGenerationResult.State.SUCCEEDED) {
+        if (row == null || row.getRateCardSnapshotJson() == null) {
             return;
         }
-        var outputs = job.result().outputs();
-        int count = outputs.size();
-        var durations = outputs.stream().map(RemoteGenerationResult.Output::durationSeconds).toList();
-        BigDecimal quantity = BigDecimal.valueOf(count);
-        if (row.getSpecKey() != null && row.getSpecKey().endsWith("/second")) {
+        // 某些协议用请求时长填充输出对象，不能将其视为原生实测用量。
+        var facts = outputs.stream().map(output -> media.get(MediaReference.id(output.media()),
+                submission.context().actor()).content()).toList();
+        var durations = facts.stream().map(MediaFacts::durationMs).toList();
+        BigDecimal quantity = BigDecimal.valueOf(facts.size());
+        if (row.getSpecKey().endsWith("/second")) {
             quantity = durations.stream().anyMatch(s -> s == null || s <= 0) ? null
-                    : BigDecimal.valueOf(durations.stream().mapToLong(Integer::longValue).sum());
+                    : BigDecimal.valueOf(durations.stream().mapToLong(Long::longValue).sum(), 3);
         }
         String id = job.providerTaskId() == null ? row.getProviderRequestId() : job.providerTaskId();
-        charges.observe(job.id(), id, Map.of("count", count, "durationSeconds", durations,
-                "size", job.input().path("size").asText(), "resolution", job.input().path("resolution").asText()), quantity);
+        charges.observe(job.id(), id, Map.of("count", facts.size(), "durationMs", durations,
+                "width", facts.stream().map(MediaFacts::width).toList(),
+                "height", facts.stream().map(MediaFacts::height).toList()), quantity);
+    }
+
+    public static void nativeId(String id) {
+        var current = CURRENT.get();
+        if (current != null && id != null && !id.isBlank()) {
+            current.nativeId().set(id);
+        }
     }
 
     public <T> T submitTracked(ApiConfig api, String key, Supplier<T> action) {
@@ -146,7 +166,7 @@ public class ProviderBilling {
         }
         var url = origin.get().newBuilder().addPathSegments("billing/submissions")
                 .addPathSegment(key).build();
-        var request = new Request.Builder().url(url).header("Authorization", "Bearer " + api.getApiKey()).build();
+        var request = new Request.Builder().url(url).header("Authorization", ProviderAuthorization.bearer(api)).build();
         var client = GenerationHttpClients.singleRequestBuilder().callTimeout(5, TimeUnit.SECONDS).build();
         try (var response = AiProxySupport.okHttpClient(client, api).newCall(request).execute()) {
             if (response.code() != 200 || response.body() == null) {

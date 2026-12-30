@@ -382,7 +382,8 @@ public class ChargeLedgerService {
     }
 
     private void requireAccountant(long project, ExecutionPrincipal principal) {
-        if (PrincipalScope.current() != null || principal.credentialId() != null || SecurityUtils.requireCurrentUserId() != principal.userId()
+        if (PrincipalScope.current() != null || principal.credentialId() != null
+                || SecurityUtils.requireCurrentUserId() != principal.userId()
                 || !users.getObject().isAdmin(principal.userId())) {
             throw new SupervisionException(403, "ACCESS_DENIED", "请联系管理员核账", Map.of());
         }
@@ -585,7 +586,7 @@ public class ChargeLedgerService {
         if (tokens && (model.getContextWindow() == null || model.getContextWindow() <= 0)) {
             throw SupervisionException.invalid("请配置模型上下文上限");
         }
-        var rate = pricing.quote(model, kind, tokens ? "token" : "request",
+        var rate = pricing.quote(model, kind, price == null ? "request" : "token",
                 tokens ? price.getBaseUnitPrice() : BigDecimal.ONE,
                 tokens ? BigDecimal.valueOf(model.getContextWindow()) : BigDecimal.ONE);
         reserveAndBegin(new Intent(project, null, null, key, target, kind, rate.upperBound(), actor, rate), null);

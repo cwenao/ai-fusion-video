@@ -1,7 +1,9 @@
 package com.stonewu.fusion.service.generation.image.strategy.support;
 
+import com.stonewu.fusion.service.ai.ProviderAuthorization;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.entity.ai.ApiConfig;
@@ -12,6 +14,7 @@ import com.stonewu.fusion.service.generation.image.ImageGenerationService;
 import com.stonewu.fusion.service.generation.image.strategy.ImageGenerationStrategy;
 import com.stonewu.fusion.service.generation.job.GenerationPreparedRequest;
 import com.stonewu.fusion.service.generation.job.GenerationProviderReceipt;
+import com.stonewu.fusion.service.supervision.kernel.ProviderBilling;
 import com.stonewu.fusion.service.generation.job.PreparedGenerationCall;
 import com.stonewu.fusion.service.generation.job.RemoteGenerationResult;
 import com.stonewu.fusion.service.generation.transport.GenerationHttpClients;
@@ -69,12 +72,16 @@ public abstract class AbstractOpenAiCompatibleImageStrategy implements ImageGene
         var context = buildContext(model, apiConfig, task, config);
         var protocolRequest = protocolAdapter.buildRequest(context);
         var request = new Request.Builder().url(protocolRequest.url())
-                .addHeader("Authorization", "Bearer " + apiConfig.getApiKey()).post(protocolRequest.body()).build();
+                .addHeader("Authorization", ProviderAuthorization.bearer(apiConfig)).post(protocolRequest.body()).build();
         var client = AiProxySupport.okHttpClient(okHttpClient, apiConfig);
         return new PreparedGenerationCall(GenerationPreparedRequest.ordinary(), () -> {
             String response = execute(request, client, context.asyncMode() ? "异步图片任务提交" : "图片生成");
             if (context.asyncMode()) {
                 return GenerationProviderReceipt.accepted(protocolSupport.parseAsyncTaskId(response));
+            }
+            if (JSONUtil.isTypeJSONObject(response)) {
+                var parsed = JSONUtil.parseObj(response);
+                ProviderBilling.nativeId(parsed.getStr("request_id", parsed.getStr("id")));
             }
             return GenerationProviderReceipt.completed(
                     RemoteGenerationResult.success(protocolAdapter.parseImageUrls(context, response, url -> url)
@@ -108,7 +115,7 @@ public abstract class AbstractOpenAiCompatibleImageStrategy implements ImageGene
         String requestUrl = protocolSupport.resolveAsyncTaskUrl(apiConfig, modelConfig, platformTaskId);
         Request request = new Request.Builder()
                 .url(requestUrl)
-                .addHeader("Authorization", "Bearer " + apiConfig.getApiKey())
+                .addHeader("Authorization", ProviderAuthorization.bearer(apiConfig))
                 .get()
                 .build();
         OkHttpClient client = AiProxySupport.okHttpClient(okHttpClient, apiConfig);

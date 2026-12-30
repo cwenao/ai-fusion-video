@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.ai.ProviderAuthorization;
 import cn.hutool.json.JSONObject;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.common.BusinessException;
@@ -51,7 +52,7 @@ record MiniMaxDialogueTtsProvider(CanvasJson json) implements DialogueTtsProvide
                 .set("audio_setting", new JSONObject().set("format", "mp3"))
                 .set("output_format", config.getStr("outputFormat", "hex"));
         var request = new Request.Builder().url(url.addPathSegment("t2a_v2").build())
-                .header("Authorization", "Bearer " + api.getApiKey())
+                .header("Authorization", ProviderAuthorization.bearer(api))
                 .post(RequestBody.create(body.toString(), MediaType.get("application/json"))).build();
         var client = AiProxySupport.applyToOkHttp(GenerationHttpClients.providerRequestBuilder(), api)
                 .callTimeout(120, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build();

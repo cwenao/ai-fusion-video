@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.ai.ProviderAuthorization;
 import com.stonewu.fusion.service.ai.ProviderBaseUrl;
 import cn.hutool.json.JSONObject;
 import com.stonewu.fusion.entity.ai.AiModel;
@@ -44,7 +45,7 @@ record OpenAiCompatibleDialogueTtsProvider(CanvasJson json) implements DialogueT
             body.set("speed", input.speechRate());
         }
         var request = new Request.Builder().url(speechUrl(api))
-                .header("Authorization", "Bearer " + api.getApiKey())
+                .header("Authorization", ProviderAuthorization.bearer(api))
                 .post(RequestBody.create(body.toString(), MediaType.get("application/json"))).build();
         var client = AiProxySupport.applyToOkHttp(GenerationHttpClients.providerRequestBuilder(), api)
                 .callTimeout(90, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).build();
