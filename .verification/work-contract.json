@@ -1,10 +1,10 @@
 {
   "schema": "work-contract.v1",
   "item": "item:244",
-  "revision": "afv-wave8b1-r1-v3",
+  "revision": "afv-wave8b2-r1",
   "domain": "engineering",
   "project": "ai-fusion-video",
-  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域，按 PR #55 前移自验器锁定合并树，修复异步回写授权恢复和功效文本直接写入遗漏，确保运镜字幕安全、首版对白可见和同目标里程碑换单防误签，并在隔离库验证十集预算守恒、租约、审批依赖、单次覆写、只读审计和异步听审。",
+  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域，按 PR #55 前移自验器锁定合并树，修复异步回写授权恢复和功效文本直接写入遗漏，确保运镜字幕安全、首版对白可见和同目标里程碑换单防误签，并在隔离库验证十集预算守恒、租约、审批依赖、单次覆写、只读审计和异步听审。4090D 在隔离库验收十集季级自主编排、逐项真人决议与七分面。",
   "scope": {
     "allow": [
       ".verification/**",
@@ -46,7 +46,16 @@
       "ai-fusion-video/src/main/resources/db/migration/V1.1.4.4.33__wave8b1_*.sql",
       "dev-docs/3-completed/20261230-并发预算与异步听审/**",
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/media/importing/MediaImportWorker.java",
-      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/media/preview/MediaPreviewWorker.java"
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/media/preview/MediaPreviewWorker.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/season/**",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase4b/AgentWorkbenchAndWorldContinuityService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3b/SeasonBatchDagAndCircuitBreakerService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/kernel/EpisodeBudgets.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/mapper/supervision/phase3b/Season*",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/supervision/phase3b/Season*",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/controller/supervision/**",
+      "ai-fusion-video/src/main/resources/mapper/supervision/phase3b/Season*",
+      "ai-fusion-video/src/main/resources/db/migration/V1.1.4.4.34__wave8b2_season_orchestrator_and_facets.sql"
     ],
     "deny": [
       ".github/workflows/docker-publish.yml",
@@ -288,6 +297,41 @@
       "expect": "听审提交小于 200ms，幂等、恢复授权和终态轮询；听审 A→B→A 重渲并签收",
       "required": true,
       "read_only_cross_boundary": true
+    },
+    {
+      "id": "season-intent",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "check 无副作用，run 绑定实时 planHash 与幂等参数，changes 增量游标、wait ≤ 15 秒",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "season-ten",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "10 集 250 镜，每块至多 20 镜，MCP 调用 ≤ 80，五镜定调和有声预演 WAITING_HUMAN 真人批准自动唤醒",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "season-lease",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "SKIP LOCKED 并发、数据库时钟心跳、STALE/FAILED 有界复领，递增 fencing_token、过期代次拒写、媒体哈希与基础解码，零新增物理表",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "season-decisions",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "scopeIds 逐项 targetVersion 加 dependencyDigest CAS 差异，禁止 Agent 代签",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "season-facets",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "七工序分面覆盖 anchor_matrix_upsert、view_aware_ref_pack_compile、world_state_delta_apply、performance_dialogue_route",
+      "required": true,
+      "read_only_cross_boundary": true
     }
   ],
   "delivery": {
@@ -316,6 +360,7 @@
     "禁止删除生产源码，8A.1 新增物理表为零，8A.2 仅允许新增 afv_render_segment_cache，既有 213 工具与 enc:v1: 兼容",
     "审批人由服务端认证，禁止代签，独立复签和 GB45438 不可降级",
     "R1 仅修复授权持久化及文本升域，不新增表、不修改合规签署门禁与架构白名单，保留 PR #55 自验器与锁树约束",
-    "8B.1 最多新增一张分桶表，禁止新增顶层工具、删除生产文件和修改架构白名单。"
+    "8B.1 最多新增一张分桶表，禁止新增顶层工具、删除生产文件和修改架构白名单。",
+    "8B.2 新增表为零，仅增加 fusion_season_submit 和 fusion_season_changes 至 215 个工具，保持先前协议和架构白名单。"
   ]
 }

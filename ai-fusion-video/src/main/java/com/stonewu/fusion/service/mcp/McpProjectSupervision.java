@@ -1,6 +1,8 @@
 package com.stonewu.fusion.service.mcp;
 
 import com.stonewu.fusion.service.supervision.SupervisionApproval;
+import com.stonewu.fusion.service.supervision.season.DecisionCommands;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.service.canvas.CanvasJson;
@@ -39,6 +41,8 @@ class McpProjectSupervision {
     private final DeterministicGateService gateService;
     private final MediaPrecheckService precheckService;
     private final DecisionInboxService decisionService;
+    @Autowired
+    private DecisionCommands decisionCommands;
     private final ImpactLineageService lineageService;
     private final AestheticMemoryService aestheticMemoryService;
     private final BudgetObservabilityService budgetService;
@@ -137,6 +141,18 @@ class McpProjectSupervision {
             case DECISION_SUBMIT -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {
                 SupervisionApproval.requireManager(!args.hasNonNull("requesterRole")
                         || "AGENT".equals(args.path("requesterRole").asText()));
+                if (args.has("scopeIds")) {
+                    var scopes = new ArrayList<DecisionCommands.Scope>();
+                    for (var item : args.get("scopeIds")) {
+                        scopes.add(new DecisionCommands.Scope(id(item, "id"), null,
+                                item.get("targetVersion").intValue(), item.get("dependencyDigest").asText()));
+                    }
+                    var batch = new DecisionCommands.Batch(args.path("action").asText(null), scopes,
+                            args.path("summary").asText(null), args.path("category").asText(null),
+                            args.path("targetKind").asText(null), args.path("title").asText(null),
+                            args.has("runId") ? id(args, "runId") : null);
+                    return json.object(Map.of("results", decisionCommands.submit(projectId, batch)));
+                }
                 if (args.hasNonNull("action")) {
                     SupervisionApproval.requireManager("freezeDelivery".equals(args.path("action").asText()));
                     var request = decisionService.requestFreeze(projectId, id(args, "episodeId"),

@@ -38,10 +38,10 @@ class McpProjectPhase5UnifiedToolsTests {
         var json = new CanvasJson(new ObjectMapper());
         var schemas = new McpProjectToolSchemas(new CanvasMcpSchemas(), json);
         var tools = Arrays.stream(McpProjectTool.values()).map(McpProjectTool::toolName).toList();
-        assertThat(tools).hasSize(213).doesNotHaveDuplicates()
+        assertThat(tools).hasSize(215).doesNotHaveDuplicates()
                 .contains("fusion_project_create", "fusion_storyboard_frame_generate", "fusion_dialogue_tts_submit");
         var supervision = tools.subList(tools.indexOf("fusion_governance_state_get"), tools.size());
-        assertThat(supervision).hasSize(137);
+        assertThat(supervision).hasSize(139);
         var phase5 = Arrays.stream(McpProjectTool.values())
                 .filter(t -> McpProjectPhase5aSchemas.handles(t) || McpProjectPhase5bSchemas.handles(t)).toList();
         assertThat(phase5).hasSize(16);

@@ -1,0 +1,238 @@
+package com.stonewu.fusion.service.supervision.season;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.entity.storyboard.StoryboardItem;
+import com.stonewu.fusion.entity.supervision.phase3b.SeasonEpisodeDagNodeEntity;
+import com.stonewu.fusion.mapper.supervision.phase3b.SeasonEpisodeDagNodeMapper;
+import com.stonewu.fusion.service.canvas.CanvasJson;
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
+import com.stonewu.fusion.service.media.MediaIoBoundary;
+import com.stonewu.fusion.service.media.model.MediaKind;
+import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.phase3b.Phase3bOwnershipHelper;
+import com.stonewu.fusion.service.supervision.season.SeasonProvider.Action;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.util.*;
+import java.util.function.BooleanSupplier;
+
+import static com.stonewu.fusion.service.supervision.phase3b.SeasonBatchDagAndCircuitBreakerService.*;
+import static com.stonewu.fusion.service.supervision.season.SeasonProvider.Action.*;
+
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class SeasonChunks {
+    private final Phase3bOwnershipHelper ownership;
+    private final SeasonEpisodeDagNodeMapper nodes;
+    private final ObjectProvider<SeasonProvider> providers;
+    private final SeasonMedia media;
+    private final CanvasJson json;
+
+    public record Result(ObjectNode progress, boolean complete, String error, boolean retryable, String shotId) {
+    }
+
+    private List<StoryboardItem> shots(SeasonEpisodeDagNodeEntity node) {
+        if (node.getEpisodeNumber() != 0) {
+            return ownership.findProjectStoryboardItemsByEpisode(node.getProjectId(), node.getEpisodeId());
+        }
+        return ownership.findProjectStoryboardEpisodes(node.getProjectId()).stream().flatMap(ep ->
+                ownership.findProjectStoryboardItemsByEpisode(node.getProjectId(), ep.getId()).stream()).limit(5).toList();
+    }
+
+    private JsonNode upstream(SeasonEpisodeDagNodeEntity node) {
+        if (STAGE_BIBLE_LOCK.equals(node.getStageCode())) {
+            return json.object(Map.of());
+        }
+        long prior = json.read(node.getDependsOnNodeIdsJson(), JsonNode.class).required(0).asLong();
+        var source = nodes.selectById(prior);
+        if (!source.getBatchId().equals(node.getBatchId()) || !"SUCCEEDED".equals(source.getStatus())) {
+            throw SupervisionException.invalid("请先完成上游节点");
+        }
+        return json.read(source.getProgressJson(), JsonNode.class).required("artifacts");
+    }
+
+    public Result execute(SeasonQueue.Claim claim, BooleanSupplier active) {
+        MediaIoBoundary.requireOutsideTransaction();
+        var node = claim.node();
+        ObjectNode progress = node.getProgressJson() == null ? json.object(Map.of("offset", 0, "artifacts", Map.of()))
+                : json.read(node.getProgressJson(), ObjectNode.class);
+        String id = "";
+        try {
+            var items = shots(node);
+            var previous = upstream(node);
+            var block = new Block(claim, active);
+            int offset = progress.required("offset").asInt();
+            int end = Math.min(offset + 20, items.size());
+            if (end <= offset || node.getEpisodeNumber() == 0 && end != 5) {
+                throw SupervisionException.invalid("请检查分镜数量");
+            }
+            for (int i = offset; i < end; i++) {
+                var shot = items.get(i);
+                id = shot.getId().toString();
+                var output = block.process(shot, previous.path(id));
+                progress.withObject("/artifacts").set(id, output);
+                progress.put("offset", i + 1);
+            }
+            return new Result(progress, end == items.size(), null, false, id);
+        } catch (SupervisionException e) {
+            return new Result(progress, false, e.getErrorCode(),
+                    Set.of("TEMPORARILY_UNAVAILABLE", "RETRYABLE_CONFLICT", "REQUEST_IN_PROGRESS").contains(e.getErrorCode()), id);
+        } catch (BusinessException e) {
+            return new Result(progress, false, "ACTION_REJECTED", false, id);
+        } catch (IOException | RuntimeException e) {
+            log.warn("季计划节点 {} 镜头 {} 未完成，类型 {}", node.getId(), id, e.getClass().getSimpleName());
+            return new Result(progress, false, "ARTIFACT_OR_PROVIDER_FAILURE", true, id);
+        }
+    }
+
+    private final class Block {
+        private final SeasonQueue.Claim claim;
+        private final SeasonIntent.Context context;
+        private final long project;
+        private final CanvasActor actor;
+        private final BooleanSupplier active;
+        private final Map<String, String> verified = new HashMap<>();
+
+        Block(SeasonQueue.Claim claim, BooleanSupplier active) {
+            this.claim = claim;
+            this.active = active;
+            context = json.read(claim.batch().getIntentJson(), SeasonIntent.Context.class);
+            project = claim.batch().getProjectId();
+            actor = new CanvasActor(context.principal().userId(), context.principal().teamId());
+        }
+
+        private String verify(String id, MediaKind kind, boolean audio) throws IOException {
+            String key = kind + ":" + id + ":" + audio;
+            if (!verified.containsKey(key)) {
+                verified.put(key, media.verify(project, actor, id, kind, audio));
+            }
+            return verified.get(key);
+        }
+
+        private ObjectNode perform(Action action, ObjectNode args) {
+            if (!active.getAsBoolean()) {
+                throw SupervisionException.invalid("节点租约已失效");
+            }
+            if (action != GENERATION_GET) {
+                args.put("requestId", json.hash(List.of(claim.batch().getId(), claim.node().getClaimedRunEpoch(),
+                        action, args)));
+            }
+            return providers.getObject().perform(project, context.principal(), action, args);
+        }
+
+        private String generate(StoryboardItem shot, Action action, ObjectNode args) throws IOException {
+            args.put("productionRunId", claim.batch().getProductionRunId().toString())
+                    .put("runEpoch", claim.node().getClaimedRunEpoch()).put("shotId", shot.getId().toString());
+            if (action != STORYBOARD_VIDEO_GENERATE) {
+                args.put("expectedVersion", shot.getVersion());
+            }
+            var job = perform(action, args);
+            String key = action == STORYBOARD_VIDEO_GENERATE ? "runId" : "jobId";
+            var query = json.object(Map.of(key, job.required(key).asText()));
+            for (int i = 0; i < 300; i++) {
+                var receipt = perform(GENERATION_GET, query.deepCopy());
+                if (receipt.path("terminal").asBoolean()) {
+                    if (!Set.of("SUCCEEDED", "COMPLETED").contains(receipt.path("status").asText())
+                            || !receipt.path("mediaResourceIds").path(0).isTextual()) {
+                        throw SupervisionException.invalid("生成任务未产生可用媒体");
+                    }
+                    return receipt.get("mediaResourceIds").get(0).textValue();
+                }
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(e);
+                }
+            }
+            throw new IOException("生成等待超时");
+        }
+
+        private String frame(StoryboardItem shot, String type) throws IOException {
+            return generate(shot, STORYBOARD_FRAME_GENERATE, json.object(Map.of("frameType", type,
+                    "imageModelId", context.modelIds().get("IMAGE").toString(), "purpose", "ANIMATIC_GUIDE_FRAME")));
+        }
+
+        private ObjectNode process(StoryboardItem shot, JsonNode prior) throws IOException {
+            var id = shot.getId().toString();
+            var episode = shot.getStoryboardEpisodeId().toString();
+            var request = json.object(Map.of("shotId", id));
+            var stage = claim.node().getStageCode();
+            boolean spoken = shot.getDialogue() != null && !shot.getDialogue().isBlank();
+            if (STAGE_BIBLE_LOCK.equals(stage) || STAGE_SCRIPT_STORYBOARD.equals(stage)) {
+                if (!prior.isMissingNode()) {
+                    return json.object(prior);
+                }
+                var pack = perform(VIEW_AWARE_REF_PACK_COMPILE, request.deepCopy());
+                if (!pack.at("/refPack/readinessPassed").asBoolean()) {
+                    throw SupervisionException.invalid("请补齐定妆与机位参考");
+                }
+                String first = frame(shot, "first");
+                String last = frame(shot, "last");
+                var proof = json.object(Map.of("first", first, "last", last, "referenceDigest", json.hash(pack),
+                        "firstHash", verify(first, MediaKind.IMAGE, false), "lastHash", verify(last, MediaKind.IMAGE, false)));
+                if (spoken) {
+                    var voice = generate(shot, DIALOGUE_TTS_SUBMIT, json.object(Map.of("purpose", "TABLE_READ_VOICE_SAMPLE",
+                            "audioModelId", context.modelIds().get("TTS").toString())));
+                    proof.put("voice", voice).put("voiceHash", verify(voice, MediaKind.AUDIO, true));
+                    perform(VOCAL_ACTING_SCORE_UPSERT, request.deepCopy().put("episodeId", episode)
+                            .put("dialogueText", shot.getDialogue()).put("emotionTag", "NEUTRAL").put("sourceAudioMediaId", voice));
+                    perform(PERFORMANCE_DIALOGUE_ROUTE, request.deepCopy().put("deliveryMode", "ON_SCREEN_LIPSYNC")
+                            .put("dialogueText", shot.getDialogue()).put("dialogueAudioMediaId", voice));
+                }
+                var prompt = request.deepCopy().put("episodeId", episode)
+                        .put("sceneId", shot.getStoryboardSceneId().toString()).put("syncToStoryboard", false);
+                var slots = prompt.putObject("slots");
+                slots.put("initialFrameState", shot.getFirstFramePrompt());
+                slots.put("endFrameHandoffState", shot.getLastFramePrompt());
+                var fields = json.object(shot);
+                for (var slot : Map.of("atomicActionArc", "content", "cameraMovement", "cameraMovement",
+                        "sceneLightingAnchor", "sceneExpectation", "framingAndAxis", "cameraAngle",
+                        "subjectVariantAnchors", "firstFramePrompt", "styleAndNegativeGuards", "videoPrompt").entrySet()) {
+                    var value = fields.path(slot.getValue());
+                    if (value.isTextual()) {
+                        slots.put(slot.getKey(), value.asText());
+                    }
+                }
+                if (!perform(VIDEO_PROMPT_COMPILE, prompt).at("/spec/gatePassed").asBoolean()) {
+                    throw SupervisionException.invalid("请补齐视频提示词");
+                }
+                perform(SHOT_TIER_CLASSIFY_AND_ROUTE, request.deepCopy().put("episodeId", episode)
+                        .put("hasDialogue", spoken).put("firstFrameMediaId", first).put("lastFrameMediaId", last));
+                return proof;
+            }
+            var proof = json.object(prior);
+            if (STAGE_ANIMATIC_GATE.equals(stage)) {
+                String clip = media.preview(project, actor, prior.required("first").asText(), prior.required("last").asText(),
+                        prior.path("voice").asText(null), shot.getDuration().doubleValue());
+                return proof.put("preview", clip).put("previewHash", verify(clip, MediaKind.VIDEO, true));
+            }
+            if (STAGE_VIDEO_GENERATION.equals(stage)) {
+                var video = generate(shot, STORYBOARD_VIDEO_GENERATE, json.object(Map.of("sceneId",
+                        shot.getStoryboardSceneId().toString(), "orchestrationModelId", context.modelIds().get("CHAT").toString())));
+                return proof.put("video", video).put("videoHash", verify(video, MediaKind.VIDEO, spoken));
+            }
+            var video = prior.required("video").asText();
+            if (!verify(video, MediaKind.VIDEO, spoken).equals(prior.required("videoHash").asText())) {
+                throw new IOException("交付媒体已变化");
+            }
+            if (spoken && !perform(PERFORMANCE_LIPSYNC_VERIFY, request.put("dialogueAudioMediaId",
+                    prior.required("voice").asText()).put("lipsyncVideoMediaId", video)).at("/dialogueTrack/gatePassed").asBoolean()) {
+                throw SupervisionException.invalid("口型核验未通过");
+            }
+            var target = json.object(Map.of("targetKind", "shot", "targetId", id, "mediaResourceId", video));
+            if (!perform(MEDIA_PRECHECK_RUN, target.deepCopy().put("expectAudio", spoken)).path("passed").asBoolean()
+                    || !"PASS".equals(perform(VLM_CRITIC_EVALUATE, target).path("verdict").asText())) {
+                throw SupervisionException.invalid("镜头质检未通过");
+            }
+            return proof;
+        }
+    }
+}

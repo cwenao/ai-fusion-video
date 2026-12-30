@@ -32,4 +32,8 @@ public class SeasonBatchRunEntity {
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
     private Long productionRunId;
+    private String planHash;
+    private String intentHash;
+    private String intentJson;
+    private Long deadlineEpoch;
 }

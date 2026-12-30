@@ -51,13 +51,13 @@ test("动作预设只接受包含动效目标的有序、唯一、精确镜头�
   }
 });
 
-test("技能文档逐项覆盖 137 个监督工具与 32 个事件，工具总数无重名", () => {
+test("技能文档逐项覆盖 139 个监督工具与 32 个事件，工具总数无重名", () => {
   const tools = [...read(`${backend}/mcp/McpProjectTool.java`).matchAll(/^    ([A-Z][A-Z0-9_]+)\(/gm)]
     .map((match) => "fusion_" + match[1].toLowerCase());
-  assert.equal(tools.length, 213);
-  assert.equal(new Set(tools).size, 213);
+  assert.equal(tools.length, 215);
+  assert.equal(new Set(tools).size, 215);
   const supervision = tools.slice(tools.indexOf("fusion_governance_state_get"));
-  assert.equal(supervision.length, 137);
+  assert.equal(supervision.length, 139);
   const events = [...read(`${backend}/supervision/phase2b/Phase2bEventTypes.java`)
     .matchAll(/public static final String (\w+) = "\1";/g)].map((match) => match[1]);
   assert.equal(events.length, 32);

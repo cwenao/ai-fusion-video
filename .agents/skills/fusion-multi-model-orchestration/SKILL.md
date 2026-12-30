@@ -1,6 +1,6 @@
 ---
 name: fusion-multi-model-orchestration
-description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、多视角定妆锚点与机位感知参考包、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、前置 Table Read 听审与 2D Animatic 预演、审美校准 VLM 预审、L1.5 亚镜头微创与漫剧原生分格动效、多轨声景 -16 LUFS 母带、跨集世界状态防漂移雷达、10 秒拍板简报与全局导演手令、多端安全区发行包到观众留存时间码归因飞轮的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（137 个监督与 AI-Native 工具，全仓 213 个 MCP 工具）协同的项目。
+description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、多视角定妆锚点与机位感知参考包、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、前置 Table Read 听审与 2D Animatic 预演、审美校准 VLM 预审、L1.5 亚镜头微创与漫剧原生分格动效、多轨声景 -16 LUFS 母带、跨集世界状态防漂移雷达、10 秒拍板简报与全局导演手令、多端安全区发行包到观众留存时间码归因飞轮的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（139 个监督与 AI-Native 工具，全仓 215 个 MCP 工具）协同的项目。
 ---
 
 ## 角色分工表
@@ -32,6 +32,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - **精简工序工作台协议（`WORKBENCH_CHECKOUT` / `COMMIT_STAGE`）**：执行 worker 进入任一工序前，优先调用 `fusion_workbench_checkout`（指定 `stageCode`、`scopeTargetKey`、`holderId`、`tokenBudget`），一次获取该工序精简 MCP 工具白名单、必过门禁核对单、目标并发写入租约令牌，以及按预算聚合注入的**闭环 I 上下文包**（`deadEndAvoidances` 避坑指令、`worldStateEntry` 入境快照、`viewAwareRefPack` 机位感知参考包与首尾防串脸锚定板、`tableReadReadiness` 听审就绪摘要与 `retentionPlaybook` 防流失编导策略）。完工后必须由原凭证和原 `holderId` 携带检出回执中的 `leaseTokens` 与已完成的 `completedGateCodes` 调用 `fusion_workbench_commit_stage` 提交核对单并安全释放租约（发布 `WORKBENCH_STAGE_COMMITTED` 事件）。
 - 开工前由导演或初始化 worker 调用 `fusion_run_create_or_get` 创建/幂等获取平台原生 `Production Run`（含 11 道工序状态机），随后在首次启动唯一 Gemini 评审会话时通过 `fusion_run_bind_reviewer` 锁定唯一 `reviewerSessionId`，防止任何环节误开第二条评审会话。
 - **剧本前期叙事与知情权硬门禁**：逐集通过 `fusion_narrative_contract_upsert` 锁定开场 3s 钩子/爽点间隔/纯对白上限/集末断章，用 `fusion_narrative_beat_upsert` 登记 `OPENING_3S_HOOK` / `REVERSAL_PAYOFF` / `CLIFFHANGER_CUT` 等结构化节拍，用 `fusion_foreshadow_ledger_upsert` 管理跨集伏笔投放与回收账本，用 `fusion_epistemic_state_upsert` 维护角色 `UNKNOWN` / `SUSPECTS` / `KNOWS_TRUTH` / `MISLED` 知情权矩阵与防泄露关键词；开工前强制运行 `fusion_narrative_gate_evaluate`（支持 `includeSeasonMap` 与 `includeContextSlice`），拦截未达标钩子、站桩对白与知情权穿帮（触发 `NARRATIVE_EPISTEMIC_BLOCKED` 事件）。
+- 自主季计划使用 ORCHESTRATOR 分面。向 `fusion_season_submit` 提交 project（或 projectId）、scriptRef（剧本编号）、policyRef（自治模式或策略编号）、cap、deadline（ISO 8601）、idempotencyKey 和 mode=check。清除 blockers 后带原 planHash 以 run 提交。用 `fusion_season_changes` 传 runId、cursor 和 wait（最多 15 秒），沿用 nextCursor。定调和有声预演由真人逐项核准，Agent 不得代签。
 - **整季多集并行排产与跨集熔断**：开工前先调用 `fusion_season_batch_dry_run` 执行零算力沙盒试算（输出算力区间、预算缺口与人类停靠点清单）；经总导演确认后通过 `fusion_season_batch_create_and_start` 启动整季 DAG 批次（配置 `maxParallelEpisodes` 与 `episodeSharedAssetIds`），多 worker 并发调用 `fusion_season_dag_claim_next` / `fusion_season_dag_node_complete` 领活与回填。当某个共享资产因 L3 返修标脏时，系统同事务自动触发跨集血缘实时熔断冻结其他并行集数依赖节点（亦可显式调用 `fusion_season_circuit_trip`），待上游恢复清洁后再通过 `fusion_season_circuit_recover` 精准解冻。
 - 关联生产批次时，首次认领携带 `linkedRunId` 和 `runEpoch`。用同一认证凭证回填原 `linkedRunId`、`attempt`、`leaseToken` 和 `runEpoch`。遇到 `STALE_EPOCH_SUPERSEDED` 或 `STALE_ATTEMPT_SUPERSEDED` 后停止原请求，读取当前批次并重新领取。遇到 `FROZEN_UNKNOWN_CHARGE` 后交由管理员核账，禁止重发。
 - 项目图像和视频生成可携带 `productionRunId` 和 `runEpoch`。收到 `QUEUED` 时保存原 `runId`，通过 `fusion_generation_get` 查询受理和执行状态。
@@ -59,7 +60,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - 只有申请、续期与工作台检出成功时才会返回租约令牌及编号。使用同一主体、持有者与令牌续期、自释或写入。REST 写入通过 `X-Fusion-Holder-Id` 和 `X-Fusion-Lease-Token` 提交，多枚令牌用逗号分隔。工作台提交或中止时回传检出的令牌列表，查询会话须指定 `holderId`。
 - 租约列表和目标治理快照只读回 `leaseId`、`targetKey`、`holderId`、用途、状态、到期时间和归属等公开摘要。工作台列表只返回当前主体及执行者的会话和 `leaseIds`。仅项目管理员可在 Web 按 `leaseId` 强制释放。私密回执仅由执行者保管，禁止写入任务书、提示词、日志或 Git。
 - 幂等键由项目、授权主体、操作与 `requestId` 组成。重试保留原编号及业务参数，`projectId`、`requestId`、`holderId`、`dispatchId`、`overrideToken` 不参与业务指纹。租约及工作台回执仍绑定原执行者。相同请求处理中返回 `REQUEST_IN_PROGRESS`，稍后原样重试。已受理时重放回执，明确拒绝后按原请求重试，资金意图结果未知时先查单。参数冲突返回 `IDEMPOTENCY_CONFLICT`，更改业务参数应换新编号。生成任务须使用提交它的凭证查询。
-- 七个工作台工序使用服务端白名单，全仓 213 个唯一工具，其中监督工具 137 个，Outbox 共 32 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
+- 七个工作台工序使用服务端白名单，全仓 215 个唯一工具，其中监督工具 139 个，Outbox 共 32 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
 
 ### 2. 跨集世界状态防漂移、多视角定妆锚点与上下文聚合
 - **跨集 `World-State` 连续性硬门禁与 `Golden Drift` 熔断雷达**：每集开工与收官必须调用 `fusion_world_state_delta_apply` 登记位置/变体/伤势/道具/关系张力变更并确定性结算 `EXIT` 快照与 SHA-256 指纹；跨集切换前强制通过 `fusion_world_state_continuity_gate` 校验 `Ep(N).EXIT` 与 `Ep(N+1).ENTRY`，硬拦截 `PROP_RESURRECTED`、`INJURY_RESET`、`LOCATION_TELEPORT` 与 `VARIANT_MISMATCH`。母带渲染前自动核对身份、色盘、声线、道具和知情权。手动调用 `fusion_golden_drift_evaluate` 可指定 `episodeId` 与角色资产 `characterId`。泄密、异常换声或道具错位始终停驾。仅评分超阈时默认停驾，指定 `haltAutopilotOnTrip=false` 可只告警。两种情况均发布 `GOLDEN_DRIFT_CIRCUIT_TRIPPED`。
@@ -157,7 +158,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | 局部镜头缺陷 | 优先使用 `L1` 时间线微调或 `L1.5` 亚镜头微创缝合 / `Manga-FX` 遮罩挽救（免整镜重生成）；仅整体光影/动作崩溃时升级 `L2`/`L3`。 |
 | 跨集批量修订撞锁 | `fusion_director_directive_dry_run` 显示撞锁数 > 0 时禁止静默覆盖，必须人类显式传 `confirmBreakLocks: true` 签发统一 `batchOverrideToken`。 |
 | 评审限流、原会话不可复用或回执丢失 | 暂停并报告，保留原 Run 与评审会话锁，禁止自动另开评审会话。 |
-| 预算池超限或工具契约不匹配 | 启动前核实 Fusion MCP **137 个监督与 AI-Native 工具（全仓 213 个 MCP 工具）** 与目标模型可用性；超限走 `BUDGET_EXCEEDED` 决策单等待提额。 |
+| 预算池超限或工具契约不匹配 | 启动前核实 Fusion MCP **139 个监督与 AI-Native 工具（全仓 215 个 MCP 工具）** 与目标模型可用性；超限走 `BUDGET_EXCEEDED` 决策单等待提额。 |
 
 ## 护栏
 
@@ -331,6 +332,8 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | `fusion_taste_calibration_record` | 写 | 记录人类推翻 VLM 的正负视觉审美校准样本并同步沉淀至项目审美记忆库 |
 | `fusion_taste_calibration_pack_get` | 读 | 获取项目当前生效的正负审美校准标尺、维度偏移与 Few-Shot 判例提示词 |
 | `fusion_screening_workspace_get` | 读 | 单次聚合获取总导演沉浸看片室（最新粗剪/预演、候选对照、五轨对齐镜头时间轴与省审统计） |
+| `fusion_season_submit` | 写 | 预检季计划或凭预检摘要幂等开工 |
+| `fusion_season_changes` | 读 | 按游标获取整季节点变化、异常和待审证据 |
 | `fusion_season_batch_dry_run` | 写 | 执行整季多集开工前零算力试算沙盒，输出算力区间、预算缺口与人类停靠点清单 |
 | `fusion_season_batch_create_and_start` | 写 | 创建并启动整季多集并行制片 DAG 批次（含跨集衔接依赖与共享资产清单） |
 | `fusion_season_dag_claim_next` | 写 | 并发安全领活下一个 READY 的整季 DAG 节点（严格受 max_parallel_episodes 约束） |

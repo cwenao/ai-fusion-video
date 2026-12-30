@@ -234,6 +234,27 @@ class McpProjectToolSchemasTests {
         assertThrows(McpProjectFailure.class, () -> McpProjectToolSchemas.validate(schema, request, "arguments"));
     }
 
+    @Test
+    void seasonProjectAliasAndBoundsArePartOfTheWireContract() {
+        var submit = schemas.contract(McpProjectTool.SEASON_SUBMIT).validator();
+        var args = input("""
+                {"project":"1","scriptRef":"2","policyRef":"BALANCED_SHOWRUNNER","cap":3000,
+                 "deadline":"2030-01-01T00:00:00Z","idempotencyKey":"season-1","mode":"check"}
+                """);
+        McpProjectToolSchemas.validate(submit, args, "arguments");
+        args.put("mode", "run");
+        assertThrows(McpProjectFailure.class, () -> McpProjectToolSchemas.validate(submit, args, "arguments"));
+        McpProjectToolSchemas.validate(submit, args.put("planHash", "1".repeat(64)), "arguments");
+        var changes = schemas.contract(McpProjectTool.SEASON_CHANGES).validator();
+        var page = input("""
+                {"projectId":"1","runId":"2","cursor":0,"limit":100,"wait":15}
+                """);
+        McpProjectToolSchemas.validate(changes, page, "arguments");
+        assertThrows(McpProjectFailure.class, () -> McpProjectToolSchemas.validate(changes, page.put("wait", 16), "arguments"));
+        assertThrows(McpProjectFailure.class, () -> McpProjectToolSchemas.validate(changes,
+                page.put("wait", 0).put("limit", 101), "arguments"));
+    }
+
     private ObjectNode input(String value) {
         return json.read(value, ObjectNode.class);
     }

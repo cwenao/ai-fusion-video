@@ -156,7 +156,7 @@ test("Phase 4A (21) and Phase 4B (24) REST controllers match TS API clients verb
   assert.match(p4bApi, /dryRunDirective[\s\S]*panelLayout\?:\s*string[\s\S]*speedlineStyle\?:\s*string[\s\S]*acousticSpacePreset\?:\s*string/);
 });
 
-test("SKILL.md is 100% verbatim aligned with all 213/137 MCP tools and 32 Phase2bEventTypes events", () => {
+test("SKILL.md is 100% verbatim aligned with all 215/139 MCP tools and 32 Phase2bEventTypes events", () => {
   const toolJava = fs.readFileSync(
     path.join(repoRoot, "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectTool.java"),
     "utf8",
@@ -170,8 +170,8 @@ test("SKILL.md is 100% verbatim aligned with all 213/137 MCP tools and 32 Phase2
   }
   // BEGIN PHASE 5A
   // BEGIN PHASE 5B
-  assert.equal(allTools.length, 213);
-  assert.ok(new Set(allTools).size >= 213);
+  assert.equal(allTools.length, 215);
+  assert.ok(new Set(allTools).size >= 215);
   assert.equal(new Set(allTools).size, allTools.length);
   // END PHASE 5B
   // END PHASE 5A
@@ -179,7 +179,7 @@ test("SKILL.md is 100% verbatim aligned with all 213/137 MCP tools and 32 Phase2
   const supervisionTools = allTools.slice(allTools.indexOf("fusion_governance_state_get"));
   // BEGIN PHASE 5A
   // BEGIN PHASE 5B
-  assert.equal(supervisionTools.length, 137);
+  assert.equal(supervisionTools.length, 139);
   // END PHASE 5B
   // END PHASE 5A
 
@@ -187,8 +187,8 @@ test("SKILL.md is 100% verbatim aligned with all 213/137 MCP tools and 32 Phase2
     path.join(repoRoot, ".agents/skills/fusion-multi-model-orchestration/SKILL.md"),
     "utf8",
   );
-  assert.ok(skill.includes("137 个监督与 AI-Native 工具"));
-  assert.ok(skill.includes("213 个 MCP 工具"));
+  assert.ok(skill.includes("139 个监督与 AI-Native 工具"));
+  assert.ok(skill.includes("215 个 MCP 工具"));
   // BEGIN PHASE 5A
   // BEGIN PHASE 5B
   for (const supTool of supervisionTools) {

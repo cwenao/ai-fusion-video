@@ -40,4 +40,10 @@ public class SeasonEpisodeDagNodeEntity {
     private String claimedLeaseToken;
     private Long claimedRunEpoch;
     private LocalDateTime claimExpiresAt;
+    private Long fencingToken;
+    private LocalDateTime leaseExpiresAt;
+    private LocalDateTime retryAfter;
+    private Integer failureCount;
+    private String progressJson;
+    private Long decisionId;
 }

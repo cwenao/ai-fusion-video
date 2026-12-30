@@ -49,7 +49,8 @@ record McpFacet(String profile, String role, String stage, List<String> active) 
         }
         boolean visible = switch (profile) {
             case "" -> true;
-            case "BOOTSTRAP", "ORCHESTRATOR" -> GUIDE.contains(tool);
+            case "BOOTSTRAP" -> GUIDE.contains(tool);
+            case "ORCHESTRATOR" -> GUIDE.contains(tool) || tool == SEASON_SUBMIT || tool == SEASON_CHANGES;
             case "MEDIA" -> tool == MEDIA_GET || tool == MEDIA_TRANSFER || tool == MEDIA_BATCH_GET;
             default -> stageAllows(profile, tool);
         };

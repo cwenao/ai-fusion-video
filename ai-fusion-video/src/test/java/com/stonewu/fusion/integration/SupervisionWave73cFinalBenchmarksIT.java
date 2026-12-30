@@ -22,16 +22,17 @@ class SupervisionWave73cFinalBenchmarksIT extends Wave71bDelivery {
             String profile = switch (name) {
                 case "work_submit", "work_subscribe", "decision_list" -> "ORCHESTRATOR";
                 case "script_create", "narrative_contract_upsert", "narrative_beat_upsert", "narrative_gate_commit" -> "SCRIPT";
-                case "asset_create" -> "ASSET_ANCHOR";
-                case "storyboard_create" -> "SHOT_PLAN";
+                case "asset_create", "anchor_matrix_upsert" -> "ASSET_ANCHOR";
+                case "storyboard_create", "world_state_delta_apply" -> "SHOT_PLAN";
                 case "media_transfer", "media_get" -> "MEDIA";
                 case "video_prompt_compile", "shot_tier_classify_and_route", "table_read_render",
-                     "animatic_render", "animatic_request", "table_read_request" -> "VIDEO_PROMPT";
+                     "animatic_render", "animatic_request", "table_read_request", "view_aware_ref_pack_compile",
+                     "performance_dialogue_route" -> "VIDEO_PROMPT";
                 case "vlm_critic_evaluate" -> "VIDEO_SUBMIT";
                 case "episode_master_render" -> "MASTER_RELEASE";
-                case "project_create", "table_read_approve_or_get", "media_bind", "anchor_matrix_upsert", "anchor_matrix_completeness_gate",
-                     "world_state_delta_apply", "view_aware_ref_pack_compile", "vocal_acting_score_upsert",
-                     "vocal_prosody_emotion_gate", "performance_dialogue_route", "model_profile_upsert", "run_create_or_get" -> "";
+                case "project_create", "table_read_approve_or_get", "media_bind", "anchor_matrix_completeness_gate",
+                     "vocal_acting_score_upsert",
+                     "vocal_prosody_emotion_gate", "model_profile_upsert", "run_create_or_get" -> "";
                 default -> throw new AssertionError(name);
             };
             return rpc(profile, "tools/call", Map.of("name", "fusion_" + name, "arguments", args)).required("structuredContent");

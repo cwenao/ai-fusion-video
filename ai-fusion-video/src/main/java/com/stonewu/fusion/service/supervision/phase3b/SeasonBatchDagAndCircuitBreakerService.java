@@ -633,6 +633,9 @@ public class SeasonBatchDagAndCircuitBreakerService {
                                  CompleteNodeRequest proof, String roleQueue) {
         charges.lockDispatch();
         var batch = batchMapper.selectByIdForUpdate(batchId);
+        if (batch != null && batch.getPlanHash() != null) {
+            throw SupervisionException.invalid("自主编排节点由后台推进");
+        }
         lockRun(project, proof.linkedRunId(), proof.runEpoch());
         if (batch == null || batch.getProjectId() != project || proof.leaseEpoch() == null) {
             throw RunEpochService.stale();
@@ -685,6 +688,9 @@ public class SeasonBatchDagAndCircuitBreakerService {
         }
         String trimmedWorker = workerId.trim();
         SeasonBatchRunEntity batch = batchMapper.selectByIdForUpdate(batchId);
+        if (batch != null && batch.getPlanHash() != null) {
+            throw SupervisionException.invalid("自主编排节点由后台推进");
+        }
         lockRun(projectId, runId, expectedEpoch);
         if (batch == null) {
             throw SupervisionException.notFound("整季批次 #" + batchId + " 不存在");
@@ -782,6 +788,9 @@ public class SeasonBatchDagAndCircuitBreakerService {
         }
 
         SeasonBatchRunEntity batch = batchMapper.selectByIdForUpdate(batchId);
+        if (batch != null && batch.getPlanHash() != null) {
+            throw SupervisionException.invalid("自主编排节点由后台推进");
+        }
         lockRun(projectId, req.linkedRunId(), req.runEpoch());
         if (batch == null) {
             throw SupervisionException.notFound("整季批次 #" + batchId + " 不存在");

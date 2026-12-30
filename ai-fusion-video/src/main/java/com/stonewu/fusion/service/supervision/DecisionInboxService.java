@@ -6,6 +6,7 @@ import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticSer
 import com.stonewu.fusion.service.supervision.phase4a.Phase4aOwnershipHelper;
 import com.stonewu.fusion.service.system.UserService;
 import com.stonewu.fusion.security.SecurityUtils;
+import com.stonewu.fusion.service.supervision.season.SeasonQueue;
 import com.stonewu.fusion.service.canvas.model.CanvasErrorCode;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -45,6 +46,8 @@ import java.util.Set;
 public class DecisionInboxService {
     @Autowired
     private ObjectProvider<DeliverySnapshotService> delivery;
+    @Autowired
+    private ObjectProvider<SeasonQueue> seasons;
 
     @Autowired
     private ApprovalDependencyDigestService dependencies;
@@ -458,6 +461,14 @@ public class DecisionInboxService {
             throw new SupervisionException(409, "ALREADY_DECIDED", "该决策已处理，请刷新",
                     Map.of("status", entity.getStatus(), "version", entity.getVersion()));
         }
+        if ("SEASON_REVIEW".equals(entity.getCategory())) {
+            SupervisionApproval.requireManager(external || actorId.equals(SecurityUtils.requireCurrentUserId()));
+            requireProof(entity, req);
+            String action = req.action() == null ? "" : req.action().trim().toUpperCase();
+            var outcome = seasons.getObject().resolve(entity, action);
+            return complete(projectId, entity, actorId, outcome, action, req.note(), null, entity.getVersion(),
+                    collectTargetIds(entity));
+        }
         boolean freeze = "FREEZE_DELIVERY".equals(entity.getCategory());
         if (freeze || entity.getReviewRunId() != null || req.dependencyDigest() != null || req.targetVersion() != null) {
             requireProof(entity, req);
@@ -632,6 +643,13 @@ public class DecisionInboxService {
             default -> throw SupervisionException.invalid("不支持的裁决动作: " + action);
         }
 
+        return complete(projectId, entity, actorId, nextStatus, action, note, overrideGrantId, currentVersion, affectedIds);
+    }
+
+    private DecisionView complete(Long projectId, DecisionInboxEntity entity, Long actorId, String nextStatus,
+                                  String action, String note, String overrideGrantId, int currentVersion,
+                                  List<Long> affectedIds) {
+        var decisionId = entity.getId();
         LocalDateTime now = LocalDateTime.now();
         entity.setStatus(nextStatus);
         entity.setDecisionAction(action);
@@ -745,7 +763,9 @@ public class DecisionInboxService {
         if ("SCHEDULE_DEADLINE_BREACH".equals(before.getCategory())) {
             reviewRuns.selectByIdForUpdate(json.read(before.getEvidenceJson(), JsonNode.class).required("runId").asLong());
         }
-        if ("SNAPSHOT_SIGNOFF".equals(before.getDecisionType())) {
+        if ("SEASON_REVIEW".equals(before.getCategory())) {
+            seasons.getObject().lockReview(before);
+        } else if ("SNAPSHOT_SIGNOFF".equals(before.getDecisionType())) {
             delivery.getObject().lockSignoff(project, before.getTargetId());
         } else {
             dependencies.lockTargets(before, collectTargetIds(before));
