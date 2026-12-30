@@ -64,36 +64,19 @@ def output(*cmd, cwd=ROOT):
         raise Stop(20, f"无法执行 {' '.join(cmd)}") from exc
 
 
-def git_bytes(*args):
+def git_bytes(*args, data=None):
     env = dict(ENV, HOME=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                GIT_ALLOW_PROTOCOL="file")
     try:
         return subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
                                "-c", "core.hooksPath=/dev/null", "-C", str(ROOT), *args],
-                              capture_output=True, check=True, timeout=40, env=env).stdout
+                              input=data, capture_output=True, check=True, timeout=40, env=env).stdout
     except (OSError, subprocess.SubprocessError) as exc:
         raise Stop(20, f"Git 无法执行 {args[0]}") from exc
 
 
 def git(*args):
     return os.fsdecode(git_bytes(*args).rstrip(b"\n"))
-
-
-def matches_index(head, raw, data, expected):
-    def blob_id(content):
-        blob = hashlib.new("sha1" if len(head) == 40 else "sha256")
-        blob.update(b"blob %d\0" % len(content))
-        blob.update(content)
-        return blob.hexdigest()
-
-    if blob_id(data) == expected:
-        return True
-    # 只允许仓库显式声明的 CRLF 文本检出，拒绝混合换行及外部过滤器。实时摘要仍取原始字节。
-    if b"\r\n" not in data or b"\n" in data.replace(b"\r\n", b""):
-        return False
-    attrs = git_bytes("check-attr", "--cached", "-z", "text", "eol", "filter", "--", os.fsdecode(raw))
-    return (attrs.split(b"\0")[2::3] == [b"set", b"crlf", b"unspecified"]
-            and blob_id(data.replace(b"\r\n", b"\n")) == expected)
 
 
 def snapshot():
@@ -110,7 +93,6 @@ def snapshot():
     require(all(not item or item.startswith(b"H ") for item in hidden), 30, "索引含隐式忽略或冲突")
     # 即使 Git 的时间戳缓存未失效，也核验磁盘字节。
     h = hashlib.sha256(index + b"\0" + status)
-    clean = not status
     expected = {}
     for entry in index.split(b"\0"):
         if entry:
@@ -128,13 +110,20 @@ def snapshot():
             require(p.is_file(), 30, "不支持子模块或特殊文件")
             data, mode = p.read_bytes(), str(stat.S_IMODE(p.stat().st_mode))
         if not status:
-            clean &= matches_index(head, raw, data, expected.get(raw))
-
+            blob = hashlib.new("sha1" if len(head) == 40 else "sha256")
+            blob.update(b"blob %d\0" % len(data))
+            blob.update(data)
+            if blob.hexdigest() != expected.get(raw):
+                # 仅在比对索引时将同一次读取的字节交给 Git 归一化，实时摘要仍取原始字节。
+                cleaned = git_bytes("hash-object", "--path=" + os.fsdecode(raw),
+                                    "--stdin", data=data).decode().strip()
+                require(mode not in ("link", "missing") and cleaned == expected.get(raw),
+                        30, "磁盘内容与 Git 索引不一致")
         h.update(raw + b"\0" + mode.encode() + b"\0" + hashlib.sha256(data).digest())
     require(head == git("rev-parse", "HEAD")
             and status == git_bytes("status", "--porcelain=v1", "--untracked-files=all", "-z")
             and index == git_bytes("ls-files", "-s", "-z"), 30, "回读期间版本变化")
-    return dict(sha=head, tree_hash=tree, clean=clean,
+    return dict(sha=head, tree_hash=tree, clean=not status,
                 live_worktree_sha256=h.hexdigest(), live_tree_hash=tree)
 
 

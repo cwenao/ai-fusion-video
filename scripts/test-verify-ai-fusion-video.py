@@ -207,6 +207,27 @@ class VerificationTest(unittest.TestCase):
         self.assertEqual(report["dependencies"]["maven"]["path"], str(mvn))
         self.assertNotIn("wrapper", report["dependencies"]["maven"])
 
+    def test_crlf_checkout_keeps_raw_byte_anchor(self):
+        # Git 可将两种检出字节映射到同一索引，验后仍必须识别仅换行变化。
+        folder = self.repo / ".verification"
+        (folder / ".gitattributes").write_text("sample.cmd text=auto eol=crlf\n")
+        sample = folder / "sample.cmd"
+        sample.write_bytes(b"echo test\r\n")
+        self.commit()
+        self.assertRegex(self.git("ls-files", "--eol", ".verification/sample.cmd"), r"^i/lf\s+w/crlf\b")
+        api = runpy.run_path(str(self.repo / VERIFY))
+        before = api["snapshot"]()
+        self.assertIs(before["clean"], True)
+        index = self.git("ls-files", "-s", ".verification/sample.cmd")
+        sample.write_bytes(b"echo test\n")
+        # 更新 Git 缓存的文件大小，确认换行差异没有产生新的索引对象。
+        self.git("add", ".verification/sample.cmd")
+        self.assertEqual(self.git("ls-files", "-s", ".verification/sample.cmd"), index)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        after = api["snapshot"]()
+        self.assertIs(after["clean"], True)
+        self.assertNotEqual(before["live_worktree_sha256"], after["live_worktree_sha256"])
+
     def test_dirty_before_doctor(self):
         with (self.repo / VERIFY).open("ab") as stream:
             stream.write(b"\n")
