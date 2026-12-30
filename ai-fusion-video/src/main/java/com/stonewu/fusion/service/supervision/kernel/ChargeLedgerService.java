@@ -43,6 +43,7 @@ public class ChargeLedgerService {
     public static final String ACCRUED = "ACCRUED_PENDING_RECONCILE";
     public static final String UNKNOWN = "FROZEN_UNKNOWN_CHARGE";
     private final AuthoritativePricingService pricing;
+    private final BurnRateBreaker breaker;
     private final ChargeReservationMapper ledger;
     private final ChargeReconciliationMapper reconciliations;
     private final ExecutionCoordinationMapper coordination;
@@ -250,6 +251,7 @@ public class ChargeLedgerService {
         if (total > effectiveLimit(account)) {
             throw epochs.suspend(project, run, "BUDGET_EXCEEDED", intent.actorId());
         }
+        breaker.admit(project, quote, null);
         if (credit != null) {
             int remaining = credit.getUnallocatedUnits();
             if (credits.update(null, Wrappers.<ComputeLedgerEntity>lambdaUpdate()
@@ -332,6 +334,7 @@ public class ChargeLedgerService {
             epochs.requireOpen(epochs.lock(row.getProjectId(), row.getRunId(), row.getRunEpoch()));
         }
         requireAvailable(account.pool(), coveredTargets(row));
+        breaker.admit(row.getProjectId(), row.getQuoteUpperBound(), key);
         if (transition(key, "SUBMITTING", "RESERVED") != 1) {
             throw frozen();
         }
@@ -709,6 +712,7 @@ public class ChargeLedgerService {
         targets.add(intent.targetKey());
         // reserve 已持有池与批次锁，并完成工期校验。期间不能再次触发会提交事务的挂起。
         var row = reserve(intent, prepaidRun, targets);
+        breaker.admit(row.getProjectId(), row.getQuoteUpperBound(), row.getSubmissionKey());
         if (transition(row.getSubmissionKey(), "SUBMITTING", "RESERVED") != 1) {
             throw frozen();
         }

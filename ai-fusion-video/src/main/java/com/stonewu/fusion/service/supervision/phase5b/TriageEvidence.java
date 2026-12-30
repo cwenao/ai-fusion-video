@@ -94,6 +94,9 @@ class TriageEvidence {
         } else if (!"PASS".equals(report.getVerdict()) || report.getOverallScore() < 70) {
             reasons.add("连续性未通过");
             failed = true;
+        } else if (report.getSignalMetricsJson() != null && "SOFT_YELLOW_AESTHETIC".equals(
+                json.read(report.getSignalMetricsJson(), JsonNode.class).path("deliveryQuality").asText())) {
+            reasons.add("构图、光影或节奏建议");
         } else if (report.getOverallScore() < 90) {
             reasons.add("连续性需复核");
         }

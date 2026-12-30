@@ -45,6 +45,22 @@ class LocalCandidateRenderer {
         var region = request.region();
         int width = (int) (probe.width() * region.w());
         int height = (int) (probe.height() * region.h());
+        if (request.requestId().startsWith("canvas:")) {
+            // 用缺陷窗前一帧的同一区域修补短暂穿帮，第二轮扩大取样间隔，窗外原声原画不变。
+            double anchor = start > .12 ? start - (request.requestId().endsWith(":2") ? .12 : .04) : end;
+            if (anchor >= probe.durationSec() || width < 2 || height < 2) {
+                throw SupervisionException.invalid("请缩小返修时间范围并保留参考帧");
+            }
+            int x = (int) (region.x() * probe.width()) & ~1;
+            int y = (int) (region.y() * probe.height()) & ~1;
+            String patch = String.format(Locale.ROOT,
+                    "[0:v]split[base][ref];[ref]trim=start=%f,setpts=PTS-STARTPTS,trim=end_frame=1,"
+                    + "crop=%d:%d:%d:%d[region];[base][region]overlay=%d:%d:enable='between(t,%f,%f)'[out]",
+                    anchor, width & ~1, height & ~1, x, y, x, y, start, end);
+            media.runFfmpeg(List.of("-i", source.toString(), "-filter_complex", patch, "-map", "[out]",
+                    "-map", "0:a:0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", output.toString()), 60);
+            return;
+        }
         var image = subtitle(width, height, locked);
         Path overlay = Files.createTempFile("locked-line-", ".png");
         try {

@@ -57,6 +57,9 @@ public class MediaPrecheckService {
     private SubtitleOcrVerifier ocr;
 
     @Autowired
+    private AsrTranscriptVerifier asr;
+
+    @Autowired
     private RecheckEvidence history;
 
     @Autowired
@@ -460,6 +463,14 @@ public class MediaPrecheckService {
                 }
                 previous = current;
             }
+            var speech = asr.transcribe(file, 0, durationMs);
+            var quality = DeliveryQuality.dialogue(req.expectedDialogue(), speech,
+                    new SubtitleOcrVerifier.Reading(text.toString(), confidence));
+            subtitleAlignment.put("asrVerified", speech.isPresent());
+            subtitleAlignment.put("quality", quality.name());
+            if (quality == DeliveryQuality.HARD_RED_IDENTITY_OR_VOICE_MISMATCH) {
+                defects.add("ASR_MISMATCH");
+            }
             subtitleAlignment.put("ocrReadings", readings);
             subtitleAlignment.put("ocrConfidence", confidence);
             subtitleAlignment.put("ocrText", text.toString());
@@ -467,7 +478,8 @@ public class MediaPrecheckService {
                 defects.add("SUBTITLE_OCR_MISMATCH");
             }
         }
-        boolean passed = defects.isEmpty();
+        boolean passed = defects.isEmpty() && !DeliveryQuality.QC_UNVERIFIED_DEGRADED.name()
+                .equals(subtitleAlignment.get("quality"));
         return new AnalysisOutcome(passed, durationMs, width, height, fps, hasVideo, hasAudio,
                 blackSegments, silenceSegments, keyframes, subtitleAlignment, defects, meanVolumeDb);
     }
@@ -483,7 +495,8 @@ public class MediaPrecheckService {
 
     private PrecheckReport saveInCurrentContext(PrecheckRequest req, String normalizedKind, AnalysisOutcome analysis) {
         LocalDateTime now = LocalDateTime.now();
-        String status = analysis.passed() ? "PRECHECK_PASSED" : "PRECHECK_FAILED";
+        String status = analysis.passed() ? "PRECHECK_PASSED" : analysis.defectCodes().isEmpty()
+                ? "QC_UNVERIFIED_DEGRADED" : "PRECHECK_FAILED";
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("passed", analysis.passed());
         summary.put("status", status);
@@ -501,7 +514,10 @@ public class MediaPrecheckService {
         summary.put("defectCodes", analysis.defectCodes());
 
         var missing = new ArrayList<String>();
-        if (analysis.hasAudio() || req.expectAudio()) {
+        summary.put("quality", analysis.defectCodes().isEmpty()
+                ? analysis.subtitleAlignment().getOrDefault("quality", "UNKNOWN")
+                : DeliveryQuality.assess(analysis.defectCodes()).name());
+        if ((analysis.hasAudio() || req.expectAudio()) && !Boolean.TRUE.equals(analysis.subtitleAlignment().get("asrVerified"))) {
             missing.add("TRANSCRIPTION");
         }
         if (req.expectedDialogue() != null && !req.expectedDialogue().isBlank()

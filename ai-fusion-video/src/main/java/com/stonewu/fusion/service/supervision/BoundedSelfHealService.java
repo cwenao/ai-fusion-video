@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.entity.supervision.DeliverySnapshot;
+import com.stonewu.fusion.mapper.supervision.DeliverySnapshotMapper;
+import com.stonewu.fusion.service.supervision.kernel.BurnRateBreaker;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
 
@@ -55,6 +58,11 @@ public class BoundedSelfHealService {
     @Autowired
     private ShotExecutionCompiler executionCompiler;
 
+    public static final int MAX_ATTEMPTS = 2;
+    private final DeliverySnapshotMapper snapshots;
+    private final RenderAuthorization authorization;
+    private final SupervisionPrincipalResolver principals;
+    private final BurnRateBreaker breaker;
     private final SelfHealCandidateMapper candidates;
     private final StoryboardEpisodeMapper episodes;
     private final Phase4aOwnershipHelper ownership;
@@ -108,6 +116,13 @@ public class BoundedSelfHealService {
     }
 
     public SelfHealCandidate repair(long project, Request request, CanvasActor actor) {
+        if (request.requestId() != null && request.requestId().startsWith("canvas:")) {
+            throw SupervisionException.invalid("请通过画框审片授权返修");
+        }
+        return repair(project, request, actor, null);
+    }
+
+    SelfHealCandidate repair(long project, Request request, CanvasActor actor, RenderAuthorization.Permit permit) {
         MediaIoBoundary.requireOutsideTransaction();
         if (request.requestId() == null || !request.requestId().matches("[A-Za-z0-9._:-]{1,128}")
                 || request.faultCode() == null || request.region() == null || !request.region().valid()
@@ -115,13 +130,13 @@ public class BoundedSelfHealService {
                 || request.timecodeEndMs() - request.timecodeStartMs() > 90000) {
             throw SupervisionException.invalid("请核对请求编号、缺陷区域和时间码");
         }
-        var work = transaction(() -> prepare(project, request, actor));
+        var work = transaction(() -> prepare(project, request, actor, permit));
         if (work.window() == null) {
             return work.row();
         }
         try {
             var review = execute(work, request, actor);
-            return transaction(() -> finish(work, request, review, actor));
+            return transaction(() -> finish(work, request, review, actor, permit));
         } catch (RunEpochService.Held held) {
             throw held;
         } catch (IOException | RuntimeException failure) {
@@ -134,7 +149,7 @@ public class BoundedSelfHealService {
         }
     }
 
-    private Work prepare(long project, Request req, CanvasActor actor) {
+    private Work prepare(long project, Request req, CanvasActor actor, RenderAuthorization.Permit permit) {
         var shot = admission.owned(project, req.shotId());
         long episode = admission.episode(project, shot).getId();
         charges.requireRepairBudget(project, req.shotId());
@@ -160,13 +175,19 @@ public class BoundedSelfHealService {
         if (req.expectedVersion() != shot.getVersion()) {
             throw ApprovalDependencyDigestService.stale();
         }
-        requireLease(project, req.shotId());
+        if (permit == null) {
+            requireLease(project, req.shotId());
+        } else {
+            // 预检额度，实际计费仍逐单通过账本预占。复验收尾不再次检查小时上限。
+            breaker.admit(project, 1, null);
+            principals.require(project, true);
+        }
         if (history.stream().anyMatch(item -> "REVIEWING".equals(item.getStatus()))) {
             throw new SupervisionException(409, "REQUEST_IN_PROGRESS", "镜头正在复验", Map.of());
         }
         var sequence = ownership.findShotsByEpisode(project, episode);
         var window = window(sequence, req.shotId());
-        var allowed = surgery.localPrescriptions(req.faultCode());
+        var allowed = permit == null ? surgery.localPrescriptions(req.faultCode()) : List.of("REGION_RECOMPOSE");
         var row = new SelfHealCandidate();
         row.setProjectId(project);
         row.setEpisodeId(episode);
@@ -192,7 +213,7 @@ public class BoundedSelfHealService {
         String stop = null;
         if (circuit(row, sequence)) {
             stop = "COMMON_CAUSE";
-        } else if (count >= 2 || history.stream().anyMatch(c -> c.getDecisionId() != null)) {
+        } else if (count >= MAX_ATTEMPTS || history.stream().anyMatch(c -> c.getDecisionId() != null)) {
             stop = "HALTED";
         } else if (!routing.permitsLocalRepair(project, shot.getId(), req.modelTiers())) {
             stop = "TIER_BLOCKED";
@@ -319,7 +340,8 @@ public class BoundedSelfHealService {
         }
     }
 
-    private SelfHealCandidate finish(Work work, Request req, Review review, CanvasActor actor) {
+    private SelfHealCandidate finish(Work work, Request req, Review review, CanvasActor actor,
+                                     RenderAuthorization.Permit permit) {
         long project = work.row().getProjectId();
         charges.requireRepairBudget(project, req.shotId());
         var run = epochs.lock(project, req.runId(), req.runEpoch());
@@ -354,8 +376,8 @@ public class BoundedSelfHealService {
         boolean passed = real && "PASS".equals(metrics.get("originalCheck")) && after.overallScore() >= 80
                 && after.violatedDimensions().isEmpty() && after.defectFrames().isEmpty();
         if (!passed) {
-            if (row.getAttempt() >= 2 || !real || after.overallScore() < review.before().overallScore() + 5) {
-                return escalate(row, row.getAttempt() >= 2 ? "LIMIT_REACHED" : "NO_IMPROVEMENT", actor);
+            if (row.getAttempt() >= MAX_ATTEMPTS || !real || after.overallScore() < review.before().overallScore() + 5) {
+                return escalate(row, row.getAttempt() >= MAX_ATTEMPTS ? "LIMIT_REACHED" : "NO_IMPROVEMENT", actor);
             }
             row.setStatus("RETRY_ALLOWED");
             candidates.updateById(row);
@@ -378,7 +400,17 @@ public class BoundedSelfHealService {
                 || !work.locked().isEmpty() && !work.locked().equals(lockedLine(project, row.getEpisodeId(), req.shotId()))) {
             return escalate(row, "HUMAN_REVIEW", actor);
         }
-        requireLease(project, req.shotId());
+        if (permit == null) {
+            requireLease(project, req.shotId());
+        } else {
+            if (snapshots.exists(Wrappers.<DeliverySnapshot>lambdaQuery().eq(DeliverySnapshot::getProjectId, project)
+                    .eq(DeliverySnapshot::getEpisodeId, row.getEpisodeId()).in(DeliverySnapshot::getStatus, "FROZEN", "DELIVERED"))) {
+                throw ApprovalDependencyDigestService.stale();
+            }
+            var principal = principals.require(project, true);
+            SupervisionApproval.requireManager(principals.canForceRelease(project, principal));
+            authorization.confirm(project, TargetKinds.SHOT, req.shotId(), principal, permit);
+        }
         governance.requireWritable(project, TargetKinds.SHOT, req.shotId(), true, true, null, false);
         int promoted = resources.update(null, Wrappers.<MediaResourceEntity>lambdaUpdate()
                 .eq(MediaResourceEntity::getProjectId, project).eq(MediaResourceEntity::getId, review.candidate())

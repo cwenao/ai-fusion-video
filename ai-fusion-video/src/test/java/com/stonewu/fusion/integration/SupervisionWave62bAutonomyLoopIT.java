@@ -1,5 +1,10 @@
 package com.stonewu.fusion.integration;
 
+import java.util.Optional;
+import org.mockito.Mockito;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
+import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
 import java.math.BigDecimal;
 import com.stonewu.fusion.mapper.system.RoleMapper;
 import com.stonewu.fusion.mapper.system.UserRoleMapper;
@@ -77,6 +82,8 @@ import static org.assertj.core.api.Assertions.*;
 @TestPropertySource(properties = {"afv.security.config-encryption.write-enabled=true",
         "afv.security.outbound.allowlist=127.0.0.1"})
 class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSupport {
+    @MockitoSpyBean AsrTranscriptVerifier speech;
+    @MockitoSpyBean SubtitleOcrVerifier captions;
     @Autowired ReactiveEventOutboxService events;
     @Autowired ProductionRunRuntimeService runtime;
     @Autowired BlindLabelCalibrationService labels;
@@ -700,6 +707,10 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
         var delivery = labelContext.getBean(DeliverySnapshotService.class);
         var ticket = delivery.freeze(project, board.episode(), runId, null);
         delivery.sign(project, board.episode(), ticket, null, actor.userId());
+        // 这段回环媒体来自正弦音源，识别端也使用固定的录音与字幕测试回执。
+        Mockito.doReturn(Optional.of("再见")).when(speech).transcribe(Mockito.any(), Mockito.anyLong(), Mockito.anyLong());
+        Mockito.doReturn(new SubtitleOcrVerifier.Reading("再见", .99)).when(captions)
+                .read(Mockito.any(), Mockito.anyLong(), Mockito.any());
         var master = RenderAwait.publish(labelContext.getBean(PerformanceSoundscapeMasteringService.class), delivery,
                 labelContext.getBean(PerformanceSoundscapeMasteringService.class)
                 .renderMasteredEpisode(project, new PerformanceSoundscapeMasteringService.MasterRenderRequest(

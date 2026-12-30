@@ -1,5 +1,10 @@
 package com.stonewu.fusion.integration;
 
+import java.util.Optional;
+import org.mockito.Mockito;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
+import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
 import cn.hutool.json.JSONObject;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -59,6 +64,10 @@ import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 
 class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
+    // 仅为合成音画提供独立识别器的固定响应，不替代真实渲染或交付检查。
+    @MockitoBean AsrTranscriptVerifier speech;
+    @MockitoBean SubtitleOcrVerifier captions;
+
     @Autowired AssetItemMapper items;
     @Autowired ScreeningRoomNoteMapper notes;
     @Autowired CritiqueRulePromotionService rules;
@@ -210,6 +219,12 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
         assertThat(checked.signalMetrics().get("tabooChecks").toString()).contains("红色占优", "朱红", "深蓝");
     }
 
+    private void recognized(String line) {
+        Mockito.when(speech.transcribe(Mockito.any(), Mockito.anyLong(), Mockito.anyLong())).thenReturn(Optional.of(line));
+        Mockito.when(captions.read(Mockito.any(), Mockito.anyLong(), Mockito.any()))
+                .thenReturn(new SubtitleOcrVerifier.Reading(line, .99));
+    }
+
     private void episodeCheck(Fixture ep, long characterItem, long propItem, Path clip, String fault) throws Exception {
         var character = items.selectById(characterItem).getAssetId();
         var binding = casts.selectOne(Wrappers.<VoiceCastBindingEntity>query().eq("project_id", ep.project()));
@@ -228,6 +243,7 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
         checkChannels(ep, shot, characterItem, clip);
         var request = sign(ep);
         if (fault == null) {
+            recognized("天亮了");
             assertThat(RenderAwait.publish(mastering, delivery,
                     mastering.renderMasteredEpisode(ep.project(), request, actor, true)).masteredVideoMediaId()).isNotBlank();
         } else {
@@ -506,6 +522,7 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
         }
         var first = shot(f, 1, clip);
         first.setCharacterIds(cast);
+        recognized("密钥在桥下。天亮了。");
         first.setDialogue("密钥在桥下。天亮了。");
         storyboardItemMapper.updateById(first);
         line(f, first, 1, known, "密钥在桥下。");

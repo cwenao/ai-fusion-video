@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
+import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
+import com.stonewu.fusion.service.supervision.BoundedSelfHealService;
+import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
+import com.stonewu.fusion.service.supervision.DeliveryQuality;
 import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.RenderAuthorization;
 import com.stonewu.fusion.service.supervision.RenderSubtitles;
@@ -98,6 +102,37 @@ public class PerformanceSoundscapeMasteringService {
 
     @Autowired
     private RenderSubtitles subtitles;
+
+    @Autowired
+    private AsrTranscriptVerifier asr;
+    @Autowired
+    private SubtitleOcrVerifier ocr;
+
+    private DeliveryQuality verifyDialogue(Path master, List<ShotRenderSegment> segments) {
+        var result = DeliveryQuality.PASS;
+        for (var segment : segments) {
+            if (!segment.spoken()) {
+                continue;
+            }
+            if (segment.captions().lines().isEmpty()) {
+                return DeliveryQuality.HARD_RED_SUBTITLE_DEFECT;
+            }
+            for (var line : segment.captions().lines()) {
+                long start = segment.captions().offset() + line.start();
+                long duration = line.end() - line.start();
+                var speech = asr.transcribe(master, start, duration);
+                var reading = ocr.read(master, start + duration / 2, new BoundedSelfHealService.Region(.05, .65, .9, .3));
+                var quality = DeliveryQuality.dialogue(line.text(), speech, reading);
+                if (quality.hard()) {
+                    return quality;
+                }
+                if (quality != DeliveryQuality.PASS) {
+                    result = quality;
+                }
+            }
+        }
+        return result;
+    }
 
     @Autowired
     private ProjectMapper projects;
@@ -1211,11 +1246,20 @@ public class PerformanceSoundscapeMasteringService {
             int durationMs = (int) Math.round(probe.durationSec() * 1000.0);
             boolean lufsInRange = Math.abs(loudness.integratedLufs() - targetLufs) <= 1.0;
             boolean peakSafe = loudness.truePeakDb() <= -1.0;
-            boolean qcPassed = probe.hasVideo() && probe.hasAudio() && lufsInRange && peakSafe
+            var quality = verifyDialogue(masteredMp4, segments);
+            boolean qcPassed = quality == DeliveryQuality.PASS && probe.hasVideo() && probe.hasAudio() && lufsInRange && peakSafe
                     && HonestDeliveryHardGate.dimensions(probe.width(), probe.height())
                     && Integer.valueOf(48000).equals(probe.sampleRate()) && Integer.valueOf(2).equals(probe.channels());
 
             Map<String, Object> qcDetail = new LinkedHashMap<>();
+            for (var key : List.of("cloudVideoDurationMs", "bTier25dDurationMs", "cloudVideoRatio", "bTier25dRatio")) {
+                qcDetail.put(key, frozen.disclosure().required(key).numberValue());
+            }
+            var tracks = new LinkedHashMap<String, String>();
+            frozen.disclosure().required("targets").forEach(t -> tracks.put(t.required("shotId").asText(),
+                    t.required("renderTrackType").asText()));
+            qcDetail.put("renderTrackType", tracks);
+            qcDetail.put("dialogueQuality", quality.name());
             qcDetail.put("fps", fps);
             qcDetail.put("width", probe.width());
             qcDetail.put("height", probe.height());

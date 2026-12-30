@@ -60,6 +60,33 @@ public class ProviderHealthWindow {
         channel(api).check(Instant.now());
     }
 
+    public boolean available(long api) {
+        try {
+            checkChannel(api);
+            return true;
+        } catch (ProviderTraffic.Deferred deferred) {
+            return false;
+        }
+    }
+
+    public long routingCost(long project, String model, Set<Long> recentEpisodes, long episode) {
+        if (recentEpisodes.contains(episode)) {
+            return -1;
+        }
+        return 5000L * recentEpisodes.size() + penalty(project, model);
+    }
+
+    private long penalty(long project, String model) {
+        var sample = audits.selectOne(Wrappers.<ProviderGatewayHealthAuditEntity>lambdaQuery()
+                .eq(ProviderGatewayHealthAuditEntity::getProjectId, project)
+                .eq(ProviderGatewayHealthAuditEntity::getModality, "VIDEO")
+                .eq(ProviderGatewayHealthAuditEntity::getEffectiveModelCode, model)
+                .gt(ProviderGatewayHealthAuditEntity::getCreatedAt, LocalDateTime.now().minusMinutes(5))
+                .orderByDesc(ProviderGatewayHealthAuditEntity::getId).last("LIMIT 1"));
+        return sample == null ? 0 : Math.round(sample.getRollingP95Ms()
+                + 30000 * (1 - sample.getRollingSuccessRate().doubleValue()));
+    }
+
     public void acquire(long api, String text) {
         int tokens = Math.max(1, text.codePointCount(0, text.length()));
         channel(api).acquire(Instant.now(), tokens, rpm, tpm);

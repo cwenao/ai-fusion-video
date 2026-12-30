@@ -11,6 +11,10 @@ import java.util.List;
 public interface ChargeReservationMapper extends BaseMapper<ChargeReservation> {
     List<Map<String, Object>> audit(long project, String job, String run, String media);
 
+    void lockHourlyWindow();
+
+    long hourlyUnits(@Param("project") Long project, @Param("exclude") String exclude);
+
     String storage(long project, String media);
 
     List<ChargeReservation> recent(@Param("project") long project, @Param("beforeId") Long beforeId,

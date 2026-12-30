@@ -25,7 +25,7 @@ WEB = "ai-fusion-video-web"
 MAIN = "ai-fusion-video/src/main/java/com/stonewu/fusion/"
 VERIFY = "scripts/verify-ai-fusion-video"
 ENV = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-IDS = {"afv-signoff-snapshot-approval", "afv-billing-freeze-unknown", "afv-mcp-project-workflow"}
+IDS = {"afv-signoff-snapshot-approval", "afv-billing-freeze-unknown", "afv-mcp-project-workflow", "afv-wave8b3"}
 
 
 class PathMatchingTest(unittest.TestCase):

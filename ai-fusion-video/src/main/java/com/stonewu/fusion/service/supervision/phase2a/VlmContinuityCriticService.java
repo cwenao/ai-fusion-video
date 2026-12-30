@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.supervision.DeliveryQuality;
 import org.springframework.beans.factory.annotation.Value;
 import com.stonewu.fusion.service.supervision.MediaPrecheckService;
 import com.stonewu.fusion.service.supervision.RecheckEvidence;
@@ -594,7 +595,19 @@ public class VlmContinuityCriticService {
                 : plan.required();
         boolean measured = remote && missing.isEmpty();
         boolean unverified = !measured && (disableHeuristicPass || !remote);
-        boolean passed = !unverified && !tasteRedCard && effectiveOverallScore >= minOverall && violated.isEmpty();
+        var findings = new ArrayList<>(violated);
+        for (var frame : eval.defectFrames()) {
+            if (frame.code() != null) {
+                findings.add(frame.code());
+            }
+        }
+        var quality = DeliveryQuality.assess(findings);
+        boolean aesthetic = quality == DeliveryQuality.SOFT_YELLOW_AESTHETIC
+                && effectiveOverallScore >= 70 && lightScore >= 60 && framingScore >= 60;
+        mergedMetrics.put("deliveryQuality", unverified && !quality.hard()
+                ? DeliveryQuality.QC_UNVERIFIED_DEGRADED.name() : quality.name());
+        boolean passed = !unverified && !tasteRedCard && !quality.hard()
+                && (aesthetic || effectiveOverallScore >= minOverall && violated.isEmpty());
         int consecutiveFailures = passed ? 0 : prevConsecutiveFail + 1;
 
         boolean runAutonomy = autonomyService != null
@@ -603,7 +616,7 @@ public class VlmContinuityCriticService {
 
         String verdict;
         Long decisionId = null;
-        if (unverified && violated.isEmpty() && !tasteRedCard) {
+        if (unverified && !quality.hard() && !tasteRedCard) {
             verdict = "QC_UNVERIFIED_DEGRADED";
         } else if (passed) {
             verdict = VERDICT_PASS;

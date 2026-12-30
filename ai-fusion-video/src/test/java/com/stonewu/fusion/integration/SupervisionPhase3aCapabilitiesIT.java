@@ -1,5 +1,10 @@
 package com.stonewu.fusion.integration;
 
+import java.util.Optional;
+import org.mockito.Mockito;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
+import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
 import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMasteringService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -70,6 +75,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionPhase3aCapabilitiesIT {
+    // 合成正弦音无语义，显式提供识别服务的测试响应，成片、缓存和交付仍走真实链路。
+    @MockitoBean AsrTranscriptVerifier speech;
+    @MockitoBean SubtitleOcrVerifier captions;
+
     @Autowired PerformanceSoundscapeMasteringService renderer;
 
     @Container
@@ -327,6 +336,10 @@ class SupervisionPhase3aCapabilitiesIT {
         assertThat(postJson(delivery + "/sign", jwt, Map.of(
                 "deliverySnapshotId", ticket.required("deliverySnapshotId").asLong(),
                 "snapshotDigest", ticket.required("snapshotDigest").asText())).statusCode()).isEqualTo(200);
+        Mockito.when(speech.transcribe(Mockito.any(), Mockito.anyLong(), Mockito.anyLong()))
+                .thenReturn(Optional.of("谁在外面？"), Optional.of("我回来了。"));
+        Mockito.when(captions.read(Mockito.any(), Mockito.anyLong(), Mockito.any()))
+                .thenReturn(new SubtitleOcrVerifier.Reading("谁在外面？", .99), new SubtitleOcrVerifier.Reading("我回来了。", .99));
         JsonNode masterJob = objectMapper.readTree(postJson(base + "/mastering/render", jwt, Map.of(
                 "episodeId", sbEp.getId(),
                 "width", 640,

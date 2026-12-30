@@ -27,7 +27,7 @@ BACK = "ai-fusion-video"
 WEB = BACK + "-web"
 STATUS = {0: "PASS", 10: "FAIL", 20: "ENV_ERROR", 30: "EVIDENCE_INVALID",
           40: "POLICY_DENIED", 50: "VERIFIER_BUG", 60: "UNAVAILABLE"}
-FEATURES = {"afv-signoff-snapshot-approval", "afv-billing-freeze-unknown", "afv-mcp-project-workflow"}
+FEATURES = {"afv-signoff-snapshot-approval", "afv-billing-freeze-unknown", "afv-mcp-project-workflow", "afv-wave8b3"}
 ENV = dict(PATH=os.environ["PATH"], HOME=str(Path.home()), LANG="C.UTF-8", PYTHONDONTWRITEBYTECODE="1",
            NODE_DISABLE_COMPILE_CACHE="1", GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1",
            DOCKER_HOST="unix:///var/run/docker.sock")

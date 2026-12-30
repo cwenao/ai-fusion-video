@@ -1,10 +1,10 @@
 {
   "schema": "work-contract.v1",
   "item": "item:244",
-  "revision": "afv-wave8b2-review-r1",
+  "revision": "afv-wave8b3-r1",
   "domain": "engineering",
   "project": "ai-fusion-video",
-  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域，按 PR #55 前移自验器锁定合并树，修复异步回写授权恢复和功效文本直接写入遗漏，确保运镜字幕安全、首版对白可见和同目标里程碑换单防误签，并在隔离库验证十集预算守恒、租约、审批依赖、单次覆写、只读审计和异步听审。4090D 在隔离库验收十集季级自主编排、逐项真人决议与七分面。",
+  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域，按 PR #55 前移自验器锁定合并树，修复异步回写授权恢复和功效文本直接写入遗漏，确保运镜字幕安全、首版对白可见和同目标里程碑换单防误签，并在隔离库验证十集预算守恒、租约、审批依赖、单次覆写、只读审计和异步听审。4090D 在隔离库验收十集季级自主编排、逐项真人决议与七分面。4090D 在隔离库验证全方言、资金熔断、分轨质检、画框热拼与季级预算确认，离线核验里程碑 B 证据。",
   "scope": {
     "allow": [
       ".verification/**",
@@ -58,7 +58,32 @@
       "ai-fusion-video/src/main/resources/db/migration/V1.1.4.4.34__wave8b2_season_orchestrator_and_facets.sql",
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/ApprovalDependencyDigestService.java",
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3b/ModelTierCapabilityRouterService.java",
-      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/FormalAdmissionService.java"
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/FormalAdmissionService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/mapper/supervision/ChargeReservationMapper.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/generation/job/PaidDispatchService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/BoundedSelfHealService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/CritiqueRulePromotionService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/HonestDeliveryHardGate.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/LocalCandidateRenderer.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/MediaPrecheckService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/ShotExecutionCompiler.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/kernel/ChargeLedgerService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase2a/VlmContinuityCriticService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase5a/ProviderHealthWindow.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase5b/AttentionTriageAndCanvasRedlineService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase5b/TriageEvidence.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/season/SeasonChunks.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/season/SeasonQueue.java",
+      "ai-fusion-video/src/main/resources/mapper/supervision/ChargeReservationMapper.xml",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/AsrTranscriptVerifier.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/CanvasHotSplice.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/CanvasRepairWorker.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/DeliveryQuality.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/LocalAsrTranscriptVerifier.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/RenderTracks.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/kernel/BurnRateBreaker.java",
+      "scripts/test-verify-milestone-b-season.py",
+      "scripts/verify-milestone-b-season.py"
     ],
     "deny": [
       ".github/workflows/docker-publish.yml",
@@ -342,6 +367,48 @@
       "verifier": "scripts/verify-ai-fusion-video run --all",
       "expect": "真实 McpSeasonProvider 回环，听审与预演合审后通过正式准入，付费视频和 B 档静态运镜分流落盘并完成审片，禁止代签",
       "read_only_cross_boundary": true
+    },
+    {
+      "id": "all-dialects",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "H3、FLF、indexed R2V 等全部方言画风与导演规则严格一次",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "burn-rate",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "同集亲和跨集分流，单镜累计至多两轮、集子钱包、小时滑窗熔断拒绝新单，不停在途终混",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "render-tracks",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "近景对白要求同步，B 档分层运镜精准帧数，逐镜轨道与两档时长占比透明",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "delivery-qc",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "五类硬红阻断、软黄仅提示，独立 ASR/OCR 不可用标记 QC_UNVERIFIED_DEGRADED 或 UNKNOWN，禁止假绿",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "canvas-rules",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "画框限两轮、复检与缓存热拼、去重升季、爆炸半径超限摘要二次确认，保护冻版",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "wave8b3-boundaries",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "全轮 2/2，本次零新表，MCP 顶层工具 215，里程碑 B 正负例核验",
+      "required": true,
+      "read_only_cross_boundary": true
     }
   ],
   "delivery": {
@@ -371,6 +438,7 @@
     "审批人由服务端认证，禁止代签，独立复签和 GB45438 不可降级",
     "R1 仅修复授权持久化及文本升域，不新增表、不修改合规签署门禁与架构白名单，保留 PR #55 自验器与锁树约束",
     "8B.1 最多新增一张分桶表，禁止新增顶层工具、删除生产文件和修改架构白名单。",
-    "8B.2 新增表为零，仅增加 fusion_season_submit 和 fusion_season_changes 至 215 个工具，保持先前协议和架构白名单。"
+    "8B.2 新增表为零，仅增加 fusion_season_submit 和 fusion_season_changes 至 215 个工具，保持先前协议和架构白名单。",
+    "8B.3 新表零张，全轮 2/2，MCP 顶层工具保持 215，合规门禁与架构白名单不可修改。"
   ]
 }
