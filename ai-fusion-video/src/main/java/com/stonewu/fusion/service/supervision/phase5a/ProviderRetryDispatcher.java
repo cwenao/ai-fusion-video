@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase5a;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.service.supervision.ShotFrames;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
@@ -99,7 +100,8 @@ class ProviderRetryDispatcher {
         Long project = row.getProjectId();
         String original = gateway.requireOriginal(row);
         var shot = "VIDEO".equals(row.getModality()) ? requireVideo(project, row.getTargetId()) : null;
-        if (shot != null && !paid.route(project, shot.getId()).model().getId().equals(modelId)) {
+        var route = shot == null ? null : paid.route(project, shot.getId());
+        if (route != null && !route.model().getId().equals(modelId)) {
             throw conflict("ROUTING_PLAN_STALE", "请按当前镜头路由确认重试模型");
         }
         boolean tts = "TTS".equals(row.getModality());
@@ -147,7 +149,8 @@ class ProviderRetryDispatcher {
         }
         var video = VideoTask.builder().shotId(shot.getId()).targetVersion(shot.getVersion()).modelId(modelId).projectId(project).prompt(prompt).count(1)
                 .firstFrameImageUrl(shot.getFirstFrameImageUrl()).lastFrameImageUrl(shot.getLastFrameImageUrl())
-                .duration(ShotFrames.of(shot.getDuration().doubleValue(), 24).purchase(ShotFrames.defaults(model.getCode()))).build();
+                .duration(ShotFrames.purchased(json.read(route.plan().getFrozenQuoteJson(), JsonNode.class),
+                        model.getCode())).build();
         return submissions.videoFrozen(video, request, context, null, model, apiHash).publicTaskId();
     }
 

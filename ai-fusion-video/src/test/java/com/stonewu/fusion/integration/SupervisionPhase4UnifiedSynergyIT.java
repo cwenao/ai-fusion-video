@@ -885,13 +885,13 @@ class SupervisionPhase4UnifiedSynergyIT {
         Path landscapeMp4 = tempDir.resolve("p4h-land.mp4");
         Path portraitMp4 = tempDir.resolve("p4h-port.mp4");
         mediaHelper.runFfmpeg(List.of(
-                "-f", "lavfi", "-i", "color=c=0x1e293b:s=640x360:r=24:d=2.0",
-                "-f", "lavfi", "-i", "sine=frequency=440:duration=2.0",
+                "-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=5",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=5",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
                 landscapeMp4.toAbsolutePath().toString()), 60);
         mediaHelper.runFfmpeg(List.of(
-                "-f", "lavfi", "-i", "color=c=0x1e293b:s=360x640:r=24:d=2.0",
-                "-f", "lavfi", "-i", "sine=frequency=440:duration=2.0",
+                "-f", "lavfi", "-i", "testsrc2=s=360x640:r=24:d=5",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=5",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
                 portraitMp4.toAbsolutePath().toString()), 60);
         String landscapeId = intake(landscapeMp4, "land.mp4", "video/mp4", "p4h-land", projectId, ownerActor);

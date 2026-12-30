@@ -189,7 +189,7 @@ class CrossProjectSignOffContractIT extends CommercialSignOffSupport {
         storyboardItemMapper.updateById(shot);
         assertThat(callback(input, secret).statusCode()).isEqualTo(409);
         assertThat(frozen.selectById(ticket.deliverySnapshotId()).getStatus()).isEqualTo("INVALIDATED");
-        assertThatThrownBy(() -> packageVideo(master.masteredVideoMediaId())).isInstanceOf(DeliverySnapshotService.Stale.class);
+        assertThatThrownBy(() -> packageVideo(master.masteredVideoMediaId())).extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
         assertThatThrownBy(this::render).isInstanceOf(DeliverySnapshotService.Stale.class);
         assertThat(rawPost(jwt(cso), route, approval).statusCode()).isEqualTo(409);
     }

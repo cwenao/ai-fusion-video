@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -551,6 +552,11 @@ public class TargetGovernanceService {
     }
 
     private void verifyBinding(OverrideAuthorizationEntity grant, String action, Integer previousVersion) {
+        verifyBinding(grant, action, previousVersion, null);
+    }
+
+    private void verifyBinding(OverrideAuthorizationEntity grant, String action, Integer previousVersion,
+                               ExecutionPrincipal renderCaller) {
         if (grant.getApproverPrincipal() == null || grant.getApproverPrincipal() <= 0
                 || !grant.getApproverPrincipal().equals(grant.getGrantedBy()) || grant.getLockVersion() == null
                 || grant.getDecisionId() != null && grant.getTargetVersion() == null) {
@@ -558,8 +564,9 @@ public class TargetGovernanceService {
         }
         long project = grant.getProjectId();
         if (grant.getDecisionId() != null) {
-            SupervisionApproval.requireManager(PrincipalScope.current() == null && action.equals(grant.getAllowedAction()));
-            var caller = principals.require(project, true);
+            SupervisionApproval.requireManager((renderCaller == null ? PrincipalScope.current() == null
+                    : renderCaller.credentialId() == null) && action.equals(grant.getAllowedAction()));
+            var caller = renderCaller == null ? principals.require(project, true) : renderCaller;
             SupervisionApproval.requireManager(caller.userId() == grant.getApproverPrincipal()
                     && principals.canForceRelease(project, caller));
             int approvedInput = previousVersion == null
@@ -585,6 +592,26 @@ public class TargetGovernanceService {
                         .eq(OverrideAuthorizationEntity::getProjectId, projectId)
                         .eq(OverrideAuthorizationEntity::getTargetKind, targetKind)
                         .eq(OverrideAuthorizationEntity::getTargetId, targetId));
+        return validateGrant(auth, targetKind, targetId, state, previousVersion, null);
+    }
+
+    Long renderGrant(long project, String kind, long id, String state, String token) {
+        return requireValidOverrideRow(project, kind, id, state, token, null).getId();
+    }
+
+    void consumeRenderGrant(long project, String kind, long id, String state, long grantId, ExecutionPrincipal caller) {
+        var grant = overrideMapper.selectOne(Wrappers.<OverrideAuthorizationEntity>lambdaQuery()
+                .eq(OverrideAuthorizationEntity::getProjectId, project)
+                .eq(OverrideAuthorizationEntity::getTargetKind, kind)
+                .eq(OverrideAuthorizationEntity::getTargetId, id)
+                .eq(OverrideAuthorizationEntity::getId, grantId)
+                .eq(OverrideAuthorizationEntity::getGrantMode, "SINGLE_USE")
+                .eq(OverrideAuthorizationEntity::getAllowedAction, "TARGET_WRITE").last("FOR UPDATE"));
+        consumeValidatedGrant(project, kind, id, state, validateGrant(grant, kind, id, state, null, caller));
+    }
+
+    private OverrideAuthorizationEntity validateGrant(OverrideAuthorizationEntity auth, String targetKind,
+            Long targetId, String state, Integer previousVersion, ExecutionPrincipal renderCaller) {
         LocalDateTime now = LocalDateTime.now();
         if (auth == null
                 || auth.getExpiresAt() == null || !auth.getExpiresAt().isAfter(now)
@@ -592,7 +619,7 @@ public class TargetGovernanceService {
                 || auth.getRemainingUses() <= 0) {
             throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
         }
-        verifyBinding(auth, "TARGET_WRITE", previousVersion);
+        verifyBinding(auth, "TARGET_WRITE", previousVersion, renderCaller);
         return auth;
     }
 
@@ -650,6 +677,11 @@ public class TargetGovernanceService {
                               String state, String overrideToken, Integer previousVersion) {
         OverrideAuthorizationEntity auth = requireValidOverrideRow(projectId, targetKind, targetId, state,
                 overrideToken, previousVersion);
+        consumeValidatedGrant(projectId, targetKind, targetId, state, auth);
+    }
+
+    private void consumeValidatedGrant(Long projectId, String targetKind, Long targetId,
+                                       String state, OverrideAuthorizationEntity auth) {
         LocalDateTime now = LocalDateTime.now();
         int nextUses = auth.getRemainingUses() - 1;
         int updated = overrideMapper.update(null,

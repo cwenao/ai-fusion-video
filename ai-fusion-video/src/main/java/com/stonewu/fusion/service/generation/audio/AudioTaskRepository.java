@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.audio;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.mapper.supervision.ProjectBudgetMapper;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import java.util.Map;
@@ -44,6 +45,7 @@ public class AudioTaskRepository {
     @Autowired
     private ShotExecutionCompiler executionCompiler;
 
+    private final HealthReviewBoundary healthReview;
     private final ProjectBudgetMapper budgets;
     private final DialogueAuditions auditions;
 
@@ -110,6 +112,9 @@ public class AudioTaskRepository {
         task.setUpdateTime(now);
         task.setNextPollAt(now);
         task.setDeadlineAt(now.plusMinutes(15));
+        if (task.getProjectId() != null) {
+            healthReview.observe(task.getProjectId(), json.read(task.getInputJson(), AudioTaskData.Input.class).text());
+        }
         tasks.insert(task);
         snapshots.audio(task, task.getState(), null);
     }

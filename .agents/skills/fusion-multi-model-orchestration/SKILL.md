@@ -1,6 +1,6 @@
 ---
 name: fusion-multi-model-orchestration
-description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、多视角定妆锚点与机位感知参考包、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、前置 Table Read 听审与 2D Animatic 预演、审美校准 VLM 预审、L1.5 亚镜头微创与漫剧原生分格动效、多轨声景 -14 LUFS 母带、跨集世界状态防漂移雷达、10 秒拍板简报与全局导演手令、多端安全区发行包到观众留存时间码归因飞轮的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（137 个监督与 AI-Native 工具，全仓 213 个 MCP 工具）协同的项目。
+description: 编排融光项目从想法、梗概、叙事知情权图谱、整季并行排产、剧集圣经、多视角定妆锚点与机位感知参考包、2.5D 舞台走位双关键帧、S/A/B 多模型方言路由、8 维视频提示词、前置 Table Read 听审与 2D Animatic 预演、审美校准 VLM 预审、L1.5 亚镜头微创与漫剧原生分格动效、多轨声景 -16 LUFS 母带、跨集世界状态防漂移雷达、10 秒拍板简报与全局导演手令、多端安全区发行包到观众留存时间码归因飞轮的 AI-Native 制作流程。用于需要 GPT 导演、独立 worker、唯一复用 agy Gemini 评审会话和 Fusion MCP（137 个监督与 AI-Native 工具，全仓 213 个 MCP 工具）协同的项目。
 ---
 
 ## 角色分工表
@@ -59,7 +59,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - 只有申请、续期与工作台检出成功时才会返回租约令牌及编号。使用同一主体、持有者与令牌续期、自释或写入。REST 写入通过 `X-Fusion-Holder-Id` 和 `X-Fusion-Lease-Token` 提交，多枚令牌用逗号分隔。工作台提交或中止时回传检出的令牌列表，查询会话须指定 `holderId`。
 - 租约列表和目标治理快照只读回 `leaseId`、`targetKey`、`holderId`、用途、状态、到期时间和归属等公开摘要。工作台列表只返回当前主体及执行者的会话和 `leaseIds`。仅项目管理员可在 Web 按 `leaseId` 强制释放。私密回执仅由执行者保管，禁止写入任务书、提示词、日志或 Git。
 - 幂等键由项目、授权主体、操作与 `requestId` 组成。重试保留原编号及业务参数，`projectId`、`requestId`、`holderId`、`dispatchId`、`overrideToken` 不参与业务指纹。租约及工作台回执仍绑定原执行者。相同请求处理中返回 `REQUEST_IN_PROGRESS`，稍后原样重试。已受理时重放回执，明确拒绝后按原请求重试，资金意图结果未知时先查单。参数冲突返回 `IDEMPOTENCY_CONFLICT`，更改业务参数应换新编号。生成任务须使用提交它的凭证查询。
-- 七个工作台工序使用服务端白名单，全仓 213 个唯一工具，其中监督工具 137 个，Outbox 共 31 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
+- 七个工作台工序使用服务端白名单，全仓 213 个唯一工具，其中监督工具 137 个，Outbox 共 32 类事件。可选字段传入 JSON 空值按省略处理，整数参数不得传入浮点数或字符串，编号仍遵守工具声明的十进制字符串格式。
 
 ### 2. 跨集世界状态防漂移、多视角定妆锚点与上下文聚合
 - **跨集 `World-State` 连续性硬门禁与 `Golden Drift` 熔断雷达**：每集开工与收官必须调用 `fusion_world_state_delta_apply` 登记位置/变体/伤势/道具/关系张力变更并确定性结算 `EXIT` 快照与 SHA-256 指纹；跨集切换前强制通过 `fusion_world_state_continuity_gate` 校验 `Ep(N).EXIT` 与 `Ep(N+1).ENTRY`，硬拦截 `PROP_RESURRECTED`、`INJURY_RESET`、`LOCATION_TELEPORT` 与 `VARIANT_MISMATCH`。母带渲染前自动核对身份、色盘、声线、道具和知情权。手动调用 `fusion_golden_drift_evaluate` 可指定 `episodeId` 与角色资产 `characterId`。泄密、异常换声或道具错位始终停驾。仅评分超阈时默认停驾，指定 `haltAutopilotOnTrip=false` 可只告警。两种情况均发布 `GOLDEN_DRIFT_CIRCUIT_TRIPPED`。
@@ -83,8 +83,9 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 - **零视频算力 `Manga-FX` 漫剧原生分格动效层**：通过 `fusion_manga_fx_spec_upsert` 声明斜切双人/三格推进/画中画布局、放射/斜向速度线、冲击黑白闪帧、震屏曲线、拟声花字与情绪调色预设（`MEMORY_DESAT_COOL` / `AWAKEN_CRIMSON_CONTRAST` / `DREAM_SOFT_BLOOM`），调用 `fusion_manga_fx_render`（`applyToTimeline: true`）在事务外渲染成片并同步热替换时间线（发布 `SUBSHOT_SURGERY_SPLICED`），查询使用 `fusion_manga_fx_spec_get`。
 - **全局导演手令与闭环 K（Dry-Run → 统一破锁批量联动漫剧 LUT/动效 + 声学预设）**：跨集批量修订必须先调用 `fusion_director_directive_dry_run` 做零副作用预演，核对命中目标数、撞锁数量与预估积分/时长 delta；经确认后由人类项目管理员触发 `fusion_director_directive_execute`（Phase 4B 写工具均支持可选 `holderId` / `dispatchId` / `overrideToken`；服务端事务内实时重算锁稿数，撞锁时须人类审批且显式传 `confirmBreakLocks: true`），按全局锁序（最先锁全可达 `afv_target_governance` 闭包）在统一 `batchOverrideToken` 下同步更新分镜、批量 upsert `afv_manga_fx_layer_spec`（标脏待重渲染）并按场次联动 `afv_scene_acoustic_rig`，单事务仅发布 1 条 `DIRECTOR_DIRECTIVE_EXECUTED` 聚合事件，台账使用 `fusion_director_directive_list` 查询。
 - 复检先看最新报告的证据等级、必检缺项、窗口时间码和逐项禁忌。出现降级、缺项、禁忌失败或未知时交人工处理。真实复检通过后仍须满足本项目、本评测版本的盲标和留出集门槛。
+- 预演、粗剪和母版异步返回 `renderJobId` 和 `QUEUED`。通过 `fusion_event_outbox_pull` 传入编号和 `renderKind`（`ANIMATIC_2D`、`ROUGH_CUT` 或 `MASTER`）查询，或订阅 `RENDER_TERMINAL` 等待终态。完成后再申请锁稿。母版质检通过后由项目管理者确认交付，缺镜或质检阻断须修正后重新送审。
 - 正式渲染前由项目管理者冻结分集交付快照，总导演核对镜头、台词和媒资后签署同一快照编号与摘要。收到 `DELIVERY_SNAPSHOT_STALE` 或 `SIGN_OFF_INVALIDATED` 时停止提交，重新送审。MCP 凭证不能代签。
-- **三级微创返修与声景 `-14 LUFS` 母带**：问题镜提交 `fusion_repair_annotate_and_compile`（查询/确认使用 `fusion_repair_prescription_list` / `fusion_repair_prescription_ack`）：L1 零算力裁剪走 `fusion_timeline_hot_swap_shot` / `fusion_timeline_render_rough_cut` / `fusion_timeline_resolve_timecode`；L2 锁 seed 锁锚点微创重修；L3 沿血缘标脏触发跨集熔断并消费 `fusion_lineage_manifest_get`。母带渲染使用 `fusion_soundscape_cue_register`、`fusion_soundscape_cue_search`、`fusion_soundscape_mix_plan_upsert`、`fusion_episode_master_render`（发布 `EPISODE_MASTER_RENDERED`），直通 `fusion_screening_workspace_get` 沉浸看片室。
+- **三级微创返修与声景 `-16 LUFS` 母带**：问题镜提交 `fusion_repair_annotate_and_compile`（查询/确认使用 `fusion_repair_prescription_list` / `fusion_repair_prescription_ack`）：L1 零算力裁剪走 `fusion_timeline_hot_swap_shot` / `fusion_timeline_render_rough_cut` / `fusion_timeline_resolve_timecode`；L2 锁 seed 锁锚点微创重修；L3 沿血缘标脏触发跨集熔断并消费 `fusion_lineage_manifest_get`。母带渲染使用 `fusion_soundscape_cue_register`、`fusion_soundscape_cue_search`、`fusion_soundscape_mix_plan_upsert`、`fusion_episode_master_render`（发布 `EPISODE_MASTER_RENDERED`），直通 `fusion_screening_workspace_get` 沉浸看片室。
 - 每次产出与返修通过 `fusion_trajectory_record` / `fusion_trajectory_diff_get` 记录演化轨迹；一次过审标杆或赛马胜出镜头调用 `fusion_shot_recipe_distill` 沉淀 8 维配方，复用后通过 `fusion_shot_recipe_feedback` 升降权，并通过 `fusion_flywheel_metrics_get` 追踪跨集一次过审率与单镜成本改善。
 
 ### 5. 多端商业投放安全区发行包与观众留存时间码归因飞轮（闭环 L）
@@ -106,10 +107,10 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | ASSET_ANCHOR | Studio IP Vault 和续季交接要求源项目与目标项目的 `(ownerType, ownerId)` 完全一致，个人空间为 `ownerType=1`，团队空间为 `ownerType=2`。调用方须可查看来源项目并可编辑目标项目。用 `fusion_studio_ip_vault_fork` 独立深拷贝并保留来源，含动作链时按顺序填写目标连续镜头 `targetShotIds`，动效目标须对应原位置。用 `fusion_season_canon_handover` 将上季锁定终集 EXIT 原子交接为续季首集 ENTRY。跨租户一律返回 403。 |
 
 ### 7. 零轮询反应式事件唤醒与 Orca 派工纪律
-- 平台在全链路关键状态变迁时同事务写入 `Event Outbox`，覆盖以下全部 **31 类标准事件**：
+- 平台在全链路关键状态变迁时同事务写入 `Event Outbox`，覆盖以下全部 **32 类标准事件**：
   - 外部投递：`EXTERNAL_DELIVERY_STATUS_CHANGED`、`EXTERNAL_DELIVERY_ESCALATED`。
   - 编排与治理：`RUN_STAGE_UPDATED`、`REVIEW_REQUESTED`、`GENERATION_COMPLETED`、`CRITIC_SELF_HEAL_REQUIRED`、`DECISION_RESOLVED`、`TOURNAMENT_RESOLVED`、`REPAIR_PRESCRIPTION_ISSUED`、`LINEAGE_DIRTY_PROPAGATED`
-  - 叙事、舞台与母带：`EPISODE_MASTER_RENDERED`、`NARRATIVE_EPISTEMIC_BLOCKED`、`STAGE_AXIS_CROSS_BLOCKED`
+  - 叙事、舞台与母带：`RENDER_TERMINAL`、`EPISODE_MASTER_RENDERED`、`NARRATIVE_EPISTEMIC_BLOCKED`、`STAGE_AXIS_CROSS_BLOCKED`
   - 路由、自动驾驶与熔断：`MODEL_ROUTE_DEGRADED`、`AUTONOMY_AUTO_APPROVED`、`TASTE_CALIBRATION_UPDATED`、`CROSS_EPISODE_CIRCUIT_TRIPPED`、`CROSS_EPISODE_CIRCUIT_RECOVERED`
   - 第四轮工作台、防漂移、拍板、手令、投放与微创听审：`WORKBENCH_STAGE_COMMITTED`、`GOLDEN_DRIFT_CIRCUIT_TRIPPED`、`EXECUTIVE_BRIEF_RESOLVED`、`DIRECTOR_DIRECTIVE_EXECUTED`、`RELEASE_BUNDLE_PACKAGED`、`SUBSHOT_SURGERY_SPLICED`、`TABLE_READ_APPROVED`
   - 异步受理和延迟重试完成后，使用 `DISPATCH_PLAN_SETTLED` 获取原作业号、受理状态和下游任务号。
@@ -143,7 +144,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | 分镜、舞台走位与参考装配 | 通过 `fusion_shot_plan_validate`、`fusion_stage_blocking_validate_scene`、`fusion_world_state_continuity_gate` 与 `fusion_view_aware_ref_pack_compile`。 |
 | Table Read 听审与 2D Animatic 锁稿 | 通过 `fusion_vocal_prosody_emotion_gate`、`fusion_table_read_request` 与 `fusion_animatic_request` 送签，收到真人听审与 `ANIMATIC_PRE_VIZ` 锁稿事件后续跑。 |
 | 8 维视频提示词与多模型路由 | `fusion_video_prompt_completeness_gate` 得分 ≥ 85、BLOCKER 为 0；已记录死胡同避坑校验并完成 `S_HERO`/`A_CORE`/`B_TRANSITION` 路由。 |
-| 视频生成、微创动效与声景母带 | 待生成目标 100% 对应有效 `runId`；通过技术预检、口型校验、VLM 预审与 `fusion_golden_drift_evaluate`（未熔断）；局部瑕疵优先走 `L1`/`L1.5` 亚镜头挽救与 `Manga-FX`；完成 `-14 LUFS` 母带。 |
+| 视频生成、微创动效与声景母带 | 待生成目标 100% 对应有效 `runId`；通过技术预检、口型校验、VLM 预审与 `fusion_golden_drift_evaluate`（未熔断）；局部瑕疵优先走 `L1`/`L1.5` 亚镜头挽救与 `Manga-FX`；完成 `-16 LUFS` 母带。 |
 | 多端投放与留存归因闭环 | 通过 `fusion_release_safe_zone_precheck` 与 `fusion_release_bundle_package`（合规清洁）；上线后回填留存曲线并完成幂等归因反写与策略回流。 |
 
 ## 异常处理表
@@ -317,7 +318,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | `fusion_performance_lipsync_verify` | 写 | 事务外执行真实PCM声压包络与下半脸口部运动对齐分析，拦截腹语静止或OS张嘴穿帮 |
 | `fusion_soundscape_cue_register` | 写 | 注册同项目托管BGM/SFX声景素材，或通过FFmpeg合成标准原型声景音频 |
 | `fusion_soundscape_cue_search` | 读 | 按类别与情绪关键词检索项目声景库 |
-| `fusion_soundscape_mix_plan_upsert` | 写 | 新增或更新单集多轨声景混音编排（BGM段落、卡点SFX、人声闪避与-14 LUFS母带配置） |
+| `fusion_soundscape_mix_plan_upsert` | 写 | 新增或更新单集多轨声景混音编排（BGM段落、卡点SFX、人声闪避与-16 LUFS母带配置） |
 | `fusion_episode_master_render` | 写 | 按总导演已签快照渲染母带，含配乐闪避、音效、响度核验与字幕 |
 | `fusion_model_profile_upsert` | 写 | 新增或覆盖项目级异构视频模型与生成模式能力画像 |
 | `fusion_model_profile_list` | 读 | 查询项目生效的异构视频模型能力画像与拉普拉斯平滑胜率 |

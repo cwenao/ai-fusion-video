@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import java.math.BigDecimal;
 import com.stonewu.fusion.mapper.system.RoleMapper;
 import com.stonewu.fusion.mapper.system.UserRoleMapper;
 import com.stonewu.fusion.entity.system.Role;
@@ -693,14 +694,16 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
         await().atMost(Duration.ofSeconds(30)).until(() -> jobs.jobs(submission.id()).getFirst().state().equals("SUCCEEDED"));
         var finished = labelContext.getBean(VideoGenerationService.class).listItems(submission.taskId()).getFirst();
         assertThat(finished.getVideoUrl()).isNotBlank();
+        shot.setDuration(BigDecimal.valueOf(4));
         shot.setVideoUrl(finished.getVideoUrl());
         storyboardItemMapper.updateById(shot);
         var delivery = labelContext.getBean(DeliverySnapshotService.class);
         var ticket = delivery.freeze(project, board.episode(), runId, null);
         delivery.sign(project, board.episode(), ticket, null, actor.userId());
-        var master = labelContext.getBean(PerformanceSoundscapeMasteringService.class)
+        var master = RenderAwait.publish(labelContext.getBean(PerformanceSoundscapeMasteringService.class), delivery,
+                labelContext.getBean(PerformanceSoundscapeMasteringService.class)
                 .renderMasteredEpisode(project, new PerformanceSoundscapeMasteringService.MasterRenderRequest(
-                        board.episode(), null, 320, 180, 12, false, null, null), actor, false);
+                        board.episode(), null, 320, 180, 12, false, null, null), actor, false));
         assertThat(master.masteredVideoMediaId()).isNotBlank();
     }
 

@@ -19,6 +19,7 @@ public final class Phase2bEventTypes {
     public static final String REPAIR_PRESCRIPTION_ISSUED = "REPAIR_PRESCRIPTION_ISSUED";
     public static final String LINEAGE_DIRTY_PROPAGATED = "LINEAGE_DIRTY_PROPAGATED";
     // === BEGIN PHASE 3A ===
+    public static final String RENDER_TERMINAL = "RENDER_TERMINAL";
     public static final String EPISODE_MASTER_RENDERED = "EPISODE_MASTER_RENDERED";
     public static final String NARRATIVE_EPISTEMIC_BLOCKED = "NARRATIVE_EPISTEMIC_BLOCKED";
     public static final String STAGE_AXIS_CROSS_BLOCKED = "STAGE_AXIS_CROSS_BLOCKED";
@@ -66,7 +67,7 @@ public final class Phase2bEventTypes {
             REPAIR_PRESCRIPTION_ISSUED,
             LINEAGE_DIRTY_PROPAGATED,
             // === BEGIN PHASE 3A ===
-            EPISODE_MASTER_RENDERED,
+            RENDER_TERMINAL, EPISODE_MASTER_RENDERED,
             NARRATIVE_EPISTEMIC_BLOCKED,
             STAGE_AXIS_CROSS_BLOCKED,
             // === END PHASE 3A ===

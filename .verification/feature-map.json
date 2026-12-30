@@ -49,7 +49,23 @@
     "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProject*Supervision.java",
     "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/**",
     "ai-fusion-video-web/**",
-    "dev-docs/3-completed/**"
+    "dev-docs/3-completed/**",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/config/AsyncConfig.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/config/ConfigSecurityConfiguration.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/media/MediaResourceEntity.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/project/Project.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/mapper/supervision/RenderSegmentMapper.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectTool.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/media/MediaProbe.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/media/MediaRegistryTransactions.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/media/job/ComposeVideoProcessor.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/media/job/MediaJobCompletion.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/media/model/MediaFacts.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/production/ProductionQueue.java",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/production/ProductionTimelines.java",
+    "scripts/test-verify-milestone-a-episode.py",
+    "scripts/verify-milestone-a-episode.py",
+    "ai-fusion-video/src/main/java/com/stonewu/fusion/service/generation/audio/AudioTaskRepository.java"
   ],
   "always": {
     "architecture-boundaries": "ArchitectureBoundaryTest",
@@ -58,19 +74,27 @@
   "features": [
     {
       "id": "afv-signoff-snapshot-approval",
-      "goal": "按冻结摘要完成单签和双签，重复回调 REPLAY，内容变动后 REJECTED_STALE",
+      "goal": "按冻结摘要完成单签和双签，重复回调 REPLAY，内容变动后 REJECTED_STALE，校验诚实母版、异步续渲、实证防伪与大健康升域",
       "paths": [
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/*SignOff*.java",
         "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/supervision/DeliverySnapshot.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/CrossProjectSignOffContractIT.java",
-        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SubstrateV1ProductionWiringIT.java"
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SubstrateV1ProductionWiringIT.java",
+        "scripts/verify-milestone-a-episode.py",
+        "scripts/test-verify-milestone-a-episode.py",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/**"
       ],
       "assertions": {
         "signoff-snapshot-approval": "CrossProjectSignOffContractIT",
         "signoff-stale-replay": "SubstrateV1ProductionWiringIT",
         "substrate-conformance": "SubstrateV1ConformanceTest",
         "approval-cas": "Wave8ApprovalIT",
-        "health-readonly": "SupervisionWave72bCommercialComplianceIT"
+        "health-readonly": "SupervisionWave72bCommercialComplianceIT",
+        "honest-master": "Wave8HonestDeliveryIT",
+        "async-render": "Wave8AsyncRenderIT",
+        "real-provider": "Wave8ProviderGuardTests",
+        "health-escalation": "Wave8HealthIT",
+        "render-authority": "Wave8RenderAuthorityIT"
       }
     },
     {

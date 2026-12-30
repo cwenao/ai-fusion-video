@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import org.junit.jupiter.api.AfterAll;
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.asset.Asset;
@@ -114,8 +116,16 @@ class SupervisionPhase2UnifiedSynergyIT {
     @TempDir
     static Path tempDir;
 
+    private static MeasuredVisionFixture vision;
+
+    @AfterAll
+    static void stopVision() {
+        vision.stop();
+    }
+
     @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry properties) {
+    static void configure(DynamicPropertyRegistry properties) throws Exception {
+        vision = new MeasuredVisionFixture(properties, "");
         properties.add("spring.datasource.url", MYSQL::getJdbcUrl);
         properties.add("spring.datasource.username", MYSQL::getUsername);
         properties.add("spring.datasource.password", MYSQL::getPassword);
@@ -170,6 +180,7 @@ class SupervisionPhase2UnifiedSynergyIT {
     PartialSignOffService signOffService;
     @Autowired
     AnimaticAndTimelineService timelineService;
+    @Autowired LocalRenderJobs renderJobs;
     @Autowired
     ShotRecipeFlywheelService recipeFlywheelService;
     @Autowired
@@ -483,7 +494,10 @@ class SupervisionPhase2UnifiedSynergyIT {
                     "manifestId", String.valueOf(manifestId),
                     "submitMilestoneLock", true));
             assertThat(animaticRes.path("ok").asBoolean()).isTrue();
-            long animaticDecisionId = animaticRes.at("/data/animaticDecisionId").asLong();
+            assertThat(RenderAwait.terminal(renderJobs, projectId, "ANIMATIC_2D",
+                    animaticRes.at("/data/renderJobId").asLong()).status()).isEqualTo("COMPLETED");
+            long animaticDecisionId = timelineService.getTimelineManifest(projectId,
+                    animaticRes.at("/data/manifestId").asLong()).animaticDecisionId();
             assertThat(animaticDecisionId).isPositive();
 
             JsonNode decided = restPost(jwt,
@@ -535,6 +549,8 @@ class SupervisionPhase2UnifiedSynergyIT {
                     "requestId", "syn-rc-1",
                     "manifestId", String.valueOf(manifestId)));
             assertThat(rcBefore.path("ok").asBoolean()).isTrue();
+            assertThat(RenderAwait.terminal(renderJobs, projectId, "ROUGH_CUT",
+                    rcBefore.at("/data/renderJobId").asLong()).status()).isEqualTo("COMPLETED");
             AnimaticAndTimelineService.TimelineManifestView beforeL1 =
                     timelineService.getTimelineManifest(projectId, manifestId);
             assertThat(beforeL1.roughCutStale()).isFalse();

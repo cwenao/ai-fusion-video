@@ -1,5 +1,7 @@
 package com.stonewu.fusion.entity.project;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -35,9 +37,11 @@ public class Project extends BaseEntity {
     @Builder.Default
     private Integer version = 0;
 
-    /**
-     * 项目名称
-     */
+    /** 仅允许服务端功效检测升域。 */
+    @JsonIgnore
+    @TableField(updateStrategy = FieldStrategy.NEVER, insertStrategy = FieldStrategy.NEVER)
+    private Boolean healthReviewRequired;
+
     private String name;
 
     /**

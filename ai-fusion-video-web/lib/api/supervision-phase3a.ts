@@ -334,7 +334,10 @@ export interface MasteredEpisodeJobView {
   projectId: number;
   episodeId: number;
   mixPlanId: number | null;
-  masteredVideoMediaId: string;
+  masteredVideoMediaId: string | null;
+  renderJobId: number;
+  status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | null;
+  errorCode: string | null;
   durationMs: number;
   measuredLufs: number | null;
   measuredTruePeakDb: number | null;
@@ -566,6 +569,18 @@ export const supervisionPhase3aApi = {
   listMasterJobs(projectId: number, episodeId?: number) {
     return http.get<never, MasteredEpisodeJobView[]>(`${base(projectId)}/mastering/jobs`, {
       params: episodeId == null ? undefined : { episodeId },
+    });
+  },
+  renderStatus(projectId: number, kind: string, id: number, signal: AbortSignal) {
+    return http.get<never, { status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED"; qcPassed: boolean | null }>(
+      `${base(projectId)}/renders/${kind}/${id}`,
+      { signal },
+    );
+  },
+  publishMaster(projectId: number, job: MasteredEpisodeJobView) {
+    return http.post<never, boolean>(`${base(projectId)}/mastering/${job.episodeId}/publish`, {
+      mediaId: job.masteredVideoMediaId,
+      ticket: job.qcDetail.deliverySnapshot,
     });
   },
   renderMastered(

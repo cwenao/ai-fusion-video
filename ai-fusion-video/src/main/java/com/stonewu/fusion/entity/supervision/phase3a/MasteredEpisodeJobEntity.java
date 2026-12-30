@@ -31,6 +31,11 @@ public class MasteredEpisodeJobEntity {
     private Integer lipsyncCheckedShots;
     private Integer qcPassed;
     private String qcDetailJson;
+    private String status;
+    private String errorMessage;
+    private String requestJson;
+    private LocalDateTime leaseUntil;
+    private String renderAttemptId;
     private Long actorId;
     private LocalDateTime createdAt;
 }

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.entity.media.MediaResourceEntity;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
 import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
@@ -42,6 +43,7 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class DeliverySnapshotService {
+    private final HealthReviewBoundary health;
     private final ChargeLedgerService charges;
     private final SnapshotApprovals approvals;
     private final DeliveryEvidenceExporter exporter;
@@ -49,7 +51,7 @@ public class DeliverySnapshotService {
     private final ProductionRunMapper runs;
     private final StoryboardItemMapper shots;
     private final StoryboardEpisodeMapper episodes;
-    private final MasteredEpisodeJobMapper masters;
+    private final HonestDeliveryHardGate hardGate;
     private final DeliverySnapshotMapper snapshots;
     private final DeliverySignoffMapper signatures;
     private final OrphanArtifactMapper orphans;
@@ -133,11 +135,27 @@ public class DeliverySnapshotService {
         }
     }
 
+    private Map<String, MediaResourceEntity> lockedMedia(long project, Set<String> ids) {
+        if (ids.isEmpty()) {
+            throw HonestDeliveryHardGate.missing();
+        }
+        var rows = media.selectList(Wrappers.<MediaResourceEntity>lambdaQuery()
+                .eq(MediaResourceEntity::getProjectId, project).in(MediaResourceEntity::getId, ids)
+                .eq(MediaResourceEntity::getState, "READY").isNotNull(MediaResourceEntity::getContentHash)
+                .orderByAsc(MediaResourceEntity::getId).last("FOR UPDATE"));
+        var locked = new HashMap<String, MediaResourceEntity>();
+        rows.forEach(row -> locked.put(row.getId(), row));
+        if (!locked.keySet().equals(ids)) {
+            throw HonestDeliveryHardGate.missing();
+        }
+        return locked;
+    }
+
     private DeliverySnapshot capture(long project, long episode, Long run, int version, JsonNode manifest, AuditMode mode) {
         Long current = epoch(project, run);
         var items = shots.episodeShots(episode);
         if (items.isEmpty()) {
-            throw SupervisionException.invalid("请先添加镜头");
+            throw HonestDeliveryHardGate.missing();
         }
         var keys = items.stream().map(StoryboardItem::getId).toList();
         var targets = new ArrayList<Map<String, Object>>();
@@ -155,10 +173,10 @@ public class DeliverySnapshotService {
             }
             var target = new LinkedHashMap<String, Object>();
             var source = Phase2aManagedMediaHelper.shotVideoReference(item);
-            if (source == null || source.isBlank()) {
-                source = item.getFirstFrameImageUrl() == null ? item.getImageUrl() : item.getFirstFrameImageUrl();
+            if (manifest.isNull() && (source == null || source.isBlank())) {
+                throw HonestDeliveryHardGate.missing();
             }
-            target.put("sourceType", "STORYBOARD");
+            target.put("sourceType", manifest.isNull() ? "STORYBOARD" : "TIMELINE");
             target.put("shotId", item.getId());
             target.put("version", item.getVersion());
             target.put("mediaId", MediaReference.managed(source) ? MediaReference.id(source) : source);
@@ -215,20 +233,17 @@ public class DeliverySnapshotService {
             }
         }
         collect(manifest, ids);
+        var files = lockedMedia(project, ids);
         var digests = new TreeMap<String, String>();
-        for (String id : ids) {
-            var file = media.lock(id);
-            if (file == null || !Objects.equals(file.getProjectId(), project) || !"READY".equals(file.getState())
-                    || file.getContentHash() == null) {
-                throw new Stale();
-            }
-            digests.put(id, file.getContentHash());
-        }
+        files.forEach((id, file) -> digests.put(id, file.getContentHash()));
         for (var target : targets) {
             if (target.get("mediaId") != null) {
                 target.put("mediaDigest", digests.get(target.get("mediaId")));
-                var source = media.selectById((String) target.get("mediaId"));
+                var source = files.get(target.get("mediaId"));
                 long shot = (Long) target.get("shotId");
+                if (source == null) {
+                    throw HonestDeliveryHardGate.missing();
+                }
                 checks.put(shot, ModalityCheckPlan.plan("VIDEO".equals(source.getMediaKind()),
                         Boolean.TRUE.equals(source.getHasAudio()), lines.get(shot)).required());
             }
@@ -264,7 +279,20 @@ public class DeliverySnapshotService {
                 "taboos", taboos.selectList(this.<PhysicalTaboo>ordered(project)
                         .and(q -> q.isNull("shot_id").or().in("shot_id", keys))))));
         row.setRequiredSignoffsJson(json.write(List.of("SHOWRUNNER")));
+        health.requireBinding(project, List.of(caption, targets, dialogue, timeline, manifest), mode == AuditMode.RECORD);
         compliance.bind(row, targets, mode);
+        if (manifest.isNull()) {
+            hardGate.sources(row, files);
+        } else {
+            // 剪辑签署依据是经 ProductionTimelines 校验的选段，允许静帧和独立音轨。
+            for (var span : manifest.required("spans")) {
+                var source = span.required("source");
+                var file = files.get(source.required("mediaId").asText());
+                if (file == null || !file.getContentHash().equals(source.required("sha256").asText())) {
+                    throw HonestDeliveryHardGate.missing();
+                }
+            }
+        }
         row.setSnapshotDigest(digest(row));
         row.setStatus("FROZEN");
         return row;
@@ -323,22 +351,12 @@ public class DeliverySnapshotService {
     public record Release(Ticket ticket, EpisodeCopy episode, List<String> dialogue) {
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = {Stale.class, HonestDeliveryHardGate.Rejected.class})
     public Release release(long project, long episode, String mediaId, Ticket expected) {
         charges.lockForRelease(project);
-        var row = verified(project, episode, expected, null, true);
-        var job = masters.selectOne(Wrappers.<MasteredEpisodeJobEntity>query()
-                .eq("project_id", project).eq("episode_id", episode).eq("mastered_video_media_id", mediaId)
-                .orderByDesc("id").last("LIMIT 1 FOR UPDATE"));
-        if (!"DELIVERED".equals(row.getStatus()) || job == null || job.getQcDetailJson() == null) {
-            throw new Stale();
-        }
-        var details = json.read(job.getQcDetailJson(), JsonNode.class);
-        var file = media.lock(mediaId);
-        if (file == null || !Objects.equals(file.getProjectId(), project) || !"READY".equals(file.getState())
-                || !details.path("deliverySnapshot").equals(json.read(json.write(ticket(row)), JsonNode.class))
-                || !details.path("masterMediaDigest").asText().equals(file.getContentHash())) {
-            throw new Stale();
+        var row = assertDelivery(project, episode, expected, null, mediaId);
+        if (!"DELIVERED".equals(row.getStatus())) {
+            throw HonestDeliveryHardGate.blocked();
         }
         var copy = json.read(row.getShotTargetsJson(), JsonNode.class).required("episode");
         var lines = json.read(row.getDialogueVerbatimJson(), JsonNode.class);
@@ -377,11 +395,27 @@ public class DeliverySnapshotService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Ticket freeze(long project, long episode, Long run, Object manifest) {
+        if (manifest != null) {
+            throw HonestDeliveryHardGate.blocked();
+        }
+        return createSnapshot(project, episode, run, json.read("null", JsonNode.class));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Ticket freezeEdit(long project, long episode, Object edit) {
+        var manifest = json.read(json.write(edit), JsonNode.class);
+        if (!manifest.path("spans").isArray() || manifest.path("spans").isEmpty()) {
+            throw HonestDeliveryHardGate.missing();
+        }
+        return createSnapshot(project, episode, null, manifest);
+    }
+
+    private Ticket createSnapshot(long project, long episode, Long run, JsonNode manifest) {
         charges.lockForRelease(project);
         project(project, episode);
         var prior = latest(project, episode);
         var row = capture(project, episode, run, prior == null ? 1 : prior.getSnapshotVersion() + 1,
-                json.read(json.write(manifest), JsonNode.class), AuditMode.RECORD);
+                manifest, AuditMode.RECORD);
         if (prior != null && !"INVALIDATED".equals(prior.getStatus())) {
             transition(prior, "SUPERSEDED", "NEW_VERSION");
         }
@@ -430,6 +464,9 @@ public class DeliverySnapshotService {
             if (mode == AuditMode.RECORD) {
                 transition(row, "INVALIDATED", "INPUT_OR_EPOCH_CHANGED");
             }
+            if ("BLOCKED_MISSING_MEDIA".equals(stale.getErrorCode())) {
+                throw stale;
+            }
             throw new Stale();
         }
         if (signed) {
@@ -475,8 +512,36 @@ public class DeliverySnapshotService {
         return ticket(verified(project, episode, expected, manifest, true));
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = HonestDeliveryHardGate.Rejected.class)
     public boolean publish(long project, long episode, Ticket expected, String manifest, String mediaId) {
+        charges.lockForRelease(project);
+        if (expected == null || manifest != null) {
+            throw HonestDeliveryHardGate.blocked();
+        }
+        var row = assertDelivery(project, episode, expected, manifest, mediaId);
+        transition(row, "DELIVERED", null);
+        return true;
+    }
+
+    private DeliverySnapshot assertDelivery(long project, long episode, Ticket expected, String manifest, String mediaId) {
+        try {
+            var row = verified(project, episode, expected, manifest, true);
+            hardGate.output(row, mediaId);
+            if (row.getComplianceRulePackSha() != null) {
+                checkOutput(ticket(row), media.lock(mediaId).getContentHash());
+            }
+            return row;
+        } catch (SupervisionException ex) {
+            if ("BLOCKED_MISSING_MEDIA".equals(ex.getErrorCode())) {
+                throw ex;
+            }
+            throw HonestDeliveryHardGate.blocked();
+        }
+    }
+
+    /** 普通合成和导出只能登记已有签署的产物，不能改变交付状态。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public boolean validateArtifact(long project, long episode, Ticket expected, String manifest, String mediaId) {
         charges.lockForRelease(project);
         if (expected == null) {
             throw new Stale();
@@ -493,7 +558,6 @@ public class DeliverySnapshotService {
                     throw new Stale();
                 }
             }
-            transition(row, "DELIVERED", null);
             return true;
         } catch (SupervisionException stale) {
             var old = snapshots.selectById(expected.deliverySnapshotId());

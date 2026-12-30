@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import org.springframework.context.annotation.Lazy;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
@@ -30,6 +31,10 @@ public class StoryboardMutationGateway {
     @Autowired
     private ArtifactProvenance provenance;
 
+    @Lazy
+    @Autowired
+    private HealthReviewBoundary health;
+
     private final ResourceMutationMapper mutations;
     private final ResourceReadRepository resources;
     private final StoryboardItemMapper shots;
@@ -58,6 +63,9 @@ public class StoryboardMutationGateway {
         var current = governance.getObject().lockShotForUpdate(project, id);
         if (current.getVersion() != expected || patch(SHOT, id, expected, columns, false) != 1) {
             throw SupervisionException.versionConflict(TargetKinds.SHOT, id, expected, current.getVersion());
+        }
+        if (columns.containsKey("dialogue") || columns.containsKey("video_prompt") || columns.containsKey("content")) {
+            health.observe(project, columns);
         }
         var changed = new TreeSet<>(columns.keySet());
         changed.removeAll(REVIEW);

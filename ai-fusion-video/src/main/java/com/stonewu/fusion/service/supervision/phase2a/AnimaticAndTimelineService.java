@@ -1,5 +1,9 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
+import com.stonewu.fusion.service.supervision.phase3a.RenderSegmentCache;
+import com.stonewu.fusion.entity.supervision.RenderSegment;
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
 import com.stonewu.fusion.service.supervision.ShotFrames;
 import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
@@ -75,6 +79,15 @@ import java.util.Objects;
 public class AnimaticAndTimelineService {
     @Autowired
     private ComplianceLexicon lexicon;
+
+    @Autowired
+    private HealthReviewBoundary health;
+
+    @Autowired
+    private LocalRenderJobs renders;
+
+    @Autowired
+    private RenderSegmentCache cache;
 
     @Autowired
     private DeliverySnapshotService delivery;
@@ -324,7 +337,7 @@ public class AnimaticAndTimelineService {
             int clipCount,
             List<TimecodeEntry> timecodeMap,
             Long animaticDecisionId,
-            boolean animaticApproved, Integer targetVersion) {
+            boolean animaticApproved, Integer targetVersion, String status) {
     }
 
     public record PreVideoReadinessView(
@@ -390,7 +403,7 @@ public class AnimaticAndTimelineService {
             double totalDurationSec,
             int clipCount,
             List<TimecodeEntry> timecodeMap,
-            boolean roughCutStale) {
+            boolean roughCutStale, String status) {
     }
 
     public record TimecodeResolution(
@@ -589,6 +602,7 @@ public class AnimaticAndTimelineService {
             BigDecimal measured = BigDecimal.valueOf(probe.durationSec()).setScale(3, RoundingMode.HALF_UP);
             LocalDateTime now = LocalDateTime.now();
 
+            health.observe(projectId, req.dialogueText());
             VoiceDialogueAudioEntity existing = dialogueAudioMapper.selectForUpdate(projectId, req.shotId());
             VoiceDialogueAudioEntity saved;
             if (existing != null) {
@@ -684,6 +698,7 @@ public class AnimaticAndTimelineService {
                 ? "时间线 " + scopeKey : req.title().trim();
         LocalDateTime now = LocalDateTime.now();
 
+        health.observe(projectId, List.of(title, verifiedVideos, subtitles));
         TimelineManifestEntity existing = manifestMapper.selectForUpdateByScope(projectId, scopeKey);
         if (existing != null) {
             int currentVersion = existing.getVersion() == null ? 0 : existing.getVersion();
@@ -771,6 +786,48 @@ public class AnimaticAndTimelineService {
             throw SupervisionException.invalid("时间线中没有可合成的分镜片段");
         }
 
+        var job = queue(projectId, manifest, actor, "ANIMATIC_2D", req);
+        return new AnimaticRenderResult(manifest.id(), job, null, manifest.totalDurationSec(),
+                manifest.videoClips().size(), manifest.timecodeMap(), null, false, manifest.version(), "QUEUED");
+    }
+
+    private Long queue(long projectId, TimelineManifestView manifest, CanvasActor actor, String kind,
+                       AnimaticRenderRequest request) {
+        var input = new LocalRenderJobs.Input(actor, manifest.version(), request, null, false, false,
+                renders.submittingPrincipal(projectId, actor), null);
+        var job = TimelineRenderJobEntity.builder().projectId(projectId).manifestId(manifest.id())
+                .renderKind(kind).status("QUEUED").actorId(actor.userId()).requestJson(json.write(input))
+                .clipCount(manifest.videoClips().size()).createTime(LocalDateTime.now()).build();
+        renderJobMapper.insert(job);
+        renders.submit(projectId, kind, job.getId());
+        return job.getId();
+    }
+
+    public void runCut(LocalRenderJobs.Claim claim, LocalRenderJobs.Input input, long manifestId) {
+        var manifest = getTimelineManifest(claim.project(), manifestId);
+        if (manifest.version() != input.version()) {
+            throw new DeliverySnapshotService.Stale();
+        }
+        if ("ANIMATIC_2D".equals(claim.kind())) {
+            animatic(claim, manifest, input.animatic(), input.actor());
+        } else {
+            roughCut(claim, manifest, input.actor());
+        }
+    }
+
+    private RenderSegment previewKey(LocalRenderJobs.Claim claim, VideoClip clip, int number,
+                                     int width, int height, int fps) {
+        if (clip.shotId() == null || clip.mediaResourceId() == null) {
+            return null;
+        }
+        // 预演和粗剪在总轨混音，缓存只绑定实际影响画面的参数。
+        return cache.key(claim.project(), clip.shotId(), clip.mediaResourceId(), null, clip,
+                List.of(claim.kind(), number, width, height, fps));
+    }
+
+    private AnimaticRenderResult animatic(LocalRenderJobs.Claim claim, TimelineManifestView manifest,
+                                          AnimaticRenderRequest req, CanvasActor actor) {
+        long projectId = claim.project();
         int width = req.width() == null ? manifest.width() : Math.max(320, Math.min(1280, req.width()));
         int height = req.height() == null ? manifest.height() : Math.max(180, Math.min(720, req.height()));
         int fps = req.fps() == null ? manifest.fps() : Math.max(12, Math.min(30, req.fps()));
@@ -782,6 +839,13 @@ public class AnimaticAndTimelineService {
             for (int i = 0; i < manifest.videoClips().size(); i++) {
                 VideoClip clip = manifest.videoClips().get(i);
                 double clipDur = computeClipDuration(clip);
+                Path segMp4 = Files.createTempFile("afv-animatic-seg-" + i + "-", ".mp4");
+                cleanup.add(segMp4);
+                var key = previewKey(claim, clip, i, width, height, fps);
+                if (key != null && cache.restore(key, actor, segMp4)) {
+                    clipSegments.add(segMp4);
+                    continue;
+                }
                 Path baseImage = Files.createTempFile("afv-animatic-img-" + i + "-", ".png");
                 cleanup.add(baseImage);
 
@@ -789,9 +853,10 @@ public class AnimaticAndTimelineService {
                 drawAnimaticOverlay(sourceImg, clip, i + 1);
                 ImageIO.write(sourceImg, "png", baseImage.toFile());
 
-                Path segMp4 = Files.createTempFile("afv-animatic-seg-" + i + "-", ".mp4");
-                cleanup.add(segMp4);
                 renderAnimaticSegment(baseImage, segMp4, clipDur, width, height, fps, clip.cameraPreset());
+                if (key != null) {
+                    cache.save(key, actor, segMp4);
+                }
                 clipSegments.add(segMp4);
             }
 
@@ -813,7 +878,7 @@ public class AnimaticAndTimelineService {
                     "animatic-manifest-" + manifest.id() + ".mp4",
                     "video/mp4", "p2a-animatic", actor, ArtifactPurpose.PRE_PRODUCTION_GUIDE, MediaKind.VIDEO);
 
-            return recordAnimaticRenderTx(projectId, manifest.id(), animaticMedia.id(),
+            return recordAnimaticRenderTx(claim, manifest.version(), projectId, manifest.id(), animaticMedia.id(),
                     measuredTotal, manifest.videoClips().size(), timecodeMap,
                     Boolean.TRUE.equals(req.submitMilestoneLock()), actor.userId());
         } catch (IOException ioError) {
@@ -1128,6 +1193,7 @@ public class AnimaticAndTimelineService {
             updatedCues.addAll(cues);
         }
 
+        health.observe(target.getProjectId(), subtitlePatch);
         target.setVideoClipsJson(json.write(updatedClips));
         target.setDialogueClipsJson(json.write(updatedDialogues));
         target.setSubtitleCuesJson(json.write(updatedCues));
@@ -1171,6 +1237,13 @@ public class AnimaticAndTimelineService {
         manifest.videoClips().forEach(clip -> provenance.requireFinal(clip.mediaResourceId()));
         manifest.dialogueClips().forEach(clip -> provenance.requireFinal(clip.mediaResourceId()));
         manifest.bgmSfxClips().forEach(clip -> provenance.requireFinal(clip.mediaResourceId()));
+        var job = queue(projectId, manifest, actor, "ROUGH_CUT", null);
+        return new RoughCutRenderResult(manifest.id(), job, null, manifest.totalDurationSec(),
+                manifest.videoClips().size(), manifest.timecodeMap(), true, "QUEUED");
+    }
+
+    private RoughCutRenderResult roughCut(LocalRenderJobs.Claim claim, TimelineManifestView manifest, CanvasActor actor) {
+        long projectId = claim.project();
         int width = manifest.width();
         int height = manifest.height();
         int fps = manifest.fps();
@@ -1185,6 +1258,11 @@ public class AnimaticAndTimelineService {
                 double clipDur = computeClipDuration(clip);
                 Path segOut = Files.createTempFile("afv-rc-seg-" + i + "-", ".mp4");
                 cleanup.add(segOut);
+                var key = previewKey(claim, clip, i, width, height, fps);
+                if (key != null && cache.restore(key, actor, segOut)) {
+                    segments.add(segOut);
+                    continue;
+                }
 
                 if (clip.mediaResourceId() != null && !clip.mediaResourceId().isBlank()) {
                     Path src = mediaHelper.copyManagedMediaToTemp(
@@ -1222,6 +1300,9 @@ public class AnimaticAndTimelineService {
                     ImageIO.write(slate, "png", png.toFile());
                     renderAnimaticSegment(png, segOut, clipDur, width, height, fps, "STATIC");
                 }
+                if (key != null) {
+                    cache.save(key, actor, segOut);
+                }
                 segments.add(segOut);
             }
 
@@ -1243,7 +1324,7 @@ public class AnimaticAndTimelineService {
                     "video/mp4", "p2a-roughcut", actor,
                         ArtifactPurpose.PRE_PRODUCTION_GUIDE, MediaKind.VIDEO);
 
-            return recordRoughCutRenderTx(projectId, manifest.id(), rcMedia.id(),
+            return recordRoughCutRenderTx(claim, manifest.version(), projectId, manifest.id(), rcMedia.id(),
                     measuredTotal, manifest.videoClips().size(), timecodeMap, actor.userId());
         } catch (IOException ioError) {
             throw SupervisionException.invalid("多轨粗剪渲染失败: " + ioError.getMessage());
@@ -1281,7 +1362,7 @@ public class AnimaticAndTimelineService {
 
     // ==================== 内部渲染与事务辅助 ====================
 
-    private AnimaticRenderResult recordAnimaticRenderTx(Long projectId, Long manifestId, String animaticMediaId,
+    private AnimaticRenderResult recordAnimaticRenderTx(LocalRenderJobs.Claim claim, int version, Long projectId, Long manifestId, String animaticMediaId,
                                                         double totalDurationSec, int clipCount,
                                                         List<TimecodeEntry> timecodeMap,
                                                         boolean submitMilestoneLock, Long actorId) {
@@ -1304,7 +1385,11 @@ public class AnimaticAndTimelineService {
                     .actorId(actorId)
                     .createTime(now)
                     .build();
-            renderJobMapper.insert(job);
+            if (!Objects.equals(manifest.getVersion(), version)) {
+                throw new DeliverySnapshotService.Stale();
+            }
+            job.setId(claim.id());
+            renders.completed(claim, renderJobMapper.update(job, claim.fence()));
 
             Long decisionId = manifest.getAnimaticDecisionId();
             if (submitMilestoneLock) {
@@ -1347,11 +1432,11 @@ public class AnimaticAndTimelineService {
             boolean approved = manifest.getAnimaticApproved() != null && manifest.getAnimaticApproved() == 1;
             return new AnimaticRenderResult(
                     manifestId, job.getId(), animaticMediaId, round3(totalDurationSec),
-                    clipCount, timecodeMap, decisionId, approved, manifest.getVersion());
+                    clipCount, timecodeMap, decisionId, approved, manifest.getVersion(), "COMPLETED");
         });
     }
 
-    private RoughCutRenderResult recordRoughCutRenderTx(Long projectId, Long manifestId, String roughCutMediaId,
+    private RoughCutRenderResult recordRoughCutRenderTx(LocalRenderJobs.Claim claim, int version, Long projectId, Long manifestId, String roughCutMediaId,
                                                         double totalDurationSec, int clipCount,
                                                         List<TimecodeEntry> timecodeMap, Long actorId) {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
@@ -1373,7 +1458,11 @@ public class AnimaticAndTimelineService {
                     .actorId(actorId)
                     .createTime(now)
                     .build();
-            renderJobMapper.insert(job);
+            if (!Objects.equals(manifest.getVersion(), version)) {
+                throw new DeliverySnapshotService.Stale();
+            }
+            job.setId(claim.id());
+            renders.completed(claim, renderJobMapper.update(job, claim.fence()));
 
             manifest.setRoughCutMediaId(roughCutMediaId);
             manifest.setRoughCutStale(0);
@@ -1386,7 +1475,7 @@ public class AnimaticAndTimelineService {
 
             return new RoughCutRenderResult(
                     manifestId, job.getId(), roughCutMediaId, round3(totalDurationSec),
-                    clipCount, timecodeMap, false);
+                    clipCount, timecodeMap, false, "COMPLETED");
         });
     }
 
@@ -1478,9 +1567,10 @@ public class AnimaticAndTimelineService {
             cursor += dur;
         }
 
-        return upsertTimelineManifest(projectId, new TimelineManifestUpsertRequest(
-                req.episodeId(), req.sceneId(), req.title(), req.fps(), req.width(), req.height(),
-                vClips, dClips, List.of(), cues, null), actorId);
+        var request = new TimelineManifestUpsertRequest(req.episodeId(), req.sceneId(), req.title(),
+                req.fps(), req.width(), req.height(), vClips, dClips, List.of(), cues, null);
+        // 自动预演由类内调用创建时间线，显式确保清单和升域标记在同一短事务提交。
+        return new TransactionTemplate(transactionManager).execute(status -> upsertTimelineManifest(projectId, request, actorId));
     }
 
     private BufferedImage loadClipVisualAsImage(Long projectId, VideoClip clip, int width, int height,

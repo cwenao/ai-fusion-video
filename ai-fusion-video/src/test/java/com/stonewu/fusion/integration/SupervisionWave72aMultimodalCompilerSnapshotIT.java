@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import com.stonewu.fusion.entity.supervision.director.RepresentativeTrial;
 import com.stonewu.fusion.mapper.supervision.director.RepresentativeTrialMapper;
 import com.stonewu.fusion.service.generation.video.strategy.dashscope.DashScopeVideoStrategy;
@@ -49,7 +50,7 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Su
     @Test
     void realRecheckReplacesDegradedProjectionWithoutLosingHistoricalEvidenceOrLeakingLabels() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.31");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.32");
         String video = video(3);
         var shot = shot(f, 1, video);
         var req = new MediaPrecheckService.PrecheckRequest(f.project(), "shot", shot.getId(), video,
@@ -329,7 +330,7 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Su
         assertThat(labelContext.getBean(DeliverySignoffMapper.class).selectCount(Wrappers.<DeliverySignoff>query()
                 .eq("delivery_snapshot_id", ticket.deliverySnapshotId()))).isOne();
         assertThatThrownBy(() -> delivery.publish(f.project(), f.episode(), null, null, "old"))
-                .isInstanceOf(DeliverySnapshotService.Stale.class);
+                .extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
         assertThat(frozen.selectById(ticket.deliverySnapshotId()).getStatus()).isEqualTo("FROZEN");
     }
 
@@ -342,15 +343,18 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Su
         var cut = timeline.upsertTimelineManifest(f.project(), new TimelineManifestUpsertRequest(f.episode(),
                 null, "预览", 24, 320, 180, List.of(clip), List.of(), List.of(), List.of(), null), actor.userId());
         var rough = timeline.renderRoughCut(f.project(), new RoughCutRenderRequest(cut.id(), f.episode(), null), actor);
-        assertThatThrownBy(() -> packageVideo(rough.roughCutMediaId())).isInstanceOf(SupervisionException.class)
+        var roughResult = RenderAwait.terminal(labelContext.getBean(LocalRenderJobs.class),
+                f.project(), "ROUGH_CUT", rough.renderJobId());
+        assertThat(roughResult.status()).isEqualTo("COMPLETED");
+        assertThatThrownBy(() -> packageVideo(roughResult.outputMediaId())).isInstanceOf(SupervisionException.class)
                 .extracting("errorCode").isEqualTo("ARTIFACT_PURPOSE_MISMATCH");
         var ticket = sign();
         var master = render();
-        assertThatThrownBy(() -> packageVideo(video)).isInstanceOf(DeliverySnapshotService.Stale.class);
+        assertThatThrownBy(() -> packageVideo(video)).extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
         packageVideo(master.masteredVideoMediaId());
         item.setDialogue("签后修改");
         storyboardItemMapper.updateById(item);
-        assertThatThrownBy(() -> packageVideo(master.masteredVideoMediaId())).isInstanceOf(DeliverySnapshotService.Stale.class);
+        assertThatThrownBy(() -> packageVideo(master.masteredVideoMediaId())).extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
         assertThat(frozen.selectById(ticket.deliverySnapshotId()).getStatus()).isEqualTo("INVALIDATED");
     }
 
@@ -418,9 +422,9 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Su
     }
 
     private PerformanceSoundscapeMasteringService.MasteredEpisodeJobView render() {
-        return mastering.renderMasteredEpisode(f.project(),
+        return RenderAwait.publish(mastering, delivery, mastering.renderMasteredEpisode(f.project(),
                 new PerformanceSoundscapeMasteringService.MasterRenderRequest(f.episode(), null, 320, 180, 12,
-                        false, null, null), actor, true);
+                        false, null, null), actor, true));
     }
 
     @Test
@@ -437,15 +441,18 @@ class SupervisionWave72aMultimodalCompilerSnapshotIT extends SupervisionWave72Su
         assertThat(frozen.selectById(second.deliverySnapshotId()).getStatus()).isEqualTo("DELIVERED");
         var late = video(4);
         var third = sign();
-        var rendering = CompletableFuture.supplyAsync(this::render);
+        var rendering = mastering.renderMasteredEpisode(f.project(),
+                new PerformanceSoundscapeMasteringService.MasterRenderRequest(f.episode(), null, 320, 180, 24,
+                        false, null, null), actor, true);
         // 等到本进程实际启动母带分段编码，再从另一连接更换输入。
         await().pollInterval(Duration.ofMillis(5)).atMost(Duration.ofSeconds(20)).until(() ->
                 ProcessHandle.current().children().anyMatch(process -> process.info().commandLine()
                         .orElse("").contains("afv-p3a-master-")));
         item.setVideoUrl(MediaReference.of(late));
         storyboardItemMapper.updateById(item);
-        assertThatThrownBy(() -> rendering.get(30, TimeUnit.SECONDS))
-                .hasRootCauseInstanceOf(DeliverySnapshotService.Stale.class);
+        var failed = RenderAwait.terminal(labelContext.getBean(LocalRenderJobs.class), f.project(), "MASTER", rendering.id());
+        assertThat(failed.status()).isEqualTo("FAILED");
+        assertThat(failed.errorCode()).isEqualTo("DELIVERY_SNAPSHOT_STALE");
         assertThat(frozen.selectById(third.deliverySnapshotId()).getStatus()).isEqualTo("INVALIDATED");
         assertThat(orphans.selectCount(Wrappers.<OrphanArtifact>query().eq("delivery_snapshot_id",
                 third.deliverySnapshotId()))).isOne();

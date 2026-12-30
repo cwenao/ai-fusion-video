@@ -218,6 +218,29 @@ public class TargetLeaseService {
         }
     }
 
+    /** 提交时用原令牌证明持有权，只把本次已核验的租约编号交给渲染作业。 */
+    List<Long> renderLeases(long project, String kind, long id, ExecutionPrincipal principal, String holder) {
+        var active = findActiveLeases(project, kind, id, LocalDateTime.now());
+        for (var lease : active) {
+            requireHolder(lease, principal, holder, SupervisionRequestContext.current().leaseTokens());
+        }
+        return active.stream().map(TargetLeaseEntity::getId).sorted().toList();
+    }
+
+    void verifyRenderLeases(long project, String kind, long id, ExecutionPrincipal principal,
+                            String holder, List<Long> expected) {
+        var active = leaseMapper.selectList(Wrappers.<TargetLeaseEntity>lambdaQuery()
+                .eq(TargetLeaseEntity::getProjectId, project).eq(TargetLeaseEntity::getTargetKind, kind)
+                .eq(TargetLeaseEntity::getTargetId, id).eq(TargetLeaseEntity::getActiveFlag, 1)
+                .gt(TargetLeaseEntity::getExpiresAt, LocalDateTime.now())
+                .orderByAsc(TargetLeaseEntity::getId).last("FOR UPDATE"));
+        if (!active.stream().map(TargetLeaseEntity::getId).toList().equals(expected)
+                || active.stream().anyMatch(lease -> !principal.key().equals(lease.getPrincipalKey())
+                || !lease.getHolderId().equals(holder))) {
+            throw new SupervisionException(409, "LEASE_CONFLICT", "分集租约已变化，请重新提交渲染", Map.of("targetId", id));
+        }
+    }
+
     private void requireHolder(TargetLeaseEntity lease, ExecutionPrincipal principal, String holderId, List<String> tokens) {
         if (!principal.key().equals(lease.getPrincipalKey()) || holderId == null
                 || !holderId.trim().equals(lease.getHolderId()) || !tokens.contains(lease.getLeaseToken())) {

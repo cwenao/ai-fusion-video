@@ -26,7 +26,7 @@ final class McpProjectPhase2bSchemas {
             "RUN_STAGE_UPDATED", "REVIEW_REQUESTED", "GENERATION_COMPLETED", "CRITIC_SELF_HEAL_REQUIRED",
             "DECISION_RESOLVED", "TOURNAMENT_RESOLVED", "REPAIR_PRESCRIPTION_ISSUED", "LINEAGE_DIRTY_PROPAGATED",
             // === BEGIN PHASE 3A ===
-            "EPISODE_MASTER_RENDERED", "NARRATIVE_EPISTEMIC_BLOCKED", "STAGE_AXIS_CROSS_BLOCKED",
+            "RENDER_TERMINAL", "EPISODE_MASTER_RENDERED", "NARRATIVE_EPISTEMIC_BLOCKED", "STAGE_AXIS_CROSS_BLOCKED",
             // === END PHASE 3A ===
             // === BEGIN PHASE 3B ===
             "MODEL_ROUTE_DEGRADED", "AUTONOMY_AUTO_APPROVED", "TASTE_CALIBRATION_UPDATED",
@@ -161,6 +161,9 @@ final class McpProjectPhase2bSchemas {
                 params.put("maxRetries", integer(1, 10));
             }
             case EVENT_OUTBOX_PULL -> {
+                params.put("renderJobId", ID);
+                params.put("renderKind", Map.of("type", "string", "enum",
+                        List.of("ANIMATIC_2D", "ROUGH_CUT", "MASTER")));
                 params.put("waitMs", integer(0, 25000));
                 params.put("afterEventId", Map.of("type", "integer", "minimum", 0, "maximum", Long.MAX_VALUE));
                 params.put("afterCursor", Map.of("type", "integer", "minimum", 0, "maximum", Long.MAX_VALUE));

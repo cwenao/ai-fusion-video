@@ -24,7 +24,8 @@ public class ConfigSecurityConfiguration {
     public OutboundPolicy outboundPolicy(Environment environment) {
         String legacy = environment.getProperty("afv.security.outbound.allowlist", "");
         String hosts = environment.getProperty("afv.security.ssrf.allowlisted-hosts", "");
-        return OutboundPolicy.configured(legacy, hosts);
+        return OutboundPolicy.configured(legacy, hosts,
+                environment.getProperty("fusion.allow-mock-providers", Boolean.class, false));
     }
 
     @Bean

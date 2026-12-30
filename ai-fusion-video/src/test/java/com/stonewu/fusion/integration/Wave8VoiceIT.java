@@ -65,8 +65,9 @@ class Wave8VoiceIT extends SupervisionWave72Support {
                 String clip = "url".equals(request.path("output_format").asText()) ? base + "/clip"
                         : HexFormat.of().formatHex(bytes);
                 int code = "拒绝".equals(request.path("text").asText()) ? 1001 : 0;
+                exchange.getResponseHeaders().set("x-request-id", UUID.randomUUID().toString());
                 byte[] result = mapper.writeValueAsBytes(Map.of("base_resp", Map.of("status_code", code),
-                        "trace_id", UUID.randomUUID().toString(), "data", Map.of("status", 2, "audio", clip),
+                        "trace_id", "", "data", Map.of("status", 2, "audio", clip),
                         "extra_info", Map.of("usage_characters", 2, "audio_length", 1000)));
                 exchange.sendResponseHeaders(200, result.length);
                 exchange.getResponseBody().write(result);

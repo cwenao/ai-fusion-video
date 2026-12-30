@@ -131,7 +131,7 @@ class BusinessMediaWiringIT {
         // 使用真实调度器验证 +08:00 会话中的默认入队时刻，不能只手动调用 worker 掩盖时间错位。
         Path video = FILES.resolve("automatic.mp4");
         Process encoder = new ProcessBuilder("ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
-                "color=c=blue:s=64x48:r=10:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", video.toString())
+                "testsrc2=s=64x48:r=10:d=1", "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", video.toString())
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
         boolean encoded = encoder.waitFor(30, TimeUnit.SECONDS);
         if (!encoded) encoder.destroyForcibly();

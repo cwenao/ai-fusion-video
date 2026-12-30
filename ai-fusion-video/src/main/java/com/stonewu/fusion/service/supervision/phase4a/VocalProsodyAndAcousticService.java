@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.RecheckEvidence;
 import com.stonewu.fusion.service.media.model.MediaKind;
@@ -57,6 +58,9 @@ import java.util.TreeSet;
 public class VocalProsodyAndAcousticService {
     @Autowired
     private ComplianceLexicon lexicon;
+
+    @Autowired
+    private HealthReviewBoundary health;
 
     @Autowired
     private RecheckEvidence history;
@@ -330,7 +334,6 @@ public class VocalProsodyAndAcousticService {
                 projectId, epKind, req.episodeId(), false, false,
                 req.holderId(), req.overrideToken(), humanAction);
 
-        ensureScoreRowExists(projectId, req.episodeId(), req.shotId(), lineIndex, req.dialogueText().trim(), emotion);
         String pausesJson = json.write(pauses);
         String trimmedDialogue = req.dialogueText().trim();
         return inTx(() -> {
@@ -340,6 +343,8 @@ public class VocalProsodyAndAcousticService {
                 ownership.requireControlledWriteAllowed(projectId, key.targetKind(), key.targetId(),
                         false, false, req.holderId(), req.overrideToken(), humanAction);
             }
+            health.observe(projectId, List.of(trimmedDialogue, emph));
+            scoreMapper.insertIgnoreIfAbsent(projectId, req.episodeId(), req.shotId(), lineIndex, trimmedDialogue, emotion);
             VocalActingScoreEntity locked = scoreMapper.selectForUpdate(projectId, req.shotId(), lineIndex);
             if (locked == null) {
                 throw SupervisionException.notFound("对白表演谱初始化失败");
@@ -1020,14 +1025,6 @@ public class VocalProsodyAndAcousticService {
             session.setUpdatedAt(LocalDateTime.now());
             sessionMapper.updateById(session);
         }
-    }
-
-    private void ensureScoreRowExists(Long projectId, Long episodeId, Long shotId, Integer lineIndex,
-                                      String dialogueText, String emotionTag) {
-        TransactionTemplate tt = new TransactionTemplate(transactionManager);
-        tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        tt.executeWithoutResult(status ->
-                scoreMapper.insertIgnoreIfAbsent(projectId, episodeId, shotId, lineIndex, dialogueText, emotionTag));
     }
 
     private void ensureAcousticRowExists(Long projectId, Long sceneId) {

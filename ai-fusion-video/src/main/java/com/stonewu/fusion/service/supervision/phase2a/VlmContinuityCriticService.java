@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import org.springframework.beans.factory.annotation.Value;
 import com.stonewu.fusion.service.supervision.MediaPrecheckService;
 import com.stonewu.fusion.service.supervision.RecheckEvidence;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
@@ -74,6 +75,9 @@ public class VlmContinuityCriticService {
 
     @Autowired
     private ApprovalDependencyDigestService dependencies;
+
+    @Value("${fusion.disable-heuristic-pass:true}")
+    private boolean disableHeuristicPass = true;
 
     public static final String VERDICT_PASS = "PASS";
     public static final String VERDICT_SELF_HEAL = "SELF_HEAL_REQUIRED";
@@ -585,7 +589,12 @@ public class VlmContinuityCriticService {
             executionCompiler.review(projectId, targetId, (String) eval.signalMetrics().get("compiledDigest"),
                     "REVIEW", eval.signalMetrics());
         }
-        boolean passed = !tasteRedCard && effectiveOverallScore >= minOverall && violated.isEmpty();
+        boolean remote = "REMOTE_VISION".equals(eval.providerMode());
+        List<String> missing = remote ? json.read(json.write(eval.signalMetrics().get("missing")), STRING_LIST)
+                : plan.required();
+        boolean measured = remote && missing.isEmpty();
+        boolean unverified = !measured && (disableHeuristicPass || !remote);
+        boolean passed = !unverified && !tasteRedCard && effectiveOverallScore >= minOverall && violated.isEmpty();
         int consecutiveFailures = passed ? 0 : prevConsecutiveFail + 1;
 
         boolean runAutonomy = autonomyService != null
@@ -594,7 +603,9 @@ public class VlmContinuityCriticService {
 
         String verdict;
         Long decisionId = null;
-        if (passed) {
+        if (unverified && violated.isEmpty() && !tasteRedCard) {
+            verdict = "QC_UNVERIFIED_DEGRADED";
+        } else if (passed) {
             verdict = VERDICT_PASS;
             if (TargetKinds.SHOT.equals(targetKind) && tailFrameMediaId != null) {
                 pacingPlanner.attachTailFrameToOutgoingLinks(projectId, targetId, tailFrameMediaId);
@@ -605,10 +616,6 @@ public class VlmContinuityCriticService {
             verdict = VERDICT_ESCALATED;
         }
         // 在绑定审批依据前先保存本次视觉评分，回填决策编号和审计摘要不改变视觉依据。
-        boolean remote = "REMOTE_VISION".equals(eval.providerMode());
-        List<String> missing = remote ? json.read(json.write(eval.signalMetrics().get("missing")), STRING_LIST)
-                : plan.required();
-        boolean measured = remote && missing.isEmpty();
         history.project(VlmCriticReportEntity.builder().projectId(projectId).targetKind(targetKind).targetId(targetId)
                 .attemptNo(nextAttempt).mediaResourceId(mediaResourceId).contactSheetMediaId(contactSheetMediaId)
                 .signalMetricsJson(json.write(mergedMetrics)).violatedDimensionsJson(json.write(violated)).build(),
@@ -648,7 +655,7 @@ public class VlmContinuityCriticService {
                 .createTime(LocalDateTime.now())
                 .build();
         reportMapper.insert(entity);
-        if (!runAutonomy && !measured && VERDICT_PASS.equals(verdict)) {
+        if (!runAutonomy && "QC_UNVERIFIED_DEGRADED".equals(verdict)) {
             var review = new DecisionInboxService.SubmitDecisionRequest("EXCEPTION_ESCALATION", "EPISODE_CUT",
                     "音画证据待复核", "请核对缺失的必检项并审阅原片", targetKind, targetId, List.of(targetId),
                     Map.of("reportId", entity.getId(), "evidenceGrade", entity.getEvidenceGrade(),

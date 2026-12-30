@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase4a;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import org.springframework.test.util.ReflectionTestUtils;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -157,6 +158,7 @@ class Phase4aSupervisionServicesTests {
         vocalService = new VocalProsodyAndAcousticService(
                 scoreMapper, acousticMapper, sessionMapper, ownership, mediaHelper, compositor, txManager, json);
 
+        ReflectionTestUtils.setField(vocalService, "health", mock(HealthReviewBoundary.class));
         ReflectionTestUtils.setField(vocalService, "lexicon", mock(ComplianceLexicon.class));
         stubOwnedStoryboard(10L, PROJECT_A);
         stubOwnedStoryboard(20L, PROJECT_B);

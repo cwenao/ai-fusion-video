@@ -46,9 +46,6 @@ public class Phase3aMediaSignalHelper {
             "I:\\s*(-?\\d+(?:\\.\\d+)?)\\s*LUFS");
     private static final Pattern EBUR128_TRUE_PEAK = Pattern.compile(
             "(?:Peak|True peak):\\s*(-?\\d+(?:\\.\\d+)?)\\s*dBFS", Pattern.CASE_INSENSITIVE);
-    private static final Pattern EBUR128_TPK_LINE = Pattern.compile(
-            "TPK:\\s*(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)", Pattern.CASE_INSENSITIVE);
-
     private final Phase2aManagedMediaHelper mediaHelper;
 
     public Phase3aMediaSignalHelper(Phase2aManagedMediaHelper mediaHelper) {
@@ -321,7 +318,10 @@ public class Phase3aMediaSignalHelper {
             if (!process.waitFor(60, TimeUnit.SECONDS)) {
                 throw new IOException("ffmpeg ebur128 响度测量超时");
             }
-            String log = Files.exists(errLog) ? Files.readString(errLog) : "";
+            if (process.exitValue() != 0) {
+                throw new IOException("母版音轨解码失败");
+            }
+            String log = Files.readString(errLog);
             return parseEbur128Output(log);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -335,37 +335,17 @@ public class Phase3aMediaSignalHelper {
     }
 
     public LoudnessMeasurement parseEbur128Output(String log) {
-        if (log == null || log.isBlank()) {
-            return new LoudnessMeasurement(-70.0, -70.0);
+        int index = log == null ? -1 : log.lastIndexOf("Summary:");
+        if (index < 0) {
+            throw new IllegalArgumentException("缺少响度测量摘要");
         }
-        int summaryIdx = log.lastIndexOf("Summary:");
-        String searchArea = summaryIdx >= 0 ? log.substring(summaryIdx) : log;
-        double integrated = -70.0;
-        Matcher intMatcher = EBUR128_INTEGRATED.matcher(searchArea);
-        while (intMatcher.find()) {
-            integrated = parseDoubleSafe(intMatcher.group(1), integrated);
+        String summary = log.substring(index);
+        Matcher integrated = EBUR128_INTEGRATED.matcher(summary);
+        Matcher peak = EBUR128_TRUE_PEAK.matcher(summary);
+        if (!integrated.find() || !peak.find()) {
+            throw new IllegalArgumentException("缺少有效综合响度或真峰值");
         }
-        double truePeak = -70.0;
-        Matcher tpMatcher = EBUR128_TRUE_PEAK.matcher(searchArea);
-        boolean foundPeak = false;
-        while (tpMatcher.find()) {
-            truePeak = parseDoubleSafe(tpMatcher.group(1), truePeak);
-            foundPeak = true;
-        }
-        if (!foundPeak) {
-            Matcher tpkMatcher = EBUR128_TPK_LINE.matcher(log);
-            double maxPeak = -70.0;
-            while (tpkMatcher.find()) {
-                double left = parseDoubleSafe(tpkMatcher.group(1), -70.0);
-                double right = parseDoubleSafe(tpkMatcher.group(2), -70.0);
-                maxPeak = Math.max(maxPeak, Math.max(left, right));
-                foundPeak = true;
-            }
-            if (foundPeak) {
-                truePeak = maxPeak;
-            }
-        }
-        return new LoudnessMeasurement(round2(integrated), round2(truePeak));
+        return new LoudnessMeasurement(Double.parseDouble(integrated.group(1)), Double.parseDouble(peak.group(1)));
     }
 
     public void renderStageGuideDualPng(StageGuideSpec spec, Path outPng) throws IOException {
@@ -577,7 +557,7 @@ public class Phase3aMediaSignalHelper {
             }
             String cleanSpeaker = safeText(speaker, "");
             int fontSize = Math.max(18, Math.min(34, height / 24));
-            g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, fontSize));
+            g.setFont(new Font("Noto Sans CJK SC", Font.BOLD, fontSize));
             FontMetrics fm = g.getFontMetrics();
             int textW = fm.stringWidth(cleanText);
             int padX = 28;
@@ -615,7 +595,7 @@ public class Phase3aMediaSignalHelper {
                     g.fill(new RoundRectangle2D.Double(boxX + 14, badgeY, badgeW, badgeH, 10, 10));
                     g.setColor(Color.WHITE);
                     g.drawString(cleanSpeaker, boxX + 27, badgeY + badgeH - 7);
-                    g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, fontSize));
+                    g.setFont(new Font("Noto Sans CJK SC", Font.BOLD, fontSize));
                 }
                 g.setColor(Color.WHITE);
             }
@@ -685,15 +665,6 @@ public class Phase3aMediaSignalHelper {
             return fallback;
         }
         return value.trim();
-    }
-
-    private double parseDoubleSafe(String value, double defaultValue) {
-        try {
-            double v = Double.parseDouble(value);
-            return Double.isFinite(v) ? v : defaultValue;
-        } catch (NumberFormatException ignored) {
-            return defaultValue;
-        }
     }
 
     private double round4(double v) {

@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
+import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMasteringService.MasterRenderRequest;
 import com.stonewu.fusion.entity.generation.AudioTask;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
@@ -65,7 +67,7 @@ class SupervisionWave72bCommercialComplianceIT extends CommercialSignOffSupport 
         videoModel.setModelProtocol("openai");
         models.updateById(videoModel);
         assertThat(admission.require(f.project(), id).getVideoUrl()).isNull();
-        assertThatThrownBy(this::director).extracting("errorCode").isEqualTo("MEDIA_LICENSE_VERIFIED");
+        assertThatThrownBy(this::director).extracting("errorCode").isEqualTo("BLOCKED_MISSING_MEDIA");
         var video = video(3);
         item.setGeneratedVideoUrl(MediaReference.of(video));
         storyboardItemMapper.updateById(item);
@@ -127,7 +129,7 @@ class SupervisionWave72bCommercialComplianceIT extends CommercialSignOffSupport 
     @Test
     void fiftyTwoSecondsVerifyContainerBadgePixelsAndStripQuarantine() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.31");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.32");
         prepare(false);
         var liveShot = items.getFirst();
         var liveId = MediaReference.id(liveShot.getVideoUrl());
@@ -184,13 +186,14 @@ class SupervisionWave72bCommercialComplianceIT extends CommercialSignOffSupport 
             assertThat(orphans.selectCount(Wrappers.<OrphanArtifact>query()
                     .eq("delivery_snapshot_id", ticket.deliverySnapshotId()))).isOne();
             var bad = ingest(stripped, MediaKind.VIDEO, Provenance.HYBRID);
-            assertThat(delivery.publish(f.project(), f.episode(), ticket, null, bad)).isFalse();
-            assertThatThrownBy(() -> packageVideo(bad)).isInstanceOf(DeliverySnapshotService.Stale.class);
+            assertThatThrownBy(() -> delivery.publish(f.project(), f.episode(), ticket, null, bad))
+                    .extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
+            assertThatThrownBy(() -> packageVideo(bad)).extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
             packageVideo(result.masteredVideoMediaId());
             publish(second);
             assertThat(frozen.selectById(ticket.deliverySnapshotId()).getInvalidationReason())
                     .isEqualTo("COMPLIANCE_RULE_PACK_UPGRADED");
-            assertThatThrownBy(() -> packageVideo(result.masteredVideoMediaId())).isInstanceOf(DeliverySnapshotService.Stale.class);
+            assertThatThrownBy(() -> packageVideo(result.masteredVideoMediaId())).extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
             assertThatThrownBy(this::render).isInstanceOf(DeliverySnapshotService.Stale.class);
             var fresh = director();
             assertThatThrownBy(this::render).extracting("errorCode").isEqualTo("COMPLIANCE_SIGN_OFF_REQUIRED");
@@ -258,7 +261,7 @@ class SupervisionWave72bCommercialComplianceIT extends CommercialSignOffSupport 
         var approve = request(ticket, Decision.APPROVE);
         assertThatThrownBy(this::render).extracting("errorCode").isEqualTo("COMPLIANCE_SIGN_OFF_REQUIRED");
         assertThatThrownBy(() -> packageVideo(MediaReference.id(items.getFirst().getVideoUrl())))
-                .extracting("errorCode").isEqualTo("COMPLIANCE_SIGN_OFF_REQUIRED");
+                .extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
         assertThat(rawPost(jwt(owner), route, approve).statusCode()).isEqualTo(403);
         var other = user();
         projectMemberMapper.insert(ProjectMember.builder().projectId(f.project()).userId(other.getId()).role(3).build());
@@ -283,7 +286,7 @@ class SupervisionWave72bCommercialComplianceIT extends CommercialSignOffSupport 
         decide(next, Decision.VETO);
         assertThat(frozen.selectById(next.deliverySnapshotId()).getInvalidationReason()).isEqualTo("COMPLIANCE_VETO");
         assertThatThrownBy(this::render).isInstanceOf(DeliverySnapshotService.Stale.class);
-        assertThatThrownBy(() -> packageVideo(master.masteredVideoMediaId())).isInstanceOf(DeliverySnapshotService.Stale.class);
+        assertThatThrownBy(() -> packageVideo(master.masteredVideoMediaId())).extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
         assertThatThrownBy(() -> decide(next, Decision.APPROVE)).isInstanceOf(DeliverySnapshotService.Stale.class);
     }
 
@@ -342,7 +345,11 @@ class SupervisionWave72bCommercialComplianceIT extends CommercialSignOffSupport 
         var ticket = director();
         decide(ticket, Decision.APPROVE);
         when(ocr.read(any(), anyLong(), any())).thenReturn(new SubtitleOcrVerifier.Reading(bad, 0.97));
-        assertThatThrownBy(this::render).extracting("errorCode").isEqualTo("COMPLIANCE_LEXICON_BLOCKED");
+        var job = mastering.renderMasteredEpisode(f.project(), new MasterRenderRequest(f.episode(), null,
+                null, null, null, false, null, null), actor, true);
+        var failed = RenderAwait.terminal(labelContext.getBean(LocalRenderJobs.class), f.project(), "MASTER", job.id());
+        assertThat(failed.status()).isEqualTo("FAILED");
+        assertThat(failed.errorCode()).isEqualTo("COMPLIANCE_LEXICON_BLOCKED");
         assertThat(frozen.selectById(ticket.deliverySnapshotId()).getStatus()).isEqualTo("FROZEN");
         transcript = bad;
         assertThat(review(item, MediaReference.id(item.getVideoUrl())).verdict()).isEqualTo("PASS");
@@ -367,7 +374,7 @@ class SupervisionWave72bCommercialComplianceIT extends CommercialSignOffSupport 
         var master = render();
         item.setDialogue("永不损坏");
         storyboardItemMapper.updateById(item);
-        assertThatThrownBy(() -> packageVideo(master.masteredVideoMediaId())).isInstanceOf(DeliverySnapshotService.Stale.class);
+        assertThatThrownBy(() -> packageVideo(master.masteredVideoMediaId())).extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
         assertThat(frozen.selectById(ticket.deliverySnapshotId()).getStatus()).isEqualTo("INVALIDATED");
         item.setDialogue("");
         storyboardItemMapper.updateById(item);

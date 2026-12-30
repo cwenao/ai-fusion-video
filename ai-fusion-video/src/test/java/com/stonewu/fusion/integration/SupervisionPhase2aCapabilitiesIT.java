@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import org.junit.jupiter.api.AfterAll;
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.entity.asset.Asset;
@@ -95,8 +97,16 @@ class SupervisionPhase2aCapabilitiesIT {
     @TempDir
     static Path tempDir;
 
+    private static MeasuredVisionFixture vision;
+
+    @AfterAll
+    static void stopVision() {
+        vision.stop();
+    }
+
     @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry properties) {
+    static void configure(DynamicPropertyRegistry properties) throws Exception {
+        vision = new MeasuredVisionFixture(properties, "里面有人吗？");
         properties.add("spring.datasource.url", MYSQL::getJdbcUrl);
         properties.add("spring.datasource.username", MYSQL::getUsername);
         properties.add("spring.datasource.password", MYSQL::getPassword);
@@ -145,6 +155,7 @@ class SupervisionPhase2aCapabilitiesIT {
     VlmContinuityCriticService vlmCriticService;
     @Autowired
     AnimaticAndTimelineService timelineService;
+    @Autowired LocalRenderJobs renderJobs;
     @Autowired
     ObjectMapper objectMapper;
 
@@ -419,8 +430,11 @@ class SupervisionPhase2aCapabilitiesIT {
                 "submitMilestoneLock", true));
         assertThat(animaticRes.at("/ok").asBoolean()).isTrue();
         Long manifestId = animaticRes.at("/data/manifestId").asLong();
-        Long animaticDecisionId = animaticRes.at("/data/animaticDecisionId").asLong();
-        assertThat(animaticRes.at("/data/animaticMediaId").asText()).isNotBlank();
+        var completed = RenderAwait.terminal(renderJobs, projectId, "ANIMATIC_2D", animaticRes.at("/data/renderJobId").asLong());
+        assertThat(completed.status()).isEqualTo("COMPLETED");
+        var preview = timelineService.getTimelineManifest(projectId, manifestId);
+        Long animaticDecisionId = preview.animaticDecisionId();
+        assertThat(preview.animaticMediaId()).isNotBlank().isEqualTo(completed.outputMediaId());
         assertThat(animaticDecisionId).isPositive();
 
         // 审批 ANIMATIC_PRE_VIZ 决策单 -> animaticApproved 变为 true
@@ -467,9 +481,12 @@ class SupervisionPhase2aCapabilitiesIT {
                 "requestId", "p2a-rc-1",
                 "manifestId", String.valueOf(tlId)));
         assertThat(rcRender.at("/ok").asBoolean()).isTrue();
-        assertThat(rcRender.at("/data/roughCutMediaId").asText()).isNotBlank();
-        assertThat(rcRender.at("/data/roughCutStale").asBoolean()).isFalse();
-        assertThat(rcRender.at("/data/totalDurationSec").asDouble()).isBetween(3.5, 4.6);
+        var cut = RenderAwait.terminal(renderJobs, projectId, "ROUGH_CUT", rcRender.at("/data/renderJobId").asLong());
+        assertThat(cut.status()).isEqualTo("COMPLETED");
+        var currentCut = timelineService.getTimelineManifest(projectId, tlId);
+        assertThat(currentCut.roughCutMediaId()).isNotBlank().isEqualTo(cut.outputMediaId());
+        assertThat(currentCut.roughCutStale()).isFalse();
+        assertThat(currentCut.totalDurationSec()).isBetween(3.5, 4.6);
 
         // 时间码反查：2.7s 应命中 shot2 (2-1-B) 相对偏移 0.7s
         JsonNode tcHit = mcpCall(mcpToken, "fusion_timeline_resolve_timecode", Map.of(

@@ -446,7 +446,8 @@ export interface TimelineManifestView {
 export interface AnimaticRenderResult {
   manifestId: number;
   renderJobId: number;
-  animaticMediaId: string;
+  animaticMediaId: string | null;
+  status: "QUEUED";
   totalDurationSec: number;
   clipCount: number;
   timecodeMap: TimelineTimecodeEntry[];
@@ -469,7 +470,8 @@ export interface PreVideoReadinessView {
 export interface RoughCutRenderResult {
   manifestId: number;
   renderJobId: number;
-  roughCutMediaId: string;
+  roughCutMediaId: string | null;
+  status: "QUEUED";
   totalDurationSec: number;
   clipCount: number;
   timecodeMap: TimelineTimecodeEntry[];

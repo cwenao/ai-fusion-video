@@ -164,9 +164,12 @@ final class Wave71bJourney {
         var table = write("table_read_render", Map.of("episodeId", episode)).required("session");
         var animatic = write("animatic_render", Map.of("episodeId", episode, "submitMilestoneLock", false,
                 "width", 640, "height", 360));
+        var finished = event("RENDER_TERMINAL");
+        assertThat(finished.required("renderJobId").asLong()).isEqualTo(animatic.required("renderJobId").asLong());
+        assertThat(finished.required("status").asText()).isEqualTo("COMPLETED");
         return List.of(write("table_read_request", Map.of("episodeId", episode, "runId", run,
                         "expectedVersion", table.required("targetVersion").asInt())),
                 write("animatic_request", Map.of("manifestId", animatic.required("manifestId").asText(), "runId", run,
-                        "expectedVersion", animatic.required("targetVersion").asInt())));
+                        "expectedVersion", animatic.required("targetVersion").asInt() + 1)));
     }
 }

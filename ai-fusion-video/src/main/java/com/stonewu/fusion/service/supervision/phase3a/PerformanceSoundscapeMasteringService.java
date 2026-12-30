@@ -1,5 +1,14 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
+import com.stonewu.fusion.service.supervision.RenderAuthorization;
+import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
+import com.stonewu.fusion.service.supervision.ShotFrames;
+import com.stonewu.fusion.service.supervision.HonestDeliveryHardGate;
+import com.stonewu.fusion.mapper.project.ProjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.ComplianceVideo;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -73,6 +82,21 @@ import java.util.Set;
 public class PerformanceSoundscapeMasteringService {
     @Autowired
     private ComplianceLexicon lexicon;
+
+    @Autowired
+    private HealthReviewBoundary health;
+
+    @Autowired
+    private LocalRenderJobs renders;
+
+    @Autowired
+    private RenderAuthorization renderAuthorization;
+
+    @Autowired
+    private RenderSegmentCache cache;
+
+    @Autowired
+    private ProjectMapper projects;
 
     @Autowired
     private ComplianceVideo complianceVideo;
@@ -315,7 +339,10 @@ public class PerformanceSoundscapeMasteringService {
             boolean qcPassed,
             Map<String, Object> qcDetail,
             Long actorId,
-            LocalDateTime createdAt) {
+            LocalDateTime createdAt,
+            Long renderJobId,
+            String status,
+            String errorCode) {
         @JsonProperty(access = JsonProperty.Access.READ_ONLY)
         public String legalDisclaimer() {
             return CompliancePolicyService.DISCLAIMER;
@@ -358,6 +385,7 @@ public class PerformanceSoundscapeMasteringService {
             ownership.requireControlledWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(),
                     false, false, req.holderId(), req.overrideToken(), humanAction);
         }
+        health.observe(projectId, req.dialogueText());
         String mouthClause = buildMouthGuardClause(deliveryMode);
         String prosodyJson = req.prosodyMarkers() == null ? "{}" : json.write(req.prosodyMarkers());
         LocalDateTime now = LocalDateTime.now();
@@ -485,7 +513,8 @@ public class PerformanceSoundscapeMasteringService {
             ownership.verifyOptionalEpisodeOwnership(projectId, episodeId);
         }
         var query = Wrappers.<MasteredEpisodeJobEntity>lambdaQuery()
-                .eq(MasteredEpisodeJobEntity::getProjectId, projectId);
+                .eq(MasteredEpisodeJobEntity::getProjectId, projectId)
+                .isNotNull(MasteredEpisodeJobEntity::getMasteredVideoMediaId);
         if (episodeId != null) {
             query.eq(MasteredEpisodeJobEntity::getEpisodeId, episodeId);
         }
@@ -821,7 +850,7 @@ public class PerformanceSoundscapeMasteringService {
             }
         }
         double duckDb = boundedDouble(req.duckingAttenuationDb(), -10.0, -30.0, -1.0, "duckingAttenuationDb");
-        double targetLufs = boundedDouble(req.targetLufs(), -14.0, -24.0, -8.0, "targetLufs");
+        double targetLufs = boundedDouble(req.targetLufs(), -16.0, -24.0, -8.0, "targetLufs");
         String theme = req.subtitleTheme() == null || req.subtitleTheme().isBlank()
                 ? "COMIC_CHARACTER_BADGE"
                 : normalizeEnum(req.subtitleTheme(), VALID_SUBTITLE_THEMES, "subtitleTheme");
@@ -902,7 +931,7 @@ public class PerformanceSoundscapeMasteringService {
      * 事务外真实 FFmpeg 整集母带成片渲染：
      * 画面序列拼接 + Java2D 漫剧角色名牌字幕 PNG overlay（零 drawtext）
      * + 人声优先平滑 BGM 闪避（Dialogue Ducking）+ adelay 毫秒卡点 SFX
-     * + loudnorm -14 LUFS 母带标准化 + ebur128 真实响度二次实测。
+     * + loudnorm -16 LUFS 母带标准化 + ebur128 真实响度二次实测。
      */
     public MasteredEpisodeJobView renderMasteredEpisode(Long projectId, MasterRenderRequest req,
                                                         CanvasActor actor, boolean humanAction) {
@@ -911,11 +940,8 @@ public class PerformanceSoundscapeMasteringService {
         if (req == null || req.episodeId() == null || req.episodeId() <= 0) {
             throw SupervisionException.invalid("episodeId 必须为正整数");
         }
-        ownership.verifyOptionalEpisodeOwnership(projectId, req.episodeId());
-
         var frozen = delivery.master(projectId, req.episodeId());
         continuity.requireEpisodeContinuity(projectId, req.episodeId(), actor);
-        var ticket = frozen.ticket();
         var mixPlan = frozen.mix();
         if (req.mixPlanId() != null && (mixPlan == null || !req.mixPlanId().equals(mixPlan.getId()))) {
             throw SupervisionException.invalid("请选择本次已签署的混音方案");
@@ -927,18 +953,53 @@ public class PerformanceSoundscapeMasteringService {
         if (manifest != null && manifest.getEpisodeId() != null && !req.episodeId().equals(manifest.getEpisodeId())) {
             throw SupervisionException.invalid("timelineManifestId 与当前 episodeId 不匹配");
         }
-        if (syncManifest && manifest != null) {
-            String targetKind = ownership.resolveEpisodeTargetKind(projectId, req.episodeId());
-            ownership.verifyControlledWriteAllowedWithoutConsume(projectId, targetKind, req.episodeId(),
-                    false, false, req.holderId(), req.overrideToken(), humanAction);
-        }
+        var principal = renders.submittingPrincipal(projectId, actor);
+        var permit = syncManifest && manifest != null
+                ? renderAuthorization.prepare(projectId, ownership.resolveEpisodeTargetKind(projectId, req.episodeId()),
+                        req.episodeId(), principal, req.holderId(), req.overrideToken(), humanAction)
+                : null;
 
-        int width = evenDimension(req.width() == null ? 640 : req.width(), 320, 1920);
-        int height = evenDimension(req.height() == null ? 360 : req.height(), 180, 1080);
-        int fps = req.fps() == null ? 24 : Math.max(12, Math.min(60, req.fps()));
+        for (var shot : frozen.shots()) {
+            if (shot.getDuration() == null || shot.getDuration().signum() <= 0) {
+                throw SupervisionException.invalid("请为所有镜头设置有效时长");
+            }
+        }
+        for (var cue : frozen.soundtrack().values()) {
+            provenance.requireFinal(cue.getAudioMediaId());
+        }
+        var properties = projects.selectById(projectId).getProperties();
+        String ratio = properties == null || properties.isBlank() ? null
+                : json.read(properties, JsonNode.class).path("aspectRatio").textValue();
+        boolean portrait = ratio != null ? "9:16".equals(ratio)
+                : manifest != null ? manifest.getHeight() > manifest.getWidth()
+                : req.height() != null && req.width() != null && req.height() > req.width();
+        var input = new LocalRenderJobs.Input(actor, manifest == null ? null : manifest.getVersion(),
+                null, frozen.ticket(), portrait, syncManifest, principal, permit);
+        var job = MasteredEpisodeJobEntity.builder().projectId(projectId).episodeId(req.episodeId())
+                .mixPlanId(mixPlan == null ? null : mixPlan.getId()).status("QUEUED").actorId(actor.userId())
+                .requestJson(json.write(input)).createdAt(LocalDateTime.now()).build();
+        masterJobMapper.insert(job);
+        renders.submit(projectId, "MASTER", job.getId());
+        return toJobView(job);
+    }
+
+    public void runMaster(LocalRenderJobs.Claim claim, LocalRenderJobs.Input input, MasteredEpisodeJobEntity queued) {
+        long projectId = claim.project();
+        var actor = input.actor();
+        var frozen = delivery.master(projectId, queued.getEpisodeId());
+        var ticket = frozen.ticket();
+        if (!ticket.equals(input.ticket())) {
+            throw new DeliverySnapshotService.Stale();
+        }
+        var mixPlan = frozen.mix();
+        boolean syncManifest = input.sync();
+        Long manifestId = mixPlan == null ? null : mixPlan.getTimelineManifestId();
+        int width = input.portrait() ? 1080 : 1920;
+        int height = input.portrait() ? 1920 : 1080;
+        int fps = 24;
         boolean duckingEnabled = mixPlan == null || Integer.valueOf(1).equals(mixPlan.getDuckingEnabled());
         double duckAttenDb = mixPlan == null ? -10.0 : mixPlan.getDuckingAttenuationDb().doubleValue();
-        double targetLufs = mixPlan == null ? -14.0 : mixPlan.getTargetLufs().doubleValue();
+        double targetLufs = -16.0;
         String subtitleTheme = mixPlan == null ? "COMIC_CHARACTER_BADGE" : mixPlan.getSubtitleTheme();
 
         List<BgmSegment> bgmSegments = mixPlan == null ? List.of() : readBgmSegments(mixPlan.getBgmSegmentsJson());
@@ -960,7 +1021,7 @@ public class PerformanceSoundscapeMasteringService {
             if (track != null && track.getLipsyncAlignmentScore() != null) {
                 lipsyncChecked++;
             }
-            double dur = shot.getDuration() == null ? 3.0 : Math.max(0.8, shot.getDuration().doubleValue());
+            double dur = ShotFrames.of(shot.getDuration().doubleValue(), fps).frames() / (double) fps;
             String videoRef = extractMediaRefIfManaged(projectId, Phase2aManagedMediaHelper.shotVideoReference(shot));
             String imageRef = extractMediaRefIfManaged(projectId, firstNonBlank(shot.getFirstFrameImageUrl(), shot.getImageUrl()));
             String audioRef = track == null ? null : track.getDialogueAudioMediaId();
@@ -994,10 +1055,13 @@ public class PerformanceSoundscapeMasteringService {
         try {
             workDir = Files.createTempDirectory("afv-p3a-master-");
             List<Path> videoParts = new ArrayList<>();
+            int cacheHits = 0;
             for (int i = 0; i < segments.size(); i++) {
                 ShotRenderSegment seg = segments.get(i);
                 Path partMp4 = workDir.resolve("part-" + i + ".mp4");
-                renderNormalizedVideoPart(projectId, seg, i, width, height, fps, subtitleTheme, actor, workDir, partMp4);
+                if (renderNormalizedVideoPart(projectId, seg, i, width, height, fps, subtitleTheme, actor, workDir, partMp4)) {
+                    cacheHits++;
+                }
                 videoParts.add(partMp4);
             }
             Path concatList = workDir.resolve("concat.txt");
@@ -1011,40 +1075,12 @@ public class PerformanceSoundscapeMasteringService {
                     "-f", "concat", "-safe", "0", "-i", concatList.toAbsolutePath().toString(),
                     "-c", "copy", mergedVideo.toAbsolutePath().toString()), 90);
 
-            // 混音：静音基底 + 对白轨 + 平滑闪避 BGM 轨 + adelay 卡点 SFX 轨 + loudnorm
-            List<String> mixCmd = new ArrayList<>();
-            mixCmd.add("-i");
-            mixCmd.add(mergedVideo.toAbsolutePath().toString());
-
-            // 输入 #1: 静音总底轨确保总时长精确匹配画面
-            mixCmd.add("-f");
-            mixCmd.add("lavfi");
-            mixCmd.add("-i");
-            mixCmd.add(String.format(Locale.ROOT, "anullsrc=channel_layout=stereo:sample_rate=48000:d=%.3f", totalDurationSec));
-
-            int nextInputIdx = 2;
+            // 各镜头对白或环境声已按整数帧对齐为无损双声道，整集只混一次。
+            List<String> mixCmd = new ArrayList<>(List.of("-i", mergedVideo.toString()));
+            int nextInputIdx = 1;
             List<String> filterParts = new ArrayList<>();
             List<String> mixLabels = new ArrayList<>();
-            mixLabels.add("[1:a]");
-
-            // 对白轨
-            for (ShotRenderSegment seg : segments) {
-                if (seg.audioMediaId() == null) {
-                    continue;
-                }
-                Path dlgFile = mediaHelper.copyManagedMediaToTemp(
-                        projectId, seg.audioMediaId(), actor, "afv-p3a-mdlg-", ".aud");
-                temps.add(dlgFile);
-                mixCmd.add("-i");
-                mixCmd.add(dlgFile.toAbsolutePath().toString());
-                int delayMs = Math.max(0, (int) Math.round(seg.startSec() * 1000.0));
-                String lbl = "dlg" + nextInputIdx;
-                filterParts.add(String.format(Locale.ROOT,
-                        "[%d:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:%.3f,asetpts=PTS-STARTPTS,adelay=%d|%d,volume=1.5dB[%s]",
-                        nextInputIdx, seg.durationSec(), delayMs, delayMs, lbl));
-                mixLabels.add("[" + lbl + "]");
-                nextInputIdx++;
-            }
+            mixLabels.add("[0:a]");
 
             // BGM 轨（启用人声优先闪避包络）
             String duckExpr = buildDuckingVolumeExpression(duckingEnabled ? duckingWindows : List.of(), duckAttenDb);
@@ -1107,15 +1143,15 @@ public class PerformanceSoundscapeMasteringService {
                 nextInputIdx++;
             }
 
-            // 总混音 + loudnorm -14 LUFS 母带标准化
+            // 总混音 + loudnorm -16 LUFS 母带标准化
             String loudnorm = String.format(Locale.ROOT,
-                    "loudnorm=I=%.2f:TP=-1.5:LRA=11:linear=false", targetLufs);
+                    "loudnorm=I=%.2f:TP=-2.0:LRA=11:linear=false", targetLufs);
             filterParts.add(String.join("", mixLabels)
                     + String.format(Locale.ROOT,
-                    "amix=inputs=%d:duration=first:normalize=0:dropout_transition=0,%s,alimiter=limit=0.89[aout]",
+                    "amix=inputs=%d:duration=first:normalize=0:dropout_transition=0,%s,aresample=48000,aformat=channel_layouts=stereo[aout]",
                     mixLabels.size(), loudnorm));
 
-            Path masteredMp4 = workDir.resolve("mastered-episode-" + req.episodeId() + ".mp4");
+            Path masteredMp4 = workDir.resolve("mastered-episode-" + queued.getEpisodeId() + ".mp4");
             mixCmd.add("-filter_complex");
             mixCmd.add(String.join(";", filterParts));
             mixCmd.add("-map");
@@ -1132,29 +1168,49 @@ public class PerformanceSoundscapeMasteringService {
             mixCmd.add("192k");
             mixCmd.add("-movflags");
             mixCmd.add("+faststart");
-            mixCmd.add("-shortest");
+
             mixCmd.add(masteredMp4.toAbsolutePath().toString());
 
             mediaHelper.runFfmpeg(mixCmd, 180);
-            complianceVideo.finish(projectId, req.episodeId(), ticket, segments.stream()
+            // 动态归一化遇到长静段和突发音效时可能偏离目标。按实测值校准后，仍需重新测量最终编码。
+            var initial = signalHelper.measureLoudnessEbur128(masteredMp4);
+            double gain = Math.min(targetLufs - initial.integratedLufs(), -1.5 - initial.truePeakDb());
+            if (Math.abs(gain) > 0.3) {
+                var calibrated = workDir.resolve("calibrated.mp4");
+                mediaHelper.runFfmpeg(List.of("-i", masteredMp4.toString(), "-c:v", "copy", "-af",
+                        String.format(Locale.ROOT, "volume=%.2fdB", gain), "-c:a", "aac", "-b:a", "192k",
+                        "-movflags", "+faststart", calibrated.toString()), 180);
+                Files.move(calibrated, masteredMp4, StandardCopyOption.REPLACE_EXISTING);
+            }
+            complianceVideo.finish(projectId, queued.getEpisodeId(), ticket, segments.stream()
                     .map(seg -> new ComplianceVideo.Segment(seg.videoMediaId() == null ? seg.imageMediaId()
                             : seg.videoMediaId(), seg.durationSec())).toList(), masteredMp4, () -> {
                     });
 
-            Phase2aManagedMediaHelper.ProbeSummary probe = mediaHelper.probeFile(masteredMp4);
+            int frames = segments.stream().mapToInt(s -> ShotFrames.of(s.durationSec(), fps).frames()).sum();
+            var probe = mediaHelper.probeMaster(masteredMp4, frames);
             Phase3aMediaSignalHelper.LoudnessMeasurement loudness = signalHelper.measureLoudnessEbur128(masteredMp4);
             MediaResource ingested = mediaHelper.ingestGuide(
-                    projectId, masteredMp4, "mastered-ep-" + req.episodeId() + ".mp4", "video/mp4",
+                    projectId, masteredMp4, "mastered-ep-" + queued.getEpisodeId() + ".mp4", "video/mp4",
                     "p3a-master-ep", actor,
                         ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO);
 
             int durationMs = (int) Math.round(probe.durationSec() * 1000.0);
-            boolean hasAnySignal = !duckingWindows.isEmpty() || !bgmSegments.isEmpty() || sfxMixedCount > 0;
-            boolean lufsInRange = !hasAnySignal || Math.abs(loudness.integratedLufs() - targetLufs) <= 3.0;
-            boolean peakSafe = loudness.truePeakDb() <= 0.0;
-            boolean qcPassed = probe.hasVideo() && probe.hasAudio() && lufsInRange && peakSafe;
+            boolean lufsInRange = Math.abs(loudness.integratedLufs() - targetLufs) <= 1.0;
+            boolean peakSafe = loudness.truePeakDb() <= -1.0;
+            boolean qcPassed = probe.hasVideo() && probe.hasAudio() && lufsInRange && peakSafe
+                    && HonestDeliveryHardGate.dimensions(probe.width(), probe.height())
+                    && Integer.valueOf(48000).equals(probe.sampleRate()) && Integer.valueOf(2).equals(probe.channels());
 
             Map<String, Object> qcDetail = new LinkedHashMap<>();
+            qcDetail.put("fps", fps);
+            qcDetail.put("width", probe.width());
+            qcDetail.put("height", probe.height());
+            qcDetail.put("frames", frames);
+            qcDetail.put("framesVerified", true);
+            qcDetail.put("sampleRate", probe.sampleRate());
+            qcDetail.put("channels", probe.channels());
+            qcDetail.put("cacheHits", cacheHits);
             qcDetail.put("deliverySnapshot", ticket);
             qcDetail.put("masterMediaDigest", ingested.content().contentHash());
             qcDetail.put("hasVideo", probe.hasVideo());
@@ -1176,14 +1232,16 @@ public class PerformanceSoundscapeMasteringService {
             tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
             MasteredEpisodeJobView published = tx.execute(status -> {
                 charges.lockDispatch();
-                if (!delivery.publish(projectId, req.episodeId(), ticket, null, ingested.id())) {
+                if (!delivery.validateArtifact(projectId, queued.getEpisodeId(), ticket, null, ingested.id())) {
                     return null;
                 }
-                String episodeTargetKind = ownership.resolveEpisodeTargetKind(projectId, req.episodeId());
-                if (syncManifest && manifest != null) {
-                    ownership.requireControlledWriteAllowed(projectId, episodeTargetKind, req.episodeId(),
-                            false, false, req.holderId(), req.overrideToken(), humanAction);
+                String episodeTargetKind = ownership.resolveEpisodeTargetKind(projectId, queued.getEpisodeId());
+                if (syncManifest && manifestId != null) {
+                    renderAuthorization.confirm(projectId, episodeTargetKind, queued.getEpisodeId(), input.principal(), input.permit());
                     var current = timelineManifestMapper.selectForUpdateById(projectId, manifestId);
+                    if (current == null || !input.version().equals(current.getVersion())) {
+                        throw new DeliverySnapshotService.Stale();
+                    }
                     current.setRoughCutMediaId(ingested.id());
                     current.setRoughCutStale(0);
                     current.setUpdatedBy(actor.userId());
@@ -1192,7 +1250,7 @@ public class PerformanceSoundscapeMasteringService {
                 }
                 MasteredEpisodeJobEntity job = MasteredEpisodeJobEntity.builder()
                         .projectId(projectId)
-                        .episodeId(req.episodeId())
+                        .episodeId(queued.getEpisodeId())
                         .mixPlanId(mixPlanIdFinal)
                         .masteredVideoMediaId(ingested.id())
                         .durationMs(durationMs)
@@ -1206,11 +1264,13 @@ public class PerformanceSoundscapeMasteringService {
                         .actorId(actor.userId())
                         .createdAt(LocalDateTime.now())
                         .build();
-                masterJobMapper.insert(job);
+                job.setId(claim.id());
+                job.setStatus("COMPLETED");
+                renders.completed(claim, masterJobMapper.update(job, claim.fence()));
                 if (eventOutboxService != null) {
                     Map<String, Object> payload = new LinkedHashMap<>();
                     payload.put("jobId", job.getId());
-                    payload.put("episodeId", req.episodeId());
+                    payload.put("episodeId", queued.getEpisodeId());
                     payload.put("mixPlanId", mixPlanIdFinal);
                     payload.put("masteredVideoMediaId", ingested.id());
                     payload.put("durationMs", durationMs);
@@ -1225,7 +1285,7 @@ public class PerformanceSoundscapeMasteringService {
                             null,
                             Phase2bEventTypes.EPISODE_MASTER_RENDERED,
                             episodeTargetKind,
-                            req.episodeId(),
+                            queued.getEpisodeId(),
                             payload);
                 }
                 return toJobView(job);
@@ -1233,7 +1293,7 @@ public class PerformanceSoundscapeMasteringService {
             if (published == null) {
                 throw new DeliverySnapshotService.Stale();
             }
-            return published;
+            return;
         } catch (IOException ioEx) {
             throw new SupervisionException(500, "MASTER_RENDER_FAILED",
                     "整集声景母带成片渲染失败: " + ioEx.getMessage(), Map.of());
@@ -1267,80 +1327,62 @@ public class PerformanceSoundscapeMasteringService {
         return String.format(Locale.ROOT, "if(gt(%s,0),%.4f,1.0)", cond, linear);
     }
 
-    private void renderNormalizedVideoPart(Long projectId, ShotRenderSegment seg, int index,
-                                           int width, int height, int fps, String subtitleTheme,
-                                           CanvasActor actor, Path workDir, Path outMp4) throws IOException {
-        Path overlayPng = null;
-        if (seg.dialogueText() != null && !seg.dialogueText().isBlank()) {
-            overlayPng = workDir.resolve("sub-" + index + ".png");
-            signalHelper.renderSubtitleOverlayPng(
-                    width, height, seg.speaker(), seg.dialogueText(), subtitleTheme, index, overlayPng);
+    private boolean renderNormalizedVideoPart(Long projectId, ShotRenderSegment seg, int index,
+                                              int width, int height, int fps, String subtitleTheme,
+                                              CanvasActor actor, Path workDir, Path output) throws IOException {
+        int frames = ShotFrames.of(seg.durationSec(), fps).frames();
+        var key = cache.key(projectId, seg.shotId(), seg.videoMediaId(), seg.audioMediaId(),
+                Arrays.asList(seg.dialogueText(), seg.speaker(), subtitleTheme, index, "Noto Sans CJK SC"),
+                List.of(width, height, fps, frames, 48000, 2));
+        if (cache.restore(key, actor, output)) {
+            return true;
         }
-
-        if (seg.videoMediaId() != null) {
-            Path srcVideo = mediaHelper.copyManagedMediaToTemp(
-                    projectId, seg.videoMediaId(), actor, "afv-p3a-sv-", ".mp4");
-            try {
-                List<String> cmd = new ArrayList<>();
-                cmd.add("-i");
-                cmd.add(srcVideo.toAbsolutePath().toString());
-                if (overlayPng != null) {
-                    cmd.add("-i");
-                    cmd.add(overlayPng.toAbsolutePath().toString());
-                    cmd.add("-filter_complex");
-                    cmd.add(String.format(Locale.ROOT,
-                            "[0:v]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,fps=%d,format=yuv420p[base];[base][1:v]overlay=0:0[vout]",
-                            width, height, width, height, fps));
-                    cmd.add("-map");
-                    cmd.add("[vout]");
-                } else {
-                    cmd.add("-vf");
-                    cmd.add(String.format(Locale.ROOT,
-                            "scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,fps=%d,format=yuv420p",
-                            width, height, width, height, fps));
-                }
-                cmd.addAll(List.of("-an", "-t", String.format(Locale.ROOT, "%.3f", seg.durationSec()),
-                        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-                        outMp4.toAbsolutePath().toString()));
-                mediaHelper.runFfmpeg(cmd, 90);
-                return;
-            } finally {
-                mediaHelper.deleteQuietly(srcVideo);
-            }
-        }
-
-        Path bgPng = null;
-        if (seg.imageMediaId() != null) {
-            bgPng = mediaHelper.copyManagedMediaToTemp(
-                    projectId, seg.imageMediaId(), actor, "afv-p3a-si-", ".png");
-        }
+        var source = mediaHelper.copyManagedMediaToTemp(projectId, seg.videoMediaId(), actor, "afv-src-", ".mp4");
+        Path audio = null;
         try {
-            List<String> cmd = new ArrayList<>();
-            if (bgPng != null) {
-                cmd.addAll(List.of("-loop", "1", "-i", bgPng.toAbsolutePath().toString()));
+            var picture = workDir.resolve("picture-" + index + ".mp4");
+            var cmd = new ArrayList<>(List.of("-xerror", "-threads", "2", "-i", source.toString()));
+            String scale = String.format(Locale.ROOT,
+                    "scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=%d,format=yuv420p",
+                    width, height, width, height, fps);
+            boolean dialogue = seg.dialogueText() != null && !seg.dialogueText().isBlank();
+            if (dialogue) {
+                Path png = workDir.resolve("sub-" + index + ".png");
+                signalHelper.renderSubtitleOverlayPng(width, height, seg.speaker(), seg.dialogueText(), subtitleTheme, index, png);
+                cmd.addAll(List.of("-i", png.toString(), "-filter_complex", "[0:v]" + scale
+                        + "[base];[base][1:v]overlay=0:0[out]", "-map", "[out]"));
             } else {
-                cmd.addAll(List.of("-f", "lavfi", "-i",
-                        String.format(Locale.ROOT, "color=c=0x162032:s=%dx%d:r=%d:d=%.3f",
-                                width, height, fps, seg.durationSec())));
+                cmd.addAll(List.of("-vf", scale));
             }
-            if (overlayPng != null) {
-                cmd.addAll(List.of("-i", overlayPng.toAbsolutePath().toString()));
-                cmd.add("-filter_complex");
-                cmd.add(String.format(Locale.ROOT,
-                        "[0:v]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,fps=%d,format=yuv420p[base];[base][1:v]overlay=0:0[vout]",
-                        width, height, width, height, fps));
-                cmd.addAll(List.of("-map", "[vout]"));
+            cmd.addAll(List.of("-an", "-frames:v", Integer.toString(frames), "-c:v", "libx264", "-threads", "3",
+                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", picture.toString()));
+            mediaHelper.runFfmpeg(cmd, 120);
+            if (seg.audioMediaId() != null) {
+                audio = mediaHelper.copyManagedMediaToTemp(projectId, seg.audioMediaId(), actor, "afv-dialogue-", ".aud");
+            }
+            var mux = new ArrayList<>(List.of("-xerror", "-i", picture.toString()));
+            if (audio != null || mediaHelper.probeFile(source).hasAudio()) {
+                mux.addAll(List.of("-i", (audio == null ? source : audio).toString()));
+            } else if (!dialogue) {
+                mux.addAll(List.of("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"));
             } else {
-                cmd.addAll(List.of("-vf", String.format(Locale.ROOT,
-                        "scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,fps=%d,format=yuv420p",
-                        width, height, width, height, fps)));
+                throw HonestDeliveryHardGate.blocked();
             }
-            cmd.addAll(List.of("-an", "-t", String.format(Locale.ROOT, "%.3f", seg.durationSec()),
-                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-                    outMp4.toAbsolutePath().toString()));
-            mediaHelper.runFfmpeg(cmd, 90);
+            int samples = Math.multiplyExact(frames, 48000 / fps);
+            mux.addAll(List.of("-map", "0:v", "-map", "1:a:0", "-c:v", "copy", "-af",
+                    "aresample=48000,aformat=channel_layouts=stereo,apad=whole_len=" + samples
+                            + ",atrim=end_sample=" + samples + ",asetpts=PTS-STARTPTS",
+                    "-c:a", "alac", "-movie_timescale", "48000", output.toString()));
+            mediaHelper.runFfmpeg(mux, 90);
+            mediaHelper.probeMaster(output, frames);
+            if (dialogue && signalHelper.analyzeAudioRmsEnvelope(output).activeBinCount() == 0) {
+                throw HonestDeliveryHardGate.blocked();
+            }
+            cache.save(key, actor, output);
+            return false;
         } finally {
-            mediaHelper.deleteQuietly(bgPng);
+            mediaHelper.deleteQuietly(source);
+            mediaHelper.deleteQuietly(audio);
         }
     }
 
@@ -1446,7 +1488,7 @@ public class PerformanceSoundscapeMasteringService {
                 readSfxEvents(e.getSfxEventsJson()),
                 Integer.valueOf(1).equals(e.getDuckingEnabled()),
                 e.getDuckingAttenuationDb() == null ? -10.0 : e.getDuckingAttenuationDb().doubleValue(),
-                e.getTargetLufs() == null ? -14.0 : e.getTargetLufs().doubleValue(),
+                e.getTargetLufs() == null ? -16.0 : e.getTargetLufs().doubleValue(),
                 e.getSubtitleTheme(),
                 orZero(e.getVersion()),
                 e.getUpdateTime());
@@ -1470,7 +1512,7 @@ public class PerformanceSoundscapeMasteringService {
                 Integer.valueOf(1).equals(e.getQcPassed()),
                 detail == null ? Map.of() : detail,
                 e.getActorId(),
-                e.getCreatedAt());
+                e.getCreatedAt(), e.getId(), e.getStatus(), e.getErrorMessage());
     }
 
     private List<BgmSegment> readBgmSegments(String raw) {

@@ -93,6 +93,9 @@ video:
       timeout-seconds: ${VIDEO_COMPOSE_BGM_TIMEOUT_SECONDS:900}
 
 fusion:
+  allow-mock-providers: ${FUSION_ALLOW_MOCK_PROVIDERS:false}
+  disable-heuristic-pass: ${FUSION_DISABLE_HEURISTIC_PASS:true}
+  extra-health-terms: ${FUSION_EXTRA_HEALTH_TERMS:}
   local-agent:
     codex:
       enabled: ${FUSION_CODEX_ENABLED:}

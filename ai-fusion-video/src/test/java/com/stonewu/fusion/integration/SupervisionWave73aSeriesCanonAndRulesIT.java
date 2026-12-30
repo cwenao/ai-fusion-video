@@ -139,7 +139,8 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
     private Path createClip(String color) throws Exception {
         var file = tempDir.resolve(color + ".mp4");
         mediaHelper.runFfmpeg(List.of("-f", "lavfi", "-i", "color=c=" + color + ":size=320x180:rate=12:duration=3",
-                "-f", "lavfi", "-i", "sine=frequency=550:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-f", "lavfi", "-i", "sine=frequency=550:duration=3",
+                "-vf", "drawbox=x=120:y=50:w=60:h=60:color=white:t=fill:enable='lt(mod(t,1),0.5)'", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", file.toString()), 45);
         return file;
     }
@@ -227,7 +228,8 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
         checkChannels(ep, shot, characterItem, clip);
         var request = sign(ep);
         if (fault == null) {
-            assertThat(mastering.renderMasteredEpisode(ep.project(), request, actor, true).masteredVideoMediaId()).isNotBlank();
+            assertThat(RenderAwait.publish(mastering, delivery,
+                    mastering.renderMasteredEpisode(ep.project(), request, actor, true)).masteredVideoMediaId()).isNotBlank();
         } else {
             assertThatThrownBy(() -> mastering.renderMasteredEpisode(ep.project(), request, actor, true))
                     .isInstanceOf(SupervisionException.class).extracting("errorCode").isEqualTo("GOLDEN_DRIFT_BLOCKED");
@@ -246,7 +248,7 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
     @Test
     void twelveEpisodesThenTwoPreserveCanonAndBlockEverySeededDrift() throws Exception {
         flyway.validate();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.31");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1.1.4.4.32");
         director = jwt(owner);
         channel();
         image = AiModel.builder().name("分镜通道").modelProtocol("openai").apiConfigId(vision.getApiConfigId())
@@ -508,7 +510,8 @@ class SupervisionWave73aSeriesCanonAndRulesIT extends SupervisionWave72Support {
         storyboardItemMapper.updateById(first);
         line(f, first, 1, known, "密钥在桥下。");
         line(f, first, 2, unaware, "天亮了。");
-        assertThat(mastering.renderMasteredEpisode(f.project(), sign(f), actor, true).masteredVideoMediaId()).isNotBlank();
+        assertThat(RenderAwait.publish(mastering, delivery,
+                    mastering.renderMasteredEpisode(f.project(), sign(f), actor, true)).masteredVideoMediaId()).isNotBlank();
         var second = episode(f, 2);
         var next = shot(second, 1, clip);
         next.setCharacterIds(cast);

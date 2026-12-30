@@ -1254,7 +1254,7 @@ class CanvasRunWiringIT {
         String previousPrompt = bgmProperties.getMusicPrompt();
         bgmProperties.setMusicPrompt(episodeKey);
         try {
-            String media = upload(f, video(f, "violet", false), "audio-source.mp4", "video/mp4");
+            String media = upload(f, video(f, "take", true), "audio-source.mp4", "video/mp4");
             long board = IDS.incrementAndGet(), episode = IDS.incrementAndGet(), shot = IDS.incrementAndGet();
             jdbc.update("INSERT INTO afv_storyboard(id, project_id) VALUES (?, ?)", board, f.id);
             jdbc.update("INSERT INTO afv_storyboard_episode(id, storyboard_id, title) VALUES (?, ?, '音频共享额度验证')", episode, board);
@@ -1571,7 +1571,7 @@ class CanvasRunWiringIT {
         String previousPrompt = bgmProperties.getMusicPrompt();
         bgmProperties.setMusicPrompt(key);
         try {
-            String media = upload(f, video(f, "yellow", false), "episode-source.mp4", "video/mp4");
+            String media = upload(f, video(f, "take", true), "episode-source.mp4", "video/mp4");
             long board = IDS.incrementAndGet(), episode = IDS.incrementAndGet(), shot = IDS.incrementAndGet();
             jdbc.update("INSERT INTO afv_storyboard(id, project_id) VALUES (?, ?)", board, f.id);
             jdbc.update("INSERT INTO afv_storyboard_episode(id, storyboard_id, title) VALUES (?, ?, '撤权分集合成验证')", episode, board);
@@ -1694,8 +1694,11 @@ class CanvasRunWiringIT {
         Files.createDirectories(FILES);
         Path video = FILES.resolve("test-" + f.id + "-" + color + ".mp4");
         Path log = FILES.resolve("test-" + f.id + "-" + color + ".log");
-        List<String> args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=" + color + ":s=64x48:r=12"));
-        if (audio) args.addAll(List.of("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"));
+        String source = "take".equals(color) ? "testsrc2=s=64x48:r=12" : "color=c=" + color + ":s=64x48:r=12";
+        List<String> args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", source));
+        if (audio) {
+            args.addAll(List.of("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"));
+        }
         args.addAll(List.of("-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", video.toString()));
         var process = new ProcessBuilder(args).redirectErrorStream(true).redirectOutput(log.toFile()).start();
         if (!process.waitFor(15, TimeUnit.SECONDS)) { process.destroyForcibly(); throw new IOException("Fixture video encoding timed out"); }
@@ -1893,7 +1896,7 @@ class CanvasRunWiringIT {
         AUDIO.put(prompt, scenario);
         String original = bgmProperties.getMusicPrompt();
         try {
-            String media = upload(f, video(f, "green", false), "source.mp4", "video/mp4");
+            String media = upload(f, video(f, "take", true), "source.mp4", "video/mp4");
             String job;
             if (episode) {
                 providers.update(null, Wrappers.<ApiConfig>lambdaUpdate().eq(ApiConfig::getPlatform, "sonilo")

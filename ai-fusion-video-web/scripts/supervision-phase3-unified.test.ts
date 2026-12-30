@@ -61,7 +61,7 @@ test("Phase 3A and 3B TS API clients match every backend controller endpoint URL
         "ai-fusion-video/src/main/java/com/stonewu/fusion/controller/supervision/phase3a/Phase3aSupervisionController.java",
       ),
       apiClient: path.join(webRoot, "lib/api/supervision-phase3a.ts"),
-      expectedCount: 24,
+      expectedCount: 26,
     },
     {
       controller: path.join(

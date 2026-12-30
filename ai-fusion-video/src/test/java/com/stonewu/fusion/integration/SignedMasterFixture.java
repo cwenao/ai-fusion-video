@@ -25,7 +25,8 @@ final class SignedMasterFixture {
         delivery.sign(project, episode, approval, null, actor.userId());
         var req = new PerformanceSoundscapeMasteringService.MasterRenderRequest(episode, null, width, height,
                 24, false, null, null);
-        return context.getBean(PerformanceSoundscapeMasteringService.class)
-                .renderMasteredEpisode(project, req, actor, true).masteredVideoMediaId();
+        var service = context.getBean(PerformanceSoundscapeMasteringService.class);
+        return RenderAwait.publish(service, delivery, service.renderMasteredEpisode(project, req, actor, true))
+                .masteredVideoMediaId();
     }
 }

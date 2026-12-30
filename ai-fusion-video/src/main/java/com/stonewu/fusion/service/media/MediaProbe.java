@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.media;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.service.media.model.MediaException;
@@ -32,6 +35,8 @@ public class MediaProbe {
     private static final Set<String> TEXT_TYPES = Set.of("text/plain", "text/markdown", "text/csv", "application/json");
     private final ObjectMapper mapper;
     private final String ffprobe;
+    @Value("${video.compose.ffmpeg-path:ffmpeg}")
+    private String ffmpeg = "ffmpeg";
 
     public MediaProbe(ObjectMapper mapper, @Value("${video.compose.ffprobe-path:ffprobe}") String ffprobe) {
         this.mapper = mapper;
@@ -105,7 +110,38 @@ public class MediaProbe {
             throw MediaException.invalid("无法取得媒体的有效音视频流和时长");
         }
         String mime = MediaContainerMime.resolve(format, kind, prefix);
-        return new MediaFacts(kind, mime, size, hash, width, height, duration, audio);
+        // 在登记事务外采集源文件证据。低分辨率画面差与音量分别检查，不能用容器轨道标志代替。
+        Path log = Files.createTempFile("afv-signal-", ".log");
+        try {
+            var cmd = new ArrayList<>(List.of(ffmpeg, "-nostdin", "-hide_banner", "-xerror", "-threads", "2",
+                    "-i", file.toString(), "-t", "120", "-filter_threads", "1"));
+            if (visual != null) {
+                cmd.addAll(List.of("-vf", "fps=6,scale=96:54,signalstats,metadata=print:key=lavfi.signalstats.YDIF"));
+            }
+            if (audio) {
+                cmd.addAll(List.of("-af", "volumedetect"));
+            }
+            cmd.addAll(List.of("-f", "null", "-"));
+            Process process = new ProcessBuilder(cmd).redirectError(log.toFile()).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            try {
+                if (!process.waitFor(90, TimeUnit.SECONDS) || process.exitValue() != 0) {
+                    throw new IOException("音画信号解码失败");
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException("音画信号解码被中断", interrupted);
+            } finally {
+                process.destroyForcibly();
+            }
+            String report = Files.readString(log);
+            boolean moving = Pattern.compile("YDIF=([0-9.]+)").matcher(report).results()
+                    .anyMatch(m -> Double.parseDouble(m.group(1)) > 0.15);
+            var peak = Pattern.compile("max_volume: (-?[0-9.]+) dB").matcher(report);
+            boolean audible = peak.find() && Double.parseDouble(peak.group(1)) > -55;
+            return new MediaFacts(kind, mime, size, hash, width, height, duration, audio, moving, audible);
+        } finally {
+            Files.deleteIfExists(log);
+        }
     }
 
     /**
@@ -224,7 +260,7 @@ public class MediaProbe {
         }
     }
 
-    static String digest(InputStream input) throws IOException {
+    public static String digest(InputStream input) throws IOException {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
             byte[] buffer = new byte[65536];

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.media.MediaResourceQueries;
 
 import com.stonewu.fusion.entity.production.ProductionEntry;
@@ -1218,6 +1219,7 @@ class EditorWorkspaceIT {
     @Autowired PrevisMaterials materials;
     @Autowired ProductionScenes scenes;
     @Autowired ProductionTimelines timelines;
+    @Autowired DeliverySnapshotService snapshots;
     @Autowired TakeRepairs repairs;
     @Autowired StudioAgents agents;
 
@@ -1504,6 +1506,14 @@ class EditorWorkspaceIT {
         var result = json.object(inbox.list(scope(director), v, 1, 1));
         assertThat(result.at("/exports/0/state").asText()).isEqualTo("READY");
         assertThat(result.at("/exports/0/body/manifest/spans").size()).isOne();
+        var editTicket = new DeliverySnapshotService.Ticket(saved.at("/deliverySnapshot/deliverySnapshotId").asLong(),
+                saved.at("/deliverySnapshot/snapshotDigest").asText());
+        long episodeId = Long.parseLong(scene.episode().id());
+        var output = result.at("/exports/0/output/mediaId").asText();
+        assertThat(output).isNotBlank();
+        assertThatThrownBy(() -> snapshots.publish(project, episodeId, editTicket, digest, output))
+                .extracting("code", "errorCode").containsExactly(409, "DELIVERY_QC_BLOCKED");
+        assertThat(snapshots.inspect(project, episodeId, editTicket.deliverySnapshotId()).getStatus()).isEqualTo("FROZEN");
         String hash = result.at("/exports/0/output/sha256").asText();
         String exportId = delivery.get("id").asText();
         assertThatThrownBy(() -> timelines.accept(scope(director), exportId,

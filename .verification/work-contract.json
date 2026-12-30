@@ -1,18 +1,34 @@
 {
   "schema": "work-contract.v1",
   "item": "item:244",
-  "revision": "afv-wave-s2f-v1",
+  "revision": "afv-wave8a2-r1-v3",
   "domain": "engineering",
   "project": "ai-fusion-video",
-  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线",
+  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域，按 PR #55 前移自验器锁定合并树，修复异步回写授权恢复和功效文本直接写入遗漏",
   "scope": {
     "allow": [
       ".verification/**",
       "scripts/verify-ai-fusion-video",
-      "scripts/test-verify-ai-fusion-video.py"
+      "scripts/test-verify-ai-fusion-video.py",
+      "scripts/verify-milestone-a-episode.py",
+      "scripts/test-verify-milestone-a-episode.py",
+      "ai-fusion-video/src/test/**",
+      "ai-fusion-video-web/**",
+      ".agents/skills/fusion-multi-model-orchestration/SKILL.md",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/StoryboardMutationGateway.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase2a/AnimaticAndTimelineService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3a/PerformanceSoundscapeMasteringService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase4a/VocalProsodyAndAcousticService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/LocalRenderJobs.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/HealthReviewBoundary.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/TargetLeaseService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/TargetGovernanceService.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/RenderAuthorization.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/generation/audio/AudioTaskRepository.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/production/ProductionTimelines.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase2b/SurgicalRepairRouterService.java"
     ],
     "deny": [
-      "ai-fusion-video/src/main/**",
       ".github/workflows/docker-publish.yml",
       "**/SOUL.md",
       "生产计费、合规、外发和权限变更",
@@ -147,6 +163,41 @@
       "expect": "缺失真实中文字体禁止启动，JVM 收到 JAVA_OPTS",
       "required": true,
       "read_only_cross_boundary": true
+    },
+    {
+      "id": "honest-master",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "缺镜 409 BLOCKED_MISSING_MEDIA，假片、静音、未通过质检、过期签署 409 DELIVERY_QC_BLOCKED，核验 1080p/24fps/48kHz 立体声/-16±1 LUFS/≤-1 dBTP",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "async-render",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "三种渲染提交 < 200ms 返回 renderJobId，重试按镜头内容哈希复用标准化段，管理员请求体授权、锁稿版本和租约在即时及崩溃恢复回写中一致，令牌不得明文落库",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "real-provider",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "FUSION_ALLOW_MOCK_PROVIDERS=false 拒绝回环和桩，FUSION_DISABLE_HEURISTIC_PASS=true 拒绝降级 PASS",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "health-escalation",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "功效改稿强制升域，BioFood-CSO 独立复签一票否决，覆盖分镜、音轨、时间线字幕、微调、对白路由和表演谱直接落库，改回普通文字仍不得降域",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "render-authority",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "锁稿分集同步在正常与恢复时正确重验权限，租约替换后拒绝写回且不消费批准",
+      "required": true,
+      "read_only_cross_boundary": true
     }
   ],
   "delivery": {
@@ -172,7 +223,8 @@
   "invariants": [
     "T0_shadow，仅在临时副本和独占测试容器中运行",
     "禁止生产写入、推送和部署",
-    "禁止删除生产源码，新增物理表为零，既有 213 工具与 enc:v1: 兼容",
-    "审批人由服务端认证，禁止代签，独立复签和 GB45438 不可降级"
+    "禁止删除生产源码，8A.1 新增物理表为零，8A.2 仅允许新增 afv_render_segment_cache，既有 213 工具与 enc:v1: 兼容",
+    "审批人由服务端认证，禁止代签，独立复签和 GB45438 不可降级",
+    "R1 仅修复授权持久化及文本升域，不新增表、不修改合规签署门禁与架构白名单，保留 PR #55 自验器与锁树约束"
   ]
 }

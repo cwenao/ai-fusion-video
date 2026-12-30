@@ -64,7 +64,7 @@ public class ComposeVideoProcessor {
             if (checkpoint.hasNonNull("baseVideo")) {
                 checkpoint.put("video", checkpoint.required("baseVideo").asText());
                 jobs.checkpoint(claim, checkpoint, "交付内容已变化");
-                delivery.publish(job.projectId(), job.targetId(), input.delivery(), null, json.write(checkpoint));
+                delivery.validateArtifact(job.projectId(), job.targetId(), input.delivery(), null, json.write(checkpoint));
             }
             throw stale;
         }

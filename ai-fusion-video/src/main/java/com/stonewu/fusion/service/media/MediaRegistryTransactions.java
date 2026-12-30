@@ -360,7 +360,7 @@ public class MediaRegistryTransactions {
                     .width(facts.width())
                     .height(facts.height())
                     .durationMs(facts.durationMs())
-                    .hasAudio(facts.hasAudio())
+                    .hasAudio(facts.hasAudio()).motionDetected(facts.motionDetected()).audible(facts.audible())
                     .blobId(blobId)
                     .purpose(purpose)
                     .origin(context.origin())
