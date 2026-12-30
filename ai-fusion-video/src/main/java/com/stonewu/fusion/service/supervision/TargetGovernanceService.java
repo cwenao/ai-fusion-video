@@ -575,13 +575,13 @@ public class TargetGovernanceService {
     }
 
     private OverrideAuthorizationEntity requireValidOverrideRow(Long projectId, String targetKind, Long targetId,
-                                                                String state, String overrideToken, Integer previousVersion) {
-        if (overrideToken == null || overrideToken.isBlank()) {
+                                                                String state, String grantId, Integer previousVersion) {
+        if (grantId == null || !grantId.matches("grant-[0-9a-f]{32}")) {
             throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
         }
         OverrideAuthorizationEntity auth = overrideMapper.selectOne(
                 Wrappers.<OverrideAuthorizationEntity>lambdaQuery()
-                        .eq(OverrideAuthorizationEntity::getAuthToken, json.hash(overrideToken.trim()))
+                        .eq(OverrideAuthorizationEntity::getAuthToken, json.hash(grantId))
                         .eq(OverrideAuthorizationEntity::getProjectId, projectId)
                         .eq(OverrideAuthorizationEntity::getTargetKind, targetKind)
                         .eq(OverrideAuthorizationEntity::getTargetId, targetId));

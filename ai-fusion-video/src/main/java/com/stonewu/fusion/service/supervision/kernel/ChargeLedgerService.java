@@ -95,7 +95,7 @@ public class ChargeLedgerService {
                 .stream().map(ChargeReservation::getRunId).filter(Objects::nonNull).distinct().forEach(runs::selectByIdForUpdate);
     }
 
-    private void lockExisting(ChargeReservation row) {
+    void lockExisting(ChargeReservation row) {
         account(row.getProjectId(), row.getBucketId());
         if (row.getRunId() != null) {
             runs.selectByIdForUpdate(row.getRunId());

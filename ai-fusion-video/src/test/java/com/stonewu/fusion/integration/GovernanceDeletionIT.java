@@ -161,7 +161,12 @@ class GovernanceDeletionIT extends SupervisionPhase5IntegrationSupport {
         var grant = governanceService.issueOverrideAuthorization(f.project(), null, "shot", shot,
                 "SINGLE_USE", owner.getId(), "批准删除", 10);
         var scope = new SupervisionRequestContext.Scope(null, null, grant.getAuthToken(), false);
-        assertConflict(() -> SupervisionRequestContext.runWith(scope, () -> delete(STORYBOARD)), "LOCKED_OVERWRITE_FORBIDDEN");
+        // 单镜授权不能用于删除包含其他锁定场次的整板，越权失败后必须回滚原许可。
+        assertThatThrownBy(() -> SupervisionRequestContext.runWith(scope, () -> delete(STORYBOARD)))
+                .isInstanceOfSatisfying(SupervisionException.class, denied -> {
+                    assertThat(denied.getCode()).isEqualTo(403);
+                    assertThat(denied.getErrorCode()).isEqualTo("ACCESS_DENIED");
+                });
         assertIntact(1);
         assertThat(grants.selectById(grant.getId()).getRemainingUses()).isOne();
         governanceService.transition(f.project(), "storyboardScene", f.scene(), null,

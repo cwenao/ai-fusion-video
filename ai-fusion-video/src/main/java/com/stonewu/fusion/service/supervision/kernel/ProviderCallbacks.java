@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.kernel;
 
+import org.springframework.dao.DuplicateKeyException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -90,23 +91,26 @@ public class ProviderCallbacks {
                 || !notice.submissionKey().equals(order.getSubmissionKey())) {
             throw denied();
         }
-        var found = receipts.selectOne(Wrappers.<ProviderCallbackDedupe>lambdaQuery()
-                .eq(ProviderCallbackDedupe::getProviderCode, provider)
-                .eq(ProviderCallbackDedupe::getCallbackId, notice.callbackId()));
+        // 与核销保持相同锁序。回调编号由数据库唯一键裁决，避免并发先查后插。
+        charges.lockExisting(order);
         String digest = json.hash(notice);
-        if (found != null) {
-            if (!digest.equals(found.getPayloadDigest())) {
-                throw new BusinessException(409, "回调编号已关联其他账单");
-            }
-            return false;
-        }
         var record = new ProviderCallbackDedupe();
         record.setProviderCode(provider);
         record.setCallbackId(notice.callbackId());
         record.setSubmissionKey(order.getSubmissionKey());
         record.setPayloadDigest(digest);
         record.setReceivedAt(LocalDateTime.now());
-        receipts.insert(record);
+        try {
+            receipts.insert(record);
+        } catch (DuplicateKeyException duplicate) {
+            var prior = receipts.selectOne(Wrappers.<ProviderCallbackDedupe>lambdaQuery()
+                    .eq(ProviderCallbackDedupe::getProviderCode, provider)
+                    .eq(ProviderCallbackDedupe::getCallbackId, notice.callbackId()));
+            if (!digest.equals(prior.getPayloadDigest())) {
+                throw new BusinessException(409, "回调编号已关联其他账单");
+            }
+            return false;
+        }
         billing.confirm(order.getProjectId(), order.getSubmissionKey(), notice.bill());
         return true;
     }
