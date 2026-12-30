@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticService.TableReadActionRequest;
 import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticService;
 import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticService.TableReadRenderRequest;
 import com.stonewu.fusion.entity.supervision.phase4a.VocalActingScoreEntity;
@@ -74,5 +75,34 @@ class Wave8TableReadIT extends SupervisionWave72Support {
         assertThat(stale.status()).isEqualTo("FAILED");
         assertThat(stale.errorCode()).isEqualTo("APPROVAL_EVIDENCE_STALE");
         assertThat(countEvents(f.project(), "RENDER_TERMINAL")).isEqualTo(2);
+    }
+
+    // 恢复最初的对白后，旧作业仍可查，但只有当前会话绑定的音轨可以复用和签收。
+    @Test
+    void restoredInputRendersAgainAndCanBeApproved() throws Exception {
+        var shot = emptyShot(f);
+        var file = tempDir.resolve("restore-" + UUID.randomUUID() + ".wav");
+        mediaHelper.runFfmpeg(List.of("-f", "lavfi", "-i", "sine=frequency=440:duration=1", file.toString()), 60);
+        String sample = intake(file, "voice.wav", "audio/wav", "restore", f.project(), actor);
+        var line = VocalActingScoreEntity.builder().projectId(f.project()).shotId(shot.getId()).episodeId(f.episode())
+                .prosodyGatePassed(1).sourceAudioMediaId(sample).dialogueText("山门").emotionTag("SAD").build();
+        scores.insert(line);
+        var ids = new ArrayList<Long>();
+        for (var text : List.of("山门", "城门", "山门")) {
+            scores.update(null, Wrappers.<VocalActingScoreEntity>lambdaUpdate()
+                    .eq(VocalActingScoreEntity::getId, line.getId()).set(VocalActingScoreEntity::getDialogueText, text));
+            var request = new TableReadRenderRequest(f.episode(), false, null, null, null, null);
+            var job = SupervisionTestActor.as(owner.getId(), () -> vocal.renderTableRead(f.project(), request, actor, true));
+            assertThat(ids).doesNotContain(job.renderJobId());
+            ids.add(job.renderJobId());
+            RenderAwait.table(jobs, f.project(), job.renderJobId());
+            var current = vocal.getTableRead(f.project(), f.episode());
+            assertThat(current.targetVersion()).isEqualTo(ids.size());
+            assertThat(current.renderedAudioMediaId()).isEqualTo(records.selectById(job.renderJobId()).getOutputMediaId());
+        }
+        assertThat(records.selectById(ids.getFirst()).getRequestDigest()).isNull();
+        var approval = new TableReadActionRequest(f.episode(), "APPROVE", "通过", null, null);
+        assertThat(SupervisionTestActor.as(owner.getId(), () ->
+                vocal.approveOrGetTableRead(f.project(), approval, owner.getId(), true)).humanApproved()).isTrue();
     }
 }

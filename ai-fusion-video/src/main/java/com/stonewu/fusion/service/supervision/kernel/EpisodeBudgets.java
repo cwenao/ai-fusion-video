@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.kernel;
 
+import org.springframework.transaction.annotation.Propagation;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.supervision.EpisodeBudgetBucket;
 import com.stonewu.fusion.entity.supervision.ProjectBudgetEntity;
@@ -39,9 +40,20 @@ public class EpisodeBudgets {
     // 冷路径按绝对额度划拨，重放不会累加。预占、未知单和实扣余额均不可回收。
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void allocate(long project, Map<Integer, Integer> limits) {
+        allocateLocked(lockProject(project), limits);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ProjectBudgetEntity lockProject(long project) {
         coordination.lockGenerationDispatch();
         projects.ensurePool(project);
-        var pool = projects.selectByProjectIdForUpdate(project);
+        return projects.selectByProjectIdForUpdate(project);
+    }
+
+    // 调拨与建季共用同一入口锁序。已有批次须在项目预算之后、分集钱包之前锁定。
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void allocateLocked(ProjectBudgetEntity pool, Map<Integer, Integer> limits) {
+        long project = pool.getProjectId();
         var old = wallets.selectList(Wrappers.<EpisodeBudgetBucket>lambdaQuery()
                 .eq(EpisodeBudgetBucket::getProjectId, project).orderByAsc(EpisodeBudgetBucket::getId)
                 .last("FOR UPDATE"));
@@ -56,7 +68,7 @@ public class EpisodeBudgets {
                 if (next < row.getConsumedUnits()) {
                     throw exceeded();
                 }
-                delta += next - row.getAllocatedUnits();
+                delta += next - Math.max(row.getAllocatedUnits(), row.getConsumedUnits());
                 row.setAllocatedUnits(next);
                 wallets.updateById(row);
             }
@@ -112,12 +124,40 @@ public class EpisodeBudgets {
         return row;
     }
 
-    public void write(EpisodeBudgetBucket row, int total) {
-        if (total < 0 || total > row.getAllocatedUnits()) {
+    public void requireSolvent(ProjectBudgetEntity pool) {
+        if (wallets.overdrawn(pool.getProjectId(), (long) pool.getMaxComputeUnits() - pool.getConsumedUnits())
+                || globalOverdrawn()) {
             throw exceeded();
         }
+    }
+
+    private boolean globalOverdrawn() {
+        var policy = global.selectById(1L);
+        return policy != null && policy.getCommittedUnits() > policy.getMaxUnits();
+    }
+
+    // 预占不能增加透支。迟到实扣后仍可释放此前未派出的预占。
+    public void write(EpisodeBudgetBucket row, int total) {
+        if (total < 0 || total > Math.max(row.getAllocatedUnits(), row.getConsumedUnits())) {
+            throw exceeded();
+        }
+        postBucket(row, total);
+    }
+
+    // 划拨内核销不写全局行。超出划拨的部分已发生，按差额计入全局，补足划拨时不再重复占用。
+    boolean postBucket(EpisodeBudgetBucket row, int total) {
+        int limit = row.getAllocatedUnits();
+        long delta = (long) Math.max(limit, total) - Math.max(limit, row.getConsumedUnits());
         row.setConsumedUnits(total);
         wallets.updateById(row);
+        return postGlobal(delta) || total > limit;
+    }
+
+    boolean postGlobal(long delta) {
+        if (delta == 0 || global.postActual(delta) == 0) {
+            return false;
+        }
+        return delta > 0 && globalOverdrawn();
     }
 
     public void lockAll(long project) {

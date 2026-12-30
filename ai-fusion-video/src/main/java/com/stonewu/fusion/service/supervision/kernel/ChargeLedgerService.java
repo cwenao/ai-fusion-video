@@ -103,10 +103,7 @@ public class ChargeLedgerService {
     }
 
     public void requireAvailable(ProjectBudgetEntity pool, Set<String> targets) {
-        if (pool.getConsumedUnits() > pool.getMaxComputeUnits()) {
-            throw new SupervisionException(409, "BUDGET_EXCEEDED", "实扣已超出项目预算，请先核账或提额",
-                    Map.of("consumedUnits", pool.getConsumedUnits(), "maxComputeUnits", pool.getMaxComputeUnits()));
-        }
+        budgets.requireSolvent(pool);
         var uncertain = ledger.selectList(Wrappers.<ChargeReservation>lambdaQuery()
                 .select(ChargeReservation::getTargetKey, ChargeReservation::getCoveredTargetsJson,
                         ChargeReservation::getAmountUpperBoundProven, ChargeReservation::getQuoteUpperBound)
@@ -137,11 +134,10 @@ public class ChargeLedgerService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void requireRepairBudget(long project, long shot) {
         lockDispatch();
-        pools.ensurePool(project);
-        var pool = pools.selectByProjectIdForUpdate(project);
-        requireAvailable(pool, Set.of("shotId:" + json.hash(shot)));
-        if (pool.getConsumedUnits() >= pool.getMaxComputeUnits()) {
-            throw new SupervisionException(409, "BUDGET_EXCEEDED", "请先补充项目预算", Map.of());
+        var account = account(project, budgets.resolve(project, null, List.of(shot)));
+        requireAvailable(account.pool(), Set.of("shotId:" + json.hash(shot)));
+        if (account.used() >= effectiveLimit(account)) {
+            throw EpisodeBudgets.exceeded();
         }
     }
 
@@ -177,6 +173,11 @@ public class ChargeLedgerService {
         }
         pools.ensurePool(project);
         return new Account(pools.selectByProjectIdForUpdate(project), null);
+    }
+
+    private long effectiveLimit(Account account) {
+        return account.bucket() == null ? account.limit() - budgets.allocated(account.pool().getProjectId())
+                : account.limit();
     }
 
     private void update(Account account, int total) {
@@ -246,7 +247,7 @@ public class ChargeLedgerService {
             throw frozen();
         }
         long total = (long) account.used() + quote - used;
-        if (total > account.limit() - (bucketId == null ? budgets.allocated(project) : 0)) {
+        if (total > effectiveLimit(account)) {
             throw epochs.suspend(project, run, "BUDGET_EXCEEDED", intent.actorId());
         }
         if (credit != null) {
@@ -465,7 +466,7 @@ public class ChargeLedgerService {
             }
             // 查单已入账的终态也允许管理员补签一次，不能再次修改预算。
             if (audit != null && row.getReviewedBy() == null) {
-                appendAudit(row, pool, pool.getConsumedUnits(), audit, actor);
+                appendAudit(row, account, account.used(), audit, actor);
                 row.setUpdatedAt(LocalDateTime.now());
                 ledger.updateById(row);
             }
@@ -482,12 +483,16 @@ public class ChargeLedgerService {
             throw SupervisionException.invalid("未发出的订单不能核销");
         }
         int total = Math.addExact(account.used() - row.getQuoteUpperBound(), bill.actualUnits());
-        if (account.bucket() == null && budgets.allocated(project) > 0) {
-            budgets.requireCapacity(pool, Math.subtractExact(pool.getMaxComputeUnits(), total - account.used()));
+        // 回调、单笔核账与时窗核账共享实扣入口，不再调用事前预占的限额检查。
+        if (account.bucket() == null) {
+            boolean globalExceeded = budgets.postGlobal((long) total - account.used());
+            row.setLateChargeExceeded(globalExceeded || total > effectiveLimit(account));
+            update(pool, total);
+        } else {
+            row.setLateChargeExceeded(budgets.postBucket(account.bucket(), total));
         }
-        row.setLateChargeExceeded(total > account.limit());
         if (audit != null) {
-            appendAudit(row, pool, total, audit, actor);
+            appendAudit(row, account, total, audit, actor);
         }
         row.setTerminalState(bill.terminalState());
         row.setStatus("SETTLED");
@@ -496,12 +501,11 @@ public class ChargeLedgerService {
         row.setBillingEvidenceHash(evidenceHash(row));
         row.setUpdatedAt(LocalDateTime.now());
         ledger.updateById(row);
-        update(account, total);
         pricing.observe(row);
         return row;
     }
 
-    private void appendAudit(ChargeReservation row, ProjectBudgetEntity pool, int total,
+    private void appendAudit(ChargeReservation row, Account account, int total,
                              Reconciliation audit, long actor) {
         var entry = new ChargeReconciliation();
         entry.setProjectId(row.getProjectId());
@@ -509,8 +513,8 @@ public class ChargeLedgerService {
         entry.setActorId(actor);
         entry.setCreatedAt(LocalDateTime.now());
         entry.setAuditJson(json.write(Map.of("previousStatus", row.getStatus(), "audit", audit,
-                "consumedUnits", total, "maxComputeUnits", pool.getMaxComputeUnits(),
-                "reason", total > pool.getMaxComputeUnits() ? "BUDGET_EXCEEDED" : "RECONCILED")));
+                "consumedUnits", total, "maxComputeUnits", effectiveLimit(account),
+                "reason", Boolean.TRUE.equals(row.getLateChargeExceeded()) ? "BUDGET_EXCEEDED" : "RECONCILED")));
         reconciliations.insert(entry);
         row.setAuditNote(audit.note());
         row.setEvidence(audit.evidence());

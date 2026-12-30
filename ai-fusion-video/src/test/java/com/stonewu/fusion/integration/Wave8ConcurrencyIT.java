@@ -1,5 +1,9 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.mapper.execution.ExecutionCoordinationMapper;
+import com.stonewu.fusion.mapper.supervision.phase3b.SeasonBatchRunMapper;
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
+import org.springframework.context.annotation.Import;
 import com.stonewu.fusion.service.supervision.phase3b.SeasonBatchDagAndCircuitBreakerService;
 import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService;
 import com.stonewu.fusion.service.supervision.phase2a.AnimaticAndTimelineService.*;
@@ -24,6 +28,7 @@ import java.util.concurrent.*;
 
 import static org.assertj.core.api.Assertions.*;
 
+@Import(Wave71aConcurrencyTest.Configuration.class)
 class Wave8ConcurrencyIT extends SupervisionWave72Support {
     @Autowired EpisodeBudgets wallets;
     @Autowired ChargeLedgerService charges;
@@ -113,5 +118,67 @@ class Wave8ConcurrencyIT extends SupervisionWave72Support {
                 .sceneNumber("S" + n).sceneHeading("山门").version(0).build();
         storyboardSceneMapper.insert(scene);
         return new Fixture(f.project(), ep.getId(), scene.getId(), f.board());
+    }
+
+    @Autowired Wave71aConcurrencyTest.DatabaseBarrier barrier;
+    @Autowired FleetService fleet;
+    @Autowired GlobalBudgetPolicyMapper global;
+
+    // 调拨尚未取得共享派单锁时，即便全局配置等待独占锁，已持共享锁的领活事务也能完成。
+    @Test
+    void queuedFleetConfigurationCannotDeadlockClaimAndRedistribution() throws Exception {
+        admin();
+        var dag = labelContext.getBean(SeasonBatchDagAndCircuitBreakerService.class);
+        var batch = dag.createAndStartBatch(f.project(), new SeasonBatchDagAndCircuitBreakerService.CreateBatchRequest(
+                "lock-order", "并发划拨", List.of(1, 2), 2, 100, "BALANCED_SHOWRUNNER", Map.of(), 20));
+        var limits = Map.of(1, 40, 2, 60);
+        var beforeDispatch = new CountDownLatch(1);
+        var beforeBatch = new CountDownLatch(1);
+        var configuring = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var redistribute = barrier.start(ExecutionCoordinationMapper.class, "lockGenerationDispatch", () -> {
+            beforeDispatch.countDown();
+            waitFor(resume);
+        }, () -> dag.redistribute(f.project(), batch.id(), limits));
+        waitFor(beforeDispatch, redistribute);
+        var claim = barrier.start(SeasonBatchRunMapper.class, "selectByIdForUpdate", () -> {
+            beforeBatch.countDown();
+            waitFor(configuring);
+        }, () -> dag.claimNextReadyNode(f.project(), batch.id(), "worker",
+                new ExecutionPrincipal(owner.getId(), null, null), run, 1L));
+        waitFor(beforeBatch, claim);
+        var configure = barrier.start(GlobalBudgetPolicyMapper.class, "beginConfiguration", configuring::countDown,
+                () -> SupervisionTestActor.as(owner.getId(), () -> {
+                    fleet.configure(new FleetService.Limit(50000));
+                    return true;
+                }));
+        try {
+            try {
+                assertThat(claim.get(10, TimeUnit.SECONDS).claimed()).isTrue();
+                assertThat(configure.get(10, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                resume.countDown();
+            }
+            assertThat(redistribute.get(10, TimeUnit.SECONDS)).isEqualTo(limits);
+            assertThat(global.selectById(1L).getCommittedUnits()).isEqualTo(global.committed());
+        } finally {
+            global.deleteById(1L);
+        }
+    }
+
+    private static void waitFor(CountDownLatch signal, Future<?> operation) throws Exception {
+        if (!signal.await(5, TimeUnit.SECONDS)) {
+            operation.get(2, TimeUnit.SECONDS);
+            fail("并发任务未经过预期的数据库锁");
+        }
+    }
+
+    private static void waitFor(CountDownLatch signal) {
+        try {
+            assertThat(signal.await(25, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
+        }
     }
 }

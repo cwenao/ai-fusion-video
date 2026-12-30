@@ -11,10 +11,10 @@ CREATE TABLE afv_episode_budget_bucket (
     consumed_units INT NOT NULL DEFAULT 0 COMMENT '已预占、冻结与实扣点数',
     PRIMARY KEY (id),
     UNIQUE KEY uk_episode_wallet (project_id, episode_number),
-    CHECK (allocated_units >= 0 AND consumed_units BETWEEN 0 AND allocated_units)
+    CHECK (allocated_units >= 0 AND consumed_units >= 0)
 ) ENGINE=InnoDB COMMENT='剧集预算子钱包';
 
 ALTER TABLE afv_charge_reservation ADD bucket_id BIGINT NULL COMMENT '原始扣款子钱包，空为项目公共额度';
 ALTER TABLE afv_compute_ledger ADD bucket_id BIGINT NULL COMMENT '入口预扣所在子钱包';
-ALTER TABLE afv_global_budget_policy ADD committed_units BIGINT NOT NULL DEFAULT 0 COMMENT '公共支出与集划拨合计';
+ALTER TABLE afv_global_budget_policy ADD committed_units BIGINT NOT NULL DEFAULT 0 COMMENT '公共支出及各集划拨与实际占用的较大值合计';
 UPDATE afv_global_budget_policy SET committed_units = (SELECT COALESCE(SUM(consumed_units), 0) FROM afv_project_budget);

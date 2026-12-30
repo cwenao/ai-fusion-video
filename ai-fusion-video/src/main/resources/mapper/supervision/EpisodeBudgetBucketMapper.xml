@@ -4,6 +4,11 @@
     <select id="allocated" resultType="long">
         SELECT COALESCE(SUM(allocated_units), 0) FROM afv_episode_budget_bucket WHERE project_id = #{project}
     </select>
+    <select id="overdrawn" resultType="boolean">
+        SELECT COALESCE(SUM(allocated_units), 0) > #{available}
+            OR COALESCE(MAX(consumed_units - allocated_units), 0) > 0
+        FROM afv_episode_budget_bucket WHERE project_id = #{project}
+    </select>
     <select id="spent" resultType="int">
         SELECT COALESCE(SUM(consumed_units), 0) FROM afv_episode_budget_bucket WHERE project_id = #{project}
     </select>

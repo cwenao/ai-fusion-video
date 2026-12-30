@@ -1,7 +1,7 @@
 {
   "schema": "work-contract.v1",
   "item": "item:244",
-  "revision": "afv-wave8b1-v2",
+  "revision": "afv-wave8b1-r1-v3",
   "domain": "engineering",
   "project": "ai-fusion-video",
   "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域，按 PR #55 前移自验器锁定合并树，修复异步回写授权恢复和功效文本直接写入遗漏，确保运镜字幕安全、首版对白可见和同目标里程碑换单防误签，并在隔离库验证十集预算守恒、租约、审批依赖、单次覆写、只读审计和异步听审。",
@@ -243,14 +243,14 @@
     {
       "id": "episode-budget",
       "verifier": "scripts/verify-ai-fusion-video run --all",
-      "expect": "热路径不锁全局单行，季集划拨守恒、超桶硬阻断、未知冻结",
+      "expect": "热路径不锁全局单行，季集划拨守恒、超桶硬阻断、未知冻结；已外发超额账单如实落账、后续派单与修复止损",
       "required": true,
       "read_only_cross_boundary": true
     },
     {
       "id": "parallel-episodes",
       "verifier": "scripts/verify-ai-fusion-video run --all",
-      "expect": "十线程跨集扣费、推进与审批预演并发无死锁",
+      "expect": "十线程跨集扣费、推进与审批预演并发无死锁；调拨、领活与全局配置三方竞争可完成",
       "required": true,
       "read_only_cross_boundary": true
     },
@@ -285,7 +285,7 @@
     {
       "id": "async-table-read",
       "verifier": "scripts/verify-ai-fusion-video run --all",
-      "expect": "听审提交小于 200ms，幂等、恢复授权和终态轮询",
+      "expect": "听审提交小于 200ms，幂等、恢复授权和终态轮询；听审 A→B→A 重渲并签收",
       "required": true,
       "read_only_cross_boundary": true
     }

@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import org.apache.ibatis.cache.CacheKey;
+import org.apache.ibatis.mapping.BoundSql;
 import com.stonewu.fusion.mapper.supervision.GlobalBudgetPolicyMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -71,6 +73,9 @@ class Wave71aConcurrencyTest extends Wave71aSupport {
     @Intercepts({
             @Signature(type = Executor.class, method = "query",
                     args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class}),
+            // MyBatis-Plus 预生成缓存键后直接调用六参入口，两个入口只触发同一线程的首个钩子。
+            @Signature(type = Executor.class, method = "query", args = {MappedStatement.class, Object.class,
+                    RowBounds.class, ResultHandler.class, CacheKey.class, BoundSql.class}),
             @Signature(type = Executor.class, method = "update", args = {MappedStatement.class, Object.class})
     })
     static class DatabaseBarrier implements Interceptor {

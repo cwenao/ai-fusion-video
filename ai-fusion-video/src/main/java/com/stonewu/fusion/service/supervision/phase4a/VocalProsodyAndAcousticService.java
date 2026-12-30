@@ -638,7 +638,20 @@ public class VocalProsodyAndAcousticService {
                     .eq(TimelineRenderJobEntity::getRenderKind, "TABLE_READ")
                     .eq(TimelineRenderJobEntity::getRequestDigest, key));
             if (existing != null) {
-                return existing;
+                if (Set.of("QUEUED", "RUNNING").contains(existing.getStatus())) {
+                    return existing;
+                }
+                if ("COMPLETED".equals(existing.getStatus())) {
+                    var current = sessionMapper.selectForUpdate(projectId, req.episodeId());
+                    if (current != null && existing.getOutputMediaId().equals(current.getRenderedAudioMediaId())) {
+                        return existing;
+                    }
+                }
+                // 已持有本集治理锁。保留历史结果，只在本次入队事务内让出唯一摘要。
+                jobs.update(null, Wrappers.<TimelineRenderJobEntity>lambdaUpdate()
+                        .eq(TimelineRenderJobEntity::getId, existing.getId())
+                        .eq(TimelineRenderJobEntity::getRequestDigest, key)
+                        .set(TimelineRenderJobEntity::getRequestDigest, null));
             }
             var created = TimelineRenderJobEntity.builder().projectId(projectId).renderKind("TABLE_READ")
                     .status("QUEUED").actorId(actor.userId()).requestJson(json.write(input)).requestDigest(key)

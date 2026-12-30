@@ -210,6 +210,7 @@ public class SeasonBatchDagAndCircuitBreakerService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<Integer, Integer> redistribute(long project, long batchId, Map<Integer, Integer> limits) {
+        var pool = wallets.lockProject(project);
         var batch = batchMapper.selectByIdForUpdate(batchId);
         if (batch == null || batch.getProjectId() != project) {
             throw SupervisionException.notFound("未找到整季批次");
@@ -222,7 +223,7 @@ public class SeasonBatchDagAndCircuitBreakerService {
         if (limits.values().stream().mapToLong(Integer::longValue).sum() > batch.getBudgetCapUnits()) {
             throw EpisodeBudgets.exceeded();
         }
-        wallets.allocate(project, limits);
+        wallets.allocateLocked(pool, limits);
         return limits;
     }
 
