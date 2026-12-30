@@ -1670,7 +1670,13 @@ class GenerationExecutionWiringIT {
                 remote.count.set(n);
                 if (remote.mode.equals("unknown") && !remote.complete.get()) { exchange.close(); return; }
                 if (remote.mode.equals("rejected") && !remote.complete.get()) { respond(exchange, 503, Map.of("error", Map.of("message", "video queue is full, please retry later"))); return; }
-                if (remote.mode.equals("async")) { respond(exchange, 200, Map.of("task_id", remote.id)); return; }
+                if (remote.mode.equals("async")) {
+                    // 同提示词的首尾帧、并行变体共用测试开关，各自收到独立云商任务号。
+                    String taskId = UUID.randomUUID().toString();
+                    REMOTES.put(taskId, remote);
+                    respond(exchange, 200, Map.of("task_id", taskId));
+                    return;
+                }
                 var output = JSON.createArrayNode();
                 for (int i = 0; i < (remote.mode.equals("partial") ? n - 1 : n); i++) output.addObject().put("b64_json", Base64.getEncoder().encodeToString(PNG));
                 respond(exchange, 200, Map.of("data", output));

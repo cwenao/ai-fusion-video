@@ -273,7 +273,13 @@ abstract class Wave71bSandbox extends SupervisionPhase5IntegrationSupport {
         var snapshot = mapper.createObjectNode().setAll(Map.of("snapshotDigest", frozen.required("snapshotDigest"),
                 "deliverySnapshotId", frozen.required("deliverySnapshotId")));
         assertThat(snapshot.required("snapshotDigest").asText()).hasSize(64);
-        assertThat(restPost(administrator, path + "/sign", snapshot).required("data")).isEqualTo(snapshot);
+        var signed = restPost(administrator, path + "/sign", snapshot).required("data");
+        var expected = mapper.createObjectNode();
+        expected.set("deliverySnapshotId", snapshot.required("deliverySnapshotId"));
+        expected.set("snapshotDigest", snapshot.required("snapshotDigest"));
+        expected.put("legalDisclaimer", "内部双签不替代法定广告审查");
+        expected.put("autoPublishEnabled", false);
+        assertThat(signed).isEqualTo(expected);
     }
 
     void sign(String project, JsonNode ticket) throws Exception {

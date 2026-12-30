@@ -10,6 +10,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -40,6 +41,8 @@ final class AgentStreamingProvider implements AutoCloseable {
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.createContext("/v1/chat/completions", exchange -> {
             requests.incrementAndGet();
+            // 每次原生请求一个编号，所有流式片段使用同一个编号。
+            String responseId = UUID.randomUUID().toString();
             JsonNode request = json.readTree(exchange.getRequestBody());
             if (!request.path("stream").asBoolean()) {
                 exchange.sendResponseHeaders(400, -1);
@@ -61,34 +64,34 @@ final class AgentStreamingProvider implements AutoCloseable {
             exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
             exchange.sendResponseHeaders(200, 0);
             try (var output = exchange.getResponseBody()) {
-                chunk(output, Map.of("reasoning_content", "检查输入并逐段组织回复。"), null);
+                chunk(output, responseId, Map.of("reasoning_content", "检查输入并逐段组织回复。"), null);
                 firstTextNanos = System.nanoTime();
-                chunk(output, Map.of("content", "首段已到达。\n\n"), null);
+                chunk(output, responseId, Map.of("content", "首段已到达。\n\n"), null);
                 if (gate && !release.await(15, TimeUnit.SECONDS)) throw new IOException("消费者未收到首段");
                 if (holdLastChild && !parent && childRequests.incrementAndGet() == 3
                         && !lastChildRelease.await(15, TimeUnit.SECONDS)) {
                     throw new IOException("最后一个子任务未结束验收等待");
                 }
                 if (toolName != null && !hasResult) {
-                    chunk(output, Map.of("tool_calls", List.of(Map.of("index", 0, "id", "write-1", "type", "function",
+                    chunk(output, responseId, Map.of("tool_calls", List.of(Map.of("index", 0, "id", "write-1", "type", "function",
                             "function", Map.of("name", toolName, "arguments", toolArguments)))), "tool_calls");
                 } else if (parent && !hasResult) {
                     int delegation = delegations.incrementAndGet();
                     for (int child = 0; child < children; child++) {
                         String callId = "delegate-" + (child + 1) + (delegation == 1 ? "" : "-batch-" + delegation);
-                        chunk(output, Map.of("tool_calls", List.of(Map.of("index", child, "id", callId, "type", "function",
+                        chunk(output, responseId, Map.of("tool_calls", List.of(Map.of("index", child, "id", callId, "type", "function",
                                 "function", Map.of("name", "episode_scene_writer", "arguments", "{\"scriptEpisodeId\":")))), null);
-                        chunk(output, Map.of("tool_calls", List.of(Map.of("index", child, "function", Map.of("arguments", "730001}")))), null);
+                        chunk(output, responseId, Map.of("tool_calls", List.of(Map.of("index", child, "function", Map.of("arguments", "730001}")))), null);
                     }
-                    chunk(output, Map.of(), "tool_calls");
+                    chunk(output, responseId, Map.of(), "tool_calls");
                 } else {
                     for (int i = 1; i <= chunks; i++) {
-                        chunk(output, Map.of("content", "第" + i + "段内容正在连续显示。\n\n"), null);
+                        chunk(output, responseId, Map.of("content", "第" + i + "段内容正在连续显示。\n\n"), null);
                         Thread.sleep(chunkDelayMs);
                     }
-                    chunk(output, Map.of(), "stop");
+                    chunk(output, responseId, Map.of(), "stop");
                 }
-                write(output, Map.of("id", "stream-test", "object", "chat.completion.chunk", "choices", List.of(),
+                write(output, Map.of("id", responseId, "object", "chat.completion.chunk", "choices", List.of(),
                         "usage", Map.of("prompt_tokens", 10, "completion_tokens", 20, "total_tokens", 30)));
                 output.write("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));
                 output.flush();
@@ -103,11 +106,11 @@ final class AgentStreamingProvider implements AutoCloseable {
 
     String url() { return "http://127.0.0.1:" + server.getAddress().getPort(); }
 
-    private void chunk(OutputStream output, Map<String, Object> delta, String finish) throws IOException {
+    private void chunk(OutputStream output, String responseId, Map<String, Object> delta, String finish) throws IOException {
         ObjectNode choice = json.createObjectNode().put("index", 0);
         choice.set("delta", json.valueToTree(delta));
         if (finish != null) choice.put("finish_reason", finish);
-        write(output, Map.of("id", "stream-test", "object", "chat.completion.chunk", "choices", List.of(choice)));
+        write(output, Map.of("id", responseId, "object", "chat.completion.chunk", "choices", List.of(choice)));
     }
 
     private void write(OutputStream output, Object value) throws IOException {

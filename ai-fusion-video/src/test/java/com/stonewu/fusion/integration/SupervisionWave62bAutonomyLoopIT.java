@@ -420,7 +420,12 @@ class SupervisionWave62bAutonomyLoopIT extends SupervisionPhase5IntegrationSuppo
                 .isEqualTo(MediaReference.of(success.getMediaId()));
         assertThat(storyboardItemMapper.selectById(second.getId()).getVersion()).isZero();
         assertThat(storyboardItemMapper.selectById(third.getId()).getVersion()).isZero();
-        assertThat(charges.recent(f.project(), null)).isEmpty();
+        // 本地修复不发视频生成订单，仅为真实复检按调用次数应计。
+        assertThat(charges.recent(f.project(), null)).hasSize(calls.get()).isNotEmpty().allSatisfy(row -> {
+            assertThat(row.getModality()).isEqualTo("VLM");
+            assertThat(row.getStatus()).isEqualTo(ChargeLedgerService.ACCRUED);
+            assertThat(row.getActualUnits()).isNull();
+        });
     }
 
     @ParameterizedTest
