@@ -151,7 +151,11 @@
         "ai-fusion-video/src/main/java/com/stonewu/fusion/controller/supervision/**",
         "ai-fusion-video/src/main/resources/mapper/supervision/phase3b/Season*",
         "ai-fusion-video/src/main/resources/db/migration/V1.1.4.4.34__wave8b2_season_orchestrator_and_facets.sql",
-        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8SeasonIT.java"
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8SeasonIT.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/ApprovalDependencyDigestService.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3b/ModelTierCapabilityRouterService.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SeasonAdmissionIT.java",
+        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/FormalAdmissionService.java"
       ],
       "assertions": {
         "mcp-schemas": "McpProjectToolSchemasTests",
@@ -163,6 +167,7 @@
         "season-lease": "Wave8SeasonIT#leases",
         "season-decisions": "Wave8SeasonIT#decisions",
         "season-facets": "Wave8SeasonIT#facets",
+        "season-real-admission": "SeasonAdmissionIT",
         "object-authorization": "ObjectAuthorizationIT"
       }
     }

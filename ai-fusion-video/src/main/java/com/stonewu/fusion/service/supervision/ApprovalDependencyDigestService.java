@@ -55,6 +55,7 @@ import com.stonewu.fusion.repository.resource.ResourceReadRepository;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.media.MediaReference;
+import com.stonewu.fusion.service.supervision.season.SeasonOutputs;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -69,6 +70,8 @@ import static com.stonewu.fusion.service.supervision.ApprovalScope.*;
 public class ApprovalDependencyDigestService {
     @Autowired
     private ResourceRevisionMapper revisions;
+    @Autowired
+    private SeasonOutputs seasonOutputs;
 
     private final CanvasJson json;
     private final TargetGovernanceService governance;
@@ -372,6 +375,10 @@ public class ApprovalDependencyDigestService {
     }
 
     private Evidence target(long project, String kind, long id, String run) {
+        return target(project, kind, id, run, null, null);
+    }
+
+    private Evidence target(long project, String kind, long id, String run, Long subject, JsonNode siblings) {
         var scope = ApprovalScope.of(kind);
         if (scope == SHOT_SIGNOFF) {
             return visual(project, ownedShot(project, id), scope);
@@ -428,9 +435,12 @@ public class ApprovalDependencyDigestService {
             var digests = new ArrayList<String>();
             int revision = header.version();
             for (var shot : items) {
-                var input = batchInput(project, shot, run, header);
+                var input = siblings == null ? batchInput(project, shot, run, header)
+                        : seasonOutputs.input(shot, subject, siblings);
                 // 每笔同批回填同时推进一次父资源空修订。其余修订仍须使原审批失效。
-                revision -= shot.getVersion() - input.getVersion();
+                if (siblings == null || input != shot && seasonOutputs.touchesEpisode(project, id, shot)) {
+                    revision -= shot.getVersion() - input.getVersion();
+                }
                 digests.add(visual(project, input, SHOT_SIGNOFF).dependencyDigest());
             }
             state.put("shots", digests);
@@ -452,10 +462,10 @@ public class ApprovalDependencyDigestService {
     }
 
     private Evidence decision(DecisionInboxEntity row, List<Long> ids) {
-        return decision(row, ids, null);
+        return decision(row, ids, null, null);
     }
 
-    private Evidence decision(DecisionInboxEntity row, List<Long> ids, String run) {
+    private Evidence decision(DecisionInboxEntity row, List<Long> ids, String run, Long subject) {
         long project = row.getProjectId();
         String kind = row.getTargetKind();
         if (row.getReviewRunId() != null && "TABLE_READ".equals(row.getCategory())) {
@@ -476,7 +486,8 @@ public class ApprovalDependencyDigestService {
                     || row.getId() != null && !row.getId().equals(manifest.getAnimaticDecisionId())) {
                 throw stale();
             }
-            var base = target(project, kind, row.getTargetId(), run);
+            var siblings = subject == null ? null : seasonOutputs.siblings(row, subject);
+            var base = target(project, kind, row.getTargetId(), run, subject, siblings);
             return evidence(EPISODE_CUT, project, manifest.getVersion(), List.of(base.dependencyDigest(),
                     manifest.getId(), fingerprint(project, manifest.getAnimaticMediaId()), manifest.getVideoClipsJson()));
         }
@@ -512,7 +523,11 @@ public class ApprovalDependencyDigestService {
     }
 
     public boolean current(DecisionInboxEntity row, List<Long> ids, String run) {
-        var live = decision(row, ids, run);
+        return current(row, ids, run, null);
+    }
+
+    public boolean current(DecisionInboxEntity row, List<Long> ids, String run, Long subject) {
+        var live = decision(row, ids, run, subject);
         return live.scope().name().equals(row.getApprovalScope()) && row.getEvidenceSnapshotJson() != null
                 && live.matches(row.getTargetVersion(), row.getDependencyDigest())
                 && json.hash(json.read(row.getEvidenceSnapshotJson(), JsonNode.class)).equals(row.getDependencyDigest());

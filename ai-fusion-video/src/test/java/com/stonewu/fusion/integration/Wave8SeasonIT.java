@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.entity.script.Script;
+import com.stonewu.fusion.entity.supervision.phase4a.VocalActingScoreEntity;
 import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardScene;
@@ -76,6 +77,7 @@ class Wave8SeasonIT extends SupervisionWave72Support {
     }
 
     private void material(int count, int size) throws Exception {
+        admin();
         clip = video(1);
         var picture = Files.createTempFile(tempDir, "tone-", ".png");
         writePng(picture, 320, 180, Color.BLUE);
@@ -106,6 +108,13 @@ class Wave8SeasonIT extends SupervisionWave72Support {
                         : mapper.valueToTree(Map.of("status", "SUCCEEDED", "terminal", true,
                         "mediaResourceIds", List.of(jobs.get(args.elements().next().asText()))));
                 case VIEW_AWARE_REF_PACK_COMPILE -> mapper.valueToTree(Map.of("refPack", Map.of("readinessPassed", true)));
+                case VOCAL_PROSODY_EMOTION_GATE -> mapper.valueToTree(Map.of("report", Map.of("gatePassed", true)));
+                case SHOT_TIER_CLASSIFY_AND_ROUTE -> {
+                    boolean local = !args.get("hasDialogue").asBoolean();
+                    yield mapper.valueToTree(Map.of("plan", Map.of("planVersion", 1, "shotTier", local ? "B_TRANSITION" : "A_CORE",
+                            "selectedGenerationMode", local ? "STATIC_25D_MOTION" : "FIRST_FRAME_I2V")));
+                }
+                case SHOT_B_TIER_25D_RENDER -> mapper.createObjectNode().put("renderedMediaId", clip);
                 case VIDEO_PROMPT_COMPILE -> mapper.valueToTree(Map.of("spec", Map.of("gatePassed", true)));
                 case PERFORMANCE_LIPSYNC_VERIFY -> mapper.valueToTree(Map.of("dialogueTrack", Map.of("gatePassed", true)));
                 case MEDIA_PRECHECK_RUN -> mapper.createObjectNode().put("passed", true);
@@ -127,6 +136,9 @@ class Wave8SeasonIT extends SupervisionWave72Support {
                 var item = shot(current, i, clip);
                 if (i == 1) {
                     item.setDialogue("出发");
+                    scores.insert(VocalActingScoreEntity.builder().projectId(f.project()).episodeId(current.episode())
+                            .shotId(item.getId()).prosodyGatePassed(1).sourceAudioMediaId(voice).dialogueText("出发")
+                            .emotionTag("SAD").build());
                 }
                 item.setFirstFramePrompt("山门远景");
                 item.setLastFramePrompt("山门开启");
@@ -197,6 +209,7 @@ class Wave8SeasonIT extends SupervisionWave72Support {
             var id = first.node().getId();
             assertThat(nodes.selectById(id).getHeartbeatAt()).isAfterOrEqualTo(first.node().getHeartbeatAt());
             nodes.update(Wrappers.<SeasonEpisodeDagNodeEntity>lambdaUpdate().eq(SeasonEpisodeDagNodeEntity::getId, id)
+                    .set(SeasonEpisodeDagNodeEntity::getFailureCount, null)
                     .set(SeasonEpisodeDagNodeEntity::getLeaseExpiresAt, LocalDateTime.now().minusMinutes(5)));
             assertThat(queue.renew(first)).isFalse();
             var second = queue.claim();
@@ -253,14 +266,17 @@ class Wave8SeasonIT extends SupervisionWave72Support {
         var first = emptyShot(f).getId();
         var next = emptyShot(f).getId();
         var current = dependencies.target(f.project(), "shot", first);
-        var scopes = List.of(Map.of("id", first.toString(), "targetVersion", current.targetVersion(),
+        var scopes = List.of(Map.of("id", Long.toString(Long.MAX_VALUE), "targetVersion", 0,
+                        "dependencyDigest", "0".repeat(64)),
+                Map.of("id", first.toString(), "targetVersion", current.targetVersion(),
                         "dependencyDigest", current.dependencyDigest()),
                 Map.of("id", next.toString(), "targetVersion", 0, "dependencyDigest", "0".repeat(64)));
         var review = Map.of("scopeIds", scopes, "targetKind", "shot", "category", "EPISODE_CUT",
                 "title", "镜头审阅", "requestId", UUID.randomUUID().toString());
         var submitted = rpc("decision_submit", review);
-        assertThat(submitted.at("/results/0/status").asText()).isEqualTo("PENDING");
-        assertThat(submitted.at("/results/1/status").asText()).isEqualTo("APPROVAL_EVIDENCE_STALE");
+        assertThat(submitted.at("/results/0/status").asText()).isIn("RESOURCE_DELETED", "RESOURCE_NOT_FOUND", "ACCESS_DENIED");
+        assertThat(submitted.at("/results/1/status").asText()).isEqualTo("PENDING");
+        assertThat(submitted.at("/results/2/status").asText()).isEqualTo("APPROVAL_EVIDENCE_STALE");
         assertThat(rpc("decision_submit", review).get("results")).isEqualTo(submitted.get("results"));
     }
 

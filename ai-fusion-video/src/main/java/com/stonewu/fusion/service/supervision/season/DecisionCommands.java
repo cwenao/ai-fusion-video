@@ -1,6 +1,8 @@
 package com.stonewu.fusion.service.supervision.season;
 
 import com.stonewu.fusion.security.SecurityUtils;
+import com.stonewu.fusion.common.BusinessException;
+import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.supervision.*;
 import com.stonewu.fusion.service.supervision.DecisionInboxService.DecideRequest;
 import com.stonewu.fusion.service.supervision.DecisionInboxService.SubmitDecisionRequest;
@@ -90,6 +92,12 @@ public class DecisionCommands {
             } catch (SupervisionException conflict) {
                 result.put("status", conflict.getErrorCode());
                 result.put("differences", conflict.getDetails());
+            } catch (CanvasException conflict) {
+                result.put("status", conflict.getErrorCode().name());
+                result.put("differences", conflict.getDetails());
+            } catch (BusinessException rejected) {
+                result.put("status", "ACTION_REJECTED");
+                result.put("code", rejected.getCode());
             }
             results.add(result);
         }

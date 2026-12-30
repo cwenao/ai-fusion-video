@@ -104,6 +104,7 @@ public class SeasonIntent {
                 blockers.add("请核对剧本关联及重复集号 " + number);
                 continue;
             }
+            blockers.addAll(provider.getObject().storyBlockers(project, request.scriptRef(), episode));
             var items = ownership.findProjectStoryboardItemsByEpisode(project, episode.getId());
             if (items.isEmpty()) {
                 blockers.add("请补充分镜，第 " + number + " 集");
@@ -116,7 +117,7 @@ public class SeasonIntent {
             shots += items.size();
             digests.put(number, json.hash(List.of(episode, items)));
             long estimate = items.stream().mapToLong(s -> costs.videoUnitCost() + 2L * costs.imageUnitCost()
-                    + (s.getDialogue() == null || s.getDialogue().isBlank() ? 0 : costs.audioQuoteUpperBound())).sum();
+                    + (s.getDialogue() == null || s.getDialogue().isBlank() ? 0 : 2L * costs.audioQuoteUpperBound())).sum();
             estimates.put(number, estimate);
             int allocation = request.cap() / episodes.size()
                     + (allocations.size() < request.cap() % episodes.size() ? 1 : 0);
