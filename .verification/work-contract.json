@@ -1,19 +1,15 @@
 {
   "schema": "work-contract.v1",
-  "item": "item:230",
-  "revision": "afv-wave1-v1",
+  "item": "item:244",
+  "revision": "afv-wave-s2f-v1",
   "domain": "engineering",
   "project": "ai-fusion-video",
   "goal": "只读验证交付合规、外发、计费防重和项目权限，拒绝架构退化",
   "scope": {
     "allow": [
-      "ai-fusion-video/src/test/java/com/stonewu/fusion/architecture/ArchitectureBoundaryTest.java",
-      "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave71aProtocolAndIntentLedgerIT.java",
-      "ai-fusion-video/mvnw",
       ".verification/**",
       "scripts/verify-ai-fusion-video",
-      "scripts/test-verify-ai-fusion-video.py",
-      ".github/workflows/ci-verify.yml"
+      "scripts/test-verify-ai-fusion-video.py"
     ],
     "deny": [
       "ai-fusion-video/src/main/**",
