@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticService;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import java.util.Objects;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -39,6 +40,7 @@ import java.util.concurrent.RejectedExecutionException;
 public class LocalRenderJobs {
     private final ThreadPoolTaskExecutor localRenderExecutor;
     private final TimelineRenderJobMapper timeline;
+    private final ObjectProvider<VocalProsodyAndAcousticService> readings;
     private final MasteredEpisodeJobMapper masters;
     private final ObjectProvider<AnimaticAndTimelineService> cuts;
     private final ObjectProvider<PerformanceSoundscapeMasteringService> mastering;
@@ -50,7 +52,15 @@ public class LocalRenderJobs {
 
     public record Input(CanvasActor actor, Integer version, AnimaticRenderRequest animatic,
                         DeliverySnapshotService.Ticket ticket, boolean portrait, boolean sync,
-                        ExecutionPrincipal principal, RenderAuthorization.Permit permit) {
+                        ExecutionPrincipal principal, RenderAuthorization.Permit permit, Reading reading) {
+        public Input(CanvasActor actor, Integer version, AnimaticRenderRequest animatic,
+                     DeliverySnapshotService.Ticket ticket, boolean portrait, boolean sync,
+                     ExecutionPrincipal principal, RenderAuthorization.Permit permit) {
+            this(actor, version, animatic, ticket, portrait, sync, principal, permit, null);
+        }
+    }
+
+    public record Reading(long episode, boolean video, int width, int height, String digest) {
     }
 
     public ExecutionPrincipal submittingPrincipal(long project, CanvasActor actor) {
@@ -78,7 +88,7 @@ public class LocalRenderJobs {
                 return new Status(id, kind, job.getStatus(), job.getMasteredVideoMediaId(), job.getErrorMessage(),
                         Integer.valueOf(1).equals(job.getQcPassed()));
             }
-        } else if (Set.of("ANIMATIC_2D", "ROUGH_CUT").contains(kind)) {
+        } else if (Set.of("ANIMATIC_2D", "ROUGH_CUT", "TABLE_READ").contains(kind)) {
             var job = timeline.selectOne(Wrappers.<TimelineRenderJobEntity>query().eq("project_id", project)
                     .eq("render_kind", kind).eq("id", id));
             if (job != null) {
@@ -136,6 +146,8 @@ public class LocalRenderJobs {
                 principals.require(c.project(), true);
                 if (c.master()) {
                     mastering.getObject().runMaster(c, input, master);
+                } else if ("TABLE_READ".equals(c.kind())) {
+                    readings.getObject().runTableRead(c, input);
                 } else {
                     cuts.getObject().runCut(c, input, cut.getManifestId());
                 }
@@ -156,7 +168,11 @@ public class LocalRenderJobs {
     }
 
     private <T> UpdateWrapper<T> failed(Claim c, String code) {
-        return c.<T>fence().set("status", "FAILED").set("error_message", code);
+        var failure = c.<T>fence().set("status", "FAILED").set("error_message", code);
+        if ("TABLE_READ".equals(c.kind())) {
+            failure.set("request_digest", null);
+        }
+        return failure;
     }
 
     public void completed(Claim c, int affected) {

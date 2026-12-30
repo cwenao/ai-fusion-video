@@ -20,6 +20,11 @@ final class RenderAwait {
                 row -> Set.of("FAILED", "COMPLETED").contains(row.status()));
     }
 
+    static void table(LocalRenderJobs jobs, long project, long id) {
+        var result = terminal(jobs, project, "TABLE_READ", id);
+        assertThat(result.status()).as("听审作业 %s 失败 %s", id, result.errorCode()).isEqualTo("COMPLETED");
+    }
+
     static MasteredEpisodeJobView complete(PerformanceSoundscapeMasteringService service, long project, long episode, long id) {
         var job = await().atMost(Duration.ofSeconds(240)).until(() -> service.listMasterJobs(project, episode)
                 .stream().filter(row -> row.id() == id).findFirst().orElseThrow(),

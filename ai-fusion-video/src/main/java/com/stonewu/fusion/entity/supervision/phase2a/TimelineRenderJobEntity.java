@@ -29,6 +29,7 @@ public class TimelineRenderJobEntity {
     private String timecodeMapJson;
     private String errorMessage;
     private String requestJson;
+    private String requestDigest;
     private LocalDateTime leaseUntil;
     private String renderAttemptId;
     private Long actorId;

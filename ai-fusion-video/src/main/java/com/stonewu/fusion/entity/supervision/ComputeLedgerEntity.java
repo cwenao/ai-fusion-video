@@ -19,6 +19,7 @@ public class ComputeLedgerEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long projectId;
+    private Long bucketId;
     private String runId;
     private String requestId;
     private String operationType;

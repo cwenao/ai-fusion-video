@@ -506,7 +506,7 @@ public class AgentWorkbenchAndWorldContinuityService {
         var compressedContext = boundContext(buildCompressedContext(projectId, stageCode, canonicalKey,
                 req.episodeNo(), tokenBudget), bytes, tokens);
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = leaseService.databaseTime();
         AgentWorkbenchSessionEntity entity = AgentWorkbenchSessionEntity.builder()
                 .projectId(projectId)
                 .runId(req.runId())
@@ -547,9 +547,6 @@ public class AgentWorkbenchAndWorldContinuityService {
         if (entity == null) {
             throw SupervisionException.notFound("工作台会话 #" + req.sessionId() + " 不存在");
         }
-        if (!"ACTIVE".equals(entity.getSessionStatus())) {
-            throw SupervisionException.invalid("工作台会话已结束，当前状态为 " + entity.getSessionStatus());
-        }
         if (!principals.require(projectId, true).key().equals(entity.getPrincipalKey())
                 || !holderId.equals(entity.getHolderId())) {
             throw new SupervisionException(409, "HOLDER_MISMATCH",
@@ -558,19 +555,32 @@ public class AgentWorkbenchAndWorldContinuityService {
         }
 
         boolean abort = Boolean.TRUE.equals(req.abort());
+        if (abort && "ABORTED".equals(entity.getSessionStatus())) {
+            return toSessionView(entity);
+        }
+        if (!"ACTIVE".equals(entity.getSessionStatus())) {
+            throw SupervisionException.invalid("工作台会话已结束，当前状态为 " + entity.getSessionStatus());
+        }
         if (!abort) {
+            if (!sessionMapper.live(entity.getId())) {
+                throw SupervisionException.notFound("工作台租约已失效");
+            }
             stageEvidence.verify(entity, ref, STAGE_GATES.get(entity.getStageCode()));
         }
 
         List<String> tokens = readStringList(entity.getLeaseTokensJson());
-        if (!tokens.isEmpty() && !tokens.equals(req.leaseTokens())) {
+        if (!tokens.isEmpty() && (!abort || req.leaseTokens() != null) && !tokens.equals(req.leaseTokens())) {
             throw new SupervisionException(409, "LEASE_CONFLICT", "请使用检出时的租约提交", Map.of());
         }
         for (String token : tokens) {
-            leaseService.release(projectId, token, holderId);
+            if (abort) {
+                leaseService.abort(projectId, token, holderId);
+            } else {
+                leaseService.release(projectId, token, holderId);
+            }
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = leaseService.databaseTime();
         entity.setSessionStatus(abort ? "ABORTED" : "COMMITTED");
         entity.setCommittedAt(now);
         entity.setUpdatedAt(now);

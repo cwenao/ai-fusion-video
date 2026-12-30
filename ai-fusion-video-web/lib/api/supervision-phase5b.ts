@@ -127,7 +127,7 @@ export const supervisionPhase5bApi = {
       headers: {
         Authorization: "Bearer " + session.accessToken,
         "Content-Type": "application/json",
-        "X-Fusion-Override-Token": token,
+        "X-Fusion-Override-Grant-Id": token,
       },
       body: JSON.stringify(body),
     });

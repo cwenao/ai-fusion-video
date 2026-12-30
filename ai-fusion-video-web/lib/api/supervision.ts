@@ -125,8 +125,8 @@ export interface DecisionView {
   decisionNote: string | null;
   decidedBy: number | null;
   decidedAt: string | null;
-  overrideToken: string | null;
-  overrideTokensByTarget?: Record<string, string>;
+  overrideGrantId: string | null;
+  overrideGrantIdsByTarget?: Record<string, string>;
   version: number;
   createTime: string;
   updateTime: string;

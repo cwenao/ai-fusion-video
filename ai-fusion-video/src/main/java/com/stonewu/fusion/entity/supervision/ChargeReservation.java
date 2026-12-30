@@ -13,6 +13,7 @@ public class ChargeReservation {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long projectId;
+    private Long bucketId;
     private String providerRequestId;
     private String rawUsageJson;
     private String currency;

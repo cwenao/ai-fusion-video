@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.stonewu.fusion.mapper.supervision.OverrideAuthorizationMapper">
+    <select id="databaseTime" resultType="java.time.LocalDateTime" flushCache="true" useCache="false">
+        SELECT CURRENT_TIMESTAMP(6)
+    </select>
+    <update id="consume">
+        UPDATE afv_override_authorization SET consumed_at = NOW(), remaining_uses = 0
+        WHERE id = #{id} AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP(6)
+          AND remaining_uses = 1 AND grant_mode = 'SINGLE_USE'
+    </update>
+</mapper>

@@ -1403,9 +1403,7 @@ public class AnimaticAndTimelineService {
                                                         boolean submitMilestoneLock, Long actorId) {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         return tx.execute(status -> {
-            if (submitMilestoneLock) {
-                charges.lockDispatch();
-            }
+            charges.lockDispatch();
             TimelineManifestEntity manifest = manifestMapper.selectForUpdateById(projectId, manifestId);
             if (manifest == null) {
                 throw SupervisionException.notFound("时间线清单不存在");
@@ -1427,8 +1425,6 @@ public class AnimaticAndTimelineService {
                 throw new DeliverySnapshotService.Stale();
             }
             job.setId(claim.id());
-            renders.completed(claim, renderJobMapper.update(job, claim.fence()));
-
             Long decisionId = manifest.getAnimaticDecisionId();
             if (submitMilestoneLock) {
                 String targetKind = manifest.getSceneId() != null
@@ -1468,6 +1464,7 @@ public class AnimaticAndTimelineService {
             manifestMapper.updateById(manifest);
 
             boolean approved = manifest.getAnimaticApproved() != null && manifest.getAnimaticApproved() == 1;
+            renders.completed(claim, renderJobMapper.update(job, claim.fence()));
             return new AnimaticRenderResult(
                     manifestId, job.getId(), animaticMediaId, round3(totalDurationSec),
                     clipCount, timecodeMap, decisionId, approved, manifest.getVersion(), "COMPLETED");

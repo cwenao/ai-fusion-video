@@ -133,8 +133,8 @@ class SupervisionPhase5UnifiedSynergyIT extends SupervisionPhase5IntegrationSupp
         assertThat(budgets.getBudgetStatus(f.project()).maxComputeUnits()).isEqualTo(max);
         assertThat(countEvents(f.project(), "DECISION_RESOLVED")).isZero();
 
-        assertThat(restPost(admin, paths.get(0), requests.get(0)).at("/data/overrideToken").asText())
-                .matches("ovr-[0-9a-f]{32}");
+        assertThat(restPost(admin, paths.get(0), requests.get(0)).at("/data/overrideGrantId").asText())
+                .matches("grant-[0-9a-f]{32}");
         restPost(jwt(owner), paths.get(1), requests.get(1));
         assertThat(governanceService.getSnapshot(f.project(), TargetKinds.SHOT, locked.getId()).state()).isEqualTo("DRAFT");
         restPost(admin, paths.get(2), requests.get(2));

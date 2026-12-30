@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { supervisionPhase3aApi } from "@/lib/api/supervision-phase3a";
 
-type RenderKind = "ANIMATIC_2D" | "ROUGH_CUT" | "MASTER";
+type RenderKind = "ANIMATIC_2D" | "ROUGH_CUT" | "MASTER" | "TABLE_READ";
 
 export function useRenderStatus(projectId: number) {
   const requests = useRef(new Set<AbortController>());

@@ -349,7 +349,7 @@ description: 编排融光项目从想法、梗概、叙事知情权图谱、整�
 | `fusion_vocal_acting_score_upsert` | 写 | 新增或更新可执行对白表演谱（情绪唤醒度、语速、气口、抢白接力模式）并重置门禁 |
 | `fusion_scene_acoustic_rig_upsert` | 写 | 新增或更新场次声学空间预设（混响干湿比、高/低通滤波与距离衰减） |
 | `fusion_vocal_prosody_emotion_gate` | 写 | 事务外真实解码 PCM 测算 RMS 与动态范围，拦截情绪能量错位台词 |
-| `fusion_table_read_render` | 写 | 事务外执行声学滤波与 -250ms 抢白叠音混音，渲染整集 Table Read 音轨与轻量预览 |
+| `fusion_table_read_render` | 写 | 提交听审混音和预览作业。使用返回的 `renderJobId` 和 `renderKind=TABLE_READ` 调用 `fusion_event_outbox_pull`，完成后用 `fusion_table_read_approve_or_get` 的 GET 读取会话版本，再发起听审 |
 | `fusion_table_read_approve_or_get` | 写 | 读取 Table Read 会话，签收请通过站内真人审批 |
 | `fusion_workbench_checkout` | 写 | 检出指定工序精简 MCP 工具白名单工作台、申请目标租约并聚合裁剪上下文包 |
 | `fusion_workbench_commit_stage` | 写 | 校验工序门禁核对单后提交或中止工作台会话并安全释放目标租约 |

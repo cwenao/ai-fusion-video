@@ -377,7 +377,7 @@ class SupervisionPhase4bCapabilitiesIT {
         JsonNode executed = restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4b/directives/execute",
                 Map.of("directiveCode", "dir-ep1-tight", "confirmBreakLocks", true, "propagateDirty", false));
         assertThat(executed.path("data").path("status").asText()).isEqualTo("EXECUTED");
-        assertThat(executed.path("data").path("batchOverrideToken").asText()).startsWith("bovr-");
+        assertThat(executed.path("data").path("batchOverrideGrantId").asText()).startsWith("directive-");
         assertThat(storyboardItemMapper.selectById(shot2.getId()).getDuration()).isEqualByComparingTo("3.50");
         long dirEventCount = eventOutboxMapper.selectCount(Wrappers.<EventOutboxEntity>lambdaQuery()
                 .eq(EventOutboxEntity::getProjectId, projectId)

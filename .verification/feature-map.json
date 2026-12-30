@@ -85,7 +85,11 @@
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/**",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8SubtitleIT.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8MilestoneIT.java",
-        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave71aProtocolAndIntentLedgerIT.java"
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave71aProtocolAndIntentLedgerIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8LeaseIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8DigestIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8GrantIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8TableReadIT.java"
       ],
       "assertions": {
         "signoff-snapshot-approval": "CrossProjectSignOffContractIT",
@@ -100,7 +104,11 @@
         "render-authority": "Wave8RenderAuthorityIT",
         "subtitle-render": "Wave8SubtitleIT",
         "milestone-supersede": "Wave8MilestoneIT",
-        "orca-supersede": "SupervisionWave71aProtocolAndIntentLedgerIT#signedOrcaReviewRequiresCurrentSystemAdminAndTheDeliveredEvidence"
+        "orca-supersede": "SupervisionWave71aProtocolAndIntentLedgerIT#signedOrcaReviewRequiresCurrentSystemAdminAndTheDeliveredEvidence",
+        "db-lease": "Wave8LeaseIT",
+        "scoped-digest": "Wave8DigestIT",
+        "override-grant": "Wave8GrantIT",
+        "async-table-read": "Wave8TableReadIT"
       }
     },
     {
@@ -109,7 +117,9 @@
       "paths": [
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/kernel/**",
         "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/supervision/BusinessIntent.java",
-        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave71aProtocolAndIntentLedgerIT.java"
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave71aProtocolAndIntentLedgerIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8BucketIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8ConcurrencyIT.java"
       ],
       "assertions": {
         "billing-freeze-readonly": "SupervisionWave71aProtocolAndIntentLedgerIT#unknownOutcomeFreezesBothLedgersAndNeverPostsTwice",
@@ -117,7 +127,9 @@
         "billing-dual": "Wave8BillingIT",
         "tts-voice": "Wave8VoiceIT",
         "frame-contract": "Wave8FrameTests",
-        "cjk-check": "CjkFontTests"
+        "cjk-check": "CjkFontTests",
+        "episode-budget": "Wave8BucketIT",
+        "parallel-episodes": "Wave8ConcurrencyIT"
       }
     },
     {
@@ -126,12 +138,14 @@
       "paths": [
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/**",
         "ai-fusion-video/src/main/java/com/stonewu/fusion/controller/project/**",
-        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/ObjectAuthorizationIT.java"
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/ObjectAuthorizationIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave8AuditIT.java"
       ],
       "assertions": {
         "mcp-schemas": "McpProjectToolSchemasTests",
         "mcp-skill-sync": "McpSkillRegistrySyncTest",
         "mcp-auth": "McpProjectCredentialsTests",
+        "mcp-audit": "Wave8AuditIT",
         "object-authorization": "ObjectAuthorizationIT"
       }
     }

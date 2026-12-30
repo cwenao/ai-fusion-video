@@ -66,10 +66,14 @@ class McpHandoverService {
 
     // 角色来自服务端工作台，并且必须覆盖交接的实际目标。请求中的 role 不能授予权限。
     private boolean role(ProjectGrant grant, String role, String task, Long run) {
+        var live = workbenches.liveIds(grant.projectId(), grant.principal().key());
+        if (live.isEmpty()) {
+            return false;
+        }
         var sessions = workbenches.selectList(Wrappers.<AgentWorkbenchSessionEntity>lambdaQuery()
                 .eq(AgentWorkbenchSessionEntity::getProjectId, grant.projectId())
                 .eq(AgentWorkbenchSessionEntity::getPrincipalKey, grant.principal().key())
-                .eq(AgentWorkbenchSessionEntity::getSessionStatus, "ACTIVE")
+                .in(AgentWorkbenchSessionEntity::getId, live)
                 .eq(AgentWorkbenchSessionEntity::getStageCode, STAGES.get(role))
                 .and(q -> q.isNull(AgentWorkbenchSessionEntity::getRunId).or()
                         .eq(AgentWorkbenchSessionEntity::getRunId, run)));

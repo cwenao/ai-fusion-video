@@ -12,6 +12,7 @@ public class GlobalBudgetPolicy {
     @TableId(type = IdType.INPUT)
     private Long id;
     private Long maxUnits;
+    private Long committedUnits;
     private Long updatedBy;
     private LocalDateTime updatedAt;
 }

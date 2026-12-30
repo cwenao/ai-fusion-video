@@ -1,10 +1,10 @@
 {
   "schema": "work-contract.v1",
   "item": "item:244",
-  "revision": "afv-wave8a3-r1-v1",
+  "revision": "afv-wave8b1-v2",
   "domain": "engineering",
   "project": "ai-fusion-video",
-  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域，按 PR #55 前移自验器锁定合并树，修复异步回写授权恢复和功效文本直接写入遗漏，确保运镜字幕安全、首版对白可见和同目标里程碑换单防误签",
+  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域，按 PR #55 前移自验器锁定合并树，修复异步回写授权恢复和功效文本直接写入遗漏，确保运镜字幕安全、首版对白可见和同目标里程碑换单防误签，并在隔离库验证十集预算守恒、租约、审批依赖、单次覆写、只读审计和异步听审。",
   "scope": {
     "allow": [
       ".verification/**",
@@ -32,7 +32,21 @@
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/DecisionInboxService.java",
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/OrcaApprovalBridge.java",
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3a/Phase3aMediaSignalHelper.java",
-      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3a/RenderSegmentCache.java"
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3a/RenderSegmentCache.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/**",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/generation/**",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/**",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/production/**",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/entity/**",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/mapper/**",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/config/AsyncConfig.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/controller/**",
+      "ai-fusion-video/src/main/resources/mapper/**",
+      "ai-fusion-video/src/main/resources/application.yaml",
+      "ai-fusion-video/src/main/resources/db/migration/V1.1.4.4.33__wave8b1_*.sql",
+      "dev-docs/3-completed/20261230-并发预算与异步听审/**",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/media/importing/MediaImportWorker.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/media/preview/MediaPreviewWorker.java"
     ],
     "deny": [
       ".github/workflows/docker-publish.yml",
@@ -225,6 +239,55 @@
       "expect": "听审和预演刷新后已送达的旧卡片回签返回审批证据过期，最新卡片按授权签收",
       "required": true,
       "read_only_cross_boundary": true
+    },
+    {
+      "id": "episode-budget",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "热路径不锁全局单行，季集划拨守恒、超桶硬阻断、未知冻结",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "parallel-episodes",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "十线程跨集扣费、推进与审批预演并发无死锁",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "db-lease",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "数据库时钟即时过租且原主可幂等退出",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "scoped-digest",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "首集修改不使其他集待签与已冻结证据失效",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "override-grant",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "服务端单次覆盖授权绑定主体，无明文且并发重放被拒",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "mcp-audit",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "读视图提供 providerRequestId、billingEvidenceHash、storageCode，禁止凭据和签名串",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "async-table-read",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "听审提交小于 200ms，幂等、恢复授权和终态轮询",
+      "required": true,
+      "read_only_cross_boundary": true
     }
   ],
   "delivery": {
@@ -252,6 +315,7 @@
     "禁止生产写入、推送和部署",
     "禁止删除生产源码，8A.1 新增物理表为零，8A.2 仅允许新增 afv_render_segment_cache，既有 213 工具与 enc:v1: 兼容",
     "审批人由服务端认证，禁止代签，独立复签和 GB45438 不可降级",
-    "R1 仅修复授权持久化及文本升域，不新增表、不修改合规签署门禁与架构白名单，保留 PR #55 自验器与锁树约束"
+    "R1 仅修复授权持久化及文本升域，不新增表、不修改合规签署门禁与架构白名单，保留 PR #55 自验器与锁树约束",
+    "8B.1 最多新增一张分桶表，禁止新增顶层工具、删除生产文件和修改架构白名单。"
   ]
 }

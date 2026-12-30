@@ -1,5 +1,7 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.kernel.EpisodeBudgets;
+import java.util.TreeMap;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import com.stonewu.fusion.service.supervision.kernel.RunEpochService;
 import java.util.Objects;
@@ -91,6 +93,8 @@ public class SeasonBatchDagAndCircuitBreakerService {
     private RunEpochService epochs;
     @Autowired
     private ChargeLedgerService charges;
+    @Autowired
+    private EpisodeBudgets wallets;
 
     private final SeasonBatchRunMapper batchMapper;
     private final SeasonEpisodeDagNodeMapper nodeMapper;
@@ -202,6 +206,24 @@ public class SeasonBatchDagAndCircuitBreakerService {
             String autonomyProfileMode,
             Map<String, List<Long>> episodeSharedAssetIds,
             Integer estimatedUnitsPerVideoStage) {
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Map<Integer, Integer> redistribute(long project, long batchId, Map<Integer, Integer> limits) {
+        var batch = batchMapper.selectByIdForUpdate(batchId);
+        if (batch == null || batch.getProjectId() != project) {
+            throw SupervisionException.notFound("未找到整季批次");
+        }
+        if (!"RUNNING".equals(batch.getStatus()) || batch.getBudgetCapUnits() == null
+                || batch.getBudgetCapUnits() <= 0 || !limits.keySet().equals(Set.copyOf(parseIntList(batch.getEpisodeNumbersJson())))
+                || limits.values().stream().anyMatch(n -> n == null || n < 0)) {
+            throw SupervisionException.invalid("请为运行中批次的每一集填写非负额度");
+        }
+        if (limits.values().stream().mapToLong(Integer::longValue).sum() > batch.getBudgetCapUnits()) {
+            throw EpisodeBudgets.exceeded();
+        }
+        wallets.allocate(project, limits);
+        return limits;
     }
 
     public record DagNodeView(
@@ -477,6 +499,18 @@ public class SeasonBatchDagAndCircuitBreakerService {
         }
 
         LocalDateTime now = LocalDateTime.now();
+        if (req.budgetCapUnits() != null && req.budgetCapUnits() < 0) {
+            throw SupervisionException.invalid("整季预算不能为负数");
+        }
+        if (req.budgetCapUnits() != null && req.budgetCapUnits() > 0) {
+            var allocations = new TreeMap<Integer, Integer>();
+            int each = req.budgetCapUnits() / episodes.size();
+            int remainder = req.budgetCapUnits() % episodes.size();
+            for (var episode : episodes) {
+                allocations.put(episode, each + (remainder-- > 0 ? 1 : 0));
+            }
+            wallets.allocate(projectId, allocations);
+        }
         SeasonBatchRunEntity batch = SeasonBatchRunEntity.builder()
                 .projectId(projectId)
                 .batchCode(batchCode)
@@ -597,8 +631,8 @@ public class SeasonBatchDagAndCircuitBreakerService {
     public ClaimNodeResult renew(long project, long batchId, long nodeId, ExecutionPrincipal principal,
                                  CompleteNodeRequest proof, String roleQueue) {
         charges.lockDispatch();
-        lockRun(project, proof.linkedRunId(), proof.runEpoch());
         var batch = batchMapper.selectByIdForUpdate(batchId);
+        lockRun(project, proof.linkedRunId(), proof.runEpoch());
         if (batch == null || batch.getProjectId() != project || proof.leaseEpoch() == null) {
             throw RunEpochService.stale();
         }
@@ -645,12 +679,12 @@ public class SeasonBatchDagAndCircuitBreakerService {
                                               ExecutionPrincipal principal, Long runId, Long expectedEpoch,
                                               String roleQueue) {
         charges.lockDispatch();
-        lockRun(projectId, runId, expectedEpoch);
         if (workerId == null || workerId.isBlank()) {
             throw SupervisionException.invalid("workerId 不能为空");
         }
         String trimmedWorker = workerId.trim();
         SeasonBatchRunEntity batch = batchMapper.selectByIdForUpdate(batchId);
+        lockRun(projectId, runId, expectedEpoch);
         if (batch == null) {
             throw SupervisionException.notFound("整季批次 #" + batchId + " 不存在");
         }
@@ -746,9 +780,8 @@ public class SeasonBatchDagAndCircuitBreakerService {
             ownershipHelper.requireOwnedProductionRun(projectId, req.linkedRunId());
         }
 
-        lockRun(projectId, req.linkedRunId(), req.runEpoch());
-        // 已锁定运行，再锁批次和节点
         SeasonBatchRunEntity batch = batchMapper.selectByIdForUpdate(batchId);
+        lockRun(projectId, req.linkedRunId(), req.runEpoch());
         if (batch == null) {
             throw SupervisionException.notFound("整季批次 #" + batchId + " 不存在");
         }

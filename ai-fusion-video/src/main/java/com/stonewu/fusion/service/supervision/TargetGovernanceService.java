@@ -402,8 +402,10 @@ public class TargetGovernanceService {
         String normalized = TargetKinds.normalize(targetKind);
         String mode = "UNLOCK".equalsIgnoreCase(grantMode) ? "UNLOCK" : "SINGLE_USE";
         // 授权表时间列精度为秒，向下截断避免数据库舍入延长有效期。
-        LocalDateTime now = LocalDateTime.now().withNano(0);
-        String sharedToken = "ovr-" + UUID.randomUUID().toString().replace("-", "");
+        LocalDateTime now = overrideMapper.databaseTime().withNano(0);
+        // 决议编号的公开引用没有持有者权限，真正的写许可由服务端主体、动作和版本共同决定。
+        String grantId = "grant-" + (decisionId == null ? UUID.randomUUID().toString().replace("-", "")
+                : json.hash(List.of(projectId, decisionId)).substring(0, 32));
         List<TargetKey> targets = targetIds.stream().map(id -> new TargetKey(normalized, id)).distinct().toList();
         if ("UNLOCK".equals(mode) || decisionId != null) {
             lockTargetsForUpdate(projectId, targets);
@@ -415,7 +417,7 @@ public class TargetGovernanceService {
         for (TargetKey target : targets) {
             Long targetId = target.targetId();
             OverrideAuthorizationEntity auth = OverrideAuthorizationEntity.builder()
-                    .authToken(json.hash(sharedToken))
+                    .authToken(json.hash(grantId))
                     .projectId(projectId)
                     .decisionId(decisionId)
                     .targetKind(normalized)
@@ -432,7 +434,7 @@ public class TargetGovernanceService {
                     .createTime(now)
                     .build();
             overrideMapper.insert(auth);
-            auth.setAuthToken(sharedToken);
+            auth.setAuthToken(grantId);
             created.add(auth);
             audit.append(projectId, auth.getId(), "ISSUE_" + mode, grantedBy, auth.getLockVersion());
 
@@ -517,20 +519,17 @@ public class TargetGovernanceService {
     }
 
     public void requireActionApproval(Long project, TargetKey key, boolean consume, String message, String action) {
-        String token = SupervisionRequestContext.current().overrideToken();
-        if (token == null || !token.matches("ovr-[0-9a-f]{32}")) {
+        String grantId = SupervisionRequestContext.current().overrideToken();
+        if (grantId == null || !grantId.matches("grant-[0-9a-f]{32}")) {
             throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", message, Map.of());
         }
-        var now = LocalDateTime.now();
         var auth = overrideMapper.selectOne(Wrappers.<OverrideAuthorizationEntity>lambdaQuery()
                 .eq(OverrideAuthorizationEntity::getProjectId, project)
                 .eq(OverrideAuthorizationEntity::getTargetKind, key.targetKind())
                 .eq(OverrideAuthorizationEntity::getTargetId, key.targetId())
-                .eq(OverrideAuthorizationEntity::getAuthToken, json.hash(token))
+                .eq(OverrideAuthorizationEntity::getAuthToken, json.hash(grantId))
                 .eq(OverrideAuthorizationEntity::getGrantMode, "SINGLE_USE")
-                .isNotNull(OverrideAuthorizationEntity::getGrantedBy)
-                .gt(OverrideAuthorizationEntity::getExpiresAt, now)
-                .eq(OverrideAuthorizationEntity::getRemainingUses, 1));
+                .isNotNull(OverrideAuthorizationEntity::getGrantedBy));
         if (auth == null) {
             throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", message, Map.of());
         }
@@ -538,13 +537,8 @@ public class TargetGovernanceService {
         if (consume && !TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("覆写必须与目标一起提交");
         }
-        if (consume && overrideMapper.update(null, Wrappers.<OverrideAuthorizationEntity>lambdaUpdate()
-                .eq(OverrideAuthorizationEntity::getId, auth.getId())
-                .eq(OverrideAuthorizationEntity::getRemainingUses, 1)
-                .gt(OverrideAuthorizationEntity::getExpiresAt, LocalDateTime.now())
-                .set(OverrideAuthorizationEntity::getRemainingUses, 0)
-                .set(OverrideAuthorizationEntity::getConsumedAt, now)) != 1) {
-            throw new SupervisionException(403, "HUMAN_APPROVAL_REQUIRED", message, Map.of());
+        if (consume && overrideMapper.consume(auth.getId()) != 1) {
+            throw spent();
         }
         if (consume) {
             audit.append(project, auth.getId(), "CONSUME_" + action, auth.getApproverPrincipal(), auth.getLockVersion());
@@ -569,6 +563,9 @@ public class TargetGovernanceService {
             var caller = renderCaller == null ? principals.require(project, true) : renderCaller;
             SupervisionApproval.requireManager(caller.userId() == grant.getApproverPrincipal()
                     && principals.canForceRelease(project, caller));
+        }
+        requireUnused(grant);
+        if (grant.getDecisionId() != null) {
             int approvedInput = previousVersion == null
                     ? dependencies.target(project, grant.getTargetKind(), grant.getTargetId()).targetVersion()
                     : previousVersion;
@@ -612,15 +609,22 @@ public class TargetGovernanceService {
 
     private OverrideAuthorizationEntity validateGrant(OverrideAuthorizationEntity auth, String targetKind,
             Long targetId, String state, Integer previousVersion, ExecutionPrincipal renderCaller) {
-        LocalDateTime now = LocalDateTime.now();
-        if (auth == null
-                || auth.getExpiresAt() == null || !auth.getExpiresAt().isAfter(now)
-                || auth.getRemainingUses() == null
-                || auth.getRemainingUses() <= 0) {
-            throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
+        if (auth == null) {
+            throw new SupervisionException(403, "ACCESS_DENIED", "覆写授权与目标不匹配", Map.of());
         }
         verifyBinding(auth, "TARGET_WRITE", previousVersion, renderCaller);
         return auth;
+    }
+
+    private void requireUnused(OverrideAuthorizationEntity auth) {
+        if (auth.getConsumedAt() != null || !Integer.valueOf(1).equals(auth.getRemainingUses())
+                || !auth.getExpiresAt().isAfter(overrideMapper.databaseTime())) {
+            throw spent();
+        }
+    }
+
+    private SupervisionException spent() {
+        return new SupervisionException(409, "LOCKED_OVERWRITE_FORBIDDEN", "覆写授权已使用或过期，请重新申请", Map.of());
     }
 
     /** 渲染前后的保护态。管理员只可覆盖开始时已知的锁，不能越过渲染中新签收的版本。 */
@@ -682,17 +686,8 @@ public class TargetGovernanceService {
 
     private void consumeValidatedGrant(Long projectId, String targetKind, Long targetId,
                                        String state, OverrideAuthorizationEntity auth) {
-        LocalDateTime now = LocalDateTime.now();
-        int nextUses = auth.getRemainingUses() - 1;
-        int updated = overrideMapper.update(null,
-                Wrappers.<OverrideAuthorizationEntity>lambdaUpdate()
-                        .eq(OverrideAuthorizationEntity::getId, auth.getId())
-                        .eq(OverrideAuthorizationEntity::getRemainingUses, auth.getRemainingUses())
-                        .gt(OverrideAuthorizationEntity::getExpiresAt, LocalDateTime.now())
-                        .set(OverrideAuthorizationEntity::getRemainingUses, nextUses)
-                        .set(OverrideAuthorizationEntity::getConsumedAt, now));
-        if (updated == 0) {
-            throw SupervisionException.lockedOverwrite(targetKind, targetId, state);
+        if (overrideMapper.consume(auth.getId()) != 1) {
+            throw spent();
         }
         audit.append(projectId, auth.getId(), "CONSUME_TARGET_WRITE", auth.getApproverPrincipal(), auth.getLockVersion());
     }

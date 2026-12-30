@@ -1,6 +1,44 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.stonewu.fusion.mapper.supervision.ChargeReservationMapper">
+    <!-- 仅投影云商原生编号、证据指纹与托管后端，从不选取原始回执、对象路径或下载地址。 -->
+    <sql id="auditFields">
+        CASE WHEN c.provider_request_id REGEXP '^[A-Za-z0-9._:-]{1,191}$'
+             AND c.provider_request_id NOT REGEXP '^(sk-|ak-|AKIA|Bearer|secret|accesskey|api[_-]?key|enc:)'
+             THEN c.provider_request_id END AS providerRequestId,
+        CASE WHEN c.billing_evidence_hash REGEXP '^[a-f0-9]{64}$'
+             THEN c.billing_evidence_hash END AS billingEvidenceHash,
+        c.status AS settlementState,
+        (SELECT b.backend FROM afv_generation_snapshot_projection p
+           JOIN afv_media_resource r ON r.project_id = p.project_id
+             AND JSON_CONTAINS(p.artifact_media_ids_json, JSON_QUOTE(r.id))
+           JOIN afv_media_blob b ON b.id = r.blob_id AND b.resource_id = r.id
+           WHERE p.project_id = c.project_id AND p.job_id = c.submission_key
+             AND p.source IN ('AUDIO','REMOTE') AND b.backend IN ('local','s3')
+           ORDER BY p.id, r.id LIMIT 1) AS storageCode
+    </sql>
+    <select id="storage" resultType="string">
+        SELECT b.backend FROM afv_media_resource r JOIN afv_media_blob b ON b.id = r.blob_id AND b.resource_id = r.id
+        WHERE r.project_id = #{project} AND r.id = #{media} AND b.backend IN ('local','s3')
+    </select>
+    <select id="audit" resultType="map">
+        SELECT c.submission_key AS jobId, <include refid="auditFields"/>
+        FROM afv_charge_reservation c
+        WHERE c.project_id = #{project}
+        <choose>
+            <when test="job != null">AND c.submission_key = #{job}</when>
+            <otherwise>
+                AND EXISTS (SELECT 1 FROM afv_generation_snapshot_projection p
+                  WHERE p.project_id = c.project_id AND p.job_id = c.submission_key
+                    AND p.source IN ('AUDIO','REMOTE')
+                    <choose>
+                        <when test="run != null">AND p.agent_run_id = #{run}</when>
+                        <otherwise>AND JSON_CONTAINS(p.artifact_media_ids_json, JSON_QUOTE(#{media}))</otherwise>
+                    </choose>)
+            </otherwise>
+        </choose>
+        ORDER BY c.id
+    </select>
     <select id="recent" resultType="com.stonewu.fusion.entity.supervision.ChargeReservation">
         SELECT * FROM afv_charge_reservation
         WHERE project_id = #{project}

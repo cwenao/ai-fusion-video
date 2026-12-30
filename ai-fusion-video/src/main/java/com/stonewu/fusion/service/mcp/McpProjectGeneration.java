@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.mapper.supervision.ChargeReservationMapper;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.service.supervision.ComplianceLexicon;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
@@ -65,6 +66,9 @@ import static com.stonewu.fusion.service.mcp.McpProjectValues.ids;
 @Component
 @ConditionalOnProperty(name = "app.project-mcp.enabled", havingValue = "true")
 class McpProjectGeneration {
+    @Autowired
+    private ChargeReservationMapper auditRows;
+
     @Autowired
     private ComplianceLexicon lexicon;
 
@@ -184,8 +188,7 @@ class McpProjectGeneration {
                 return tx.execute(status -> {
                     charges.lockDispatch();
                     dispatchGuard.requireOpen();
-                    budgets.ensurePool(project);
-                    budgets.selectByProjectIdForUpdate(project);
+                    charges.lockShotBudget(project, run, shotId);
                     paid.verifyRun(project, run, epoch);
                     leaseService.requireWriteAllowed(project, TargetKinds.SHOT, shotId, args.path("holderId").asText(null));
                     var shot = purpose == ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT
@@ -233,8 +236,7 @@ class McpProjectGeneration {
                 // 入队、预算和一次性授权一并回滚后，再在同一代次持久化停机裁决。
                 throw tx.execute(status -> {
                     charges.lockDispatch();
-                    budgets.ensurePool(project);
-                    budgets.selectByProjectIdForUpdate(project);
+                    charges.lockShotBudget(project, run, shotId);
                     return epochs.suspend(project, epochs.lock(project, run, epoch),
                             hold.getErrorCode(), grant.actor().userId());
                 });
@@ -360,8 +362,9 @@ class McpProjectGeneration {
             for (long targetId : scope.targetIds()) {
                 targets.add(targetKind + "Id:" + json.hash(targetId));
             }
-            budgetService.checkAndConsume(grant.projectId(), opType, scope.targetIds().size(), runId,
-                    rawRequestId, grant.actor().userId(), targets);
+            budgetService.consume(grant.projectId(), opType, scope.targetIds().size(), runId,
+                    rawRequestId, grant.actor().userId(), targets, scope.productionRunId(),
+                    scope.pipeline() == ProjectMediaPipeline.ASSET ? List.of() : scope.targetIds());
         } catch (SupervisionException failure) {
             if (scope.productionRunId() != null && "BUDGET_EXCEEDED".equals(failure.getErrorCode())
                     && failure.getDetails().containsKey("decisionId")) {
@@ -404,6 +407,7 @@ class McpProjectGeneration {
                 data.putArray("mediaResourceIds").add(MediaReference.id(images.selectById(job.itemId()).getImageUrl()));
             }
         }
+        data.setAll(json.object(auditRows.audit(grant.projectId(), id, null, null).getFirst()));
         return data;
     }
 
@@ -497,6 +501,12 @@ class McpProjectGeneration {
         if (status.isTerminal()) {
             output.set("mediaResourceIds", json.object(Map.of("ids",
                     snapshots.artifacts(scope.projectId(), run.getRunId()))).required("ids"));
+        }
+        var entries = auditRows.audit(scope.projectId(), null, run.getRunId(), null);
+        if (entries.size() == 1) {
+            output.setAll(json.object(entries.getFirst()));
+        } else if (!entries.isEmpty()) {
+            output.set("charges", json.object(Map.of("entries", entries)).get("entries"));
         }
         if (scope.sceneId() != null) {
             output.put("sceneId", scope.sceneId().toString());

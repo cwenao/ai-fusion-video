@@ -517,13 +517,16 @@ public class PaidDispatchService {
         Long epoch = binding.hasNonNull("runEpoch") ? binding.get("runEpoch").asLong() : null;
         String target = "prompt:" + json.hash(binding.path("prompt"));
         var covered = new HashSet<String>();
+        var shots = new ArrayList<Long>();
         for (var plan : binding.path("plans")) {
+            shots.add(plan.required("shotId").asLong());
             covered.add("shotId:" + json.hash(plan.required("shotId").asLong()));
         }
         for (String field : List.of("shotId", "guideShotId", "assetItemId", "guideAssetItemId", "productionShots")) {
             if (binding.hasNonNull(field)) {
                 target = field + ":" + json.hash(binding.get(field));
                 if ("guideShotId".equals(field) || "shotId".equals(field)) {
+                    shots.add(binding.get(field).asLong());
                     target = "shotId:" + json.hash(binding.get(field).asLong());
                 } else if ("guideAssetItemId".equals(field) || "assetItemId".equals(field)) {
                     target = "assetItemId:" + json.hash(binding.get(field).asLong());
@@ -552,7 +555,7 @@ public class PaidDispatchService {
         }
         var quote = pricing.quote(submission.model(), submission.kind().name(), timed ? "second" : "item", unit, quantity);
         var intent = new ChargeLedgerService.Intent(submission.projectId(), runId, epoch, job.id(), target,
-                submission.kind().name(), quote.upperBound(), submission.userId(), quote);
+                submission.kind().name(), quote.upperBound(), submission.userId(), quote, shots);
         if (begin) {
             charges.reserveAndBegin(intent, binding.path("prepaidRun").textValue(), covered);
         } else {

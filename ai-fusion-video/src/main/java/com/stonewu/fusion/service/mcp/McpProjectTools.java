@@ -312,6 +312,13 @@ class McpProjectTools {
                 McpSupervisionArguments.omitOptionalNulls(args, contract.definition());
             }
             McpProjectToolSchemas.validate(contract.validator(), args, "arguments");
+            if (args.has("overrideGrantId")) {
+                if (args.has("overrideToken")) {
+                    throw McpProjectFailure.invalid("overrideGrantId", "请只提供一个覆写授权编号");
+                }
+                // 旧工具的入参名保留至领域边界，只传递非秘密的授权编号。
+                args.set("overrideToken", args.remove("overrideGrantId"));
+            }
             if (tool != McpProjectTool.PROJECT_CREATE) {
                 projectId = id(args, "projectId");
                 if (grant.projectId() == 0 && !submitted) {

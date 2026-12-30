@@ -482,26 +482,26 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
         var request = Map.of("action", "GRANT_OVERRIDE", "allowedAction", action, "overrideTtlMinutes", 300);
         var path = "/decisions/" + id + "/decide";
         assertThat(rawPost(mcp, base + path, request).statusCode()).isIn(401, 403);
-        String token;
+        String grantId;
         if ("CANVAS_REDLINE".equals(action)) {
             assertThat(rawPost(jwt, base + path, request).statusCode()).isEqualTo(409);
             var decision = get("/decisions/" + id);
             var target = Map.of("targetKind", "shot", "targetId", shot, "decisionId", id, "decisionVersion", 0,
                     "targetVersion", decision.at("/evidence/targetVersion").asInt());
             var preview = post("/overrides/preview", target);
-            token = post("/overrides/confirm", Map.of("target", target, "previewDigest",
-                    preview.path("previewDigest").asText())).path("overrideToken").asText();
+            grantId = post("/overrides/confirm", Map.of("target", target, "previewDigest",
+                    preview.path("previewDigest").asText())).path("overrideGrantId").asText();
         } else {
-            token = post(path, request).path("overrideToken").asText();
+            grantId = post(path, request).path("overrideGrantId").asText();
         }
-        assertThat(token).startsWith("ovr-");
+        assertThat(grantId).matches("grant-[0-9a-f]{32}");
         var saved = overrides.selectOne(Wrappers.<OverrideAuthorizationEntity>lambdaQuery()
                 .eq(OverrideAuthorizationEntity::getDecisionId, id));
-        assertThat(saved.getAuthToken()).isNotEqualTo(token);
+        assertThat(saved.getAuthToken()).isNotEqualTo(grantId);
         assertThat(saved.getExpiresAt()).isBeforeOrEqualTo(LocalDateTime.now().plusMinutes(15));
         assertThat(saved.getAllowedAction()).isEqualTo(action);
-        assertThat(get("/decisions/" + id).toString()).doesNotContain(token);
-        return token;
+        assertThat(get("/decisions/" + id).toString()).doesNotContain(grantId);
+        return grantId;
     }
 
     private HttpResponse<String> transition(String auth, long shot, String token) throws Exception {
@@ -538,7 +538,7 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
             var right = pool.submit(apply);
             assertThat(List.of(left.get(), right.get()).stream().filter(code -> code == 200).count()).isOne();
         }
-        assertThat(transition(jwt, id, token).statusCode()).isIn(403, 409, 423);
+        assertThat(transition(jwt, id, token).statusCode()).isEqualTo(409);
         assertThat(audit.selectOne(Wrappers.<DirectorAudit>lambdaQuery().eq(DirectorAudit::getProjectId, f.project())
                 .eq(DirectorAudit::getOperation, "CONSUME_GOVERNANCE_TRANSITION")).getActorId()).isEqualTo(owner.getId());
         assertThat(get("/director/review?episodeId=" + f.episode()).toString()).doesNotContain(token);
@@ -576,7 +576,7 @@ class SupervisionWave63aDirectorBridgeIT extends SupervisionPhase5IntegrationSup
                     .header("Content-Type", "application/json").header("X-Fusion-Override-Token", token)
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
             var response = client.send(req, HttpResponse.BodyHandlers.ofString());
-            assertThat(response.statusCode()).as(response.body()).isEqualTo(time == 4000 ? 400 : time == 2400 ? 200 : 403);
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(time == 4000 ? 400 : time == 2400 ? 200 : 409);
         }
         assertThat(storyboardItemMapper.selectById(shot.getId()).getVideoLocked()).isTrue();
         assertThat(audit.selectCount(Wrappers.<DirectorAudit>lambdaQuery().eq(DirectorAudit::getProjectId, f.project())

@@ -205,8 +205,8 @@ public class DecisionInboxService {
             String decisionNote,
             Long decidedBy,
             LocalDateTime decidedAt,
-            String overrideToken,
-            Map<String, String> overrideTokensByTarget,
+            String overrideGrantId,
+            Map<String, String> overrideGrantIdsByTarget,
             int version,
             LocalDateTime createTime,
             LocalDateTime updateTime) {
@@ -326,7 +326,7 @@ public class DecisionInboxService {
         return toView(entity);
     }
 
-    // 各入口已持有全局派单锁和相关批次锁。按主键升序锁全量旧单，批量目标须完全相同。
+    // 同目标治理行已锁定，按主键升序处理完全相同的一组旧单。
     private List<DecisionInboxEntity> pendingMilestones(DecisionInboxEntity next) {
         if (!"MILESTONE_LOCK".equals(next.getDecisionType()) || next.getTargetKind() == null) {
             return List.of();
@@ -337,6 +337,7 @@ public class DecisionInboxService {
                 .eq(DecisionInboxEntity::getDecisionType, next.getDecisionType())
                 .eq(DecisionInboxEntity::getCategory, next.getCategory())
                 .eq(DecisionInboxEntity::getTargetKind, next.getTargetKind())
+                .eq(next.getTargetId() != null, DecisionInboxEntity::getTargetId, next.getTargetId())
                 .eq(DecisionInboxEntity::getStatus, "PENDING")
                 .orderByAsc(DecisionInboxEntity::getId).last("FOR UPDATE");
         return decisionMapper.selectList(query).stream()
@@ -413,14 +414,14 @@ public class DecisionInboxService {
         }
         query.orderByDesc(DecisionInboxEntity::getCreateTime).orderByDesc(DecisionInboxEntity::getId);
         return decisionMapper.selectList(query).stream().map(row -> {
-            row.setOverrideToken(null);
+            row.setOverrideGrantId(null);
             return toView(row);
         }).toList();
     }
 
     public DecisionView get(Long projectId, Long decisionId) {
         DecisionInboxEntity entity = requireEntity(projectId, decisionId);
-        entity.setOverrideToken(null);
+        entity.setOverrideGrantId(null);
         return toView(entity);
     }
 
@@ -526,7 +527,7 @@ public class DecisionInboxService {
             }
         }
         String nextStatus;
-        String overrideToken = null;
+        String overrideGrantId = null;
         String note = req.note() == null ? "" : req.note().trim();
 
         switch (action) {
@@ -615,7 +616,7 @@ public class DecisionInboxService {
                         projectId, decisionId, entity.getTargetKind(), affectedIds, mode, actorId,
                         note.isBlank() ? "决策台批准覆写授权" : note, ttlMinutes, req.allowedAction());
                 if ("SINGLE_USE".equals(mode) && !authorizations.isEmpty()) {
-                    overrideToken = authorizations.getFirst().getAuthToken();
+                    overrideGrantId = authorizations.getFirst().getAuthToken();
                 }
             }
             case "APPROVE_BUDGET_TOPUP" -> {
@@ -637,7 +638,7 @@ public class DecisionInboxService {
         entity.setDecisionNote(note);
         entity.setDecidedBy(actorId);
         entity.setDecidedAt(now);
-        entity.setOverrideToken(null);
+        entity.setOverrideGrantId(null);
         entity.setVersion(currentVersion + 1);
         entity.setUpdateTime(now);
         int updated = decisionMapper.update(entity, Wrappers.<DecisionInboxEntity>lambdaUpdate()
@@ -664,12 +665,12 @@ public class DecisionInboxService {
             payload.put("targetIds", affectedIds);
             payload.put("decisionNote", note);
             payload.put("decidedBy", actorId);
-            payload.put("hasOverrideToken", overrideToken != null && !overrideToken.isBlank());
+            payload.put("hasOverrideGrant", overrideGrantId != null && !overrideGrantId.isBlank());
             eventOutboxService.publishEvent(
                     projectId, entity.getReviewRunId(), Phase2bEventTypes.DECISION_RESOLVED, "decision", entity.getId(), payload);
         }
 
-        entity.setOverrideToken(overrideToken);
+        entity.setOverrideGrantId(overrideGrantId);
         return toView(entity);
     }
 
@@ -725,6 +726,26 @@ public class DecisionInboxService {
     }
 
     public DecisionInboxEntity lockDecision(long project, long id) {
+        var before = requireEntity(project, id);
+        if ("FREEZE_DELIVERY".equals(before.getCategory())) {
+            charges.lockForRelease(project);
+        }
+        if ("BUDGET_EXCEEDED".equals(before.getCategory())) {
+            dependencies.lockBudget(project);
+        }
+        if (before.getReviewRunId() != null) {
+            reviewRuns.selectByIdForUpdate(before.getReviewRunId());
+        }
+        if ("ANIMATIC_PRE_VIZ".equals(before.getCategory())) {
+            var manifest = json.read(before.getEvidenceJson(), JsonNode.class).path("manifestId");
+            if (manifest.isIntegralNumber()) {
+                manifests.selectForUpdateById(project, manifest.asLong());
+            }
+        }
+        if ("SCHEDULE_DEADLINE_BREACH".equals(before.getCategory())) {
+            reviewRuns.selectByIdForUpdate(json.read(before.getEvidenceJson(), JsonNode.class).required("runId").asLong());
+        }
+        dependencies.lockTargets(before, collectTargetIds(before));
         var row = decisionMapper.selectOne(Wrappers.<DecisionInboxEntity>lambdaQuery()
                 .eq(DecisionInboxEntity::getProjectId, project).eq(DecisionInboxEntity::getId, id).last("FOR UPDATE"));
         if (row == null) {
@@ -766,10 +787,10 @@ public class DecisionInboxService {
         evidence.put("targetVersion", entity.getTargetVersion());
         evidence.put("approvalScope", entity.getApprovalScope());
         evidence.put("dependencyDigest", entity.getDependencyDigest());
-        Map<String, String> overrideTokensByTarget = new LinkedHashMap<>();
-        if (entity.getOverrideToken() != null && !entity.getOverrideToken().isBlank()) {
+        Map<String, String> overrideGrantIdsByTarget = new LinkedHashMap<>();
+        if (entity.getOverrideGrantId() != null && !entity.getOverrideGrantId().isBlank()) {
             for (Long tid : targetIds) {
-                overrideTokensByTarget.put(String.valueOf(tid), entity.getOverrideToken());
+                overrideGrantIdsByTarget.put(String.valueOf(tid), entity.getOverrideGrantId());
             }
         }
         return new DecisionView(
@@ -791,8 +812,8 @@ public class DecisionInboxService {
                 entity.getDecisionNote(),
                 entity.getDecidedBy(),
                 entity.getDecidedAt(),
-                entity.getOverrideToken(),
-                overrideTokensByTarget,
+                entity.getOverrideGrantId(),
+                overrideGrantIdsByTarget,
                 entity.getVersion() == null ? 0 : entity.getVersion(),
                 entity.getCreateTime(),
                 entity.getUpdateTime());

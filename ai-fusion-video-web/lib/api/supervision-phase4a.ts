@@ -409,7 +409,7 @@ export const supervisionPhase4aApi = {
     width?: number;
     height?: number;
   }) {
-    return http.post<never, TableReadSessionView>(`${base(projectId)}/table-read/render`, payload);
+    return http.post<never, { renderJobId: number; status: string }>(`${base(projectId)}/table-read/render`, payload);
   },
   getTableRead(projectId: number, episodeId: number) {
     return http.get<never, TableReadSessionView | null>(`${base(projectId)}/table-read/${episodeId}`);

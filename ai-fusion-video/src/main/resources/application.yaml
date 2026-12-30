@@ -4,6 +4,9 @@ spring:
 
   datasource:
     hikari:
+      maximum-pool-size: ${DB_POOL_MAX:32}
+      minimum-idle: ${DB_POOL_MIN_IDLE:8}
+      connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:15000}
       connection-init-sql: "SET time_zone = '${app.mysql.session-time-zone}'"
 
   threads:

@@ -34,7 +34,16 @@ public class MediaPreviewWorker {
     private final MediaProcessRunner processes;
     private final MediaPreviewIntake intake;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-    private final Semaphore slots = new Semaphore(2);
+    private Semaphore slots = new Semaphore(2);
+
+    @Value("${app.media-preview.workers:2}")
+    void configureSlots(int count) {
+        if (count < 1) {
+            throw new IllegalArgumentException("并发数必须大于零");
+        }
+        slots = new Semaphore(count);
+    }
+
     private final Set<MediaJob.Claim> active = ConcurrentHashMap.newKeySet();
     private final String owner = "media-preview-" + UUID.randomUUID();
     @Value("${video.compose.ffmpeg-path:ffmpeg}")

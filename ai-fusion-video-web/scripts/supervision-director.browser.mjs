@@ -155,7 +155,7 @@ async function setup(t, query, narrow = false, manage = true, admin = false) {
       assert.equal(manage, true);
       assert.equal(payload.previewDigest, "preview-1");
       assert.deepEqual(payload.target, state.preview);
-      data = { overrideToken: "ovr-browser-fixture" };
+      data = { overrideGrantId: "grant-browser-fixture" };
     } else if (path.endsWith("/history")) {
       data = [{ id: 1, attempt: 1, timecodeStartMs: 10, timecodeEndMs: 100, faultCode: "LOW", strategy: ["RECOLOR"], status: "LIMIT_REACHED",
         comparison: { checks: { previous: "PASS", next: "FAIL" } }, costUnits: 0, cumulativeUnits: 0 }];
@@ -187,7 +187,7 @@ async function setup(t, query, narrow = false, manage = true, admin = false) {
       if (payload.action === "GRANT_OVERRIDE") {
         assert.equal(payload.allowedAction, "CANVAS_REDLINE");
         assert.equal(manage, true);
-        data = { overrideToken: "ovr-browser-fixture" };
+        data = { overrideGrantId: "grant-browser-fixture" };
       } else if (payload.action === "SELECT_WINNER") {
         assert.equal(payload.winnerCandidateId, 41);
         state.mode = "SELECTED";
@@ -200,7 +200,7 @@ async function setup(t, query, narrow = false, manage = true, admin = false) {
       state.mode = "APPROVED";
       data = { affectedShots: [], latestStartAt: {}, scopeDigest: "scope", source: {} };
     } else if (path.endsWith("/to-prescription")) {
-      assert.equal(request.headers()["x-fusion-override-token"], "ovr-browser-fixture");
+      assert.equal(request.headers()["x-fusion-override-grant-id"], "grant-browser-fixture");
       assert.equal(request.postData().includes("ovr-"), false);
       state.compiled++;
     } else if (path.endsWith("/critique-rules") && !payload) {
@@ -220,7 +220,7 @@ async function setup(t, query, narrow = false, manage = true, admin = false) {
         potentialFalseImpactShots: [{ ...members[0], shotId: 1, lockState: "LOCKED", reason: "色温相近" }] };
     }
     if (!path.endsWith("/to-prescription")) {
-      assert.equal(request.headers()["x-fusion-override-token"], undefined);
+      assert.equal(request.headers()["x-fusion-override-grant-id"], undefined);
     }
     return route.fulfill({ json: { code: 0, data } });
   });
@@ -324,7 +324,7 @@ test("窄屏锁稿画框只发一次令牌，历史误伤确认前无效，确�
   assert.equal(state.compiled, 1);
   assert.equal(await page.getByRole("timer").count(), 0);
   assert.equal(await page.evaluate(() => (JSON.stringify(localStorage) + JSON.stringify(sessionStorage)
-    + document.body.innerText).includes("ovr-browser-fixture")), false);
+    + document.body.innerText).includes("grant-browser-fixture")), false);
   await button(page, "保存草稿并回放历史镜").click();
   await page.waitForFunction(() => document.querySelector("input[name=constraintText]").matches(":invalid"));
   for (const [name, value] of Object.entries({ constraintText: "保持暖光", positive: "晚霞", negative: "冷光", from: "1", to: "3" })) {

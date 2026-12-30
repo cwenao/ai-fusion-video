@@ -1,5 +1,6 @@
 "use client";
 
+import { useRenderStatus } from "./useRenderStatus";
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Headphones, Mic2, RefreshCw, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
@@ -58,6 +59,7 @@ const SPACE_PRESETS = [
 ];
 
 export function VocalProsodyAcousticPanel({ projectId }: Props) {
+  const waitForRender = useRenderStatus(projectId);
   const [loading, setLoading] = useState(false);
   const [scores, setScores] = useState<VocalActingScoreView[]>([]);
   const [rigs, setRigs] = useState<SceneAcousticRigView[]>([]);
@@ -190,8 +192,17 @@ export function VocalProsodyAcousticPanel({ projectId }: Props) {
     try {
       setLoading(true);
       const res = await supervisionPhase4aApi.renderTableRead(projectId, { episodeId: ep });
-      setSession(res);
-      toast.success("已渲染整集 Table Read 声学混音轨");
+      toast.info("听审已排队");
+      const job = await waitForRender("TABLE_READ", res.renderJobId);
+      if (!job) {
+        return;
+      }
+      if (job.status === "FAILED") {
+        toast.error("听审合成失败，请检查音轨后重试");
+        return;
+      }
+      setSession(await supervisionPhase4aApi.getTableRead(projectId, ep));
+      toast.success("听审音轨已生成");
     } catch (error) {
       toastApiError(error, "渲染 Table Read 失败");
     } finally {

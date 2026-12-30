@@ -334,9 +334,9 @@ export function ExecutiveDirectiveCockpitPanel({ projectId, decisions = [], onRe
               <Badge variant="outline">预估积分 {latestDryRun.estimatedCreditsCost}</Badge>
               <Badge variant="outline">时长变化 {formatDurationDeltaMs(latestDryRun.estimatedDurationDeltaMs)}</Badge>
             </div>
-            {latestDryRun.batchOverrideToken && (
+            {latestDryRun.batchOverrideGrantId && (
               <div className="mt-2 font-mono text-xs text-muted-foreground">
-                破锁令牌：{latestDryRun.batchOverrideToken}
+                覆写授权编号 {latestDryRun.batchOverrideGrantId}
               </div>
             )}
           </div>

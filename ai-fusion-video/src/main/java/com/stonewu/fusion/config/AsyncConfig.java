@@ -41,13 +41,22 @@ public class AsyncConfig {
     @Value("${app.video-compose.max-concurrent:0}")
     private int maxConcurrent;
 
+    @Value("${app.render.workers:2}")
+    private int renderWorkers;
+
+    @Value("${app.render.queue-capacity:16}")
+    private int renderQueue;
+
+    @Value("${app.mvc.async-workers:16}")
+    private int mvcWorkers;
+
     @Bean
     public ThreadPoolTaskExecutor localRenderExecutor() {
         var executor = new ThreadPoolTaskExecutor();
         executor.setThreadNamePrefix("local-render-");
-        executor.setCorePoolSize(2);
-        executor.setMaxPoolSize(2);
-        executor.setQueueCapacity(16);
+        executor.setCorePoolSize(renderWorkers);
+        executor.setMaxPoolSize(renderWorkers);
+        executor.setQueueCapacity(renderQueue);
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
         return executor;
     }
@@ -72,8 +81,8 @@ public class AsyncConfig {
     @Bean(name = "mvcAsyncExecutor")
     public ThreadPoolTaskExecutor mvcAsyncExecutor() {
         int processors = Runtime.getRuntime().availableProcessors();
-        int corePoolSize = Math.max(4, Math.min(16, processors));
-        int maxPoolSize = Math.max(corePoolSize, Math.min(64, processors * 2));
+        int corePoolSize = Math.min(mvcWorkers, Math.max(8, Math.min(16, processors)));
+        int maxPoolSize = mvcWorkers;
 
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(corePoolSize);

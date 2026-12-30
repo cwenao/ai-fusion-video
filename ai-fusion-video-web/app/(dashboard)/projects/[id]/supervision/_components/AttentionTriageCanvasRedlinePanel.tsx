@@ -76,7 +76,7 @@ function RedlinePlayer({ shot, preview, disabled, locked, compile, projectId, ta
         setImpact(await directorApi(projectId).preview(request));
         return;
       }
-      const { overrideToken: grant } = await directorApi(projectId).confirm(request, impact.previewDigest);
+      const { overrideGrantId: grant } = await directorApi(projectId).confirm(request, impact.previewDigest);
       setImpact(undefined);
       if (mounted.current && deadline > Date.now()) {
         token.current = grant;

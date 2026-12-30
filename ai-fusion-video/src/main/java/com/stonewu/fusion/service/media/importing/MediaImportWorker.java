@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.media.importing;
 
+import org.springframework.beans.factory.annotation.Value;
 import com.stonewu.fusion.service.canvas.model.CanvasException;
 import com.stonewu.fusion.service.media.MediaSourceImportService;
 import com.stonewu.fusion.service.media.job.MediaJob;
@@ -30,7 +31,16 @@ public class MediaImportWorker {
     private final MediaSourceImportService sources;
     private final String owner = "media-import-" + UUID.randomUUID();
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-    private final Semaphore slots = new Semaphore(2);
+    private Semaphore slots = new Semaphore(4);
+
+    @Value("${app.media-import.workers:4}")
+    void configureSlots(int count) {
+        if (count < 1) {
+            throw new IllegalArgumentException("并发数必须大于零");
+        }
+        slots = new Semaphore(count);
+    }
+
     private final Set<MediaJob.Claim> active = ConcurrentHashMap.newKeySet();
 
     @Scheduled(fixedDelay = 500)
