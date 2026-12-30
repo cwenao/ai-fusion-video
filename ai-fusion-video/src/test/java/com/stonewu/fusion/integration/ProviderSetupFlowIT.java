@@ -134,6 +134,7 @@ class ProviderSetupFlowIT {
                 ProviderCatalogController.class);
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         TestPropertySourceUtils.addInlinedPropertiesToEnvironment(context,
+                "fusion.allow-mock-providers=true",
                 "afv.security.outbound.allowlist=127.0.0.1:" + server.getAddress().getPort());
         context.refresh();
         server.createContext("/api/minimax/v2/credits/balance", exchange -> {
