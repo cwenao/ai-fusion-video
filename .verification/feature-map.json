@@ -222,7 +222,9 @@
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave72aMultimodalCompilerSnapshotIT.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave73cCommercialBenchmarkIT.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/Wave71bDelivery.java",
-        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionPhase4bCapabilitiesIT.java"
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionPhase4bCapabilitiesIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/MediaJobIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/GenerationJobPersistenceIT.java"
       ],
       "assertions": {
         "all-dialects": "DialectGuardTests",

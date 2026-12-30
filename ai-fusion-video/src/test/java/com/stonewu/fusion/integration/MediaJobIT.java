@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.kernel.BurnRateBreaker;
 import com.stonewu.fusion.service.supervision.kernel.EpisodeBudgets;
 import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.HonestDeliveryHardGate;
@@ -109,8 +110,11 @@ class MediaJobIT extends MediaResourceTestContext {
         context.register(HealthReviewBoundary.class, HonestDeliveryHardGate.class,
                 SnapshotCompliance.class, SnapshotApprovals.class, ComplianceSignOffGate.class,
                 ComplianceVideo.class, FrameSubtitleOcrVerifier.class);
+        // 此处容器已刷新，显式注入未配置小时额度时的真实配置对象。
+        context.registerBean(BurnRateBreaker.Limits.class, () -> new BurnRateBreaker.Limits(null, Map.of()));
         context.register(DeliverySnapshotService.class, DeliveryEvidenceExporter.class,
-                EpisodeBudgets.class, ChargeLedgerService.class, AuthoritativePricingService.class,
+                EpisodeBudgets.class, BurnRateBreaker.class, ChargeLedgerService.class,
+                AuthoritativePricingService.class,
                 RunEpochService.class, EpisodeScheduleCircuitBreakerService.class);
         context.register(StoryboardReadRepository.class, ResourceHistoryCache.class, StoryboardResourceQueryService.class,
                 DispatchGuard.class, EpisodeBgmProperties.class, EpisodeBgmService.class, VideoComposeService.class,
