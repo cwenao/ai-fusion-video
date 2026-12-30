@@ -3,16 +3,20 @@
 import sys
 
 sys.dont_write_bytecode = True
+import os
+
+BYTECODE_SETTING = os.environ.get("PYTHONDONTWRITEBYTECODE", "1")
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 import argparse
 import fcntl
 from fnmatch import fnmatchcase
 import hashlib
 import json
-import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import subprocess
 import time
 import uuid
@@ -25,7 +29,8 @@ STATUS = {0: "PASS", 10: "FAIL", 20: "ENV_ERROR", 30: "EVIDENCE_INVALID",
           40: "POLICY_DENIED", 50: "VERIFIER_BUG", 60: "UNAVAILABLE"}
 FEATURES = {"afv-signoff-snapshot-approval", "afv-billing-freeze-unknown", "afv-mcp-project-workflow"}
 ENV = dict(PATH=os.environ["PATH"], HOME=str(Path.home()), LANG="C.UTF-8", PYTHONDONTWRITEBYTECODE="1",
-           NODE_DISABLE_COMPILE_CACHE="1", GIT_OPTIONAL_LOCKS="0", DOCKER_HOST="unix:///var/run/docker.sock")
+           NODE_DISABLE_COMPILE_CACHE="1", GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1",
+           DOCKER_HOST="unix:///var/run/docker.sock")
 
 
 class Stop(Exception):
@@ -59,13 +64,101 @@ def output(*cmd, cwd=ROOT):
         raise Stop(20, f"无法执行 {' '.join(cmd)}") from exc
 
 
+def git_bytes(*args):
+    env = dict(ENV, HOME=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_ALLOW_PROTOCOL="file")
+    try:
+        return subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+                               "-c", "core.hooksPath=/dev/null", "-C", str(ROOT), *args],
+                              capture_output=True, check=True, timeout=40, env=env).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Stop(20, f"Git 无法执行 {args[0]}") from exc
+
+
 def git(*args):
-    return output("git", *args)
+    return os.fsdecode(git_bytes(*args).rstrip(b"\n"))
 
 
-def identity():
-    require(not git("status", "--porcelain", "--untracked-files=all"), 30, "工作树含未提交变更或未跟踪文件")
-    return dict(revision=git("rev-parse", "HEAD"), tree_hash=git("rev-parse", "HEAD^{tree}"), repo=str(ROOT))
+def matches_index(head, raw, data, expected):
+    def blob_id(content):
+        blob = hashlib.new("sha1" if len(head) == 40 else "sha256")
+        blob.update(b"blob %d\0" % len(content))
+        blob.update(content)
+        return blob.hexdigest()
+
+    if blob_id(data) == expected:
+        return True
+    # 只允许仓库显式声明的 CRLF 文本检出，拒绝混合换行及外部过滤器。实时摘要仍取原始字节。
+    if b"\r\n" not in data or b"\n" in data.replace(b"\r\n", b""):
+        return False
+    attrs = git_bytes("check-attr", "--cached", "-z", "text", "eol", "filter", "--", os.fsdecode(raw))
+    return (attrs.split(b"\0")[2::3] == [b"set", b"crlf", b"unspecified"]
+            and blob_id(data.replace(b"\r\n", b"\n")) == expected)
+
+
+def snapshot():
+    """与受管工具 core/live.py 一致，索引、状态及磁盘字节均参与摘要。"""
+    repo = ROOT
+    require(os.fsdecode(git_bytes("rev-parse", "--show-toplevel").rstrip(b"\n")) == str(repo),
+            20, "工作树根目录不符")
+    head = git("rev-parse", "HEAD")
+    tree = git("rev-parse", "HEAD^{tree}")
+    status = git_bytes("status", "--porcelain=v1", "--untracked-files=all", "-z")
+    index = git_bytes("ls-files", "-s", "-z")
+    files = git_bytes("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    hidden = git_bytes("ls-files", "-v", "-z").split(b"\0")
+    require(all(not item or item.startswith(b"H ") for item in hidden), 30, "索引含隐式忽略或冲突")
+    # 即使 Git 的时间戳缓存未失效，也核验磁盘字节。
+    h = hashlib.sha256(index + b"\0" + status)
+    clean = not status
+    expected = {}
+    for entry in index.split(b"\0"):
+        if entry:
+            meta, name = entry.split(b"\t", 1)
+            expected[name] = meta.split()[1].decode()
+    for raw in sorted(set(files.split(b"\0")) - {b""}):
+        p = repo / os.fsdecode(raw)
+        require(p.parent.resolve() == p.parent, 30, "拒绝链接目录")
+        if p.is_symlink():
+            data = os.fsencode(os.readlink(p))
+            mode = "link"
+        elif not p.exists():
+            data, mode = b"", "missing"
+        else:
+            require(p.is_file(), 30, "不支持子模块或特殊文件")
+            data, mode = p.read_bytes(), str(stat.S_IMODE(p.stat().st_mode))
+        if not status:
+            clean &= matches_index(head, raw, data, expected.get(raw))
+
+        h.update(raw + b"\0" + mode.encode() + b"\0" + hashlib.sha256(data).digest())
+    require(head == git("rev-parse", "HEAD")
+            and status == git_bytes("status", "--porcelain=v1", "--untracked-files=all", "-z")
+            and index == git_bytes("ls-files", "-s", "-z"), 30, "回读期间版本变化")
+    return dict(sha=head, tree_hash=tree, clean=clean,
+                live_worktree_sha256=h.hexdigest(), live_tree_hash=tree)
+
+
+def temp_root():
+    return resolve_temp_alias(Path("/tmp"), Path("/private/tmp"))
+
+
+def resolve_temp_alias(alias, target):
+    root = alias.resolve(strict=True)
+    require(root in (alias, target) and root.is_dir(), 20, "临时目录别名异常")
+    return root
+
+
+def private_dir(path, create=False):
+    if create:
+        path.mkdir(mode=0o700)
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if create:
+            os.fchmod(fd, 0o700)
+        info = os.fstat(fd)
+        require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700, 20, "需要独占目录")
+    finally:
+        os.close(fd)
 
 
 def check_env():
@@ -79,9 +172,8 @@ def check_env():
         if (sensitive or re.search(r"(?:jdbc:|(?:mysql|postgres(?:ql)?|rediss?|mongodb)://)", value, re.I)
                 or endpoint and re.search(r"\b(prod(?:uction)?|shared|live)\b", value, re.I)):
             raise Stop(40, f"拒绝外部运行配置 {key}")
-    require(os.getenv("PYTHONDONTWRITEBYTECODE", "1") == "1", 40, "必须禁用字节码缓存")
-    require(Path("/tmp").resolve() == Path("/tmp") and os.access("/tmp", os.W_OK | os.X_OK),
-            20, "临时目录不可用")
+    require(BYTECODE_SETTING == "1", 40, "必须禁用字节码缓存")
+    require(os.access(temp_root(), os.W_OK | os.X_OK), 20, "临时目录不可用")
 
 
 def path_ok(path):
@@ -122,6 +214,7 @@ def plan(options, base):
     require(chosen <= FEATURES, 40, "未知场景")
     if paths is None:
         paths = git("diff", "--name-only", "--no-renames", "-z", base + "...HEAD").split("\0")[:-1]
+    shared, unmapped, direct = [], [], {}
     reasons = []
     if options.all or (not paths and not chosen) or options.changed_paths == []:
         reasons.append("all" if options.all else "empty")
@@ -131,9 +224,12 @@ def plan(options, base):
         frontend |= path.startswith(WEB + "/")
         matched = {f["id"] for f in features if any(matches(path, p) for p in f["paths"])}
         if any(matches(path, p) for p in mapping["shared_core_paths"]):
+            shared.append(path)
             reasons.append("shared:" + path)
         elif not matched:
+            unmapped.append(path)
             reasons.append("unmapped:" + path)
+        direct[path] = sorted(matched)
         chosen.update(matched)
     if reasons:
         chosen = FEATURES.copy()
@@ -148,7 +244,87 @@ def plan(options, base):
             (chosen != FEATURES or set(tests) == required), 40, "场景与契约不一致")
     require(all(re.fullmatch(r"\w+(?:#\w+)?", t) for t in tests.values()), 40, "测试选择器不合法")
     return dict(features=sorted(chosen), paths=paths, expansion=reasons, tests=tests,
+                shared_core_paths=mapping["shared_core_paths"], shared_core_hits=shared,
+                unmapped_paths=unmapped, direct_features=direct,
+                scenarios=[f for f in features if f["id"] in chosen],
                 frontend=frontend, contract_revision=work["revision"])
+
+
+def show_map(options):
+    require(options.all != (options.changed_from is not None) and options.changed_paths is None
+            and not (options.feature or options.frontend or options.run_id or options.base),
+            40, "map 仅支持 --all 或 --changed-from <sha>")
+    base = None
+    paths = set()
+    if not options.all:
+        sha = options.changed_from
+        require(re.fullmatch(r"[0-9a-fA-F]{4,64}", sha), 40, "无效的提交 SHA")
+        try:
+            base = git("rev-parse", "--verify", "--end-of-options", sha + "^{commit}")
+        except Stop as exc:
+            raise Stop(40, "找不到指定提交") from exc
+        # 分别取提交、暂存区、未暂存和未跟踪路径，避免工作区反向改动抵消已提交的变更。
+        diff = ("diff", "--no-ext-diff", "--no-textconv", "--name-only", "--no-renames", "-z")
+        for args in ((*diff, base, "HEAD", "--"), (*diff, "--cached", "HEAD", "--"), (*diff, "--"),
+                     ("ls-files", "--others", "--exclude-standard", "-z")):
+            paths.update(git(*args).split("\0")[:-1])
+    options.changed_paths = sorted(paths)
+    result = plan(options, base)
+    print(json.dumps(dict(base_revision=base, **result), ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+def dependencies():
+    found = {}
+
+    def record(name, path, probe):
+        found[name] = dict(name=name, path=str(path) if path else None, probe=probe, available=bool(path))
+
+    for name in ("java", "javac", "node", "npm", "pnpm", "ffmpeg", "ffprobe", "git", "python3", "docker", "tar"):
+        path = shutil.which(name)
+        record(name, Path(path).absolute() if path else None, "PATH/" + name)
+    wrappers = [ROOT / "mvnw", ROOT / BACK / "mvnw"]
+    wrapper = next((p for p in wrappers if p.is_file() and not p.is_symlink() and os.access(p, os.X_OK)), None)
+    mvn = wrapper or shutil.which("mvn")
+    record("maven", Path(mvn).absolute() if mvn else None, f"./mvnw, {BACK}/mvnw, PATH/mvn")
+    if wrapper:
+        found["maven"]["wrapper"] = wrapper.relative_to(ROOT).as_posix()
+        # 先按 Wrapper 自身算法定位已下载的发行包，避免 -o 生效前触发下载。
+        props = wrapper.parent / ".mvn/wrapper/maven-wrapper.properties"
+        match = re.search(r"^distributionUrl=(.+)$", props.read_text(), re.M) if props.is_file() else None
+        binary = None
+        if match:
+            url = match.group(1)
+            h = 0
+            for char in url:
+                h = (31 * h + ord(char)) % (2 ** 32)
+            dist = Path.home() / ".m2/wrapper/dists" / Path(url).name.removesuffix("-bin.zip") / format(h, "x")
+            binary = dist / "bin/mvn"
+        record("maven_distribution", binary if binary and binary.is_file() and os.access(binary, os.X_OK) else None,
+               str(binary or props))
+    repository = Path.home() / ".m2/repository"
+    record("maven_repository", repository if repository.is_dir() and os.access(repository, os.R_OK | os.X_OK)
+           else None, str(repository))
+    modules = ROOT / WEB / "node_modules"
+    installed = modules.is_dir() and os.access(modules, os.R_OK | os.X_OK) and all(
+        (modules / ".bin" / tool).is_file() and os.access(modules / ".bin" / tool, os.R_OK | os.X_OK)
+        for tool in ("tsc", "eslint"))
+    record("node_modules", modules if installed else None, f"{WEB}/node_modules/.bin/{{tsc,eslint}}")
+    return found
+
+
+def check_runtime(deps):
+    require(output("javac", "-J-XX:-UsePerfData", "-version").startswith("javac 21."), 20, "需要 JDK 21")
+    for tool in ("ffmpeg", "ffprobe"):
+        output(deps[tool]["path"], "-version")
+    require(tuple(map(int, output("node", "-v").lstrip("v").split("."))) >= (22, 13, 0), 20, "Node 版本过低")
+    require("pnpm@" + output("pnpm", "-v") == read(ROOT / WEB / "package.json")["packageManager"],
+            20, "pnpm 版本不匹配")
+    require(Path("/var/run/docker.sock").is_socket(), 20, "需要本机 Docker")
+    output("docker", "image", "inspect", "--format", "{{.Id}}", "mysql:8.4.6", "redis:7.4.5-alpine",
+           "testcontainers/ryuk:0.12.0", "afv-wave71a-minio:test")
+    binary = deps.get("maven_distribution", deps["maven"])["path"]
+    require("Java version: 21." in output(binary, "-o", "-v", cwd=ROOT / BACK), 20, "Maven 需要 Java 21")
 
 
 def doctor(run, options):
@@ -156,49 +332,49 @@ def doctor(run, options):
     require(sys.version_info >= (3, 9), 20, "需要 Python 3.9+")
     require(not run.exists() and not run.is_symlink() and ROOT not in run.parents and run not in ROOT.parents,
             40, "隔离目录冲突")
-    require(git("rev-parse", "--show-toplevel") == str(ROOT), 20, "工作树根目录不符")
-    state = identity()
-    base = git("rev-parse", "--verify", "--end-of-options", options.base + "^{commit}")
-    git("merge-base", "--is-ancestor", base, state["revision"])
-    require(not re.search(r"^(120000|160000) ", git("ls-tree", "-r", "HEAD"), re.M), 40, "副本禁止外部链接")
-    for tool in ("java", "javac", "pnpm", "node", "docker", "tar", "ffmpeg", "ffprobe"):
-        require(shutil.which(tool), 60, f"缺少 {tool}")
-    require(output("javac", "-J-XX:-UsePerfData", "-version").startswith("javac 21."), 20, "需要 JDK 21")
-    for tool in ("ffmpeg", "ffprobe"):
-        output(tool, "-version")
-    require(tuple(map(int, output("node", "-v").lstrip("v").split("."))) >= (22, 13, 0), 20, "Node 版本过低")
-    require("pnpm@" + output("pnpm", "-v") == read(ROOT / WEB / "package.json")["packageManager"],
-            20, "pnpm 版本不匹配")
-    require(Path("/var/run/docker.sock").is_socket(), 20, "需要本机 Docker")
-    output("docker", "image", "inspect", "--format", "{{.Id}}", "mysql:8.4.6", "redis:7.4.5-alpine",
-           "testcontainers/ryuk:0.12.0", "afv-wave71a-minio:test")
-    # 先按 Wrapper 自身算法定位已下载的发行包，避免 -o 生效前触发下载。
-    props = (ROOT / BACK / ".mvn/wrapper/maven-wrapper.properties").read_text()
-    url = re.search(r"^distributionUrl=(.+)$", props, re.M).group(1)
-    h = 0
-    for char in url:
-        h = (31 * h + ord(char)) % (2 ** 32)
-    dist = Path.home() / ".m2/wrapper/dists" / Path(url).name.removesuffix("-bin.zip") / format(h, "x")
-    require(os.access(dist / "bin/mvn", os.X_OK) and os.access(ROOT / BACK / "mvnw", os.X_OK)
-            and (Path.home() / ".m2/repository").is_dir(), 20, "缺少离线 Maven Wrapper 或依赖目录")
-    require("Java version: 21." in output(str(dist / "bin/mvn"), "-o", "-v", cwd=ROOT / BACK),
-            20, "Maven 需要 Java 21")
-    state.update(base_revision=base, doctor_before_write_passed=True, stage="doctor", run_id=options.run_id,
-                 commands={}, results={}, errors={}, exit_code=0, cleanup="UNKNOWN")
-    run.mkdir(mode=0o700)
+    deps = dependencies()
+    missing = [item for item in deps.values() if not item["available"]]
+    state = dict(run_id=options.run_id, repo=str(ROOT), stage="doctor", dependencies=deps,
+                 missing_dependencies=missing, doctor_before_write_passed=False, commands={}, results=[],
+                 errors={}, exit_code=0, cleanup="UNKNOWN")
+    try:
+        if missing:
+            raise Stop(60, "缺少依赖 " + ", ".join(item["name"] for item in missing))
+        before = snapshot()
+        state.update(verified=before, current=before, revision=before["sha"], tree_hash=before["tree_hash"],
+                     worktree_dirty=not before["clean"])
+        require(before["clean"], 30, "工作树含未提交变更或未跟踪文件")
+        base = git("rev-parse", "--verify", "--end-of-options", options.base + "^{commit}")
+        git("merge-base", "--is-ancestor", base, state["revision"])
+        require(not re.search(r"^(120000|160000) ", git("ls-tree", "-r", "HEAD"), re.M), 40, "副本禁止外部链接")
+        check_runtime(deps)
+        state.update(base_revision=base, doctor_before_write_passed=True,
+                     contract_revision=read(ROOT / ".verification/work-contract.json")["revision"])
+    except Stop as exc:
+        state["exit_code"] = exc.code
+        state["errors"]["doctor"] = str(exc)
+    state["status"] = STATUS[state["exit_code"]]
+    private_dir(run, create=True)
     return state
 
 
 def check_tree(state):
-    now = identity()
-    require(all(state[k] == v for k, v in now.items()), 30, "验收树发生变化")
+    now = snapshot()
+    state["current"] = now
+    state["worktree_dirty"] = not now["clean"]
+    require(now["clean"] and now == state["verified"], 30, "验收树发生变化，须重验")
+
+
+def diagnostics(run):
+    # 原始测试日志及 XML 可能包含环境属性，独立保留供本机排查，封存包只收录摘要和用例结果。
+    return run.with_name(run.name + ".raw")
 
 
 def launch(run, state):
     check_tree(state)
     build = run / "build"
     build.mkdir()
-    (run / "evidence").mkdir()
+    private_dir(diagnostics(run), create=True)
     (build / "tmp").mkdir()
     (build / "home").mkdir()
     with (build / "tree.tar").open("wb") as archive:
@@ -213,7 +389,7 @@ def digest(path):
 
 
 def execute(run, state, key, cmd, cwd, env):
-    log = run / "evidence" / (key + ".log")
+    log = diagnostics(run) / (key + ".log")
     start = time.monotonic()
     with log.open("wb") as stream:
         proc = subprocess.run(cmd, cwd=cwd, env=env, stdout=stream, stderr=subprocess.STDOUT)
@@ -224,7 +400,8 @@ def execute(run, state, key, cmd, cwd, env):
 
 def reports(run, state):
     folder = run / "build" / BACK / "target/surefire-reports"
-    for key, selector in state["plan"]["tests"].items():
+    for entry in state["plan"]["selectors"]:
+        key, selector = entry["id"], entry["selector"]
         name, _, method = selector.partition("#")
         files = list(folder.glob("TEST-*." + name + ".xml"))
         require(len(files) == 1, 30, "缺失或重复测试报告 " + name)
@@ -235,24 +412,31 @@ def reports(run, state):
                 and suite.get("name", "").split(".")[-1] == name
                 and (not method or any(case.get("name") == method for case in cases)),
                 30, "未执行指定测试 " + selector)
-        target = run / "evidence" / xml.name
+        target = diagnostics(run) / xml.name
         shutil.copyfile(xml, target)
         failed = any(int(suite.attrib[k]) for k in ("errors", "failures", "skipped"))
-        state["results"][key] = dict(command="backend", status="FAIL" if failed else "PASS",
-                                     cases=len(cases), xml=str(target), sha256=digest(target))
+        state["results"].append(dict(id=key, command="backend", status="FAIL" if failed else "PASS",
+                                     case_names=[case.attrib["name"] for case in cases],
+                                     cases=len(cases), xml=str(target), sha256=digest(target)))
 
 
 def drive(run, state, options):
     check_tree(state)
     p = plan(options, state["base_revision"])
-    state["plan"] = p
+    state["plan"] = {k: p[k] for k in ("features", "paths", "expansion", "frontend", "contract_revision")}
+    state["plan"]["selectors"] = [dict(id=k, selector=v) for k, v in p["tests"].items()]
+    private_dir(diagnostics(run))
     build = run / "build"
     tmp = str(build / "tmp")
     jvm = f"-Djava.io.tmpdir={tmp} -Duser.home={build}/home -Djava.awt.headless=true -XX:ActiveProcessorCount=4"
+    deps = state["dependencies"]
+    mvn = deps["maven"]
+    executable = str(build / mvn["wrapper"]) if "wrapper" in mvn else mvn["path"]
     env = dict(ENV, TMPDIR=tmp, HOME=str(build / "home"), MAVEN_USER_HOME=str(Path.home() / ".m2"),
-               MAVEN_OPTS=jvm, VIDEO_COMPOSE_FFMPEG_PATH="ffmpeg", VIDEO_COMPOSE_FFPROBE_PATH="ffprobe",
+               MAVEN_OPTS=jvm, VIDEO_COMPOSE_FFMPEG_PATH=deps["ffmpeg"]["path"],
+               VIDEO_COMPOSE_FFPROBE_PATH=deps["ffprobe"]["path"],
                RETAKE_FFMPEG_TEST="true", CI="true")
-    cmd = ["./mvnw", "-o", "-B", "-ntp", "-Dmaven.repo.local=" + str(build / "repository"),
+    cmd = [executable, "-o", "-B", "-ntp", "-Dmaven.repo.local=" + str(build / "repository"),
            "-DargLine=" + jvm, "-DforkCount=3", "-Dtest.minio.image=afv-wave71a-minio:test", "-Dapi.version=1.44", "-Dtest.ffmpeg=true",
            "-Dtest=" + ",".join(p["tests"].values()), "test"]
     rc = execute(run, state, "backend", cmd, build / BACK, env)
@@ -271,8 +455,8 @@ def drive(run, state, options):
         require(execute(run, state, "install", install, web, env) == 0, 20, "前端离线依赖安装失败")
         for key, args in (("frontend-lint", ["pnpm", "lint"]), ("frontend-types", ["pnpm", "exec", "tsc", "--noEmit"])):
             result = execute(run, state, key, args, web, env)
-            state["results"][key] = dict(command=key, status="FAIL" if result else "PASS")
-    if any(v["status"] != "PASS" for v in state["results"].values()):
+            state["results"].append(dict(id=key, command=key, status="FAIL" if result else "PASS"))
+    if any(v["status"] != "PASS" for v in state["results"]):
         state["exit_code"] = 10
 
 
@@ -280,20 +464,23 @@ def evidence(run, state):
     check_tree(state)
     if state["exit_code"] not in (0, 10):
         return
-    expected = set(state["plan"]["tests"])
+    private_dir(diagnostics(run))
+    expected = {item["id"] for item in state["plan"]["selectors"]}
     if state["plan"]["frontend"]:
         expected.update(["frontend-lint", "frontend-types"])
-    require(expected and set(state["results"]) == expected, 30, "断言不全")
-    for collection, field in (("commands", "log"), ("results", "xml")):
-        for item in state[collection].values():
+    require(expected and len(state["results"]) == len(expected)
+            and {r["id"] for r in state["results"]} == expected, 30, "断言不全")
+    for items, field in ((state["commands"].values(), "log"), (state["results"], "xml")):
+        for item in items:
             if field in item:
                 path = Path(item[field])
-                require(path.is_file() and path.parent == run / "evidence" and digest(path) == item["sha256"],
+                require(path.is_file() and path.parent == diagnostics(run) and not path.is_symlink()
+                        and digest(path) == item["sha256"],
                         30, "证据缺失或摘要不匹配")
-    for item in state["results"].values():
+    for item in state["results"]:
         require(item["command"] in state["commands"], 30, "断言缺少执行命令")
     if any(c["exit_code"] for c in state["commands"].values()) or any(
-            a["status"] != "PASS" for a in state["results"].values()):
+            a["status"] != "PASS" for a in state["results"]):
         state["exit_code"] = 10
 
 
@@ -307,21 +494,45 @@ def cleanup(run, state):
     state["cleanup"] = "PASS"
 
 
+def write_freeze(run, state):
+    drive = run / "drive.json"
+    save(drive, {key: state[key] for key in ("run_id", "revision", "commands", "results")})
+    before = state["verified"]
+    save(run / "freeze.json", dict(
+        repo_root=str(ROOT), run_id=state["run_id"], verified=before, current=state["current"],
+        verified_head=before["sha"], verified_tree_hash=before["tree_hash"],
+        verified_worktree_sha256=before["live_worktree_sha256"], worktree_dirty=state["worktree_dirty"],
+        drive_sha256=digest(drive)))
+
+
 def emit(run, state):
-    plan_data = state.get("plan", {})
-    ids = plan_data.get("features", [])
-    assertions = [{"id": key, "status": info["status"]} for key, info in state["results"].items()]
+    # 工作区可能在阶段之间变脏，失败报告也应使用本次验收提交声明的断言。
+    work = json.loads(git_bytes("show", state["revision"] + ":.verification/work-contract.json"))
+    ids = state.get("plan", {}).get("features", [])
+    results = {r["id"]: r["status"] for r in state["results"]}
+    assertions = [dict(id=a["id"], status=results[a["id"]]) for a in work["acceptance"] if a["id"] in results]
+    require(len(assertions) == len(results), 40, "存在未声明的断言")
     if not assertions:
         require(state["exit_code"] != 0, 40, "禁止零断言通过")
-        assertions.append({"id": "verification-incomplete", "status": "UNKNOWN"})
-    paths = [run / "state.json", *sorted((run / "evidence").glob("*"))]
+        assertions = [dict(id=a["id"], status="UNKNOWN") for a in work["acceptance"] if a["required"]]
+    write_freeze(run, state)
     result = {k: state[k] for k in ("run_id", "revision", "base_revision", "doctor_before_write_passed",
                                     "exit_code", "cleanup")}
     result.update(schema="verification-result.v1", environment="isolated-testcontainers",
                   contract_revision=state["contract_revision"],
                   feature_id=",".join(ids) or "incomplete", status=STATUS[state["exit_code"]],
-                  assertions=assertions, artifacts=[str(p) for p in paths])
+                  assertions=assertions, artifacts=["doctor.json", "state.json", "drive.json", "freeze.json"])
+    save(run / "contract.json", work)
+    save(run / "verification.json", result)
     save(run / "result.json", result)
+    if result["status"] == result["cleanup"] == "PASS":
+        save(run / "metadata.json", dict(owner_bot="开发ai-fusion-video", dispatch_id=state["run_id"],
+             attempt_id="1", recovery=dict(source_recoverable=False, remote_ref="local",
+                                          restore_instructions="在本机按提交重新检出并执行验证")))
+        save(run / "attention.json", [])
+        (run / "decisions.tsv").write_text(
+            "id\tts\tphase\tdecision\twhy\tevidence\tresult\n"
+            f"d1\t{int(time.time())}\tverify\t通过所选场景\t断言及清理通过\tdrive.json\tPASS\n")
     print(json.dumps(result, ensure_ascii=False))
 
 
@@ -342,6 +553,7 @@ def stage(run, state, name, options):
         state["errors"][name] = str(exc)
         print(f"{name}: {exc}", file=sys.stderr)
     state["stage"] = name
+    state["status"] = STATUS[state["exit_code"]]
     save(run / "state.json", state)
 
 
@@ -351,25 +563,33 @@ class Parser(argparse.ArgumentParser):
 
 
 def main():
-    parser = Parser(description=__doc__)
-    parser.add_argument("action", choices=["doctor", "launch", "drive", "evidence", "cleanup", "run"])
-    parser.add_argument("--base", default="origin/main")
+    parser = Parser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("action", choices=["doctor", "launch", "drive", "evidence", "cleanup", "run", "map"])
+    parser.add_argument("--base")
+    parser.add_argument("--changed-from")
     parser.add_argument("--run-id")
     parser.add_argument("--feature", action="append")
     parser.add_argument("--changed-paths", nargs="*")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--frontend", action="store_true")
     args = parser.parse_args()
+    if args.action == "map":
+        return show_map(args)
+    require(args.changed_from is None, 40, "--changed-from 仅用于 map")
+    if args.base is None:
+        args.base = "origin/main"
+    os.umask(0o077)
     start = args.action in ("doctor", "run")
     if start and not args.run_id:
         args.run_id = uuid.uuid4().hex
     require(args.run_id and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", args.run_id), 20, "请提供有效的 --run-id")
-    run = Path("/tmp") / f"afv-verify-{os.getuid()}-{args.run_id}"
+    run = temp_root() / f"afv-verify-{os.getuid()}-{args.run_id}"
     if start:
         state = doctor(run, args)
     else:
-        require(run.is_dir() and not run.is_symlink() and run.stat().st_uid == os.getuid()
-                and run.stat().st_mode & 0o077 == 0 and (run / "state.json").is_file(), 20, "请先运行 doctor")
+        require(run.is_dir() and not run.is_symlink() and (run / "state.json").is_file(), 20, "请先运行 doctor")
+        private_dir(run)
+
     # 进程退出自动释放目录锁，防止同一运行的清理和构建交叉执行。
     lock = os.open(run, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -377,9 +597,14 @@ def main():
     except BlockingIOError as exc:
         raise Stop(20, "该运行正在执行其他阶段") from exc
     if start:
-        state["contract_revision"] = read(ROOT / ".verification/work-contract.json")["revision"]
+        save(run / "doctor.json", state)
         save(run / "state.json", state)
         print(f"--run-id {args.run_id}  {run}", file=sys.stderr)
+        if args.action == "doctor" or state["exit_code"]:
+            if state.get("worktree_dirty"):
+                write_freeze(run, state)
+            print(json.dumps(state, ensure_ascii=False))
+            return state["exit_code"]
     else:
         state = read(run / "state.json")
         require(state.get("doctor_before_write_passed") is True and state["repo"] == str(ROOT)
@@ -401,7 +626,7 @@ def main():
                 stage(run, state, "evidence", args)
             finally:
                 stage(run, state, "cleanup", args)
-    elif args.action != "doctor":
+    else:
         if args.action == "cleanup" and state["stage"] != "evidence" and not state["exit_code"]:
             state["exit_code"] = 30
         stage(run, state, args.action, args)
@@ -415,5 +640,5 @@ if __name__ == "__main__":
         sys.exit(main())
     except Exception as error:
         code = error.code if isinstance(error, Stop) else 50
-        print(f"{STATUS[code]} {error}", file=sys.stderr)
+        print(json.dumps(dict(status=STATUS[code], exit_code=code, error=str(error)), ensure_ascii=False))
         sys.exit(code)
