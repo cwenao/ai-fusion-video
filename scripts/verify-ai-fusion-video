@@ -315,8 +315,7 @@ def dependencies():
 
 def check_runtime(deps):
     require(output("javac", "-J-XX:-UsePerfData", "-version").startswith("javac 21."), 20, "需要 JDK 21")
-    for tool in ("ffmpeg", "ffprobe"):
-        output(deps[tool]["path"], "-version")
+    output(deps["ffprobe"]["path"], "-version")
     require(tuple(map(int, output("node", "-v").lstrip("v").split("."))) >= (22, 13, 0), 20, "Node 版本过低")
     require("pnpm@" + output("pnpm", "-v") == read(ROOT / WEB / "package.json")["packageManager"],
             20, "pnpm 版本不匹配")
@@ -340,6 +339,13 @@ def doctor(run, options):
     try:
         if missing:
             raise Stop(60, "缺少依赖 " + ", ".join(item["name"] for item in missing))
+        # 签署集成测试需要 MP4 movie_timescale，旧版 FFmpeg 能执行却无法渲染。
+        media = deps["ffmpeg"]
+        media["probe"] = "ffmpeg -hide_banner -h muxer=mp4 (-movie_timescale)"
+        if "-movie_timescale " not in output(media["path"], "-hide_banner", "-h", "muxer=mp4"):
+            media["available"] = False
+            missing.append(media)
+            raise Stop(60, "FFmpeg 不支持 MP4 movie_timescale")
         before = snapshot()
         state.update(verified=before, current=before, revision=before["sha"], tree_hash=before["tree_hash"],
                      worktree_dirty=not before["clean"])
