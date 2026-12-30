@@ -26,6 +26,8 @@ import com.stonewu.fusion.mapper.supervision.phase3a.NarrativeEpisodeContractMap
 import com.stonewu.fusion.mapper.supervision.phase4a.TableReadSessionMapper;
 import com.stonewu.fusion.service.generation.transport.GenerationHttpClients;
 import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
+import com.stonewu.fusion.service.supervision.BusinessIntentLedger;
+import com.stonewu.fusion.substrate.v1.PermitFreezeV1;
 import com.stonewu.fusion.service.supervision.FormalAdmissionService;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
@@ -49,6 +51,7 @@ import java.net.http.HttpResponse;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import static org.assertj.core.api.Assertions.*;
 
 class SupervisionWave71aProtocolAndIntentLedgerIT extends Wave71aSupport {
@@ -186,6 +189,46 @@ class SupervisionWave71aProtocolAndIntentLedgerIT extends Wave71aSupport {
             var result = rawRequest(admin, "GET", path + filter, Map.of());
             assertThat(mapper.readTree(result.body()).required("data")).isEmpty();
         }
+    }
+
+    // 只使用隔离库和本地计数器，核对服务端占位与跨系统协议，不向供应商发送请求。
+    @Test
+    void unknownOutcomeFreezesBothLedgersAndNeverPostsTwice() {
+        var intents = labelContext.getBean(BusinessIntentLedger.class);
+        String key = "unknown-" + run;
+        var body = mapper.createObjectNode().put("businessIntentKey", key).put("shotId", "7");
+        var posts = new AtomicInteger();
+        var permit = new PermitFreezeV1(PermitFreezeV1.Mode.FREEZE_ON_UNKNOWN_OUTCOME, key);
+        var claim = Map.<String, Object>of("op", "claim", "now", 1, "until", 5, "epoch", 1, "params", key);
+        assertThat(permit.apply(claim, Map.of())).isEqualTo("CLAIMED");
+        Supplier<JsonNode> attempt = () -> intents.execute(f.project(), "actor", "fusion_storyboard_video_generate",
+                key, body, () -> {
+                    posts.incrementAndGet();
+                    charges.reserveAndBegin(intent(key, "shot:7", 50), null);
+                    assertThat(permit.apply(Map.of("op", "intent", "epoch", 1, "now", 2), Map.of()))
+                            .isEqualTo("REGISTERED");
+                    assertThat(permit.apply(Map.of("op", "consume", "permit", key + ".1", "epoch", 1, "now", 3),
+                            Map.of())).isEqualTo("CONSUMED");
+                    assertThat(permit.apply(Map.of("op", "post", "epoch", 1, "now", 4), Map.of())).isEqualTo("SENT");
+                    assertThat(permit.apply(Map.of("op", "timeout", "epoch", 1, "now", 5), Map.of())).isEqualTo("FROZEN");
+                    charges.freezeUnknown(key);
+                    throw new IllegalStateException("供应商回执超时");
+                });
+        assertThatThrownBy(attempt::get).isInstanceOf(IllegalStateException.class).hasMessage("供应商回执超时");
+        assertThatThrownBy(attempt::get).isInstanceOfSatisfying(SupervisionException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo("REQUEST_IN_PROGRESS"));
+        var row = labelContext.getBean(BusinessIntentMapper.class).selectOne(Wrappers.<BusinessIntent>lambdaQuery()
+                .eq(BusinessIntent::getProjectId, f.project()).eq(BusinessIntent::getBusinessIntentKey, key));
+        assertThat(row.getStatus()).isEqualTo("IN_PROGRESS");
+        assertThat(charges.find(key).getStatus()).isEqualTo("FROZEN_UNKNOWN_CHARGE");
+        assertThatThrownBy(() -> charges.reserveAndBegin(intent(key + "-retry", "shot:7", 50), null))
+                .isInstanceOfSatisfying(SupervisionException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo("FROZEN_UNKNOWN_CHARGE"));
+        assertThat(budgets.getBudgetStatus(f.project()).consumedUnits()).isEqualTo(50);
+        assertThat(posts.get()).isOne();
+        var result = permit.apply(Map.of("op", "claim", "now", 10, "until", 15, "epoch", 2, "params", key), Map.of());
+        assertThat(permit.snapshot(result)).containsEntry("result", "FROZEN").containsEntry("locked", true)
+                .containsEntry("state", "PENDING_RECONCILE").containsEntry("posts", 1L);
     }
 
     private Intent intent(String key, String target, int units) {

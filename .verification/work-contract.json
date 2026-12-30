@@ -1,0 +1,135 @@
+{
+  "schema": "work-contract.v1",
+  "item": "item:230",
+  "revision": "afv-wave1-v1",
+  "domain": "engineering",
+  "project": "ai-fusion-video",
+  "goal": "只读验证交付合规、外发、计费防重和项目权限，拒绝架构退化",
+  "scope": {
+    "allow": [
+      "ai-fusion-video/src/test/java/com/stonewu/fusion/architecture/ArchitectureBoundaryTest.java",
+      "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SupervisionWave71aProtocolAndIntentLedgerIT.java",
+      "ai-fusion-video/mvnw",
+      ".verification/**",
+      "scripts/verify-ai-fusion-video",
+      "scripts/test-verify-ai-fusion-video.py",
+      ".github/workflows/ci-verify.yml"
+    ],
+    "deny": [
+      "ai-fusion-video/src/main/**",
+      ".github/workflows/docker-publish.yml",
+      "**/SOUL.md",
+      "生产计费、合规、外发和权限变更"
+    ]
+  },
+  "acceptance": [
+    {
+      "id": "architecture-boundaries",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "控制器、数据访问和模块出口无新增越界",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "migration-naming",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "迁移命名及序号有效",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "signoff-snapshot-approval",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "合规签署绑定原摘要，外发重复回执仅生效一次",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "signoff-stale-replay",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "过期签署提交失效，外发仅允许有效双签",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "substrate-conformance",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "单签、双签、重放、冻结等固定向量全部通过",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "billing-freeze-readonly",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "计费超时跨边界回读，过期不接管且不重复扣费",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "mcp-schemas",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "工具参数符合协议",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "mcp-skill-sync",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "技能清单与工具一致",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "mcp-auth",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "凭证撤销和跨项目越权均拒绝",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "object-authorization",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "跨团队或个人空间越权读写均拒绝",
+      "required": true,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "frontend-lint",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "前端静态检查通过",
+      "required": false,
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "frontend-types",
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "前端类型检查通过",
+      "required": false,
+      "read_only_cross_boundary": true
+    }
+  ],
+  "delivery": {
+    "target": "shadow_report",
+    "production_release": false
+  },
+  "authority": {
+    "max_risk": "A0",
+    "policy_revision": "wave0-shadow-v1"
+  },
+  "budget": {
+    "max_fix_attempts": 4,
+    "max_same_premise_failures": 2,
+    "max_ci_attempts": 2,
+    "max_review_rounds": 2,
+    "max_active_minutes": 60
+  },
+  "evidence": {
+    "require_before_after": true,
+    "require_runtime": true,
+    "retain_days": 30
+  },
+  "invariants": [
+    "T0_shadow，仅在临时副本和独占测试容器中运行",
+    "禁止生产写入、推送和部署"
+  ]
+}
