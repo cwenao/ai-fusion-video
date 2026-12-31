@@ -674,7 +674,7 @@ public class AgentWorkbenchAndWorldContinuityService {
             }
 
             boolean initial = TargetKinds.STORYBOARD_EPISODE.equals(ref.targetKind())
-                    && entryOnly(req) && initialization.lock(projectId, ref.targetId(), episodeNo, effHolderId)
+                    && entryOnly(req, entryProps) && initialization.lock(projectId, ref.targetId(), episodeNo, effHolderId)
                     && emptyEpisode(projectId, episodeNo, entityKey);
             worldStateMapper.insertIgnoreIfAbsent(projectId, episodeNo, "ENTRY", entityKey, emptyHash);
             if (!initial) {
@@ -802,10 +802,10 @@ public class AgentWorkbenchAndWorldContinuityService {
         });
     }
 
-    private boolean entryOnly(WorldStateDeltaRequest req) {
+    private boolean entryOnly(WorldStateDeltaRequest req, List<String> entryProps) {
         return (trimOrNull(req.entryLocationSceneCode()) != null || req.entryActiveVariantId() != null
                 || trimOrNull(req.entryInjuryStateTag()) != null || trimOrNull(req.entryTimelineMarker()) != null
-                || req.entryProps() != null && !req.entryProps().isEmpty())
+                || !entryProps.isEmpty())
                 && req.variantSwitch() == null && req.injuryUpdate() == null && req.locationMove() == null
                 && req.timelineMarker() == null && !Boolean.TRUE.equals(req.lockExitSnapshot())
                 && (req.propAcquire() == null || req.propAcquire().isEmpty())

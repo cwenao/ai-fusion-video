@@ -1,7 +1,7 @@
 {
   "schema": "work-contract.v1",
   "item": "item:241",
-  "revision": "afv-wave8b4-r1p2",
+  "revision": "afv-wave8b4-p2fix",
   "domain": "engineering",
   "project": "ai-fusion-video",
   "goal": "4090D 研发在隔离库验证 B 档对白单帧混音与自动路由保留，季任务收费前复核，预演听审与下游产物解耦，分集锁稿后仅首次补齐准入元数据。",
@@ -480,7 +480,7 @@
       "required": true,
       "read_only_cross_boundary": true,
       "verifier": "scripts/verify-ai-fusion-video run --all",
-      "expect": "预演旧摘要空下游时字节一致，审批锁稿后只准首次增补，正式音频和质检仅影响终签，真实分镜改稿使预演失效。"
+      "expect": "预演旧摘要空下游时字节一致，锁稿后通过 MCP 首次提交叙事门禁，通过后拒绝重提及修改节拍，纯空白道具不得初始化世界状态，正式音频和质检仅影响终签，真实分镜改稿使预演失效。"
     }
   ],
   "delivery": {

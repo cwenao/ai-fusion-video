@@ -443,7 +443,7 @@ public class NarrativeBeatEpistemicService {
                 .toList();
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public BeatNodeView upsertBeatNode(Long projectId, BeatNodeUpsertRequest req, Long actorId) {
         ownership.requireProjectId(projectId);
         if (req == null || req.episodeNumber() == null || req.episodeNumber() <= 0) {
@@ -473,6 +473,16 @@ public class NarrativeBeatEpistemicService {
         int tension = boundedInt(req.tensionScore(), 50, 0, 100);
         LocalDateTime now = LocalDateTime.now();
 
+        // 节拍请求只带集号，先定位绑定分集，再按治理行、合约、节拍的顺序加锁。
+        var binding = contractMapper.selectOne(Wrappers.<NarrativeEpisodeContractEntity>lambdaQuery()
+                .select(NarrativeEpisodeContractEntity::getEpisodeId)
+                .eq(NarrativeEpisodeContractEntity::getProjectId, projectId)
+                .eq(NarrativeEpisodeContractEntity::getEpisodeNumber, req.episodeNumber()));
+        if (binding != null && binding.getEpisodeId() != null) {
+            long episode = binding.getEpisodeId();
+            lockNarrativeWrite(projectId, ownership.resolveEpisodeTargetKind(projectId, episode),
+                    episode, req.episodeNumber(), null);
+        }
         NarrativeBeatNodeEntity existing = beatMapper.selectForUpdate(
                 projectId, req.episodeNumber(), req.beatOrder());
         if (existing == null) {
@@ -719,21 +729,32 @@ public class NarrativeBeatEpistemicService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public NarrativeGateReport commitGate(long project, long episode, int number, int version) {
         var kind = ownership.resolveEpisodeTargetKind(project, episode);
-        boolean sameEpisode = "storyboardEpisode".equals(kind)
+        boolean sameEpisode = TargetKinds.STORYBOARD_EPISODE.equals(kind)
                 ? ownership.findProjectStoryboardEpisodes(project, number).stream().anyMatch(row -> row.getId() == episode)
                 : ownership.findProjectScriptEpisodes(project, number).stream().anyMatch(row -> row.getId() == episode);
         if (!sameEpisode) {
             throw SupervisionException.invalid("请核对目标集次");
         }
-        ownership.requireControlledWriteAllowed(project, kind, episode, false, false, null, null, false);
+        lockNarrativeWrite(project, kind, episode, number, version);
+        return evaluateNarrativeGate(project, number, true);
+    }
+
+    private void lockNarrativeWrite(long project, String kind, long episode, int number, Integer version) {
+        boolean initial = TargetKinds.STORYBOARD_EPISODE.equals(kind)
+                && initialization.lock(project, episode, number, SupervisionRequestContext.current().holderId());
+        if (!initial) {
+            ownership.requireControlledWriteAllowed(project, kind, episode, false, false, null, null, false);
+        }
         var contract = contractMapper.selectForUpdate(project, number);
         if (contract == null || !Long.valueOf(episode).equals(contract.getEpisodeId())) {
             throw SupervisionException.invalid("请核对集次与绑定的叙事契约");
         }
-        if (contract.getVersion() != version) {
+        if (version != null && !version.equals(contract.getVersion())) {
             throw SupervisionException.versionConflict("narrativeContract", contract.getId(), version, contract.getVersion());
         }
-        return evaluateNarrativeGate(project, number, true);
+        if (initial && Integer.valueOf(1).equals(contract.getGatePassed())) {
+            throw SupervisionException.lockedOverwrite(TargetKinds.STORYBOARD_EPISODE, episode, "LOCKED");
+        }
     }
 
     public NarrativeGateReport evaluateNarrativeGate(Long projectId, int episodeNumber) {
@@ -824,11 +845,13 @@ public class NarrativeBeatEpistemicService {
         boolean passed = issues.stream().noneMatch(i -> "ERROR".equals(i.severity()));
 
         if (persistResult && contract != null) {
-            contract.setRetentionReadinessScore(score);
-            contract.setGatePassed(passed ? 1 : 0);
-            contract.setLastGateIssuesJson(json.write(issues));
-            contract.setUpdateTime(LocalDateTime.now());
-            contractMapper.updateById(contract);
+            contractMapper.update(Wrappers.<NarrativeEpisodeContractEntity>lambdaUpdate()
+                    .eq(NarrativeEpisodeContractEntity::getId, contract.getId())
+                    .eq(NarrativeEpisodeContractEntity::getProjectId, projectId)
+                    .set(NarrativeEpisodeContractEntity::getRetentionReadinessScore, score)
+                    .set(NarrativeEpisodeContractEntity::getGatePassed, passed ? 1 : 0)
+                    .set(NarrativeEpisodeContractEntity::getLastGateIssuesJson, json.write(issues))
+                    .set(NarrativeEpisodeContractEntity::getUpdateTime, LocalDateTime.now()));
         }
         if (persistResult && leakCount > 0 && eventOutboxService != null) {
             Map<String, Object> payload = new LinkedHashMap<>();

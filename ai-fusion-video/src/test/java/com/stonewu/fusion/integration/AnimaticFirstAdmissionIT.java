@@ -1,9 +1,14 @@
 package com.stonewu.fusion.integration;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
+import com.stonewu.fusion.entity.supervision.phase3a.NarrativeEpisodeContractEntity;
+import com.stonewu.fusion.entity.supervision.phase4b.WorldStateSnapshotEntity;
 import com.stonewu.fusion.mapper.supervision.DecisionInboxMapper;
+import com.stonewu.fusion.mapper.supervision.phase3a.NarrativeEpisodeContractMapper;
+import com.stonewu.fusion.mapper.supervision.phase4b.WorldStateSnapshotMapper;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.stonewu.fusion.service.supervision.ApprovalScope;
@@ -24,6 +29,8 @@ class AnimaticFirstAdmissionIT extends Wave71bSandbox {
     @Autowired ApprovalDependencyDigestService dependencies;
     @Autowired FormalAdmissionService admission;
     @Autowired DecisionInboxMapper decisions;
+    @Autowired NarrativeEpisodeContractMapper contracts;
+    @Autowired WorldStateSnapshotMapper snapshots;
 
     // 按先签预演、后补准入资料的生产顺序，逐步重算两张审批单与单镜终签。
     @Test
@@ -70,19 +77,7 @@ class AnimaticFirstAdmissionIT extends Wave71bSandbox {
                 assertThat(cut.dependencyDigest()).isEqualTo(legacy.dependencyDigest());
             }
             checkReviews(tickets, j);
-            var contract = Map.of("episodeId", j.episode, "episodeNumber", 1, "isFinale", true);
-            var entry = Map.of("entityKey", "storyboardEpisode:" + j.episode, "episodeNo", 1, "entryLocationSceneCode", "S1");
-            j.write("narrative_contract_upsert", contract);
-            checkReviews(tickets, j);
-            assertThat(j.write("world_state_delta_apply", entry).at("/snapshot/boundaryType").asText()).isEqualTo("ENTRY");
-            checkReviews(tickets, j);
-            locked(j, "narrative_contract_upsert", contract);
-            locked(j, "world_state_delta_apply", entry);
-            j.write("narrative_beat_upsert", Map.of("episodeNumber", 1, "beatOrder", 1, "beatType", "OPENING_3S_HOOK",
-                    "summary", "灯光忽然熄灭", "startEstSec", 0, "durationEstSec", 3, "actionDensityScore", 95,
-                    "tensionScore", 95, "linkedShotIds", List.of(j.shot)));
-            assertThat(restPost(administrator, "/api/projects/" + project + "/supervision/phase3a/narrative/evaluate/1",
-                    Map.of()).at("/data/gatePassed").asBoolean()).isTrue();
+            initializeThroughMcp(j, tickets, project, first.getId());
             var prior = signoff(project, first);
             for (var shot : List.of(first, second)) {
                 compile(j, shot);
@@ -118,6 +113,38 @@ class AnimaticFirstAdmissionIT extends Wave71bSandbox {
             storyboardItemMapper.updateById(first);
             assertThat(admission.check(project, second.getId()).missingGates()).contains("ANIMATIC_APPROVED");
         }
+    }
+
+    // 只读评估不能代替落库，首次通过后新请求也不能覆写。空道具不得凭空满足世界状态门禁。
+    private void initializeThroughMcp(Wave71bJourney j, List<DecisionInboxEntity> tickets, long project, long shot) throws Exception {
+        var contract = Map.of("episodeId", j.episode, "episodeNumber", 1, "isFinale", true);
+        j.write("narrative_contract_upsert", contract);
+        checkReviews(tickets, j);
+        var beat = Map.of("episodeNumber", 1, "beatOrder", 1, "beatType", "OPENING_3S_HOOK",
+                "summary", "灯光忽然熄灭", "startEstSec", 0, "durationEstSec", 3, "actionDensityScore", 95,
+                "tensionScore", 95, "linkedShotIds", List.of(j.shot));
+        j.write("narrative_beat_upsert", beat);
+        assertThat(j.call("narrative_gate_evaluate", Map.of("episodeNumber", 1)).at("/episodeGate/gatePassed").asBoolean()).isTrue();
+        assertThat(admission.check(project, shot).missingGates()).contains("EPISTEMIC_NO_LEAK", "WORLD_STATE_CONTINUITY_PASS");
+        assertThat(j.write("narrative_gate_commit", Map.of("episodeId", j.episode, "episodeNumber", 1, "expectedVersion", 0))
+                .required("gatePassed").asBoolean()).isTrue();
+        checkReviews(tickets, j);
+        var saved = contracts.selectOne(Wrappers.<NarrativeEpisodeContractEntity>lambdaQuery()
+                .eq(NarrativeEpisodeContractEntity::getProjectId, project).eq(NarrativeEpisodeContractEntity::getEpisodeNumber, 1));
+        assertThat(saved.getGatePassed()).isOne();
+        locked(j, "narrative_gate_commit", Map.of("episodeId", j.episode, "episodeNumber", 1, "expectedVersion", saved.getVersion()));
+        locked(j, "narrative_beat_upsert", beat);
+        locked(j, "narrative_contract_upsert", contract);
+        String key = "storyboardEpisode:" + j.episode;
+        locked(j, "world_state_delta_apply", Map.of("entityKey", key, "episodeNo", 1, "entryProps", List.of("   ")));
+        assertThat(snapshots.selectCount(Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
+                .eq(WorldStateSnapshotEntity::getProjectId, project).eq(WorldStateSnapshotEntity::getEpisodeNo, 1))).isZero();
+        assertThat(admission.check(project, shot).missingGates()).contains("WORLD_STATE_CONTINUITY_PASS").doesNotContain("EPISTEMIC_NO_LEAK");
+        var entry = Map.of("entityKey", key, "episodeNo", 1, "entryLocationSceneCode", "S1");
+        assertThat(j.write("world_state_delta_apply", entry).at("/snapshot/boundaryType").asText()).isEqualTo("ENTRY");
+        locked(j, "world_state_delta_apply", entry);
+        assertThat(admission.check(project, shot).missingGates()).containsExactly("PROMPT_8DIM_COMPLETE");
+        checkReviews(tickets, j);
     }
 
     private StoryboardItem shot(Wave71bJourney j, int index, long location, String image, String video) {
