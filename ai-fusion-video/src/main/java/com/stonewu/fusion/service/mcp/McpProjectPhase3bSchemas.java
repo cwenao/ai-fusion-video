@@ -93,6 +93,7 @@ final class McpProjectPhase3bSchemas {
             case SHOT_B_TIER_25D_RENDER -> {
                 required(params, required, "shotId", ID);
                 required(params, required, "stillImageMediaId", MEDIA_ID);
+                params.put("dialogueAudioMediaId", MEDIA_ID);
                 params.put("motionPreset", MOTION_PRESET);
                 params.put("durationSec", number(1.0, 8.0));
                 params.put("width", integer(320, 1920));

@@ -2,6 +2,7 @@ package com.stonewu.fusion.service.supervision.phase4b;
 
 import java.nio.charset.StandardCharsets;
 import com.stonewu.fusion.service.supervision.WorkbenchEvidence;
+import com.stonewu.fusion.service.supervision.AnimaticInitialization;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
@@ -211,6 +212,8 @@ public class AgentWorkbenchAndWorldContinuityService {
 
     private final AgentWorkbenchSessionMapper sessionMapper;
     private final WorldStateSnapshotMapper worldStateMapper;
+    @Autowired
+    private AnimaticInitialization initialization;
     private final GoldenDriftAuditMapper goldenDriftMapper;
     private final DeadEndMemoryMapper deadEndMapper;
     private final AutonomyGovernancePolicyMapper autonomyPolicyMapper;
@@ -656,14 +659,12 @@ public class AgentWorkbenchAndWorldContinuityService {
                 : SupervisionRequestContext.current().overrideToken();
         boolean isCoreKind = ownershipHelper.isCoreGovernanceKind(ref.targetKind());
 
-        // 事务外预初始化治理行与 ENTRY/EXIT 快照行，杜绝事务内嵌套 REQUIRES_NEW 双连接占用
+        // 先建立治理行，快照必须在判定首次写入之后才可创建。
         if (isCoreKind && governanceMapper != null) {
             governanceMapper.insertIgnoreIfAbsent(projectId, ref.targetKind(), ref.targetId());
         }
         String emptyHash = computeWorldStateHash(
                 entityKey, null, null, "HEALTHY", List.of(), Map.of(), null);
-        worldStateMapper.insertIgnoreIfAbsent(projectId, episodeNo, "ENTRY", entityKey, emptyHash);
-        worldStateMapper.insertIgnoreIfAbsent(projectId, episodeNo, "EXIT", entityKey, emptyHash);
 
         return runInTransaction(() -> {
             // 全局锁序 1：核心目标治理行最先 -> 租约校验
@@ -672,17 +673,24 @@ public class AgentWorkbenchAndWorldContinuityService {
                 leaseService.requireWriteAllowed(projectId, ref.targetKind(), ref.targetId(), effHolderId);
             }
 
+            boolean initial = TargetKinds.STORYBOARD_EPISODE.equals(ref.targetKind())
+                    && entryOnly(req, entryProps) && initialization.lock(projectId, ref.targetId(), episodeNo, effHolderId)
+                    && emptyEpisode(projectId, episodeNo, entityKey);
+            worldStateMapper.insertIgnoreIfAbsent(projectId, episodeNo, "ENTRY", entityKey, emptyHash);
+            if (!initial) {
+                worldStateMapper.insertIgnoreIfAbsent(projectId, episodeNo, "EXIT", entityKey, emptyHash);
+            }
             // 全局锁序 2：按 ENTRY -> EXIT 顺序锁定快照行
             WorldStateSnapshotEntity entry = worldStateMapper.selectForUpdate(
                     projectId, episodeNo, "ENTRY", entityKey);
             WorldStateSnapshotEntity exit = worldStateMapper.selectForUpdate(
                     projectId, episodeNo, "EXIT", entityKey);
-            if (entry == null || exit == null) {
+            if (entry == null || !initial && exit == null) {
                 throw SupervisionException.notFound("世界状态快照初始化失败: " + entityKey);
             }
 
             // 锁稿保护：既有 EXIT 已锁定时禁止覆写（409），除非人类审批或原子消费有效 overrideToken
-            boolean exitLocked = Integer.valueOf(1).equals(exit.getLocked());
+            boolean exitLocked = exit != null && Integer.valueOf(1).equals(exit.getLocked());
             if (exitLocked) {
                 if (!humanAction) {
                     if (!isCoreKind || effOverrideToken == null || effOverrideToken.isBlank()) {
@@ -693,7 +701,7 @@ public class AgentWorkbenchAndWorldContinuityService {
                             projectId, ref.targetKind(), ref.targetId(),
                             "WORLD_STATE_EXIT_LOCKED", effOverrideToken);
                 }
-            } else if (isCoreKind) {
+            } else if (isCoreKind && !initial) {
                 governanceService.requireWritable(
                         projectId, ref.targetKind(), ref.targetId(),
                         false, false, effOverrideToken, humanAction);
@@ -727,6 +735,9 @@ public class AgentWorkbenchAndWorldContinuityService {
                         entry.getTimelineMarker()));
                 entry.setUpdatedAt(LocalDateTime.now());
                 worldStateMapper.updateById(entry);
+                if (initial) {
+                    return toSnapshotView(entry);
+                }
             } else if (entry.getLocationSceneCode() == null && entry.getActiveVariantId() == null
                     && entry.getInjuryStateTag() == null && episodeNo > 1) {
                 WorldStateSnapshotEntity prevExit = worldStateMapper.selectOne(
@@ -789,6 +800,28 @@ public class AgentWorkbenchAndWorldContinuityService {
             worldStateMapper.updateById(exit);
             return toSnapshotView(exit);
         });
+    }
+
+    private boolean entryOnly(WorldStateDeltaRequest req, List<String> entryProps) {
+        return (trimOrNull(req.entryLocationSceneCode()) != null || req.entryActiveVariantId() != null
+                || trimOrNull(req.entryInjuryStateTag()) != null || trimOrNull(req.entryTimelineMarker()) != null
+                || !entryProps.isEmpty())
+                && req.variantSwitch() == null && req.injuryUpdate() == null && req.locationMove() == null
+                && req.timelineMarker() == null && !Boolean.TRUE.equals(req.lockExitSnapshot())
+                && (req.propAcquire() == null || req.propAcquire().isEmpty())
+                && (req.propLose() == null || req.propLose().isEmpty())
+                && (req.relationshipDelta() == null || req.relationshipDelta().isEmpty());
+    }
+
+    private boolean emptyEpisode(long project, int number, String entityKey) {
+        var rows = worldStateMapper.selectList(Wrappers.<WorldStateSnapshotEntity>lambdaQuery()
+                .eq(WorldStateSnapshotEntity::getProjectId, project).eq(WorldStateSnapshotEntity::getEpisodeNo, number)
+                .orderByAsc(WorldStateSnapshotEntity::getBoundaryType).last("FOR UPDATE"));
+        return rows.stream().allMatch(row -> "ENTRY".equals(row.getBoundaryType()) && entityKey.equals(row.getEntityKey())
+                && Integer.valueOf(0).equals(row.getLocked()) && row.getActiveVariantId() == null
+                && trimOrNull(row.getLocationSceneCode()) == null && trimOrNull(row.getInjuryStateTag()) == null
+                && trimOrNull(row.getTimelineMarker()) == null && readSortedStringList(row.getPropInventoryJson()).isEmpty()
+                && readSortedIntMap(row.getRelationshipTensionJson()).isEmpty());
     }
 
     public ContinuityGateResult evaluateWorldStateContinuityGate(Long projectId, int fromEpisodeNo, int toEpisodeNo) {

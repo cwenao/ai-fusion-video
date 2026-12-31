@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
+import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.DecisionInboxEntity;
 import com.stonewu.fusion.entity.supervision.EpisodeBudgetBucket;
 import com.stonewu.fusion.mapper.supervision.EpisodeBudgetBucketMapper;
@@ -224,15 +226,27 @@ public class SeasonQueue {
         return decision.getId();
     }
 
+    void requireCurrentEpisode(long project, long episode, SeasonIntent.Context context) {
+        var ep = ownership.findOwnedStoryboardEpisode(project, episode);
+        if (ep == null) {
+            throw ApprovalDependencyDigestService.stale();
+        }
+        verifiedShots(project, ep, context);
+    }
+
+    private List<StoryboardItem> verifiedShots(long project, StoryboardEpisode ep, SeasonIntent.Context context) {
+        var shots = ownership.findProjectStoryboardItemsByEpisode(project, ep.getId());
+        if (!json.hash(List.of(ep, shots)).equals(context.episodeDigests().get(ep.getEpisodeNumber()))) {
+            throw ApprovalDependencyDigestService.stale();
+        }
+        return shots;
+    }
+
     private String source(SeasonEpisodeDagNodeEntity node, SeasonIntent.Context context) {
         var source = new ArrayList<Object>();
         for (var ep : ownership.findProjectStoryboardEpisodes(node.getProjectId())) {
             if (node.getEpisodeNumber() == 0 || ep.getId().equals(node.getEpisodeId())) {
-                var shots = ownership.findProjectStoryboardItemsByEpisode(node.getProjectId(), ep.getId());
-                if (!json.hash(List.of(ep, shots)).equals(context.episodeDigests().get(ep.getEpisodeNumber()))) {
-                    throw ApprovalDependencyDigestService.stale();
-                }
-                source.add(shots);
+                source.add(verifiedShots(node.getProjectId(), ep, context));
             }
         }
         return json.hash(source);

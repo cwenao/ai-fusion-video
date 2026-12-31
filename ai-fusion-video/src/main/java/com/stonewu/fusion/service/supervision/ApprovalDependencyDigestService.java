@@ -26,6 +26,8 @@ import com.stonewu.fusion.entity.supervision.MediaPrecheckEntity;
 import com.stonewu.fusion.entity.supervision.phase2a.VlmCriticReportEntity;
 import com.stonewu.fusion.entity.supervision.phase4a.TableReadSessionEntity;
 import com.stonewu.fusion.mapper.media.MediaResourceMapper;
+import com.stonewu.fusion.entity.generation.AudioTask;
+import com.stonewu.fusion.mapper.generation.AudioTaskMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardEpisodeMapper;
 import com.stonewu.fusion.mapper.storyboard.StoryboardItemMapper;
 import com.stonewu.fusion.mapper.supervision.MediaPrecheckMapper;
@@ -82,6 +84,7 @@ public class ApprovalDependencyDigestService {
     private final AssetItemMapper assets;
     private final StoryboardEpisodeMapper episodes;
     private final MediaResourceMapper media;
+    private final AudioTaskMapper audioTasks;
     private final WorldStateSnapshotMapper world;
     private final ShotReferencePackMapper packs;
     private final VisualAnchorMatrixMapper anchors;
@@ -222,7 +225,8 @@ public class ApprovalDependencyDigestService {
         if (board.getScriptId() != null && episodeId == null) {
             data.put("script", resources.require(CanvasValueType.SCRIPT, board.getScriptId(), false));
         }
-        data.put("prompt", related(prompts, project, "shot_id", id));
+        boolean preview = scope == EPISODE_CUT;
+        data.put("prompt", preview ? List.of() : related(prompts, project, "shot_id", id));
         var characterAssets = new HashSet<Long>();
         if (shot.getCharacterIds() != null && !shot.getCharacterIds().isBlank()) {
             for (var item : json.read(shot.getCharacterIds(), JsonNode.class)) {
@@ -249,6 +253,11 @@ public class ApprovalDependencyDigestService {
         if (episodeId != null) {
             var ep = episodes.selectById(episodeId);
             var boundaries = related(world, project, "episode_no", ep.getEpisodeNumber());
+            // 锁稿后单独补录的分集 ENTRY 只供开拍准入使用，既有成对的世界状态仍完整签收。
+            if (preview && boundaries.size() == 1 && "ENTRY".equals(boundaries.getFirst().getBoundaryType())
+                    && CanonicalTargetKey.format(TargetKinds.STORYBOARD_EPISODE, ep.getId()).equals(boundaries.getFirst().getEntityKey())) {
+                boundaries = List.of();
+            }
             data.put("world", boundaries);
             boundaries.forEach(state -> variantIds.add(state.getActiveVariantId()));
             data.put("scriptIr", related(scripts, project, "episode_id", ep.getId()));
@@ -262,23 +271,24 @@ public class ApprovalDependencyDigestService {
         cast.forEach(v -> anchorKeys.add("CHARACTER_VARIANT:" + v.getId()));
         data.put("anchors", project(anchors, project).stream().filter(a ->
                 anchorKeys.contains(a.getTargetKind() + ":" + a.getTargetId())).toList());
-        data.put("precheck", checks.selectList(Wrappers.query(new MediaPrecheckEntity()).eq("project_id", project)
+        data.put("precheck", preview ? List.of() : checks.selectList(Wrappers.query(new MediaPrecheckEntity()).eq("project_id", project)
                 .eq("target_kind", TargetKinds.SHOT).eq("target_id", id).orderByDesc("id").last("LIMIT 1")));
         // 并发预审的报告属于输出。签收和三色复验则必须包含最新报告。
         if (scope != VISUAL_EVALUATION_INPUT) {
-            data.put("critic", critics.selectList(Wrappers.<VlmCriticReportEntity>lambdaQuery()
+            data.put("critic", preview ? List.of() : critics.selectList(Wrappers.<VlmCriticReportEntity>lambdaQuery()
                     .select(VlmCriticReportEntity.class, field -> !Set.of("decisionId", "summary", "signalMetricsJson")
                             .contains(field.getProperty()))
                     .eq(VlmCriticReportEntity::getProjectId, project).eq(VlmCriticReportEntity::getTargetKind, TargetKinds.SHOT)
                     .eq(VlmCriticReportEntity::getTargetId, id).orderByDesc(VlmCriticReportEntity::getId).last("LIMIT 1")));
         }
         data.put("policy", project(policies, project));
-        data.put("sound", sound(project, List.of(shot), related(scores, project, "shot_id", id),
+        data.put("sound", sound(scope, project, List.of(shot), related(scores, project, "shot_id", id),
                 shot.getStoryboardSceneId() == null ? List.of() : related(acoustics, project, "scene_id", shot.getStoryboardSceneId())));
-        return evidence(scope, project, shot.getVersion(), data);
+        // 旧版分集摘要内嵌的镜头信封使用 SHOT_SIGNOFF，保留其规范字节，依赖选择由外层作用域决定。
+        return evidence(preview ? SHOT_SIGNOFF : scope, project, shot.getVersion(), data);
     }
 
-    private Map<String, Object> sound(long project, List<StoryboardItem> items, List<VocalActingScoreEntity> lines,
+    private Map<String, Object> sound(ApprovalScope scope, long project, List<StoryboardItem> items, List<VocalActingScoreEntity> lines,
                                       List<SceneAcousticRigEntity> environments) {
         Map<String, Object> data = new TreeMap<>();
         Set<Long> speakers = new HashSet<>();
@@ -288,6 +298,23 @@ public class ApprovalDependencyDigestService {
         for (var item : items) {
             long id = item.getId();
             var audio = related(dialogue, project, "shot_id", id);
+            if (scope == AUDIO_TABLE_READ || scope == EPISODE_CUT) {
+                audio = audio.stream().filter(line -> {
+                    var resource = media.selectById(line.getAudioMediaId());
+                    return resource == null || !Objects.equals(resource.getProjectId(), project)
+                            || !ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name().equals(resource.getPurpose());
+                }).toList();
+            } else if (scope == SHOT_SIGNOFF) {
+                // 正式 TTS 完成时只写任务产物，尚未手工绑定到对白表也必须影响终签。
+                var voices = audioTasks.selectList(Wrappers.<AudioTask>lambdaQuery()
+                        .select(AudioTask::getId, AudioTask::getResultJson)
+                        .eq(AudioTask::getProjectId, project).eq(AudioTask::getShotId, id)
+                        .eq(AudioTask::getPurpose, ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name())
+                        .eq(AudioTask::getState, "COMPLETED").orderByAsc(AudioTask::getId));
+                if (!voices.isEmpty()) {
+                    data.put("formalVoice", voices.stream().map(task -> json.hash(Arrays.asList(task.getId(), task.getResultJson()))).toList());
+                }
+            }
             var acting = related(performance, project, "shot_id", id);
             audio.forEach(line -> speakers.add(line.getCharacterAssetId()));
             acting.forEach(line -> speakers.add(line.getCharacterAssetId()));
@@ -317,7 +344,7 @@ public class ApprovalDependencyDigestService {
                 : acoustics.selectList(Wrappers.<SceneAcousticRigEntity>lambdaQuery()
                         .eq(SceneAcousticRigEntity::getProjectId, project)
                         .in(SceneAcousticRigEntity::getSceneId, sceneIds).orderByAsc(SceneAcousticRigEntity::getId));
-        var dependencies = Arrays.asList(episode, fingerprint(project, mix), sound(project, items, lines, environments),
+        var dependencies = Arrays.asList(episode, fingerprint(project, mix), sound(AUDIO_TABLE_READ, project, items, lines, environments),
                 items.stream().map(item -> Arrays.asList(item.getId(), item.getFirstFrameImageUrl(),
                         item.getImageUrl(), item.getSortOrder())).toList(), project(policies, project));
         return evidence(AUDIO_TABLE_READ, project, version, dependencies);
@@ -441,7 +468,7 @@ public class ApprovalDependencyDigestService {
                 if (siblings == null || input != shot && seasonOutputs.touchesEpisode(project, id, shot)) {
                     revision -= shot.getVersion() - input.getVersion();
                 }
-                digests.add(visual(project, input, SHOT_SIGNOFF).dependencyDigest());
+                digests.add(visual(project, input, EPISODE_CUT).dependencyDigest());
             }
             state.put("shots", digests);
             if (revision != header.version()) {

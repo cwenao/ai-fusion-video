@@ -3,18 +3,29 @@ package com.stonewu.fusion.integration;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
+import com.stonewu.fusion.entity.generation.GenerationSubmissionEntity;
+import com.stonewu.fusion.entity.supervision.ChargeReservation;
+import com.stonewu.fusion.mapper.generation.GenerationSubmissionMapper;
+import com.stonewu.fusion.mapper.supervision.ChargeReservationMapper;
+import com.stonewu.fusion.mapper.supervision.phase3a.PerformanceDialogueTrackMapper;
+import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
+import com.stonewu.fusion.entity.supervision.phase3a.PerformanceDialogueTrackEntity;
 import com.stonewu.fusion.entity.supervision.phase3b.SeasonEpisodeDagNodeEntity;
 import com.stonewu.fusion.mapper.supervision.phase3b.SeasonEpisodeDagNodeMapper;
+import com.stonewu.fusion.mapper.supervision.phase3b.SeasonBatchRunMapper;
 import com.stonewu.fusion.service.supervision.FormalAdmissionService;
 import com.stonewu.fusion.service.supervision.DecisionInboxService;
 import com.stonewu.fusion.service.supervision.phase4a.VocalProsodyAndAcousticService;
 import com.stonewu.fusion.service.supervision.season.SeasonProvider;
+import com.stonewu.fusion.service.supervision.season.SeasonChunks;
+import com.stonewu.fusion.service.supervision.season.SeasonQueue;
 import com.stonewu.fusion.service.media.MediaReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.*;
 
@@ -26,6 +37,12 @@ class SeasonAdmissionIT extends Wave71bSandbox {
     @Autowired SeasonEpisodeDagNodeMapper nodes;
     @Autowired VocalProsodyAndAcousticService vocals;
     @Autowired SeasonProvider provider;
+    @Autowired GenerationSubmissionMapper submissions;
+    @Autowired ChargeReservationMapper charges;
+    @Autowired SeasonBatchRunMapper batches;
+    @Autowired SeasonChunks chunks;
+    @Autowired PerformanceDialogueTrackMapper tracks;
+    @Autowired ShotTierRoutingPlanMapper routes;
 
     private final AtomicInteger spokenChecks = new AtomicInteger();
     private final AtomicInteger silentChecks = new AtomicInteger();
@@ -79,15 +96,16 @@ class SeasonAdmissionIT extends Wave71bSandbox {
             journey.write("world_state_delta_apply", Map.of("entityKey", "storyboardEpisode:" + episode,
                     "episodeNo", 1, "entryLocationSceneCode", "S1", "entryProps", List.of("ASSET:" + prop)));
             var ids = new ArrayList<Long>();
-            for (int n = 0; n < 5; n++) {
+            // 定调五镜里的单帧镜头复用首图，第六镜在分集节点首次生图。
+            for (int n = 0; n < 6; n++) {
                 var shot = StoryboardItem.builder().storyboardId(boardId).storyboardEpisodeId(Long.valueOf(episode))
                         .storyboardSceneId(Long.valueOf(scene)).sceneAssetItemId(location).version(0).sortOrder(n + 2).shotNumber("S1-" + n)
-                        .firstFrameImageUrl(MediaReference.of(anchor)).propIds("[" + propItem + "]")
-                        .firstFramePrompt("穿黑色风衣的短发青年站在石阶上，开场人物面朝右侧")
-                        .lastFramePrompt("结束时视线停在左侧的窗口，身体不动").cameraMovement("STATIC_LOCK")
+                        .firstFrameImageUrl(n == 5 ? null : MediaReference.of(anchor)).propIds("[" + propItem + "]")
+                        .firstFramePrompt(n == 5 ? "穿黑色风衣的短发青年站在石阶上，开场人物面朝右侧" : null)
+                        .lastFrameImageUrl(n < 4 ? MediaReference.of(anchor) : null).cameraMovement("STATIC_LOCK")
                         .cameraAngle("MS 中景平视，人物保持画面右侧").sceneExpectation("雨夜走廊左侧暖色灯光映在潮湿的地面上")
-                        .content(n == 0 ? "青年缓缓抬眼望向画面左侧的窗外" : "空镜山门石阶上的灯光逐渐变暗")
-                        .dialogue(n == 0 ? "再见" : null).duration(BigDecimal.valueOf(4))
+                        .content(n == 0 || n == 4 ? "青年缓缓抬眼望向画面左侧的窗外" : "空镜山门石阶上的灯光逐渐变暗")
+                        .dialogue(n == 0 ? "再见" : n == 4 ? "出发" : null).duration(BigDecimal.valueOf(4))
                         .videoPrompt("胶片质感，禁止多肢体和画面闪烁").build();
                 storyboardItemMapper.insert(shot);
                 ids.add(shot.getId());
@@ -101,6 +119,12 @@ class SeasonAdmissionIT extends Wave71bSandbox {
                     "expectedVersion", contract.at("/contract/version").asInt()));
             journey.write("model_profile_upsert", Map.of("modelCode", "sora-2", "generationMode", "FIRST_FRAME_I2V",
                     "dialectFamily", "STRUCTURED_8SLOT_H3", "costUnitsPerSec", 2.5, "enabled", true));
+            for (long id : ids.subList(4, 6)) {
+                var route = journey.write("shot_tier_classify_and_route", Map.of("shotId", String.valueOf(id),
+                        "explicitTier", "B_TRANSITION", "preferZeroGpu25d", true));
+                assertThat(route.at("/plan/selectedGenerationMode").asText()).isEqualTo("STATIC_25D_MOTION");
+            }
+            imageEntered = new CountDownLatch(2);
             var args = new HashMap<String, Object>(Map.of("scriptRef", script, "policyRef", "BALANCED_SHOWRUNNER",
                     "cap", 10000, "deadline", Instant.now().plusSeconds(900).toString(),
                     "idempotencyKey", UUID.randomUUID().toString(), "mode", "check"));
@@ -111,6 +135,7 @@ class SeasonAdmissionIT extends Wave71bSandbox {
             var receipt = journey.call("season_submit", args);
             long cursor = 0;
             var stages = new LinkedHashSet<String>();
+            PerformanceDialogueTrackEntity approvedVoice = null;
             boolean done = false;
             for (int cycle = 0; cycle < 70 && !done; cycle++) {
                 var page = journey.call("season_changes", Map.of("runId", receipt.get("runId").asText(),
@@ -145,6 +170,9 @@ class SeasonAdmissionIT extends Wave71bSandbox {
                             }
                             assertThat(vocals.getTableRead(project, Long.valueOf(episode)).approvedBy()).isEqualTo(actorId);
                             assertThat(admission.check(project, ids.getLast()).missingGates()).isEmpty();
+                            approvedVoice = tracks.selectForUpdate(project, ids.get(4));
+                            assertThat(approvedVoice.getDeliveryMode()).isEqualTo("OFF_SCREEN_VO");
+                            assertThat(approvedVoice.getDialogueAudioMediaId()).isNull();
                         }
                     }
                     if ("COMPLETED".equals(status)) {
@@ -173,11 +201,58 @@ class SeasonAdmissionIT extends Wave71bSandbox {
                 assertThat(storyboardItemMapper.selectById(id).getGeneratedVideoUrl())
                         .isEqualTo(MediaReference.of(proof.required("video").asText()));
             }
-            assertThat(local).isEqualTo(4);
+            assertThat(local).isEqualTo(5);
+            assertThat(tracks.selectForUpdate(project, ids.get(4))).isEqualTo(approvedVoice);
+            var voiced = artifacts.required(ids.get(4).toString());
+            assertThat(voiced.required("formalVoiceHash").asText()).hasSize(64);
+            assertThat(voiced.required("renderTrackType").asText()).isEqualTo("B_TIER_LAYERED_25D");
+            var rendered = routes.selectByProjectAndShotForUpdate(project, ids.get(4));
+            assertThat(mapper.readTree(rendered.getReferenceBindingsJson()).required("dialogueAudioMediaId"))
+                    .isEqualTo(voiced.required("formalVoice"));
+            // 不能把首图或听审导轨当作正式混音素材。
+            var invalidAudio = new HashMap<String, Object>(Map.of("projectId", journey.project, "shotId", ids.get(4).toString(),
+                    "stillImageMediaId", anchor, "dialogueAudioMediaId", anchor, "requestId", UUID.randomUUID().toString()));
+            assertThat(client.call("shot_b_tier_25d_render", invalidAudio).at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+            invalidAudio.put("dialogueAudioMediaId", voiced.required("voice").asText());
+            invalidAudio.put("requestId", UUID.randomUUID().toString());
+            assertThat(client.call("shot_b_tier_25d_render", invalidAudio).at("/error/code").asText()).isEqualTo("ARTIFACT_PURPOSE_MISMATCH");
+            var storyboard = graph.stream().filter(n -> "EP_SCRIPT_STORYBOARD".equals(n.getStageCode())).findFirst().orElseThrow();
+            var prepared = mapper.readTree(storyboard.getProgressJson()).required("artifacts");
+            for (long id : ids.subList(4, 6)) {
+                var proof = prepared.required(String.valueOf(id));
+                assertThat(proof.required("generationMode").asText()).isEqualTo("STATIC_25D_MOTION");
+                assertThat(proof.required("shotTier").asText()).isEqualTo("B_TRANSITION");
+                assertThat(proof.required("first")).isEqualTo(proof.required("last"));
+                assertThat(proof.required("firstHash")).isEqualTo(proof.required("lastHash"));
+                assertThat(artifacts.required(String.valueOf(id)).required("renderTrackType").asText()).isEqualTo("B_TIER_LAYERED_25D");
+            }
+            assertThat(imageEntered.getCount()).isOne();
+            var image = submissions.selectOne(Wrappers.<GenerationSubmissionEntity>lambdaQuery()
+                    .eq(GenerationSubmissionEntity::getProjectId, project).eq(GenerationSubmissionEntity::getKind, "IMAGE"));
+            var binding = mapper.readTree(image.getRoutingSnapshotJson());
+            assertThat(binding.required("guideShotId").asLong()).isEqualTo(ids.getLast());
+            assertThat(binding.required("guideFrame").asText()).isEqualTo("first");
+            assertThat(charges.selectList(Wrappers.<ChargeReservation>lambdaQuery().eq(ChargeReservation::getProjectId, project)
+                    .eq(ChargeReservation::getModality, "IMAGE"))).hasSize(1);
             // 同批次的成片不得在下一次开拍时继续借用已失效的原预演。
             assertThat(admission.check(project, ids.getFirst()).missingGates()).contains("ANIMATIC_APPROVED");
             assertThat(spokenChecks.get()).isPositive();
             assertThat(silentChecks.get()).isGreaterThanOrEqualTo(4);
+            // 按真实分集节点重放最后一镜，验证预检后变成近景对白时拒绝发生在任何新请求之前。
+            var changed = storyboardItemMapper.selectById(ids.getLast());
+            storyboard.setProgressJson(mapper.writeValueAsString(Map.of("offset", 5, "artifacts", Map.of())));
+            var claim = new SeasonQueue.Claim(batches.selectById(storyboard.getBatchId()), storyboard);
+            changed.setDialogue("新加入的对白");
+            storyboardItemMapper.updateById(changed);
+            assertThat(chunks.execute(claim, () -> true).error()).isEqualTo("APPROVAL_EVIDENCE_STALE");
+            changed.setShotType("近景");
+            changed.setDialogue("停下");
+            storyboardItemMapper.updateById(changed);
+            var denied = chunks.execute(claim, () -> true);
+            assertThat(denied.error()).isEqualTo("LIPSYNC_REQUIRED");
+            assertThat(denied.shotId()).isEqualTo(ids.getLast().toString());
+            assertThat(denied.retryable()).isFalse();
+            assertThat(imageEntered.getCount()).isOne();
             System.out.printf("REAL_SEASON provider=%s gates=%s cloud=%d local=%d nodes=%d%n",
                     provider.getClass().getSimpleName(), stages, videoSubmits.get(), local, graph.size());
         }

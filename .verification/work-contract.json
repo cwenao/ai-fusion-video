@@ -1,10 +1,10 @@
 {
   "schema": "work-contract.v1",
-  "item": "item:244",
-  "revision": "afv-wave8b3-hardening-r1",
+  "item": "item:241",
+  "revision": "afv-wave8b4-p2fix",
   "domain": "engineering",
   "project": "ai-fusion-video",
-  "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域，按 PR #55 前移自验器锁定合并树，修复异步回写授权恢复和功效文本直接写入遗漏，确保运镜字幕安全、首版对白可见和同目标里程碑换单防误签，并在隔离库验证十集预算守恒、租约、审批依赖、单次覆写、只读审计和异步听审。4090D 在隔离库验收十集季级自主编排、逐项真人决议与七分面。4090D 在隔离库验证全方言、资金熔断、分轨质检、画框热拼与季级预算确认，离线核验里程碑 B 证据。。在 #60 合入前验证镜像 OCR 依赖、独立 HTTP/CLI 转写、中文双路容错与跨系统锁树。",
+  "goal": "4090D 研发在隔离库验证 B 档对白单帧混音与自动路由保留，季任务收费前复核，预演听审与下游产物解耦，分集锁稿后仅首次补齐准入元数据。",
   "scope": {
     "allow": [
       ".verification/**",
@@ -90,7 +90,9 @@
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/FrameSubtitleOcrVerifier.java",
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/kernel/BurnRateAlerts.java",
       "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/MasterSubtitleOcrIT.java",
-      "ai-fusion-video/Dockerfile"
+      "ai-fusion-video/Dockerfile",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectPhase3bSchemas.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectPhase3bSupervision.java"
     ],
     "deny": [
       ".github/workflows/docker-publish.yml",
@@ -372,7 +374,14 @@
       "id": "season-real-admission",
       "required": true,
       "verifier": "scripts/verify-ai-fusion-video run --all",
-      "expect": "真实 McpSeasonProvider 回环，听审与预演合审后通过正式准入，付费视频和 B 档静态运镜分流落盘并完成审片，禁止代签",
+      "expect": "真实 McpSeasonProvider 回环，听审与预演合审后通过正式准入，付费视频和 B 档静态运镜分流落盘并完成审片，禁止代签。显式 B 档零尾帧请求且单帧成片。 非近景 B 档对白直接混音，已审轨道不变，过期分镜在计费前拒绝。",
+      "read_only_cross_boundary": true
+    },
+    {
+      "id": "season-quote",
+      "required": true,
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "三集 75 镜混合报价 3030，换路和帧绑定使旧计划失效，近景对白误配硬拒。 未指定路由时保留 B 档，禁用静态画像阻断预检。",
       "read_only_cross_boundary": true
     },
     {
@@ -465,6 +474,13 @@
       "read_only_cross_boundary": true,
       "verifier": "scripts/verify-ai-fusion-video run --all",
       "expect": "码点加权置信度和编辑距离，短句、截尾、缺字、错句和不可用分别阻断"
+    },
+    {
+      "id": "animatic-first-admission",
+      "required": true,
+      "read_only_cross_boundary": true,
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "预演旧摘要空下游时字节一致，锁稿后通过 MCP 首次提交叙事门禁，通过后拒绝重提及修改节拍，纯空白道具不得初始化世界状态，正式音频和质检仅影响终签，真实分镜改稿使预演失效。"
     }
   ],
   "delivery": {
@@ -495,6 +511,7 @@
     "R1 仅修复授权持久化及文本升域，不新增表、不修改合规签署门禁与架构白名单，保留 PR #55 自验器与锁树约束",
     "8B.1 最多新增一张分桶表，禁止新增顶层工具、删除生产文件和修改架构白名单。",
     "8B.2 新增表为零，仅增加 fusion_season_submit 和 fusion_season_changes 至 215 个工具，保持先前协议和架构白名单。",
-    "8B.3 新表零张，全轮 2/2，MCP 顶层工具保持 215，合规门禁与架构白名单不可修改。"
+    "8B.3 新表零张，全轮 2/2，MCP 顶层工具保持 215，合规门禁与架构白名单不可修改。",
+    "8B.4 禁止新增物理表、迁移和顶层工具，保持 215 个工具，禁止删除既有文件、修改合规门禁或架构白名单、推送、建 PR 和真实付费。"
   ]
 }
