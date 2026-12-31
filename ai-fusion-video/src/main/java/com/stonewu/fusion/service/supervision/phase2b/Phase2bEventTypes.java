@@ -28,7 +28,6 @@ public final class Phase2bEventTypes {
     public static final String MODEL_ROUTE_DEGRADED = "MODEL_ROUTE_DEGRADED";
     public static final String AUTONOMY_AUTO_APPROVED = "AUTONOMY_AUTO_APPROVED";
     public static final String TASTE_CALIBRATION_UPDATED = "TASTE_CALIBRATION_UPDATED";
-    public static final String BURN_RATE_BREAKER_TRIPPED = "BURN_RATE_BREAKER_TRIPPED";
     public static final String CROSS_EPISODE_CIRCUIT_TRIPPED = "CROSS_EPISODE_CIRCUIT_TRIPPED";
     public static final String CROSS_EPISODE_CIRCUIT_RECOVERED = "CROSS_EPISODE_CIRCUIT_RECOVERED";
     // === END PHASE 3B ===
@@ -76,7 +75,7 @@ public final class Phase2bEventTypes {
             MODEL_ROUTE_DEGRADED,
             AUTONOMY_AUTO_APPROVED,
             TASTE_CALIBRATION_UPDATED,
-            BURN_RATE_BREAKER_TRIPPED, CROSS_EPISODE_CIRCUIT_TRIPPED,
+            CROSS_EPISODE_CIRCUIT_TRIPPED,
             CROSS_EPISODE_CIRCUIT_RECOVERED,
             // === END PHASE 3B ===
             // === BEGIN PHASE 4B ===

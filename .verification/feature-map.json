@@ -230,7 +230,6 @@
         "ai-fusion-video/src/main/resources/mapper/execution/ExecutionCoordinationMapper.xml",
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3a/Phase3aMediaSignalHelper.java",
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/FrameSubtitleOcrVerifier.java",
-        "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase2b/Phase2bEventTypes.java",
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/kernel/BurnRateAlerts.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/MasterSubtitleOcrIT.java",
         "scripts/verify-milestone-a-episode.py"

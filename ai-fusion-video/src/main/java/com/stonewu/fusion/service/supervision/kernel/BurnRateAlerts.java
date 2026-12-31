@@ -19,8 +19,9 @@ public class BurnRateAlerts {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMPLETION)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void persist(BurnRateBreaker.Tripped alert) {
-        outbox.publishEvent(alert.project(), null, Phase2bEventTypes.BURN_RATE_BREAKER_TRIPPED,
-                "project", alert.project(), Map.of("scope", alert.scope(), "spent", alert.spent(),
+        outbox.publishEvent(alert.project(), null, Phase2bEventTypes.CROSS_EPISODE_CIRCUIT_TRIPPED,
+                "project", alert.project(), Map.of("reason", "BURN_RATE_BREAKER_TRIPPED",
+                        "scope", alert.scope(), "spent", alert.spent(),
                         "quote", alert.quote(), "hourlyLimit", alert.limit(), "windowMinutes", 60));
     }
 }

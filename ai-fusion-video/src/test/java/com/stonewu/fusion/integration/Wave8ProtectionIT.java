@@ -1,5 +1,6 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.entity.supervision.phase2b.EventOutboxEntity;
 import com.stonewu.fusion.service.supervision.MediaPrecheckService;
 import java.math.BigDecimal;
 import com.stonewu.fusion.service.supervision.phase3b.ModelTierCapabilityRouterService.ReportOutcomeRequest;
@@ -83,7 +84,14 @@ class Wave8ProtectionIT extends SupervisionWave72Support {
         charges.accepted(order.submissionKey());
         assertThatThrownBy(() -> charges.reserve(intent(1), null))
                 .extracting("errorCode").isEqualTo("BURN_RATE_BREAKER_TRIPPED");
-        assertThat(countEvents(f.project(), "BURN_RATE_BREAKER_TRIPPED")).isOne();
+        var alert = eventOutboxMapper.selectOne(Wrappers.<EventOutboxEntity>lambdaQuery()
+                .eq(EventOutboxEntity::getProjectId, f.project())
+                .eq(EventOutboxEntity::getEventType, "CROSS_EPISODE_CIRCUIT_TRIPPED")
+                .eq(EventOutboxEntity::getAggregateKind, "project"));
+        var payload = mapper.readTree(alert.getPayloadJson());
+        assertThat(payload.required("reason").asText()).isEqualTo("BURN_RATE_BREAKER_TRIPPED");
+        assertThat(payload.required("spent").asLong()).isEqualTo(50);
+        assertThat(payload.required("quote").asLong()).isOne();
         assertThat(RenderAwait.complete(mastering, f.project(), f.episode(), job.id()).qcPassed()).isTrue();
         ledger.update(null, Wrappers.<ChargeReservation>lambdaUpdate()
                 .eq(ChargeReservation::getSubmissionKey, order.submissionKey())
