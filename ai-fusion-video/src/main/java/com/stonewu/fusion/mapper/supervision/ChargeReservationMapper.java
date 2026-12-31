@@ -1,5 +1,6 @@
 package com.stonewu.fusion.mapper.supervision;
 
+import java.time.LocalDateTime;
 import java.util.Map;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.stonewu.fusion.entity.supervision.ChargeReservation;
@@ -10,6 +11,12 @@ import java.util.List;
 @Mapper
 public interface ChargeReservationMapper extends BaseMapper<ChargeReservation> {
     List<Map<String, Object>> audit(long project, String job, String run, String media);
+
+    void lockHourlyWindow();
+
+    LocalDateTime reservationTime();
+
+    long hourlyUnits(@Param("project") Long project, @Param("exclude") String exclude);
 
     String storage(long project, String media);
 

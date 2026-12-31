@@ -135,7 +135,7 @@ public class PaidDispatchService {
             throw exhausted();
         }
         var model = policy.video(project, plan.getSelectedModelCode());
-        if (!router.enabled(plan) || model.isEmpty()) {
+        if (!router.enabled(plan) || model.isEmpty() || !router.eligible(current, model.get())) {
             if (!canAdvance) {
                 throw exhausted();
             }

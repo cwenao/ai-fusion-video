@@ -1,5 +1,7 @@
 package com.stonewu.fusion.integration;
 
+import org.junit.jupiter.api.RepeatedTest;
+import com.stonewu.fusion.service.supervision.kernel.BurnRateBreaker;
 import com.stonewu.fusion.service.supervision.kernel.EpisodeBudgets;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.kernel.AuthoritativePricingService;
@@ -131,7 +133,8 @@ class GenerationJobPersistenceIT {
         context.registerBean(PlatformTransactionManager.class, () -> manager);
         context.registerBean(TransactionTemplate.class, () -> transactions);
         context.registerBean(ObjectMapper.class, () -> new ObjectMapper().findAndRegisterModules());
-        context.register(DispatchGuard.class, EpisodeBudgets.class, ChargeLedgerService.class, AuthoritativePricingService.class,
+        context.register(DispatchGuard.class, EpisodeBudgets.class, BurnRateBreaker.class, ChargeLedgerService.class,
+                AuthoritativePricingService.class,
                 RunEpochService.class,
                 EpisodeScheduleCircuitBreakerService.class);
         // 本套件独立注入无项目的发件箱故障，真实项目双写由 Wave71b 容器测试覆盖。
@@ -192,7 +195,8 @@ class GenerationJobPersistenceIT {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM afv_async_outbox", Long.class)).isZero();
     }
 
-    @Test
+    // 在真实并发调度中曾出现两个事务同时占用最后一份许可，重复竞争以覆盖不同调度顺序。
+    @RepeatedTest(10)
     void competingInstancesCannotExceedModelPermitAndWaitingKeepsPermit() throws Exception {
         insert("READY");
         insert("READY");

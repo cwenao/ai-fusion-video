@@ -7,4 +7,8 @@
     <select id="lockGenerationDispatch" resultType="int">
         SELECT id FROM afv_generation_dispatch_lock WHERE id = 1 FOR SHARE
     </select>
+    <!-- 仅串行化新许可的计数与占用，不升级配置读锁，也不与小时用量窗口互锁。 -->
+    <insert id="lockGenerationPermits">
+        INSERT INTO afv_generation_dispatch_lock(id) VALUES (3) ON DUPLICATE KEY UPDATE version = version
+    </insert>
 </mapper>

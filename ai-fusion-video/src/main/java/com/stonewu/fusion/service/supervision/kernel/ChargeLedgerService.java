@@ -43,6 +43,7 @@ public class ChargeLedgerService {
     public static final String ACCRUED = "ACCRUED_PENDING_RECONCILE";
     public static final String UNKNOWN = "FROZEN_UNKNOWN_CHARGE";
     private final AuthoritativePricingService pricing;
+    private final BurnRateBreaker breaker;
     private final ChargeReservationMapper ledger;
     private final ChargeReconciliationMapper reconciliations;
     private final ExecutionCoordinationMapper coordination;
@@ -250,6 +251,7 @@ public class ChargeLedgerService {
         if (total > effectiveLimit(account)) {
             throw epochs.suspend(project, run, "BUDGET_EXCEEDED", intent.actorId());
         }
+        breaker.admit(project, quote, null);
         if (credit != null) {
             int remaining = credit.getUnallocatedUnits();
             if (credits.update(null, Wrappers.<ComputeLedgerEntity>lambdaUpdate()
@@ -289,7 +291,7 @@ public class ChargeLedgerService {
         row.setPrepaidRun(used > 0 ? prepaidRun : null);
         row.setPrepaidUnits(used);
         row.setStatus("RESERVED");
-        row.setCreatedAt(LocalDateTime.now());
+        row.setCreatedAt(ledger.reservationTime());
         row.setUpdatedAt(row.getCreatedAt());
         ledger.insert(row);
         return row;
@@ -332,6 +334,7 @@ public class ChargeLedgerService {
             epochs.requireOpen(epochs.lock(row.getProjectId(), row.getRunId(), row.getRunEpoch()));
         }
         requireAvailable(account.pool(), coveredTargets(row));
+        breaker.admit(row.getProjectId(), row.getQuoteUpperBound(), key);
         if (transition(key, "SUBMITTING", "RESERVED") != 1) {
             throw frozen();
         }
@@ -378,7 +381,7 @@ public class ChargeLedgerService {
     private int transition(String key, String status, String... from) {
         return ledger.update(null, Wrappers.<ChargeReservation>lambdaUpdate()
                 .eq(ChargeReservation::getSubmissionKey, key).in(ChargeReservation::getStatus, (Object[]) from)
-                .set(ChargeReservation::getStatus, status).set(ChargeReservation::getUpdatedAt, LocalDateTime.now()));
+                .set(ChargeReservation::getStatus, status).set(ChargeReservation::getUpdatedAt, ledger.reservationTime()));
     }
 
     public boolean superseded(String key) {
@@ -467,7 +470,7 @@ public class ChargeLedgerService {
             // 查单已入账的终态也允许管理员补签一次，不能再次修改预算。
             if (audit != null && row.getReviewedBy() == null) {
                 appendAudit(row, account, account.used(), audit, actor);
-                row.setUpdatedAt(LocalDateTime.now());
+                row.setUpdatedAt(ledger.reservationTime());
                 ledger.updateById(row);
             }
             return row;
@@ -499,7 +502,7 @@ public class ChargeLedgerService {
         row.setExternalBillingId(bill.externalBillingId());
         row.setActualUnits(bill.actualUnits());
         row.setBillingEvidenceHash(evidenceHash(row));
-        row.setUpdatedAt(LocalDateTime.now());
+        row.setUpdatedAt(ledger.reservationTime());
         ledger.updateById(row);
         pricing.observe(row);
         return row;
@@ -511,7 +514,7 @@ public class ChargeLedgerService {
         entry.setProjectId(row.getProjectId());
         entry.setReservationId(row.getId());
         entry.setActorId(actor);
-        entry.setCreatedAt(LocalDateTime.now());
+        entry.setCreatedAt(ledger.reservationTime());
         entry.setAuditJson(json.write(Map.of("previousStatus", row.getStatus(), "audit", audit,
                 "consumedUnits", total, "maxComputeUnits", effectiveLimit(account),
                 "reason", Boolean.TRUE.equals(row.getLateChargeExceeded()) ? "BUDGET_EXCEEDED" : "RECONCILED")));
@@ -572,7 +575,7 @@ public class ChargeLedgerService {
             }
         }
         row.setBillingEvidenceHash(evidenceHash(row));
-        row.setUpdatedAt(LocalDateTime.now());
+        row.setUpdatedAt(ledger.reservationTime());
         ledger.updateById(row);
     }
 
@@ -591,7 +594,7 @@ public class ChargeLedgerService {
         lockDispatch();
         requireAccountant(project, principal);
         if (statement == null || statement.provider() == null || statement.start() == null || statement.end() == null
-                || !statement.start().isBefore(statement.end()) || statement.end().isAfter(LocalDateTime.now())
+                || !statement.start().isBefore(statement.end()) || statement.end().isAfter(ledger.reservationTime())
                 || statement.evidence() == null || statement.evidence().isBlank() || statement.evidence().length() > 512
                 || statement.lines() == null || statement.lines().isEmpty()) {
             throw SupervisionException.invalid("请提供完整的独占子账户对账单与已结束时窗");
@@ -709,6 +712,7 @@ public class ChargeLedgerService {
         targets.add(intent.targetKey());
         // reserve 已持有池与批次锁，并完成工期校验。期间不能再次触发会提交事务的挂起。
         var row = reserve(intent, prepaidRun, targets);
+        breaker.admit(row.getProjectId(), row.getQuoteUpperBound(), row.getSubmissionKey());
         if (transition(row.getSubmissionKey(), "SUBMITTING", "RESERVED") != 1) {
             throw frozen();
         }

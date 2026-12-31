@@ -165,6 +165,9 @@ class SeasonAdmissionIT extends Wave71bSandbox {
                 var proof = artifacts.required(String.valueOf(id));
                 if ("STATIC_25D_MOTION".equals(proof.required("generationMode").asText())) {
                     local++;
+                    assertThat(proof.required("renderTrackType").asText()).isEqualTo("B_TIER_LAYERED_25D");
+                } else {
+                    assertThat(proof.required("renderTrackType").asText()).isEqualTo("CLOUD_SYNC_VIDEO");
                 }
                 assertThat(proof.required("videoHash").asText()).hasSize(64);
                 assertThat(storyboardItemMapper.selectById(id).getGeneratedVideoUrl())

@@ -252,6 +252,20 @@ public class DeliverySnapshotService {
                 if (source == null) {
                     throw HonestDeliveryHardGate.missing();
                 }
+                var item = (StoryboardItem) target.get("shot");
+                // 按实际入库的不可变产物判轨，重新选型和改写路由计划不会改变历史片段。
+                boolean local = source.getRequestId() != null && source.getRequestId().startsWith("p3b-25d-");
+                if (local && acting.stream().noneMatch(track -> track.getShotId().equals(shot)
+                        && Set.of("OFF_SCREEN_VO", "INNER_MONOLOGUE_OS").contains(track.getDeliveryMode()))) {
+                    RenderTracks.requireCloud(item);
+                }
+                target.put("renderTrackType", local ? RenderTracks.LOCAL : RenderTracks.CLOUD);
+                // 直接合成原片的历史分镜没有剪辑时长，按入库时实测的完整片长计帧。
+                if (item.getDuration() == null && source.getDurationMs() == null) {
+                    throw HonestDeliveryHardGate.missing();
+                }
+                double seconds = item.getDuration() == null ? source.getDurationMs() / 1000.0 : item.getDuration().doubleValue();
+                target.put("targetFrames", ShotFrames.of(seconds, 24).frames());
                 checks.put(shot, ModalityCheckPlan.plan("VIDEO".equals(source.getMediaKind()),
                         Boolean.TRUE.equals(source.getHasAudio()), lines.get(shot)).required());
             }
@@ -275,8 +289,12 @@ public class DeliverySnapshotService {
         row.setProductionProfile("SERIES_EPISODE");
         var ep = episodes.selectById(episode);
         var caption = new EpisodeCopy(ep.getTitle(), ep.getSynopsis(), ep.getEpisodeNumber());
-        row.setShotTargetsJson(json.write(Map.of("episode", caption, "targets", targets, "timeline", timeline, "mix", mix,
-                "soundtrack", soundtrack, "speakers", names, "manifest", manifest)));
+        var body = new LinkedHashMap<String, Object>(Map.of("episode", caption, "targets", targets,
+                "timeline", timeline, "mix", mix, "soundtrack", soundtrack, "speakers", names, "manifest", manifest));
+        if (manifest.isNull()) {
+            body.putAll(RenderTracks.summarize(targets));
+        }
+        row.setShotTargetsJson(json.write(body));
         row.setManifestDigest(manifest.isNull() ? null : json.hash(manifest));
         row.setInputMediaDigestsJson(json.write(digests));
         row.setDialogueVerbatimJson(json.write(dialogue));
@@ -309,7 +327,7 @@ public class DeliverySnapshotService {
     public record MasterInput(Ticket ticket, List<StoryboardItem> shots, Map<Long, PerformanceDialogueTrackEntity> tracks,
                               Map<Long, String> names, SoundscapeEpisodeMixPlanEntity mix,
                               Map<Long, SoundscapeCueAssetEntity> soundtrack, Map<Long, String> voiceText,
-                              List<VideoClip> clips, List<SubtitleCue> subtitles) {
+                              List<VideoClip> clips, List<SubtitleCue> subtitles, JsonNode disclosure) {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = Stale.class)
@@ -356,7 +374,7 @@ public class DeliverySnapshotService {
         return new MasterInput(ticket(row), ordered, byShot,
                 json.read(body.required("speakers").toString(), new TypeReference<>() {
                 }), plan, json.read(body.required("soundtrack").toString(), new TypeReference<>() {
-                }), voiceText, clips, cues);
+                }), voiceText, clips, cues, body);
     }
 
     private String digest(DeliverySnapshot row) {

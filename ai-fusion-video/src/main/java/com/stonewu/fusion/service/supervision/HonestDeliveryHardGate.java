@@ -1,5 +1,8 @@
 package com.stonewu.fusion.service.supervision;
 
+import java.util.Arrays;
+import com.stonewu.fusion.entity.supervision.MediaPrecheckEntity;
+import com.stonewu.fusion.mapper.supervision.MediaPrecheckMapper;
 import java.util.HashMap;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -21,12 +24,17 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class HonestDeliveryHardGate {
+    private final MediaPrecheckMapper prechecks;
     private final MediaResourceMapper media;
     private final VlmCriticReportMapper reviews;
     private final MasteredEpisodeJobMapper masters;
     private final CanvasJson json;
 
     static final class Rejected extends SupervisionException {
+        Rejected(DeliveryQuality quality) {
+            super(409, "DELIVERY_QC_BLOCKED", "请检查镜头与质检报告", Map.of("quality", quality.name()));
+        }
+
         Rejected() {
             super(409, "DELIVERY_QC_BLOCKED", "请检查母版质检结果和签署版本", Map.of());
         }
@@ -37,7 +45,7 @@ public class HonestDeliveryHardGate {
     }
 
     static SupervisionException missing() {
-        return new SupervisionException(409, "BLOCKED_MISSING_MEDIA", "请补齐全部镜头视频后再送审", Map.of());
+        return new SupervisionException(409, "BLOCKED_MISSING_MEDIA", "请补齐全部镜头视频后再送审", Map.of("quality", DeliveryQuality.HARD_RED_MISSING_SHOT.name()));
     }
 
     private MediaResourceEntity ready(long project, String id) {
@@ -74,7 +82,19 @@ public class HonestDeliveryHardGate {
                 throw missing();
             }
             if (!"VIDEO".equals(source.getMediaKind()) || !Boolean.TRUE.equals(source.getMotionDetected())) {
-                throw blocked();
+                throw new Rejected(DeliveryQuality.HARD_RED_BLACK_OR_SILENT);
+            }
+            var check = prechecks.selectOne(Wrappers.<MediaPrecheckEntity>lambdaQuery()
+                    .eq(MediaPrecheckEntity::getProjectId, row.getProjectId())
+                    .eq(MediaPrecheckEntity::getTargetKind, TargetKinds.SHOT)
+                    .eq(MediaPrecheckEntity::getTargetId, shot)
+                    .eq(MediaPrecheckEntity::getMediaResourceId, source.getId())
+                    .orderByDesc(MediaPrecheckEntity::getId).last("LIMIT 1 FOR UPDATE"));
+            if (check != null && check.getPassed() != 1) {
+                var quality = DeliveryQuality.assess(Arrays.asList(json.read(check.getDefectCodesJson(), String[].class)));
+                if (quality != DeliveryQuality.SOFT_YELLOW_AESTHETIC) {
+                    throw new Rejected(quality == DeliveryQuality.PASS ? DeliveryQuality.QC_UNVERIFIED_DEGRADED : quality);
+                }
             }
             var audio = source;
             String dialogue = target.at("/shot/dialogue").asText("");
@@ -91,10 +111,16 @@ public class HonestDeliveryHardGate {
                 }
             }
             if (!dialogue.isBlank() && !Boolean.TRUE.equals(audio.getAudible())) {
-                throw blocked();
+                throw new Rejected(DeliveryQuality.HARD_RED_BLACK_OR_SILENT);
             }
             sound |= Boolean.TRUE.equals(audio.getAudible());
             var review = latest.get(shot);
+            if (review != null && review.getSignalMetricsJson() != null) {
+                var grade = json.read(review.getSignalMetricsJson(), JsonNode.class).path("deliveryQuality").asText();
+                if (DeliveryQuality.classify(grade).hard()) {
+                    throw new Rejected(DeliveryQuality.classify(grade));
+                }
+            }
             if (review != null && (!"PASS".equals(review.getVerdict()) || !"REAL_VLM_AUDIO".equals(review.getEvidenceGrade())
                     || !"REMOTE_VISION".equals(review.getProviderMode()))) {
                 throw blocked();

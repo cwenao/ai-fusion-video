@@ -1,5 +1,8 @@
 package com.stonewu.fusion.integration;
 
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
+import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.Map;
@@ -8,6 +11,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** 固定四秒山门剧本，每单从建项前计时。站内仅开放围读、动态分镜及最终交付签署。 */
 abstract class Wave71bDelivery extends Wave71bSandbox {
+    @MockitoSpyBean AsrTranscriptVerifier speech;
+    @MockitoSpyBean SubtitleOcrVerifier captions;
+
     static final Duration DEADLINE = Duration.ofMinutes(3);
 
     record Delivery(String stack, String project, int calls, String sha, double seconds, long elapsedMs) {
@@ -52,6 +58,7 @@ abstract class Wave71bDelivery extends Wave71bSandbox {
             assertThat(reviewed.required("stage").asText()).isEqualTo("VLM_CRITIC_PASSED");
             assertThat(reviewed.required("reportId").asText()).isEqualTo(qc.required("id").asText());
             reviewDelivery(journey.project, journey.episode, journey.run);
+            RenderAwait.recognizeFixture(speech, captions, "再见");
             var master = journey.write("episode_master_render", Map.of("episodeId", journey.episode,
                     "width", 640, "height", 360, "fps", 24)).required("job");
             master = publishMaster(journey.project, journey.episode, master);

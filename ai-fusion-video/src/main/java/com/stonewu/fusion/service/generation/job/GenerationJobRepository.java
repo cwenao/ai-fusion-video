@@ -73,8 +73,14 @@ public class GenerationJobRepository {
         coordination.lockGenerationDispatch();
         // 排序只读取领取和额度字段；大体积输入、图片结果在领取后按主键加载。
         var candidates = devices.prioritize(jobMapper.selectClaimCandidates());
+        boolean permitsLocked = false;
         for (var job : candidates) {
             boolean needsPermit = !job.getPermitHeld() && !job.getCancelRequested() && !job.getPhase().equals("INGESTING");
+            // SKIP LOCKED 可能让两个实例各取到不同候选。共享行锁不能保护模型、用户和项目的用量计数。
+            if (needsPermit && !permitsLocked) {
+                coordination.lockGenerationPermits();
+                permitsLocked = true;
+            }
             if (needsPermit && (!hasCapacity(job) || devices.blockedGeneration(job.getSubmissionId()))) {
                 jobMapper.deferForCapacity(job.getId());
                 continue;

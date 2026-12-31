@@ -1,5 +1,10 @@
 package com.stonewu.fusion.integration;
 
+import java.util.Optional;
+import org.mockito.Mockito;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
+import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import org.springframework.context.ApplicationContext;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
@@ -101,6 +106,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionPhase3UnifiedSynergyIT {
+    // 仅为合成音画提供独立识别器的固定响应，不替代真实渲染或交付检查。
+    @MockitoSpyBean AsrTranscriptVerifier speech;
+    @MockitoSpyBean SubtitleOcrVerifier captions;
+
     @Autowired
     ApplicationContext labelContext;
     @Autowired
@@ -470,6 +479,10 @@ class SupervisionPhase3UnifiedSynergyIT {
         var delivery = labelContext.getBean(DeliverySnapshotService.class);
         var ticket = delivery.freeze(projectId, sbEp.getId(), null, null);
         delivery.sign(projectId, sbEp.getId(), ticket, null, actor.userId());
+        Mockito.doReturn(Optional.of("有人来了"), Optional.of("不能暴露密钥")).when(speech)
+                .transcribe(Mockito.any(), Mockito.anyLong(), Mockito.anyLong());
+        Mockito.doReturn(new SubtitleOcrVerifier.Reading("有人来了", .99), new SubtitleOcrVerifier.Reading("不能暴露密钥", .99))
+                .when(captions).read(Mockito.any(), Mockito.anyLong(), Mockito.any());
         var masterJob = RenderAwait.publish(soundscapeService, delivery,
                 soundscapeService.renderMasteredEpisode(projectId,
                 new PerformanceSoundscapeMasteringService.MasterRenderRequest(

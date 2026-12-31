@@ -100,7 +100,7 @@ public class FrameSubtitleOcrVerifier implements SubtitleOcrVerifier {
             Path result = Path.of(frame + ".tsv");
             try {
                 crop(video, atMs, region, frame);
-                run(List.of(engine, frame.toString(), frame.toString(), "-l", language, "--psm", "7", "tsv"));
+                run(List.of(engine, frame.toString(), frame.toString(), "-l", language, "--psm", "6", "tsv"));
                 return words(Files.readAllLines(result));
             } finally {
                 Files.deleteIfExists(frame);
@@ -113,14 +113,22 @@ public class FrameSubtitleOcrVerifier implements SubtitleOcrVerifier {
 
     static Reading words(List<String> lines) {
         var text = new StringBuilder();
-        double confidence = 1;
+        double weighted = 0;
+        long characters = 0;
         for (String line : lines) {
             String[] fields = line.split("\t", 12);
             if (fields.length == 12 && "5".equals(fields[0]) && !fields[11].isBlank()) {
-                confidence = Math.min(confidence, Double.parseDouble(fields[10]) / 100);
+                double score = Double.parseDouble(fields[10]) / 100;
+                if (!Double.isFinite(score) || score < 0 || score > 1) {
+                    return new Reading("", -1);
+                }
+                int count = fields[11].codePointCount(0, fields[11].length());
+                weighted += count * score;
+                characters += count;
                 text.append(fields[11]);
             }
         }
-        return new Reading(text.toString(), text.isEmpty() ? 0 : confidence);
+        // 空白及整块零置信噪声没有可识别文字，区别于引擎执行失败的负值。
+        return weighted == 0 ? new Reading("", 0) : new Reading(text.toString(), weighted / characters);
     }
 }

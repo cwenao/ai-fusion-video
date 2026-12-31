@@ -1,6 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.stonewu.fusion.mapper.supervision.ChargeReservationMapper">
+    <!-- 复用调度锁表的独立键，避免对共享调度锁升级。 -->
+    <insert id="lockHourlyWindow">
+        INSERT INTO afv_generation_dispatch_lock(id) VALUES (2) ON DUPLICATE KEY UPDATE version = version
+    </insert>
+    <select id="reservationTime" resultType="java.time.LocalDateTime">
+        SELECT CURRENT_TIMESTAMP(6)
+    </select>
+    <select id="hourlyUnits" resultType="long">
+        SELECT COALESCE(SUM(CASE WHEN status = 'SETTLED' THEN actual_units
+                    ELSE GREATEST(quote_upper_bound, COALESCE(accrued_units, 0)) END), 0)
+        FROM afv_charge_reservation
+        WHERE status != 'RELEASED' AND created_at > CURRENT_TIMESTAMP(6) - INTERVAL 60 MINUTE
+          AND created_at &lt;= CURRENT_TIMESTAMP(6)
+        <if test="project != null">AND project_id = #{project}</if>
+        <if test="exclude != null">AND submission_key != #{exclude}</if>
+    </select>
     <!-- 仅投影云商原生编号、证据指纹与托管后端，从不选取原始回执、对象路径或下载地址。 -->
     <sql id="auditFields">
         CASE WHEN c.provider_request_id REGEXP '^[A-Za-z0-9._:-]{1,191}$'

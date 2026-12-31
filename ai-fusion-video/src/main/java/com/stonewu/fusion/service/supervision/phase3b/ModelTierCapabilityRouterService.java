@@ -1,5 +1,10 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.entity.supervision.phase3a.PerformanceDialogueTrackEntity;
+import com.stonewu.fusion.mapper.supervision.phase3a.PerformanceDialogueTrackMapper;
+import com.stonewu.fusion.entity.ai.AiModel;
+import com.stonewu.fusion.service.supervision.phase5a.ProviderHealthWindow;
+import com.stonewu.fusion.service.supervision.RenderTracks;
 import com.stonewu.fusion.service.supervision.ShotFrames;
 import com.stonewu.fusion.service.supervision.kernel.AuthoritativePricingService;
 import com.stonewu.fusion.service.supervision.ShotExecutionCompiler;
@@ -90,6 +95,83 @@ public class ModelTierCapabilityRouterService {
 
     @Autowired
     private LayeredModelDefaultPolicyService policy;
+
+    @Autowired
+    private ProviderHealthWindow health;
+
+    @Autowired
+    private PerformanceDialogueTrackMapper dialogueTracks;
+
+    private boolean requiresSync(StoryboardItem shot) {
+        if (!RenderTracks.closeDialogue(shot)) {
+            return false;
+        }
+        var track = dialogueTracks.selectOne(Wrappers.<PerformanceDialogueTrackEntity>lambdaQuery()
+                .eq(PerformanceDialogueTrackEntity::getShotId, shot.getId()));
+        return track == null || !Set.of("INNER_MONOLOGUE_OS", "OFF_SCREEN_VO").contains(track.getDeliveryMode());
+    }
+
+    // 无实发目录时只能按平台同步画像编排。实发仍须通过供应商能力与授权检查。
+    private boolean syncProfile(ModelCapabilityProfileEntity profile) {
+        return !"STATIC_25D_MOTION".equals(profile.getGenerationMode())
+                && (Set.of("H3_FLAGSHIP", "H3_STANDARD", "H3_LITE").contains(profile.getModelCode())
+                || nativeSync(profile.getModelCode()));
+    }
+
+    private boolean nativeSync(String code) {
+        return code.toLowerCase(Locale.ROOT).matches("(sora-2|veo-3|veo3)([-.].*)?");
+    }
+
+    public boolean eligible(StoryboardItem shot, AiModel model) {
+        if (!health.available(model.getApiConfigId())) {
+            return false;
+        }
+        if (!requiresSync(shot)) {
+            return true;
+        }
+        var config = model.getConfig() == null || model.getConfig().isBlank()
+                ? json.object(Map.of()) : json.read(model.getConfig(), JsonNode.class);
+        return config.path("supportsLipSync").asBoolean() || config.path("supportsAudioSync").asBoolean()
+                || nativeSync(model.getCode());
+    }
+
+    private ModelCapabilityProfileEntity distribute(long project, long episode, StoryboardItem shot,
+            ModelCapabilityProfileEntity selected, List<ModelCapabilityProfileEntity> profiles) {
+        var allowed = buildFallbackChain(selected, profiles);
+        var recent = planMapper.selectList(Wrappers.<ShotTierRoutingPlanEntity>lambdaQuery()
+                .eq(ShotTierRoutingPlanEntity::getProjectId, project)
+                .ne(ShotTierRoutingPlanEntity::getSelectedGenerationMode, "STATIC_25D_MOTION")
+                .gt(ShotTierRoutingPlanEntity::getUpdateTime, LocalDateTime.now().minusHours(1))
+                .orderByDesc(ShotTierRoutingPlanEntity::getId).last("LIMIT 500"));
+        ModelCapabilityProfileEntity best = null;
+        long minimum = Long.MAX_VALUE;
+        for (String code : allowed) {
+            var profile = profiles.stream().filter(p -> code.equalsIgnoreCase(p.getModelCode())).findFirst();
+            var candidate = policy.video(project, code);
+            if (profile.isEmpty() || candidate.isEmpty() || !eligible(shot, candidate.get())
+                    || "STATIC_25D_MOTION".equals(profile.get().getGenerationMode())) {
+                continue;
+            }
+            var api = candidate.get().getApiConfigId();
+            var episodes = new LinkedHashSet<Long>();
+            for (var previous : recent) {
+                if (previous.getFrozenQuoteJson() != null && json.read(previous.getFrozenQuoteJson(), JsonNode.class)
+                        .path("apiConfigId").asLong() == api) {
+                    episodes.add(previous.getEpisodeId());
+                }
+            }
+            long weight = health.routingCost(project, code, episodes, episode);
+            if (weight < minimum) {
+                minimum = weight;
+                best = profile.get();
+            }
+        }
+        if (best == null) {
+            RenderTracks.requireCloud(shot);
+            throw new SupervisionException(409, "VIDEO_CHANNEL_BUSY", "授权视频通道繁忙，请稍后重试", Map.of());
+        }
+        return best;
+    }
 
     @Autowired
     private StoryboardMutationGateway gateway;
@@ -538,15 +620,24 @@ public class ModelTierCapabilityRouterService {
         if ((req.explicitTier() == null || req.explicitTier().isBlank()) && hasHeroNarrativeBeat) {
             tier = TIER_S;
         }
+        boolean sync = requiresSync(shot);
+        if (sync && TIER_B.equals(tier)) {
+            tier = TIER_A;
+        }
         double recipeBonus = lookupRecipeWinRateBonus(projectId, archetype, durationSec);
 
         boolean restricted = policy.hasVideoCatalog(projectId);
         List<ModelCapabilityProfileEntity> activeProfiles = resolveEffectiveProfiles(projectId).stream()
+                .filter(p -> !sync || (restricted ? !"STATIC_25D_MOTION".equals(p.getGenerationMode())
+                        : syncProfile(p)))
                 .filter(p -> !restricted || "STATIC_25D_MOTION".equals(p.getGenerationMode())
                         || policy.video(projectId, p.getModelCode()).isPresent())
                 .filter(p -> p.getEnabled() != null && p.getEnabled() == 1)
                 .toList();
         if (activeProfiles.isEmpty()) {
+            if (sync) {
+                RenderTracks.requireCloud(shot);
+            }
             throw SupervisionException.invalid("当前项目没有可用的已启用模型画像");
         }
 
@@ -563,6 +654,14 @@ public class ModelTierCapabilityRouterService {
             }
         }
         List<String> fallbackChain = buildFallbackChain(chosen, resolveEffectiveProfiles(projectId));
+        if (restricted && resolvedEpisodeId != null && !"STATIC_25D_MOTION".equals(chosen.getGenerationMode())) {
+            chosen = distribute(projectId, resolvedEpisodeId, shot, chosen, activeProfiles);
+            fallbackChain.remove(chosen.getModelCode());
+            fallbackChain.addFirst(chosen.getModelCode());
+        } else if (sync && restricted && policy.video(projectId, chosen.getModelCode())
+                .filter(model -> eligible(shot, model)).isEmpty()) {
+            RenderTracks.requireCloud(shot);
+        }
 
         PromptShotSpecEntity spec = findPromptShotSpec(projectId, req.shotId());
         Map<String, Object> refBindings = buildReferenceBindings(
@@ -687,15 +786,14 @@ public class ModelTierCapabilityRouterService {
                 spec == null ? null : spec.getStyleAndNegativeGuards(),
                 "避免肢体变形、多指、闪烁与脸部漂移");
 
-        return switch (dialect) {
+        String body = switch (dialect) {
             case "STRUCTURED_8SLOT_H3" -> "[SUBJECT] " + subject + "\n"
                     + "[SCENE_LIGHTING] " + sceneLight + "\n"
                     + "[FRAMING_AXIS] " + framing + "\n"
                     + "[CAMERA] " + camera + "\n"
                     + "[START_FRAME] " + initFrame + "\n"
                     + "[ACTION_ARC] " + actionArc + " (duration=" + round2(durationSec) + "s)\n"
-                    + "[END_HANDOFF] " + endFrame + "\n"
-                    + "[NEGATIVE_GUARDS] " + styleNeg;
+                    + "[END_HANDOFF] " + endFrame;
             case "NATURAL_FLF_MOTION" -> {
                 String firstRef = readString(refBindings, "firstFrameMediaId", "FIRST_FRAME_MISSING");
                 String lastRef = readString(refBindings, "lastFrameMediaId", "LAST_FRAME_MISSING");
@@ -751,12 +849,14 @@ public class ModelTierCapabilityRouterService {
                         "durationSec", round2(durationSec),
                         "zoomRange", zoomRange,
                         "panCurve", panCurve,
+                        "styleAndNegativeGuards", styleNeg,
                         "depthVignette", true,
                         "vignetteAngle", "PI/5",
                         "sourceHint", framing + " | " + sceneLight));
             }
             default -> throw SupervisionException.invalid("不支持的方言族: " + dialectFamily);
         };
+        return "KEN_BURNS_25D_SPEC".equals(dialect) ? body : body + "\n[NEGATIVE_GUARDS] " + styleNeg;
     }
 
     /**
@@ -875,9 +975,17 @@ public class ModelTierCapabilityRouterService {
             plan.setAttemptIndex(nextIndex);
             String nextModelCode = chain.get(nextIndex);
             ModelCapabilityProfileEntity fallbackProfile = findBestProfileByCode(projectId, nextModelCode);
-            if (fallbackProfile != null && (!paid || !"STATIC_25D_MOTION".equals(fallbackProfile.getGenerationMode())
-                    && policy.video(projectId, nextModelCode).isPresent())) {
+            if (fallbackProfile != null) {
                 StoryboardItem shot = requireShot(projectId, plan.getShotId());
+                if (requiresSync(shot) && "STATIC_25D_MOTION".equals(fallbackProfile.getGenerationMode())) {
+                    RenderTracks.requireCloud(shot);
+                }
+                if (paid && ("STATIC_25D_MOTION".equals(fallbackProfile.getGenerationMode())
+                        || policy.video(projectId, nextModelCode).filter(model -> eligible(shot, model)).isEmpty())
+                        || !paid && requiresSync(shot) && !syncProfile(fallbackProfile)) {
+                    nextIndex++;
+                    continue;
+                }
                 PromptShotSpecEntity spec = findPromptShotSpec(projectId, plan.getShotId());
                 Map<String, Object> refBindings = parseMap(plan.getReferenceBindingsJson());
                 double dur = duration(plan);
@@ -944,6 +1052,9 @@ public class ModelTierCapabilityRouterService {
         }
         String preset = normalizeMotionPresetStrict(req.motionPreset());
         StoryboardItem shot = requireShot(projectId, req.shotId());
+        if (requiresSync(shot)) {
+            RenderTracks.requireCloud(shot);
+        }
         String rawMediaId = (req.stillImageMediaId() != null && !req.stillImageMediaId().isBlank())
                 ? req.stillImageMediaId()
                 : (shot == null ? null : extractManagedId(
@@ -993,16 +1104,27 @@ public class ModelTierCapabilityRouterService {
             Path outMp4 = Files.createTempFile("afv-p3b-25d-out-", ".mp4");
             cleanup.add(outMp4);
             String vf = buildParallaxFilter(preset, durationSec, width, height, fps);
-            List<String> ffmpegArgs = List.of(
-                    "-loop", "1",
-                    "-i", normalizedPng.toAbsolutePath().toString(),
-                    "-t", String.format(Locale.ROOT, "%.3f", durationSec),
+            var narration = dialogueTracks.selectOne(Wrappers.<PerformanceDialogueTrackEntity>lambdaQuery()
+                    .eq(PerformanceDialogueTrackEntity::getProjectId, projectId)
+                    .eq(PerformanceDialogueTrackEntity::getShotId, req.shotId())
+                    .in(PerformanceDialogueTrackEntity::getDeliveryMode, "INNER_MONOLOGUE_OS", "OFF_SCREEN_VO")
+                    .isNotNull(PerformanceDialogueTrackEntity::getDialogueAudioMediaId));
+            var ffmpegArgs = new ArrayList<>(List.of("-filter_threads", "2", "-i", normalizedPng.toString()));
+            if (narration != null) {
+                Path voice = mediaHelper.copyManagedMediaToTemp(projectId, narration.getDialogueAudioMediaId(), actor,
+                        "afv-p3b-narration-", ".audio");
+                cleanup.add(voice);
+                ffmpegArgs.addAll(List.of("-i", voice.toString(), "-map", "0:v", "-map", "1:a", "-c:a", "aac",
+                        "-af", "apad,atrim=duration=" + (ShotFrames.of(durationSec, fps).frames() / (double) fps)));
+            }
+            ffmpegArgs.addAll(List.of(
+                    "-frames:v", Integer.toString(ShotFrames.of(durationSec, fps).frames()),
                     "-vf", vf,
                     "-c:v", "libx264",
                     "-preset", "ultrafast",
                     "-pix_fmt", "yuv420p",
                     "-movflags", "+faststart",
-                    outMp4.toAbsolutePath().toString());
+                    outMp4.toAbsolutePath().toString()));
             mediaHelper.runFfmpeg(ffmpegArgs, 60);
 
             Phase2aManagedMediaHelper.ProbeSummary probe = mediaHelper.probeFile(outMp4);
@@ -1030,6 +1152,9 @@ public class ModelTierCapabilityRouterService {
             final double finalDur = probe.durationSec();
             RoutingPlanView savedPlan = runInTransaction(() -> {
                 gateway.lockContent(projectId, req.shotId());
+                if (narration != null && !narration.equals(dialogueTracks.selectForUpdate(projectId, req.shotId()))) {
+                    throw ApprovalDependencyDigestService.stale();
+                }
                 if (!ctx.trustedSystemWriteback()) {
                     leaseService.requireWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(), ctx.holderId());
                     governanceService.lockForRender(projectId, req.shotId(), original,
@@ -1369,7 +1494,11 @@ public class ModelTierCapabilityRouterService {
         var constraints = critiqueRules.instructions(plan.getProjectId(), shot.getId());
         if (!constraints.isEmpty()) {
             quote.put("critiqueDigest", json.hash(constraints));
-            plan.setCompiledDialectPrompt(plan.getCompiledDialectPrompt() + "\n导演约束：" + String.join("\n", constraints));
+            String prompt = plan.getCompiledDialectPrompt();
+            var missing = constraints.stream().distinct().filter(rule -> !prompt.contains(rule)).toList();
+            if (!missing.isEmpty() && !"STATIC_25D_MOTION".equals(model.getGenerationMode())) {
+                plan.setCompiledDialectPrompt(prompt + "\n导演约束：" + String.join("\n", missing));
+            }
         }
         if (policy.hasVideoCatalog(plan.getProjectId())
                 && !"STATIC_25D_MOTION".equals(model.getGenerationMode())) {
@@ -1518,23 +1647,21 @@ public class ModelTierCapabilityRouterService {
     }
 
     private String buildParallaxFilter(String preset, double durationSec, int width, int height, int fps) {
-        int frames = Math.max(12, (int) Math.round(durationSec * fps));
-        String zoompan = switch (preset) {
-            case "SLOW_PUSH_IN" -> String.format(Locale.ROOT,
-                    "zoompan=z='min(zoom+0.0018,1.14)':d=%d:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d",
-                    frames, width, height, fps);
-            case "SLOW_PULL_OUT" -> String.format(Locale.ROOT,
-                    "zoompan=z='max(1.14-0.0018*on,1.0)':d=%d:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d",
-                    frames, width, height, fps);
-            case "PAN_LEFT_TO_RIGHT" -> String.format(Locale.ROOT,
-                    "zoompan=z='1.12':d=%d:x='(iw-iw/zoom)*on/%d':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d",
-                    frames, Math.max(1, frames - 1), width, height, fps);
-            case "PAN_RIGHT_TO_LEFT" -> String.format(Locale.ROOT,
-                    "zoompan=z='1.12':d=%d:x='(iw-iw/zoom)*(1-on/%d)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d",
-                    frames, Math.max(1, frames - 1), width, height, fps);
-            default -> throw SupervisionException.invalid("不支持的 2.5D 运镜预设: " + preset);
+        int frames = ShotFrames.of(durationSec, fps).frames();
+        String ease = "(0.5-0.5*cos(PI*on/" + Math.max(1, frames - 1) + "))";
+        String travel = "SLOW_PULL_OUT".equals(preset) ? "(1-" + ease + ")" : ease;
+        String center = switch (preset) {
+            case "PAN_LEFT_TO_RIGHT" -> ease;
+            case "PAN_RIGHT_TO_LEFT" -> "(1-" + ease + ")";
+            default -> "0.5";
         };
-        return zoompan + ",vignette=angle=PI/5,format=yuv420p";
+        String path = "':d=" + frames + ":x='(iw-iw/zoom)*" + center
+                + "':y='(ih-ih/zoom)/2':s=" + width + "x" + height + ":fps=" + fps;
+        // 中央主体与背景按不同速度推拉，椭圆羽化遮罩让边缘自然过渡。
+        return "scale=iw*2:ih*2,split[bg][fg];[bg]zoompan=z='1.02+0.055*" + travel + path
+                + "[back];[fg]zoompan=z='1.02+0.105*" + travel + path + "[front];"
+                + "[back][front]blend=all_expr='A+(B-A)*clip(2-8*pow(X/W-0.5,2)-5*pow(Y/H-0.5,2),0,1)',"
+                + "eq=brightness='0.012*sin(2*PI*t/3)':eval=frame,vignette=angle=PI/5,format=yuv420p";
     }
 
     private String normalizeMotionPresetStrict(String raw) {

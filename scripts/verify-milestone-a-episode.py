@@ -111,7 +111,7 @@ def frames_and_signal(video, start, count, line):
     return hashlib.sha256(capture.stdout).hexdigest()
 
 
-def verify(manifest, report):
+def verify(manifest, report, *, sources=lambda shot: (shot,)):
     root = manifest.resolve().parent
     data = json.loads(manifest.read_text(encoding="utf-8"))
     for flag, expected in [("FUSION_ALLOW_MOCK_PROVIDERS", "false"), ("FUSION_DISABLE_HEURISTIC_PASS", "true")]:
@@ -122,11 +122,15 @@ def verify(manifest, report):
     requests, ids = set(), set()
     frames = 0
     for shot in shots:
-        rid = identifier(shot["provider_request_id"])
-        require(rid not in requests and shot["shot_id"] not in ids and shot["shot_id"], "DUPLICATE_SHOT_OR_REQUEST")
-        require(rid in receipts, "MISSING_BILL")
-        cloud(shot["provider_url"])
-        requests.add(rid)
+        require(shot["shot_id"] not in ids and shot["shot_id"], "DUPLICATE_SHOT_OR_REQUEST")
+        evidence = sources(shot)
+        require(evidence, "MISSING_RECEIPT")
+        for source in evidence:
+            rid = identifier(source["provider_request_id"])
+            require(rid not in requests, "DUPLICATE_SHOT_OR_REQUEST")
+            require(rid in receipts, "MISSING_BILL")
+            cloud(source["provider_url"])
+            requests.add(rid)
         ids.add(shot["shot_id"])
         require(type(shot["frames"]) is int and shot["frames"] > 1, "INVALID_SHOT_FRAMES")
         require(isinstance(shot["dialogue"], str), "MISSING_DIALOGUE_FIELD")

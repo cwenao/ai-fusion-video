@@ -1,5 +1,9 @@
 package com.stonewu.fusion.integration;
 
+import java.util.Optional;
+import org.mockito.Mockito;
+import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
+import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.stonewu.fusion.service.supervision.LocalRenderJobs;
 import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMasteringService;
@@ -18,6 +22,13 @@ final class RenderAwait {
     static LocalRenderJobs.Status terminal(LocalRenderJobs jobs, long project, String kind, long id) {
         return await().atMost(Duration.ofSeconds(240)).until(() -> jobs.read(project, kind, id),
                 row -> Set.of("FAILED", "COMPLETED").contains(row.status()));
+    }
+
+    // 固定回环的正弦音和测试图案没有语义，只为本次合成片设置两路独立识别响应。
+    static void recognizeFixture(AsrTranscriptVerifier speech, SubtitleOcrVerifier captions, String line) {
+        Mockito.doReturn(Optional.of(line)).when(speech).transcribe(Mockito.any(), Mockito.anyLong(), Mockito.anyLong());
+        Mockito.doReturn(new SubtitleOcrVerifier.Reading(line, .99)).when(captions)
+                .read(Mockito.any(), Mockito.anyLong(), Mockito.any());
     }
 
     static void table(LocalRenderJobs jobs, long project, long id) {

@@ -1,5 +1,16 @@
 package com.stonewu.fusion.service.supervision;
 
+import com.stonewu.fusion.entity.supervision.SelfHealCandidate;
+import com.stonewu.fusion.mapper.supervision.SelfHealCandidateMapper;
+import java.math.RoundingMode;
+import java.math.BigDecimal;
+import com.stonewu.fusion.service.supervision.kernel.AuthoritativePricingService;
+import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
+import com.stonewu.fusion.entity.supervision.DeliverySnapshot;
+import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
+import com.stonewu.fusion.mapper.supervision.DeliverySnapshotMapper;
+import com.stonewu.fusion.mapper.project.ProjectMapper;
+import org.springframework.beans.factory.annotation.Value;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -27,6 +38,14 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class CritiqueRulePromotionService {
+    private final ProjectMapper projects;
+    private final DeliverySnapshotMapper snapshots;
+    private final ShotTierRoutingPlanMapper routes;
+    private final SelfHealCandidateMapper candidates;
+    @Value("${afv.blast-radius.max-episodes:2}")
+    private int maxEpisodes;
+    @Value("${afv.blast-radius.max-units:500}")
+    private long maxUnits;
     private final ChargeLedgerService charges;
     private final CritiqueRuleResolver resolver;
     private final ContinuityDecisionService decisions;
@@ -55,13 +74,98 @@ public class CritiqueRulePromotionService {
         }
     }
 
+    public record Promotion(Draft draft, String blastRadiusDigest, boolean confirmBlastRadius) {
+    }
+
+    @Transactional(noRollbackFor = ConfirmationRequired.class)
+    public View promote(long project, Promotion input, long actor) {
+        if (input.draft() == null || !"CANVAS_REDLINE".equals(input.draft().sourceKind())) {
+            throw SupervisionException.invalid("请选择已复验的画框批注");
+        }
+        charges.lockForRelease(project);
+        projects.lock(project);
+        SupervisionApproval.requireManager(PrincipalScope.current() == null);
+        var draft = draft(project, input.draft(), actor);
+        if ("ACTIVE".equals(draft.rule().getStatus())) {
+            return draft;
+        }
+        // 仅在等待二次确认时保留草案，确保重试绑定原始规则编号、报价和回放。
+        return change(project, draft.rule().getId(), new Confirmation(draft.rule().getVersion(), draft.replayDigest(),
+                input.blastRadiusDigest(), input.confirmBlastRadius()), true);
+    }
+
+    private static final class ConfirmationRequired extends SupervisionException {
+        ConfirmationRequired(Map<String, Object> details) {
+            super(409, "BLAST_RADIUS_CONFIRMATION_REQUIRED", "请核对受影响分集和预计用量", details);
+        }
+    }
+
     public record Impact(Long shotId, String shotNumber, String lockState, int targetVersion, String reason) {
     }
 
-    public record View(CritiqueRule rule, String replayDigest, List<Impact> potentialFalseImpactShots) {
+    public record BlastRadius(List<Long> affectedUnfrozenEpisodeIds, int affectedShotCount,
+                              long estimatedIncrementalUnits, List<Long> protectedFrozenEpisodeIds,
+                              String blastRadiusDigest, boolean confirmationRequired) {
     }
 
-    public record Confirmation(int version, String replayDigest) {
+    public record View(CritiqueRule rule, String replayDigest, List<Impact> potentialFalseImpactShots,
+                       BlastRadius blastRadius) {
+    }
+
+    public record Confirmation(int version, String replayDigest, String blastRadiusDigest, boolean confirmBlastRadius) {
+        public Confirmation(int version, String replayDigest) {
+            this(version, replayDigest, null, false);
+        }
+    }
+
+    private Set<Long> protectedEpisodes(long project) {
+        return new TreeSet<>(snapshots.selectList(Wrappers.<DeliverySnapshot>lambdaQuery()
+                .select(DeliverySnapshot::getEpisodeId).eq(DeliverySnapshot::getProjectId, project)
+                .in(DeliverySnapshot::getStatus, "FROZEN", "DELIVERED")).stream()
+                .map(DeliverySnapshot::getEpisodeId).toList());
+    }
+
+    private BlastRadius radius(CritiqueRule rule, String replayDigest) {
+        long project = rule.getProjectId();
+        var locked = protectedEpisodes(project);
+        var protectedIds = new TreeSet<Long>();
+        var affected = new TreeSet<Long>();
+        var costs = new TreeMap<Long, List<Object>>();
+        long units = 0;
+        var scope = scope(rule);
+        for (var shot : shots.projectShots(project)) {
+            if (!matches(rule, scope, shot)) {
+                continue;
+            }
+            long episode = shot.getStoryboardEpisodeId();
+            if (locked.contains(episode)) {
+                protectedIds.add(episode);
+                continue;
+            }
+            if (alreadyRendered(rule, shot)) {
+                continue;
+            }
+            affected.add(episode);
+            var plan = routes.selectOne(Wrappers.<ShotTierRoutingPlanEntity>lambdaQuery()
+                    .eq(ShotTierRoutingPlanEntity::getProjectId, project)
+                    .eq(ShotTierRoutingPlanEntity::getShotId, shot.getId()));
+            BigDecimal estimate = plan == null
+                    ? AuthoritativePricingService.VIDEO_SECOND.multiply((shot.getDuration() == null
+                    ? BigDecimal.valueOf(3.5) : shot.getDuration()).setScale(0, RoundingMode.CEILING))
+                    : plan.getEstimatedComputeUnits();
+            long cost = estimate.setScale(0, RoundingMode.CEILING).longValueExact();
+            units = Math.addExact(units, cost);
+            costs.put(shot.getId(), List.of(episode, shot.getVersion(), cost));
+        }
+        String digest = json.hash(List.of(project, rule.getId(), rule.getVersion(), rule.getStatus(), replayDigest,
+                rule.getConstraintText(), costs, protectedIds, maxEpisodes, maxUnits));
+        return new BlastRadius(List.copyOf(affected), costs.size(), units, List.copyOf(protectedIds),
+                digest, affected.size() > maxEpisodes || units > maxUnits);
+    }
+
+    private boolean alreadyRendered(CritiqueRule rule, StoryboardItem shot) {
+        return "CANVAS_REDLINE".equals(rule.getSourceKind())
+                && (shot.getGeneratedVideoUrl() != null || shot.getVideoUrl() != null);
     }
 
     private record Scope(List<Long> characters, List<Long> scenes) {
@@ -148,10 +252,12 @@ public class CritiqueRulePromotionService {
     @Transactional
     public View draft(long project, Draft input, long actor) {
         charges.lockDispatch();
+        projects.lock(project);
         if (input.conflictGroupKey() != null && !input.conflictGroupKey().matches("[A-Za-z0-9_.-]{1,96}")) {
             throw SupervisionException.invalid("请填写有效的互斥域");
         }
-        if (input.characterIds() == null || input.sceneIds() == null
+        if (input.constraintText() == null || input.constraintText().isBlank()
+                || input.characterIds() == null || input.sceneIds() == null
                 || input.effectiveFromEpisode() < 1 || input.effectiveToEpisode() < input.effectiveFromEpisode()) {
             throw SupervisionException.invalid("请填写约束、正反例、角色场景和有效集数");
         }
@@ -165,6 +271,41 @@ public class CritiqueRulePromotionService {
             var source = annotations.selectById(input.sourceId());
             if (source == null || source.getProjectId() != project || !TargetKinds.SHOT.equals(source.getTargetKind())) {
                 throw SupervisionException.notFound("画框批注不存在");
+            }
+            if (!candidates.exists(Wrappers.<SelfHealCandidate>lambdaQuery()
+                    .eq(SelfHealCandidate::getProjectId, project).eq(SelfHealCandidate::getShotId, source.getTargetId())
+                    .eq(SelfHealCandidate::getStatus, "PROMOTED").eq(SelfHealCandidate::getEvidenceGrade, "REAL_VLM_AUDIO")
+                    .likeRight(SelfHealCandidate::getRequestId, "canvas:" + source.getId() + ":"))) {
+                throw new SupervisionException(409, "REDLINE_NOT_VERIFIED", "请先完成画框返修复验", Map.of());
+            }
+            var origin = episodes.selectById(ownership.findOwnedShot(project, source.getTargetId()).getStoryboardEpisodeId());
+            if (input.effectiveFromEpisode() <= origin.getEpisodeNumber()) {
+                throw SupervisionException.invalid("请选择画框所在集之后的生效范围");
+            }
+            for (var prior : list(project, null)) {
+                if ("CANVAS_REDLINE".equals(prior.getSourceKind()) && !"REVOKED".equals(prior.getStatus())
+                        && prior.getConstraintText().strip().equals(input.constraintText().strip())
+                        && prior.getEffectiveFromEpisode() == input.effectiveFromEpisode()
+                        && prior.getEffectiveToEpisode() == input.effectiveToEpisode()
+                        && scope(prior).equals(new Scope(input.characterIds(), input.sceneIds()))
+                        && json.read(prior.getPositiveExamplesJson(), JsonNode.class).equals(json.read(json.write(input.positiveExamples()), JsonNode.class))
+                        && json.read(prior.getNegativeExamplesJson(), JsonNode.class).equals(json.read(json.write(input.negativeExamples()), JsonNode.class))
+                        && Objects.equals(prior.getConflictGroupKey(), input.conflictGroupKey())
+                        && Objects.equals(prior.getPriorityWeight(), Objects.requireNonNullElse(input.priorityWeight(), 0))
+                        && prior.getPriorityTier().equals(Objects.requireNonNullElse(input.priorityTier(),
+                                CritiqueRuleResolver.Tier.STYLE_PREFERENCE).name())) {
+                    if ("DRAFT_REPLAYED".equals(prior.getStatus())) {
+                        var current = replay(prior);
+                        String digest = json.hash(List.of(prior.getId(), input, current));
+                        if (!digest.equals(replayDigest(project, prior.getId()))) {
+                            replays.update(null, Wrappers.<CritiqueReplay>lambdaUpdate()
+                                    .eq(CritiqueReplay::getProjectId, project).eq(CritiqueReplay::getRuleId, prior.getId())
+                                    .set(CritiqueReplay::getImpactsJson, json.write(current))
+                                    .set(CritiqueReplay::getReplayDigest, digest));
+                        }
+                    }
+                    return view(prior);
+                }
             }
         } else if ("SCREENING_NOTE".equals(input.sourceKind())) {
             var source = notes.selectById(input.sourceId());
@@ -201,7 +342,7 @@ public class CritiqueRulePromotionService {
         check.setCreatedAt(LocalDateTime.now());
         replays.insert(check);
         audit.append(project, rule.getId(), "RULE_DRAFTED", actor, 0);
-        return new View(rule, check.getReplayDigest(), impacts);
+        return new View(rule, check.getReplayDigest(), impacts, radius(rule, check.getReplayDigest()));
     }
 
     public List<CritiqueRule> list(long project, String status) {
@@ -237,7 +378,10 @@ public class CritiqueRulePromotionService {
 
     private List<CritiqueRule> resolve(long project, List<CritiqueRule> active, StoryboardItem shot,
                                        Long actor, boolean executing, List<Long> cast) {
-        var applicable = active.stream().filter(r -> matches(r, scope(r), shot)).toList();
+        if (shot.getStoryboardEpisodeId() != null && protectedEpisodes(project).contains(shot.getStoryboardEpisodeId())) {
+            return List.of();
+        }
+        var applicable = active.stream().filter(r -> matches(r, scope(r), shot) && !alreadyRendered(r, shot)).toList();
         var selected = new TreeSet<>(CritiqueRuleResolver.ORDER);
         for (Long character : cast.isEmpty() ? Collections.<Long>singletonList(null) : cast) {
             var resolution = resolver.resolve(applicable.stream().filter(rule -> {
@@ -299,7 +443,7 @@ public class CritiqueRulePromotionService {
 
     public View replay(long project, long id) {
         var saved = get(project, id);
-        return new View(saved.rule(), saved.replayDigest(), replay(saved.rule()));
+        return new View(saved.rule(), saved.replayDigest(), replay(saved.rule()), saved.blastRadius());
     }
 
     public void captureInheritedReplay(long project, long id) {
@@ -342,7 +486,7 @@ public class CritiqueRulePromotionService {
             if (impacts == null || impacts.contains(null)) {
                 throw SupervisionException.invalid("回放清单不完整，请重新草拟规则");
             }
-            return new View(rule, record.getReplayDigest(), impacts);
+            return new View(rule, record.getReplayDigest(), impacts, radius(rule, record.getReplayDigest()));
         } catch (IllegalStateException | IllegalArgumentException malformed) {
             throw SupervisionException.invalid("回放清单格式错误，请重新草拟规则");
         }
@@ -358,7 +502,8 @@ public class CritiqueRulePromotionService {
 
     @Transactional
     public View change(long project, long id, Confirmation confirm, boolean activate) {
-        charges.lockDispatch();
+        charges.lockForRelease(project);
+        projects.lock(project);
         SupervisionApproval.requireManager(PrincipalScope.current() == null);
         var actor = principals.require(project, true);
         SupervisionApproval.requireManager(principals.canForceRelease(project, actor));
@@ -372,6 +517,12 @@ public class CritiqueRulePromotionService {
                 || activate && (!saved.replayDigest().equals(confirm.replayDigest())
                 || !saved.potentialFalseImpactShots().equals(replay(rule)))) {
             throw ApprovalDependencyDigestService.stale();
+        }
+        var impact = saved.blastRadius();
+        if ((impact.confirmationRequired() || confirm.confirmBlastRadius()) && (!confirm.confirmBlastRadius()
+                || !impact.blastRadiusDigest().equals(confirm.blastRadiusDigest()))) {
+            throw new ConfirmationRequired(json.read(json.write(impact), new TypeReference<Map<String, Object>>() {
+                    }));
         }
         rule.setStatus(activate ? "ACTIVE" : "REVOKED");
         rule.setVersion(rule.getVersion() + 1);

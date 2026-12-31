@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.season;
 
+import com.stonewu.fusion.service.supervision.RenderTracks;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stonewu.fusion.common.BusinessException;
@@ -252,7 +253,8 @@ public class SeasonChunks {
                             .at("/report/gatePassed").asBoolean()) {
                         throw SupervisionException.invalid("对白声演未通过");
                     }
-                    perform(PERFORMANCE_DIALOGUE_ROUTE, request.deepCopy().put("deliveryMode", "ON_SCREEN_LIPSYNC")
+                    perform(PERFORMANCE_DIALOGUE_ROUTE, request.deepCopy().put("deliveryMode", RenderTracks.voiceOver(shot)
+                            ? "OFF_SCREEN_VO" : "ON_SCREEN_LIPSYNC")
                             .put("dialogueText", shot.getDialogue()));
                 }
                 var prompt = request.deepCopy().put("episodeId", episode)
@@ -297,8 +299,14 @@ public class SeasonChunks {
                 }
                 String video;
                 if ("STATIC_25D_MOTION".equals(prior.required("generationMode").asText())) {
+                    RenderTracks.requireCloud(shot);
                     if (!"B_TRANSITION".equals(prior.required("shotTier").asText())) {
                         throw SupervisionException.invalid("请核对静态运镜分档");
+                    }
+                    if (spoken) {
+                        perform(PERFORMANCE_DIALOGUE_ROUTE, request.deepCopy().put("deliveryMode", "OFF_SCREEN_VO")
+                                .put("dialogueText", shot.getDialogue())
+                                .put("dialogueAudioMediaId", proof.required("formalVoice").asText()));
                     }
                     video = perform(SHOT_B_TIER_25D_RENDER, request.put("stillImageMediaId", prior.required("first").asText())
                             .put("durationSec", shot.getDuration().doubleValue()).put("motionPreset", "SLOW_PUSH_IN")
@@ -309,13 +317,16 @@ public class SeasonChunks {
                 }
                 var saved = ownership.findOwnedShot(project, shot.getId());
                 proof.put("outputVersion", saved.getVersion()).put("outputPromptHash", json.hash(saved.getVideoPrompt()));
+                proof.put("renderTrackType", "STATIC_25D_MOTION".equals(prior.path("generationMode").asText())
+                        ? RenderTracks.LOCAL : RenderTracks.CLOUD);
                 return proof.put("video", video).put("videoHash", verify(video, MediaKind.VIDEO, spoken));
             }
             var video = prior.required("video").asText();
             if (!verify(video, MediaKind.VIDEO, spoken).equals(prior.required("videoHash").asText())) {
                 throw new IOException("交付媒体已变化");
             }
-            if (spoken && !perform(PERFORMANCE_LIPSYNC_VERIFY, request.put("dialogueAudioMediaId",
+            if (spoken && !RenderTracks.voiceOver(shot) && !RenderTracks.LOCAL.equals(prior.path("renderTrackType").asText())
+                    && !perform(PERFORMANCE_LIPSYNC_VERIFY, request.put("dialogueAudioMediaId",
                     prior.required("formalVoice").asText()).put("lipsyncVideoMediaId", video)).at("/dialogueTrack/gatePassed").asBoolean()) {
                 throw new SupervisionException(409, "LIPSYNC_FAILED", "口型核验未通过", Map.of());
             }
@@ -323,7 +334,11 @@ public class SeasonChunks {
             if (!perform(MEDIA_PRECHECK_RUN, target.deepCopy().put("expectAudio", spoken)).path("passed").asBoolean()) {
                 throw new SupervisionException(409, "PRECHECK_FAILED", "媒体预检未通过", Map.of());
             }
-            if (!"PASS".equals(perform(VLM_CRITIC_EVALUATE, target).path("verdict").asText())) {
+            var review = perform(VLM_CRITIC_EVALUATE, target);
+            if ("SOFT_YELLOW_AESTHETIC".equals(review.at("/signalMetrics/deliveryQuality").asText())) {
+                proof.put("advisory", "SOFT_YELLOW_AESTHETIC");
+            }
+            if (!"PASS".equals(review.path("verdict").asText())) {
                 throw new SupervisionException(409, "VLM_REVIEW_FAILED", "镜头质检未通过", Map.of());
             }
             return proof;

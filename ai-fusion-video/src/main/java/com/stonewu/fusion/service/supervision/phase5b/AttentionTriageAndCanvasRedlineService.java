@@ -1,5 +1,10 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
+import com.stonewu.fusion.service.supervision.SupervisionPrincipalResolver;
+import com.stonewu.fusion.service.supervision.RenderAuthorization;
+import org.springframework.context.ApplicationEventPublisher;
+import com.stonewu.fusion.service.supervision.CanvasRepairWorker;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,6 +60,9 @@ public class AttentionTriageAndCanvasRedlineService {
     @Autowired
     private StoryboardMutationGateway gateway;
 
+    private final ApplicationEventPublisher events;
+    private final RenderAuthorization authorization;
+    private final SupervisionPrincipalResolver principals;
     private final Phase5bOwnershipHelper ownership;
     private final Phase4bOwnershipHelper boards;
     private final CanvasAccessPolicy access;
@@ -323,6 +331,17 @@ public class AttentionTriageAndCanvasRedlineService {
                         red.setCompiledL15PlanId(plan(project, shot, red.getDefectWindowStartMs(), red.getDefectCategory()));
                     }
                     event.put("planId", red.getCompiledL15PlanId());
+                    if (red.getLinkedAnnotationId() != null) {
+                        var principal = principals.require(project, true);
+                        // 审片操作已消费一次性授权。渲染只继承人类身份和租约，避免把同一令牌再当作渲染授权。
+                        var context = SupervisionRequestContext.current();
+                        var scope = new SupervisionRequestContext.Scope(context.holderId(), context.dispatchId(),
+                                null, humanAction, context.leaseTokens(), false);
+                        var permit = SupervisionRequestContext.runWith(scope, () -> authorization.prepare(
+                                project, TargetKinds.SHOT, shot.shotId(), principal, null, null, humanAction));
+                        events.publishEvent(new CanvasRepairWorker.Order(project, episode, shot.shotId(), shot.version(),
+                                shot.durationMs(), red.getLinkedAnnotationId(), red.getCompiledL15PlanId(), actor, principal, permit));
+                    }
                 }
                 red.setHumanDecision(req.decision().name());
                 red.setDecidedBy(actor.userId());

@@ -1,5 +1,10 @@
 package com.stonewu.fusion.integration;
 
+import java.util.Optional;
+import org.mockito.Mockito;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
+import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
 import com.stonewu.fusion.mapper.supervision.phase3a.MasteredEpisodeJobMapper;
 import com.stonewu.fusion.entity.supervision.phase3a.MasteredEpisodeJobEntity;
 import java.time.LocalDateTime;
@@ -19,6 +24,10 @@ import java.util.function.Supplier;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class Wave8AsyncRenderIT extends SupervisionWave72Support {
+    // 合成正弦音无语义，显式提供识别服务的测试响应，成片、缓存和交付仍走真实链路。
+    @MockitoBean AsrTranscriptVerifier speech;
+    @MockitoBean SubtitleOcrVerifier captions;
+
     @Autowired AnimaticAndTimelineService cuts;
     @Autowired LocalRenderJobs jobs;
     @Autowired MasteredEpisodeJobMapper masterJobs;
@@ -58,6 +67,10 @@ class Wave8AsyncRenderIT extends SupervisionWave72Support {
 
     @Test
     void shortSecondClipFailsThenResumesOnlyMissingFramesAndMeasuresOutput() throws Exception {
+        Mockito.when(speech.transcribe(Mockito.any(), Mockito.anyLong(), Mockito.anyLong()))
+                .thenReturn(Optional.of("远山初醒"), Optional.of("远山初醒"));
+        Mockito.when(captions.read(Mockito.any(), Mockito.anyLong(), Mockito.any()))
+                .thenReturn(new SubtitleOcrVerifier.Reading("远山初醒", .99), new SubtitleOcrVerifier.Reading("远山初醒", .99));
         var first = shot(f, 1, video(4));
         first.setDialogue("远山初醒");
         first.setDuration(new BigDecimal("3.5"));

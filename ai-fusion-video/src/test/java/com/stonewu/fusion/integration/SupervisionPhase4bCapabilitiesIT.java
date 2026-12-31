@@ -1,5 +1,10 @@
 package com.stonewu.fusion.integration;
 
+import java.util.Optional;
+import org.mockito.Mockito;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
+import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
 import org.springframework.context.ApplicationContext;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -85,6 +90,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SupervisionPhase4bCapabilitiesIT {
+    @MockitoSpyBean AsrTranscriptVerifier speech;
+    @MockitoSpyBean SubtitleOcrVerifier captions;
     @Autowired
     ApplicationContext context;
 
@@ -385,6 +392,11 @@ class SupervisionPhase4bCapabilitiesIT {
         assertThat(dirEventCount).isEqualTo(1);
 
         // 7. 商业投放安全区预检 + 完整发行包（HUD 图 + 3 封面 + 3s 钩子导流片 MP4）
+        // 回环测试音为正弦波，按两镜顺序独立给出语音和字幕识别回执。
+        Mockito.doReturn(Optional.of("把东西还我！"), Optional.of("你来晚了")).when(speech)
+                .transcribe(Mockito.any(), Mockito.anyLong(), Mockito.anyLong());
+        Mockito.doReturn(new SubtitleOcrVerifier.Reading("把东西还我！", .99), new SubtitleOcrVerifier.Reading("你来晚了", .99))
+                .when(captions).read(Mockito.any(), Mockito.anyLong(), Mockito.any());
         masterVideoId = SignedMasterFixture.render(context, projectId, ep1.getId(), masterVideoId, actor, 360, 640);
         JsonNode pkg = restPost(jwt, "/api/projects/" + projectId + "/supervision/phase4b/release/bundle-package",
                 Map.of("episodeId", ep1.getId(), "platformProfile", "DOUYIN_9X16",

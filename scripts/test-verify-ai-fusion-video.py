@@ -25,7 +25,7 @@ WEB = "ai-fusion-video-web"
 MAIN = "ai-fusion-video/src/main/java/com/stonewu/fusion/"
 VERIFY = "scripts/verify-ai-fusion-video"
 ENV = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-IDS = {"afv-signoff-snapshot-approval", "afv-billing-freeze-unknown", "afv-mcp-project-workflow"}
+IDS = {"afv-signoff-snapshot-approval", "afv-billing-freeze-unknown", "afv-mcp-project-workflow", "afv-wave8b3"}
 
 
 class PathMatchingTest(unittest.TestCase):
@@ -42,6 +42,41 @@ class PathMatchingTest(unittest.TestCase):
             with self.assertRaises(api["Stop"]):
                 api["resolve_temp_alias"](alias, root)
         self.assertEqual(api["temp_root"](), Path("/tmp").resolve())
+
+    def test_container_ocr(self):
+        api = runpy.run_path(str(ROOT / VERIFY))
+        docker = (ROOT / "ai-fusion-video/Dockerfile").read_text()
+        api["check_container_ocr"](docker)
+        for item in ("fonts-noto-cjk", "tesseract-ocr ", "tesseract-ocr-chi-sim", "tesseract-ocr-eng",
+                     "tesseract --list-langs", "grep -Fxq 'chi_sim'", "grep -Fxq 'eng'"):
+            with self.subTest(missing=item), self.assertRaises(api["Stop"]) as error:
+                api["check_container_ocr"](docker.replace(item, ""))
+            self.assertEqual(error.exception.code, 10)
+
+    def test_portable_freeze(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            (repo / "scripts").mkdir()
+            shutil.copyfile(ROOT / VERIFY, repo / VERIFY)
+            script = repo / VERIFY
+            data = repo / "one"
+            data.write_bytes(b"a")
+            script.chmod(0o755)
+            data.chmod(0o644)
+            for args in (["init", "-q"], ["add", "."], ["-c", "user.name=verify", "-c", "user.email=verify",
+                                                       "commit", "-qm", "权限基线"]):
+                subprocess.run(["git", *args], cwd=repo, env=ENV, check=True)
+            snapshot = runpy.run_path(str(script))["snapshot"]
+            baseline = snapshot()
+            self.assertTrue(baseline["clean"])
+            script.chmod(0o775)
+            data.chmod(0o664)
+            self.assertEqual(baseline, snapshot())
+            data.chmod(0o755)
+            self.assertNotEqual(baseline["live_worktree_sha256"], snapshot()["live_worktree_sha256"])
+            data.chmod(0o644)
+            data.write_bytes(b"b")
+            self.assertNotEqual(baseline["live_worktree_sha256"], snapshot()["live_worktree_sha256"])
 
     def test_repository_segments(self):
         matches = runpy.run_path(str(ROOT / VERIFY))["matches"]

@@ -1,5 +1,8 @@
 package com.stonewu.fusion.integration;
 
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
+import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
 import com.stonewu.fusion.service.supervision.DeliverySnapshotService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.asset.Asset;
@@ -36,6 +39,9 @@ import static org.assertj.core.api.Assertions.*;
 @Import(SupervisionWave63aDirectorBridgeIT.BarrierConfig.class)
 @TestPropertySource(properties = "app.supervision.orca.poll-ms=3600000")
 class SupervisionWave63bPairedBenchmarkIT extends SupervisionWave72Support {
+    @MockitoSpyBean AsrTranscriptVerifier speech;
+    @MockitoSpyBean SubtitleOcrVerifier captions;
+
     @Autowired BudgetObservabilityService budgets;
     @Autowired ChargeReservationMapper bills;
     @Autowired ChargeLedgerService charges;
@@ -366,6 +372,8 @@ class SupervisionWave63bPairedBenchmarkIT extends SupervisionWave72Support {
         switch (pair) {
             case 1, 9, 10 -> {
                 var loop = fixtureBean(SupervisionWave62bAutonomyLoopIT.class);
+                loop.speech = speech;
+                loop.captions = captions;
                 loop.start();
                 try {
                     if (pair == 1) {

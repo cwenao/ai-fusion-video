@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.season;
 
+import com.stonewu.fusion.service.supervision.BoundedSelfHealService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -85,7 +86,7 @@ public class SeasonQueue {
         }
         if ("RUNNING".equals(candidate.getStatus()) || "STALE".equals(candidate.getStatus())) {
             emit(batch, candidate, "STALE", Map.of());
-            if (candidate.getFailureCount() != null && candidate.getFailureCount() >= 2) {
+            if (candidate.getFailureCount() != null && candidate.getFailureCount() >= BoundedSelfHealService.MAX_ATTEMPTS) {
                 candidate.setStatus("FAILED");
                 nodes.updateById(candidate);
                 emit(batch, candidate, "FAILED", Map.of("error", "LEASE_EXHAUSTED"));
@@ -139,7 +140,7 @@ public class SeasonQueue {
             return false;
         }
         boolean failed = result.error() != null;
-        boolean retry = failed && result.retryable() && node.getFailureCount() < 2;
+        boolean retry = failed && result.retryable() && node.getFailureCount() < BoundedSelfHealService.MAX_ATTEMPTS;
         boolean gate = !failed && result.complete() && Set.of(STAGE_BIBLE_LOCK, STAGE_ANIMATIC_GATE).contains(node.getStageCode());
         var progress = result.progress();
         var evidence = new LinkedHashMap<String, Object>();
@@ -161,6 +162,10 @@ public class SeasonQueue {
                 throw SupervisionException.invalid("请核验镜头产物");
             }
             evidence.put("artifactDigest", digest);
+            var advisories = progress.required("artifacts").findValuesAsText("advisory");
+            if (!advisories.isEmpty()) {
+                evidence.put("advisories", advisories);
+            }
             if (gate) {
                 state = "WAITING_HUMAN";
                 decisionId = review(batch, node, progress, evidence);

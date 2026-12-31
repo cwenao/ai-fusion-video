@@ -97,7 +97,7 @@ public class ShotExecutionCompiler {
             if (prompt == null || prompt.isBlank()) {
                 throw SupervisionException.invalid("请填写生成提示词");
             }
-            var rules = instructions();
+            var rules = instructions().stream().distinct().filter(rule -> !prompt.contains(rule)).toList();
             return prompt + (rules.isEmpty() ? "" : "\n【导演约束】\n" + String.join("\n", rules)) + negative();
         }
 
