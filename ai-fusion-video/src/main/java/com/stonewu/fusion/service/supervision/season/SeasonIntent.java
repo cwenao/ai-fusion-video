@@ -45,6 +45,7 @@ public class SeasonIntent {
     private final ProductionRunRuntimeService runs;
     private final CanvasJson json;
     private final SeasonChanges changes;
+    private final SeasonShotPlans shotPlans;
     private final ObjectProvider<SeasonProvider> provider;
 
     public record Request(long scriptRef, String policyRef, int cap, String deadline, String idempotencyKey) {
@@ -57,7 +58,8 @@ public class SeasonIntent {
         }
     }
 
-    record Context(ExecutionPrincipal principal, Request request, Map<Integer, String> episodeDigests, Map<String, Long> modelIds) {
+    record Context(ExecutionPrincipal principal, Request request, Map<Integer, String> episodeDigests,
+                   Map<String, Long> modelIds, Set<Long> localShots) {
     }
 
     record Quote(long total, Map<Integer, Integer> allocations, Map<Integer, Long> estimates) {
@@ -96,6 +98,8 @@ public class SeasonIntent {
         var estimates = new TreeMap<Integer, Long>();
         var digests = new TreeMap<Integer, String>();
         var allocations = new TreeMap<Integer, Integer>();
+        var inputs = new TreeMap<Long, SeasonShotPlans.Input>();
+        var localShots = new TreeSet<Long>();
         int shots = 0;
         for (var episode : episodes) {
             int number = episode.getEpisodeNumber();
@@ -109,21 +113,48 @@ public class SeasonIntent {
             if (items.isEmpty()) {
                 blockers.add("请补充分镜，第 " + number + " 集");
             }
-            if (items.stream().anyMatch(s -> s.getDuration() == null || s.getDuration().signum() <= 0
-                    || s.getStoryboardSceneId() == null || s.getFirstFramePrompt() == null || s.getFirstFramePrompt().isBlank()
-                    || s.getLastFramePrompt() == null || s.getLastFramePrompt().isBlank())) {
-                blockers.add("请补齐第 " + number + " 集场次、时长和首尾帧提示词");
-            }
             shots += items.size();
             digests.put(number, json.hash(List.of(episode, items)));
-            long estimate = items.stream().mapToLong(s -> costs.videoUnitCost() + 2L * costs.imageUnitCost()
-                    + (s.getDialogue() == null || s.getDialogue().isBlank() ? 0 : 2L * costs.audioQuoteUpperBound())).sum();
+            inputs.putAll(shotPlans.load(project, items));
+            long estimate = 0;
+            for (var shot : items) {
+                var input = inputs.get(shot.getId());
+                String location = "第 " + number + " 集镜头 " + shot.getId() + " ";
+                input.problems().forEach(problem -> blockers.add(location + problem));
+                if (shot.getStoryboardSceneId() == null) {
+                    blockers.add(location + "请关联场次");
+                }
+                if (shot.getDuration() == null || shot.getDuration().signum() <= 0) {
+                    blockers.add(location + "请填写大于零的时长");
+                }
+                if (input.first() == null) {
+                    estimate += costs.imageUnitCost();
+                    if (shot.getFirstFramePrompt() == null || shot.getFirstFramePrompt().isBlank()) {
+                        blockers.add(location + "请补齐首帧提示词");
+                    }
+                }
+                if (input.local()) {
+                    localShots.add(shot.getId());
+                } else {
+                    // 正式拍摄总是重新提交云视频，已有成片不能抵扣本次费用。
+                    estimate += costs.videoUnitCost();
+                    if (input.last() == null) {
+                        estimate += costs.imageUnitCost();
+                        if (shot.getLastFramePrompt() == null || shot.getLastFramePrompt().isBlank()) {
+                            blockers.add(location + "请补齐尾帧提示词");
+                        }
+                    }
+                }
+                if (shot.getDialogue() != null && !shot.getDialogue().isBlank()) {
+                    estimate += 2L * costs.audioQuoteUpperBound();
+                }
+            }
             estimates.put(number, estimate);
             int allocation = request.cap() / episodes.size()
                     + (allocations.size() < request.cap() % episodes.size() ? 1 : 0);
             allocations.put(number, allocation);
             if (allocation < estimate) {
-                blockers.add("第 " + number + " 集额度不足，请提高预算");
+                blockers.add("第 " + number + " 集预算超限，预计 " + estimate + "，可用 " + allocation + "，请调整预算或镜头路由");
             }
         }
         if (episodes.size() > 100) {
@@ -157,9 +188,9 @@ public class SeasonIntent {
         if (!modelIds.keySet().containsAll(Set.of("IMAGE", "TTS", "VIDEO", "CHAT"))) {
             blockers.add("请配置默认图像、语音、视频与对话模型");
         }
-        var context = new Context(principal, request, digests, modelIds);
+        var context = new Context(principal, request, digests, modelIds, localShots);
         var quote = new Quote(estimates.values().stream().mapToLong(Long::longValue).sum(), allocations, estimates);
-        var hash = json.hash(Arrays.asList(project, context, script, policy, profiles, quote, existing,
+        var hash = json.hash(Arrays.asList(project, context, script, policy, profiles, inputs, quote, existing,
                 costs.maxComputeUnits(), costs.consumedUnits(), fleet, vision));
         return new Plan(hash, quote, blockers, 0, context);
     }

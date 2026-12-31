@@ -621,6 +621,9 @@ public class ModelTierCapabilityRouterService {
             tier = TIER_S;
         }
         boolean sync = requiresSync(shot);
+        // 明确指定 B 档零算力时仅在静态画像中重新封存，不让项目默认云模型覆盖。
+        boolean staticRequested = TIER_B.equals(req.explicitTier()) && Boolean.TRUE.equals(req.preferZeroGpu25d())
+                && !RenderTracks.closeDialogue(shot);
         if (sync && TIER_B.equals(tier)) {
             tier = TIER_A;
         }
@@ -628,6 +631,7 @@ public class ModelTierCapabilityRouterService {
 
         boolean restricted = policy.hasVideoCatalog(projectId);
         List<ModelCapabilityProfileEntity> activeProfiles = resolveEffectiveProfiles(projectId).stream()
+                .filter(p -> !staticRequested || "STATIC_25D_MOTION".equals(p.getGenerationMode()))
                 .filter(p -> !sync || (restricted ? !"STATIC_25D_MOTION".equals(p.getGenerationMode())
                         : syncProfile(p)))
                 .filter(p -> !restricted || "STATIC_25D_MOTION".equals(p.getGenerationMode())
@@ -644,7 +648,7 @@ public class ModelTierCapabilityRouterService {
         ModelCapabilityProfileEntity chosen = selectOptimalProfile(
                 activeProfiles, tier, hasDualAnchors, subjectCount,
                 Boolean.TRUE.equals(req.preferZeroGpu25d()), recipeBonus);
-        if (restricted) {
+        if (restricted && !staticRequested) {
             var preferred = policy.resolve(projectId, ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT.name(),
                     principals.require(projectId, true).userId(), GenerationKind.VIDEO);
             if (preferred.isPresent()) {

@@ -11,7 +11,6 @@ import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
-import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.media.model.MediaKind;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
@@ -27,6 +26,7 @@ import java.util.*;
 import java.util.function.BooleanSupplier;
 
 import static com.stonewu.fusion.service.supervision.phase3b.SeasonBatchDagAndCircuitBreakerService.*;
+import static com.stonewu.fusion.service.supervision.season.SeasonShotPlans.STATIC;
 import static com.stonewu.fusion.service.supervision.season.SeasonProvider.Action.*;
 
 @Slf4j
@@ -37,6 +37,7 @@ public class SeasonChunks {
     private final SeasonEpisodeDagNodeMapper nodes;
     private final ObjectProvider<SeasonProvider> providers;
     private final SeasonMedia media;
+    private final SeasonShotPlans shotPlans;
     private final SeasonQueue queue;
     private final AssetItemMapper assetItems;
     private final SeasonRenders renders;
@@ -88,10 +89,12 @@ public class SeasonChunks {
             if (end < offset || items.isEmpty() || node.getEpisodeNumber() == 0 && end != 5) {
                 throw SupervisionException.invalid("请检查分镜数量");
             }
+            boolean prepare = STAGE_BIBLE_LOCK.equals(node.getStageCode()) || STAGE_SCRIPT_STORYBOARD.equals(node.getStageCode());
+            var inputs = prepare ? shotPlans.load(block.project, items.subList(offset, end)) : Map.<Long, SeasonShotPlans.Input>of();
             for (int i = offset; i < end; i++) {
                 var shot = items.get(i);
                 id = shot.getId().toString();
-                var output = block.process(shot, previous.path(id));
+                var output = block.process(shot, previous.path(id), inputs.get(shot.getId()));
                 progress.withObject("/artifacts").set(id, output);
                 progress.put("offset", i + 1);
                 progress.remove("jobs");
@@ -203,24 +206,31 @@ public class SeasonChunks {
             return receipt.get("mediaResourceIds").get(0).textValue();
         }
 
-        private String frame(StoryboardItem shot, String type) throws IOException {
-            String bound = "first".equals(type) ? shot.getFirstFrameImageUrl() : shot.getLastFrameImageUrl();
-            if (bound != null && !bound.isBlank()) {
-                return MediaReference.id(bound);
+        private String frame(StoryboardItem shot, String type, String bound) throws IOException {
+            if (bound != null) {
+                return bound;
             }
             return generate(shot, STORYBOARD_FRAME_GENERATE, json.object(Map.of("frameType", type,
                     "imageModelId", context.modelIds().get("IMAGE").toString(), "purpose", "ANIMATIC_GUIDE_FRAME")));
         }
 
-        private ObjectNode process(StoryboardItem shot, JsonNode prior) throws IOException {
+        private ObjectNode process(StoryboardItem shot, JsonNode prior, SeasonShotPlans.Input input) throws IOException {
             var id = shot.getId().toString();
             var episode = shot.getStoryboardEpisodeId().toString();
             var request = json.object(Map.of("shotId", id));
             var stage = claim.node().getStageCode();
             boolean spoken = shot.getDialogue() != null && !shot.getDialogue().isBlank();
-            if (STAGE_BIBLE_LOCK.equals(stage) || STAGE_SCRIPT_STORYBOARD.equals(stage)) {
+            if (STATIC.equals(prior.path("generationMode").asText())) {
+                RenderTracks.requireCloud(shot);
+            }
+            if (input != null) {
+                input.requireReady(shot);
                 if (!prior.isMissingNode()) {
                     return json.object(prior);
+                }
+                boolean local = input.local();
+                if (context.localShots().contains(shot.getId()) && !local) {
+                    throw new SupervisionException(409, "PLAN_STALE", "静态运镜路由已变更，请重新预检", Map.of());
                 }
                 var refs = request.deepCopy();
                 if (shot.getPropIds() != null && !shot.getPropIds().isBlank()) {
@@ -237,8 +247,9 @@ public class SeasonChunks {
                 if (!pack.at("/refPack/readinessPassed").asBoolean()) {
                     throw SupervisionException.invalid("请补齐定妆与机位参考");
                 }
-                String first = frame(shot, "first");
-                String last = frame(shot, "last");
+                String first = frame(shot, "first", input.first());
+                // 单帧预演的两个端点共用首图，不创建独立尾帧任务。
+                String last = local ? first : frame(shot, "last", input.last());
                 var proof = json.object(Map.of("first", first, "last", last, "referenceDigest", json.hash(pack),
                         "firstHash", verify(first, MediaKind.IMAGE, false), "lastHash", verify(last, MediaKind.IMAGE, false)));
                 proof.put("inputVersion", shot.getVersion()).put("inputVideo", shot.getGeneratedVideoUrl())
@@ -260,12 +271,27 @@ public class SeasonChunks {
                 var prompt = request.deepCopy().put("episodeId", episode)
                         .put("sceneId", shot.getStoryboardSceneId().toString()).put("syncToStoryboard", false);
                 var slots = prompt.putObject("slots");
-                slots.put("initialFrameState", shot.getFirstFramePrompt());
-                slots.put("endFrameHandoffState", shot.getLastFramePrompt());
+                String initial = shot.getFirstFramePrompt();
+                if (input.first() != null && (initial == null || initial.isBlank())) {
+                    initial = "起始构图、主体外观与位置以绑定首帧为准";
+                }
+                String end = shot.getLastFramePrompt();
+                if (local) {
+                    end = "沿首帧静态运镜，保持主体和场景连续";
+                } else if (input.last() != null && (end == null || end.isBlank())) {
+                    end = "结束构图、主体位置与姿态以绑定尾帧为准";
+                }
+                slots.put("initialFrameState", initial);
+                slots.put("subjectVariantAnchors", initial);
+                slots.put("endFrameHandoffState", end);
+                var references = prompt.putArray("extraReferenceMediaIds").add(first);
+                if (!first.equals(last)) {
+                    references.add(last);
+                }
                 var fields = json.object(shot);
                 for (var slot : Map.of("atomicActionArc", "content", "cameraMovement", "cameraMovement",
                         "sceneLightingAnchor", "sceneExpectation", "framingAndAxis", "cameraAngle",
-                        "subjectVariantAnchors", "firstFramePrompt", "styleAndNegativeGuards", "videoPrompt").entrySet()) {
+                        "styleAndNegativeGuards", "videoPrompt").entrySet()) {
                     var value = fields.path(slot.getValue());
                     if (value.isTextual()) {
                         slots.put(slot.getKey(), value.asText());
@@ -274,9 +300,16 @@ public class SeasonChunks {
                 if (!perform(VIDEO_PROMPT_COMPILE, prompt).at("/spec/gatePassed").asBoolean()) {
                     throw SupervisionException.invalid("请补齐视频提示词");
                 }
-                var plan = perform(SHOT_TIER_CLASSIFY_AND_ROUTE, request.deepCopy().put("episodeId", episode)
-                        .put("hasDialogue", spoken).put("firstFrameMediaId", first).put("lastFrameMediaId", last))
-                        .required("plan");
+                var route = request.deepCopy().put("episodeId", episode).put("hasDialogue", spoken).put("firstFrameMediaId", first);
+                if (local) {
+                    route.put("explicitTier", input.tier()).put("preferZeroGpu25d", true);
+                } else {
+                    route.put("lastFrameMediaId", last);
+                }
+                var plan = perform(SHOT_TIER_CLASSIFY_AND_ROUTE, route).required("plan");
+                if (local && !STATIC.equals(plan.required("selectedGenerationMode").asText())) {
+                    throw new SupervisionException(409, "PLAN_STALE", "静态运镜路由已变更，请重新预检", Map.of());
+                }
                 proof.put("generationMode", plan.required("selectedGenerationMode").asText())
                         .put("planVersion", plan.required("planVersion").asLong())
                         .put("shotTier", plan.required("shotTier").asText());
@@ -298,8 +331,7 @@ public class SeasonChunks {
                     proof.put("formalVoice", voice).put("formalVoiceHash", verify(voice, MediaKind.AUDIO, true));
                 }
                 String video;
-                if ("STATIC_25D_MOTION".equals(prior.required("generationMode").asText())) {
-                    RenderTracks.requireCloud(shot);
+                if (STATIC.equals(prior.required("generationMode").asText())) {
                     if (!"B_TRANSITION".equals(prior.required("shotTier").asText())) {
                         throw SupervisionException.invalid("请核对静态运镜分档");
                     }
@@ -317,7 +349,7 @@ public class SeasonChunks {
                 }
                 var saved = ownership.findOwnedShot(project, shot.getId());
                 proof.put("outputVersion", saved.getVersion()).put("outputPromptHash", json.hash(saved.getVideoPrompt()));
-                proof.put("renderTrackType", "STATIC_25D_MOTION".equals(prior.path("generationMode").asText())
+                proof.put("renderTrackType", STATIC.equals(prior.path("generationMode").asText())
                         ? RenderTracks.LOCAL : RenderTracks.CLOUD);
                 return proof.put("video", video).put("videoHash", verify(video, MediaKind.VIDEO, spoken));
             }
