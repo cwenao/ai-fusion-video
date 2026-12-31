@@ -157,6 +157,9 @@ public class SeasonIntent {
                 blockers.add("第 " + number + " 集预算超限，预计 " + estimate + "，可用 " + allocation + "，请调整预算或镜头路由");
             }
         }
+        if (!localShots.isEmpty() && profiles.stream().noneMatch(p -> SeasonShotPlans.STATIC.equals(p.generationMode()))) {
+            blockers.add("静态运镜镜头 " + localShots + " 缺少可用的 B 档模型画像，请启用 STATIC_25D_MOTION 或改用云视频");
+        }
         if (episodes.size() > 100) {
             blockers.add("请将每批集数控制在 100 集内");
         }

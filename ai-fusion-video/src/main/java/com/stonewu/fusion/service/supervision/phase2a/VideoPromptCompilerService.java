@@ -490,7 +490,8 @@ public class VideoPromptCompilerService {
                             || "OFF_SCREEN_VO".equals(dialogueTrack.deliveryMode()))
                             && !s6Action.contains("闭嘴") && !s6Action.toLowerCase().contains("closed")) {
                         String closedClause = "表演约束：人物全程闭嘴微表情（" + dialogueTrack.deliveryMode() + "，禁止张嘴口型）";
-                        s6Action = s6Action.isBlank() ? closedClause : s6Action + "；" + closedClause;
+                        // 闭嘴是同一动作的持续约束，分号会被节拍校验识别为另一个动作。
+                        s6Action = s6Action.isBlank() ? closedClause : s6Action + "，" + closedClause;
                     }
                 }
             }

@@ -156,6 +156,7 @@
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase3b/ModelTierCapabilityRouterService.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SeasonAdmissionIT.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/SeasonQuoteIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/AnimaticFirstAdmissionIT.java",
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/FormalAdmissionService.java"
       ],
       "assertions": {
@@ -170,6 +171,7 @@
         "season-facets": "Wave8SeasonIT#facets",
         "season-real-admission": "SeasonAdmissionIT",
         "season-quote": "SeasonQuoteIT",
+        "animatic-first-admission": "AnimaticFirstAdmissionIT",
         "object-authorization": "ObjectAuthorizationIT"
       }
     },

@@ -18,6 +18,9 @@ import com.stonewu.fusion.mapper.supervision.phase3a.NarrativeEpisodeContractMap
 import com.stonewu.fusion.mapper.supervision.phase3a.NarrativeForeshadowLedgerMapper;
 import com.stonewu.fusion.service.canvas.CanvasJson;
 import com.stonewu.fusion.service.supervision.SupervisionException;
+import com.stonewu.fusion.service.supervision.AnimaticInitialization;
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
+import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.service.supervision.phase2b.Phase2bEventTypes;
 import com.stonewu.fusion.service.supervision.phase2b.ReactiveEventOutboxService;
 import com.stonewu.fusion.service.supervision.TargetGovernanceService.TargetKey;
@@ -77,6 +80,8 @@ public class NarrativeBeatEpistemicService {
     };
 
     private final NarrativeEpisodeContractMapper contractMapper;
+    @Autowired
+    private AnimaticInitialization initialization;
     private final NarrativeBeatNodeMapper beatMapper;
     private final NarrativeForeshadowLedgerMapper foreshadowMapper;
     private final EpistemicFactStateMapper epistemicMapper;
@@ -346,9 +351,17 @@ public class NarrativeBeatEpistemicService {
                 targets.add(new TargetKey(ownership.resolveEpisodeTargetKind(projectId, id), id));
             }
         }
-        for (var key : targets.stream().distinct().sorted(TargetKey.ORDER).toList()) {
-            ownership.requireControlledWriteAllowed(projectId, key.targetKind(), key.targetId(),
-                    false, false, null, null, humanAction);
+        boolean initial = before == null && targets.size() == 1
+                && TargetKinds.STORYBOARD_EPISODE.equals(targets.getFirst().targetKind())
+                && initialization.lock(projectId, req.episodeId(), req.episodeNumber(), SupervisionRequestContext.current().holderId())
+                && !contractMapper.exists(Wrappers.<NarrativeEpisodeContractEntity>lambdaQuery()
+                        .eq(NarrativeEpisodeContractEntity::getProjectId, projectId)
+                        .eq(NarrativeEpisodeContractEntity::getEpisodeId, req.episodeId()));
+        if (!initial) {
+            for (var key : targets.stream().distinct().sorted(TargetKey.ORDER).toList()) {
+                ownership.requireControlledWriteAllowed(projectId, key.targetKind(), key.targetId(),
+                        false, false, null, null, humanAction);
+            }
         }
         double deadline = boundedDouble(req.openingHookDeadlineSec(), 3.0, 0.5, 30.0, "openingHookDeadlineSec");
         double targetDur = boundedDouble(req.targetDurationSec(), 120.0, 15.0, 3600.0, "targetDurationSec");
@@ -391,6 +404,9 @@ public class NarrativeBeatEpistemicService {
                     throw raced;
                 }
             }
+        }
+        if (initial) {
+            throw SupervisionException.lockedOverwrite(TargetKinds.STORYBOARD_EPISODE, req.episodeId(), "LOCKED");
         }
         if (!Objects.equals(existing.getEpisodeId(), previousId) && !Objects.equals(existing.getEpisodeId(), req.episodeId())) {
             throw new SupervisionException(409, "EPISODE_CHANGED", "合约所属分集已改变，请刷新后重试", Map.of());

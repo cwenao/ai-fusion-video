@@ -8,6 +8,8 @@ import com.stonewu.fusion.entity.storyboard.StoryboardScene;
 import com.stonewu.fusion.mapper.script.ScriptEpisodeMapper;
 import com.stonewu.fusion.service.media.MediaReference;
 import com.stonewu.fusion.service.supervision.BudgetObservabilityService;
+import com.stonewu.fusion.service.supervision.phase3b.ModelTierCapabilityRouterService;
+import com.stonewu.fusion.service.supervision.phase3b.ModelTierCapabilityRouterService.ClassifyAndRouteRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -20,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SeasonQuoteIT extends Wave71bSandbox {
     @Autowired BudgetObservabilityService budgets;
     @Autowired ScriptEpisodeMapper scripts;
+    @Autowired ModelTierCapabilityRouterService router;
 
     // 用真实路由、叙事闸门和项目预算验证报价，避免套餐切换后沿用旧的低价计划。
     @Test
@@ -53,7 +56,11 @@ class SeasonQuoteIT extends Wave71bSandbox {
             assertThat(unplanned.required("blockers").toString()).contains("预算超限", "第 1 集镜头 " + all.get(13).getId() + " 请补齐尾帧提示词");
             for (int i = 0; i < all.size(); i++) {
                 if (i % 25 >= 12) {
-                    route(journey, all.get(i), "B_TRANSITION");
+                    var shot = all.get(i);
+                    var local = router.classifyAndRouteShot(project, new ClassifyAndRouteRequest(
+                            shot.getStoryboardEpisodeId(), shot.getId(), "B_TRANSITION", null, null, null,
+                            false, null, null, null, List.of(), null, null, true, Map.of()));
+                    assertThat(local.selectedGenerationMode()).isEqualTo("STATIC_25D_MOTION");
                 }
             }
             var mixed = journey.call("season_submit", args);
@@ -67,6 +74,16 @@ class SeasonQuoteIT extends Wave71bSandbox {
             var samePrice = changed(journey, args, mixed, 3030);
 
             var switched = all.get(12);
+            assertThat(rawRequest(administrator, "PUT", "/api/supervision/projects/" + project + "/model-policies",
+                    Map.of("layer", "PROJECT", "subject", "*", "modality", "VIDEO", "modelId", videoModel)).statusCode()).isEqualTo(200);
+            route(journey, switched, "B_TRANSITION");
+            var retained = journey.write("shot_tier_classify_and_route", Map.of("shotId", switched.getId().toString()));
+            assertThat(retained.at("/plan/shotTier").asText()).isEqualTo("B_TRANSITION");
+            assertThat(retained.at("/plan/selectedGenerationMode").asText()).isEqualTo("STATIC_25D_MOTION");
+            var reset = journey.write("shot_tier_classify_and_route",
+                    Map.of("shotId", switched.getId().toString(), "preferZeroGpu25d", false));
+            assertThat(reset.at("/plan/selectedGenerationMode").asText()).isEqualTo("FIRST_FRAME_I2V");
+            route(journey, switched, "B_TRANSITION");
             route(journey, switched, "A_CORE");
             var cloud = changed(journey, args, samePrice, 3090);
             assertThat(cloud.required("blockers")).isEmpty();
@@ -89,6 +106,9 @@ class SeasonQuoteIT extends Wave71bSandbox {
             storyboardItemMapper.updateById(switched);
             var reused = changed(journey, args, pair, 3000);
             assertThat(reused.required("blockers")).isEmpty();
+            journey.write("model_profile_upsert", Map.of("modelCode", "PARALLAX_25D_FFMPEG",
+                    "generationMode", "STATIC_25D_MOTION", "dialectFamily", "KEN_BURNS_25D_SPEC", "enabled", false));
+            assertThat(journey.call("season_submit", args).required("blockers").toString()).contains("STATIC_25D_MOTION");
 
             switched.setShotType("特写");
             switched.setDialogue("再见");
@@ -100,6 +120,9 @@ class SeasonQuoteIT extends Wave71bSandbox {
                     "shotId", switched.getId().toString(), "stillImageMediaId", MediaReference.id(switched.getFirstFrameImageUrl()),
                     "motionPreset", "SLOW_PUSH_IN", "durationSec", 4, "requestId", UUID.randomUUID().toString()));
             assertThat(denied.at("/error/code").asText()).isEqualTo("LIPSYNC_REQUIRED");
+            var reclassified = client.call("shot_tier_classify_and_route", Map.of("projectId", journey.project,
+                    "shotId", switched.getId().toString(), "requestId", UUID.randomUUID().toString()));
+            assertThat(reclassified.at("/error/code").asText()).isEqualTo("LIPSYNC_REQUIRED");
         }
     }
 

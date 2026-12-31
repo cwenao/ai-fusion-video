@@ -74,7 +74,7 @@ class McpProjectPhase3bSupervision {
                         readStringList(args.get("subjectMediaIds")),
                         args.path("sceneMediaId").asText(null),
                         args.hasNonNull("targetDurationSec") ? args.path("targetDurationSec").doubleValue() : null,
-                        args.hasNonNull("preferZeroGpu25d") ? args.path("preferZeroGpu25d").asBoolean() : Boolean.FALSE,
+                        args.hasNonNull("preferZeroGpu25d") ? args.path("preferZeroGpu25d").asBoolean() : null,
                         readStringMap(args.get("slotOverrides")));
                 return json.object(Map.of("plan", routerService.classifyAndRouteShot(projectId, req)));
             });
@@ -95,7 +95,8 @@ class McpProjectPhase3bSupervision {
                         args.hasNonNull("width") ? args.path("width").intValue() : null,
                         args.hasNonNull("height") ? args.path("height").intValue() : null,
                         args.hasNonNull("fps") ? args.path("fps").intValue() : null,
-                        args.hasNonNull("writeBackToShot") ? args.path("writeBackToShot").asBoolean() : Boolean.FALSE);
+                        args.hasNonNull("writeBackToShot") ? args.path("writeBackToShot").asBoolean() : Boolean.FALSE,
+                        args.path("dialogueAudioMediaId").textValue());
                 return json.object(routerService.renderBTier25dMotion(projectId, req, grant.actor(), false));
             });
             case AUTONOMY_POLICY_UPSERT -> McpSupervisionArguments.write(idempotencyLedgerService, grant, tool, args, () -> {

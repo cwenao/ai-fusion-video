@@ -15,6 +15,8 @@ import com.stonewu.fusion.service.supervision.CritiqueRulePromotionService;
 import com.stonewu.fusion.service.supervision.SupervisionPrincipalResolver;
 import com.stonewu.fusion.service.generation.GenerationKind;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
+import com.stonewu.fusion.service.supervision.ArtifactProvenance;
+import com.stonewu.fusion.mapper.media.MediaResourceMapper;
 import com.stonewu.fusion.service.supervision.ApprovalDependencyDigestService;
 import com.stonewu.fusion.service.supervision.LayeredModelDefaultPolicyService;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
@@ -101,6 +103,11 @@ public class ModelTierCapabilityRouterService {
 
     @Autowired
     private PerformanceDialogueTrackMapper dialogueTracks;
+
+    @Autowired
+    private ArtifactProvenance provenance;
+    @Autowired
+    private MediaResourceMapper mediaResources;
 
     private boolean requiresSync(StoryboardItem shot) {
         if (!RenderTracks.closeDialogue(shot)) {
@@ -397,7 +404,12 @@ public class ModelTierCapabilityRouterService {
             Integer width,
             Integer height,
             Integer fps,
-            Boolean writeBackToShot) {
+            Boolean writeBackToShot,
+            String dialogueAudioMediaId) {
+        public Render25dRequest(Long shotId, String stillImageMediaId, String motionPreset, Double durationSec,
+                               Integer width, Integer height, Integer fps, Boolean writeBackToShot) {
+            this(shotId, stillImageMediaId, motionPreset, durationSec, width, height, fps, writeBackToShot, null);
+        }
     }
 
     public record Render25dResult(
@@ -620,10 +632,18 @@ public class ModelTierCapabilityRouterService {
         if ((req.explicitTier() == null || req.explicitTier().isBlank()) && hasHeroNarrativeBeat) {
             tier = TIER_S;
         }
+        ShotTierRoutingPlanEntity existing = planMapper.selectByProjectAndShotForUpdate(projectId, req.shotId());
+        boolean retainStatic = (req.explicitTier() == null || req.explicitTier().isBlank())
+                && req.preferZeroGpu25d() == null && existing != null && TIER_B.equals(existing.getShotTier())
+                && "STATIC_25D_MOTION".equals(existing.getSelectedGenerationMode());
+        if (retainStatic) {
+            RenderTracks.requireCloud(shot);
+            tier = TIER_B;
+        }
         boolean sync = requiresSync(shot);
         // 明确指定 B 档零算力时仅在静态画像中重新封存，不让项目默认云模型覆盖。
-        boolean staticRequested = TIER_B.equals(req.explicitTier()) && Boolean.TRUE.equals(req.preferZeroGpu25d())
-                && !RenderTracks.closeDialogue(shot);
+        boolean staticRequested = retainStatic || (TIER_B.equals(req.explicitTier())
+                && Boolean.TRUE.equals(req.preferZeroGpu25d()) && !RenderTracks.closeDialogue(shot));
         if (sync && TIER_B.equals(tier)) {
             tier = TIER_A;
         }
@@ -692,7 +712,6 @@ public class ModelTierCapabilityRouterService {
         BigDecimal estimatedUnits = calculateEstimatedUnits(chosen, durationSec, branchCount);
         LocalDateTime now = LocalDateTime.now();
 
-        ShotTierRoutingPlanEntity existing = planMapper.selectByProjectAndShotForUpdate(projectId, req.shotId());
         if (existing == null) {
             ShotTierRoutingPlanEntity created = ShotTierRoutingPlanEntity.builder()
                     .projectId(projectId)
@@ -1056,9 +1075,7 @@ public class ModelTierCapabilityRouterService {
         }
         String preset = normalizeMotionPresetStrict(req.motionPreset());
         StoryboardItem shot = requireShot(projectId, req.shotId());
-        if (requiresSync(shot)) {
-            RenderTracks.requireCloud(shot);
-        }
+        RenderTracks.requireCloud(shot);
         String rawMediaId = (req.stillImageMediaId() != null && !req.stillImageMediaId().isBlank())
                 ? req.stillImageMediaId()
                 : (shot == null ? null : extractManagedId(
@@ -1067,6 +1084,24 @@ public class ModelTierCapabilityRouterService {
             throw SupervisionException.invalid("请提供同项目静态图托管媒体编号 stillImageMediaId");
         }
         String verifiedMediaId = mediaHelper.normalizeAndVerifyProjectMedia(projectId, rawMediaId);
+        var narration = dialogueTracks.selectOne(Wrappers.<PerformanceDialogueTrackEntity>lambdaQuery()
+                .eq(PerformanceDialogueTrackEntity::getProjectId, projectId)
+                .eq(PerformanceDialogueTrackEntity::getShotId, req.shotId())
+                .in(PerformanceDialogueTrackEntity::getDeliveryMode, "INNER_MONOLOGUE_OS", "OFF_SCREEN_VO")
+                .isNotNull(PerformanceDialogueTrackEntity::getDialogueAudioMediaId));
+        String audio = req.dialogueAudioMediaId() != null ? req.dialogueAudioMediaId()
+                : narration == null ? null : narration.getDialogueAudioMediaId();
+        Map<String, Object> bindings = new LinkedHashMap<>();
+        bindings.put("stillImageMediaId", verifiedMediaId);
+        if (audio != null) {
+            audio = mediaHelper.normalizeAndVerifyProjectMedia(projectId, audio);
+            var resource = mediaResources.selectById(audio);
+            if (resource == null || !"READY".equals(resource.getState()) || !MediaKind.AUDIO.name().equals(resource.getMediaKind())) {
+                throw SupervisionException.invalid("请选择可用的对白音频");
+            }
+            provenance.requireFinal(audio);
+            bindings.put("dialogueAudioMediaId", audio);
+        }
 
         int width = req.width() == null ? 640 : Math.min(Math.max(req.width(), 320), 1920);
         int height = req.height() == null ? 360 : Math.min(Math.max(req.height(), 180), 1080);
@@ -1108,14 +1143,9 @@ public class ModelTierCapabilityRouterService {
             Path outMp4 = Files.createTempFile("afv-p3b-25d-out-", ".mp4");
             cleanup.add(outMp4);
             String vf = buildParallaxFilter(preset, durationSec, width, height, fps);
-            var narration = dialogueTracks.selectOne(Wrappers.<PerformanceDialogueTrackEntity>lambdaQuery()
-                    .eq(PerformanceDialogueTrackEntity::getProjectId, projectId)
-                    .eq(PerformanceDialogueTrackEntity::getShotId, req.shotId())
-                    .in(PerformanceDialogueTrackEntity::getDeliveryMode, "INNER_MONOLOGUE_OS", "OFF_SCREEN_VO")
-                    .isNotNull(PerformanceDialogueTrackEntity::getDialogueAudioMediaId));
             var ffmpegArgs = new ArrayList<>(List.of("-filter_threads", "2", "-i", normalizedPng.toString()));
-            if (narration != null) {
-                Path voice = mediaHelper.copyManagedMediaToTemp(projectId, narration.getDialogueAudioMediaId(), actor,
+            if (audio != null) {
+                Path voice = mediaHelper.copyManagedMediaToTemp(projectId, audio, actor,
                         "afv-p3b-narration-", ".audio");
                 cleanup.add(voice);
                 ffmpegArgs.addAll(List.of("-i", voice.toString(), "-map", "0:v", "-map", "1:a", "-c:a", "aac",
@@ -1132,8 +1162,8 @@ public class ModelTierCapabilityRouterService {
             mediaHelper.runFfmpeg(ffmpegArgs, 60);
 
             Phase2aManagedMediaHelper.ProbeSummary probe = mediaHelper.probeFile(outMp4);
-            if (!probe.hasVideo() || probe.durationSec() <= 0.1) {
-                throw SupervisionException.invalid("2.5D 微动视频合成校验失败，未检出有效视频轨");
+            if (!probe.hasVideo() || audio != null && !probe.hasAudio() || probe.durationSec() <= 0.1) {
+                throw SupervisionException.invalid("静态运镜成片缺少有效音视频轨道，请检查输入素材");
             }
 
             if (writeBack) {
@@ -1176,7 +1206,7 @@ public class ModelTierCapabilityRouterService {
                         findPromptShotSpec(projectId, req.shotId()),
                         shot,
                         null,
-                        Map.of("stillImageMediaId", verifiedMediaId),
+                        bindings,
                         finalDur,
                         preset);
                 LocalDateTime now = LocalDateTime.now();
@@ -1200,7 +1230,7 @@ public class ModelTierCapabilityRouterService {
                 plan.setTargetVersion(shot.getVersion());
                 plan.setShotTier(TIER_B);
                 plan.setFallbackChainJson(json.write(List.of("PARALLAX_25D_FFMPEG")));
-                plan.setReferenceBindingsJson(json.write(Map.of("stillImageMediaId", verifiedMediaId)));
+                plan.setReferenceBindingsJson(json.write(bindings));
                 plan.setAttemptIndex(0);
                 plan.setTournamentBranchCount(1);
                 plan.setEstimatedComputeUnits(BigDecimal.valueOf(Math.max(1.0, round2(finalDur * 0.4))));

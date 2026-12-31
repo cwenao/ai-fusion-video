@@ -1,10 +1,10 @@
 {
   "schema": "work-contract.v1",
   "item": "item:241",
-  "revision": "afv-wave8b4-season-quote-r1",
+  "revision": "afv-wave8b4-r1p2",
   "domain": "engineering",
   "project": "ai-fusion-video",
-  "goal": "4090D 研发在隔离环境验证季预检与实际路由、帧复用及扣费一致，保留显式 B 档单帧运镜，拒绝近景对白误配，保持全量历史断言。",
+  "goal": "4090D 研发在隔离库验证 B 档对白单帧混音与自动路由保留，季任务收费前复核，预演听审与下游产物解耦，分集锁稿后仅首次补齐准入元数据。",
   "scope": {
     "allow": [
       ".verification/**",
@@ -90,7 +90,9 @@
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/FrameSubtitleOcrVerifier.java",
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/kernel/BurnRateAlerts.java",
       "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/MasterSubtitleOcrIT.java",
-      "ai-fusion-video/Dockerfile"
+      "ai-fusion-video/Dockerfile",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectPhase3bSchemas.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/mcp/McpProjectPhase3bSupervision.java"
     ],
     "deny": [
       ".github/workflows/docker-publish.yml",
@@ -372,14 +374,14 @@
       "id": "season-real-admission",
       "required": true,
       "verifier": "scripts/verify-ai-fusion-video run --all",
-      "expect": "真实 McpSeasonProvider 回环，听审与预演合审后通过正式准入，付费视频和 B 档静态运镜分流落盘并完成审片，禁止代签。显式 B 档零尾帧请求且单帧成片。",
+      "expect": "真实 McpSeasonProvider 回环，听审与预演合审后通过正式准入，付费视频和 B 档静态运镜分流落盘并完成审片，禁止代签。显式 B 档零尾帧请求且单帧成片。 非近景 B 档对白直接混音，已审轨道不变，过期分镜在计费前拒绝。",
       "read_only_cross_boundary": true
     },
     {
       "id": "season-quote",
       "required": true,
       "verifier": "scripts/verify-ai-fusion-video run --all",
-      "expect": "三集 75 镜混合报价 3030，换路和帧绑定使旧计划失效，近景对白误配硬拒。",
+      "expect": "三集 75 镜混合报价 3030，换路和帧绑定使旧计划失效，近景对白误配硬拒。 未指定路由时保留 B 档，禁用静态画像阻断预检。",
       "read_only_cross_boundary": true
     },
     {
@@ -472,6 +474,13 @@
       "read_only_cross_boundary": true,
       "verifier": "scripts/verify-ai-fusion-video run --all",
       "expect": "码点加权置信度和编辑距离，短句、截尾、缺字、错句和不可用分别阻断"
+    },
+    {
+      "id": "animatic-first-admission",
+      "required": true,
+      "read_only_cross_boundary": true,
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "预演旧摘要空下游时字节一致，审批锁稿后只准首次增补，正式音频和质检仅影响终签，真实分镜改稿使预演失效。"
     }
   ],
   "delivery": {

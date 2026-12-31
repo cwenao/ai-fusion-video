@@ -182,6 +182,10 @@ public class SeasonChunks {
             var jobs = progress.withObject("/jobs");
             String key = action == STORYBOARD_VIDEO_GENERATE ? "runId" : "jobId";
             if (!jobs.has(identity)) {
+                if (STAGE_BIBLE_LOCK.equals(claim.node().getStageCode())
+                        || STAGE_SCRIPT_STORYBOARD.equals(claim.node().getStageCode())) {
+                    queue.requireCurrentEpisode(project, shot.getStoryboardEpisodeId(), context);
+                }
                 jobs.put(identity, perform(action, args).required(key).asText());
             }
             var query = json.object(Map.of(key, jobs.get(identity).textValue()));
@@ -264,7 +268,7 @@ public class SeasonChunks {
                             .at("/report/gatePassed").asBoolean()) {
                         throw SupervisionException.invalid("对白声演未通过");
                     }
-                    perform(PERFORMANCE_DIALOGUE_ROUTE, request.deepCopy().put("deliveryMode", RenderTracks.voiceOver(shot)
+                    perform(PERFORMANCE_DIALOGUE_ROUTE, request.deepCopy().put("deliveryMode", local || RenderTracks.voiceOver(shot)
                             ? "OFF_SCREEN_VO" : "ON_SCREEN_LIPSYNC")
                             .put("dialogueText", shot.getDialogue()));
                 }
@@ -336,9 +340,7 @@ public class SeasonChunks {
                         throw SupervisionException.invalid("请核对静态运镜分档");
                     }
                     if (spoken) {
-                        perform(PERFORMANCE_DIALOGUE_ROUTE, request.deepCopy().put("deliveryMode", "OFF_SCREEN_VO")
-                                .put("dialogueText", shot.getDialogue())
-                                .put("dialogueAudioMediaId", proof.required("formalVoice").asText()));
+                        request.put("dialogueAudioMediaId", proof.required("formalVoice").asText());
                     }
                     video = perform(SHOT_B_TIER_25D_RENDER, request.put("stillImageMediaId", prior.required("first").asText())
                             .put("durationSec", shot.getDuration().doubleValue()).put("motionPreset", "SLOW_PUSH_IN")
