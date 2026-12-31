@@ -1,7 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
 import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier;
-import com.stonewu.fusion.service.supervision.BoundedSelfHealService;
 import com.stonewu.fusion.service.supervision.AsrTranscriptVerifier;
 import com.stonewu.fusion.service.supervision.DeliveryQuality;
 import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
@@ -108,7 +107,7 @@ public class PerformanceSoundscapeMasteringService {
     @Autowired
     private SubtitleOcrVerifier ocr;
 
-    private DeliveryQuality verifyDialogue(Path master, List<ShotRenderSegment> segments) {
+    private DeliveryQuality verifyDialogue(Path master, List<ShotRenderSegment> segments, int width, int height) {
         var result = DeliveryQuality.PASS;
         for (var segment : segments) {
             if (!segment.spoken()) {
@@ -121,7 +120,7 @@ public class PerformanceSoundscapeMasteringService {
                 long start = segment.captions().offset() + line.start();
                 long duration = line.end() - line.start();
                 var speech = asr.transcribe(master, start, duration);
-                var reading = ocr.read(master, start + duration / 2, new BoundedSelfHealService.Region(.05, .65, .9, .3));
+                var reading = ocr.read(master, start + duration / 2, signalHelper.captionRegion(width, height, line.text()));
                 var quality = DeliveryQuality.dialogue(line.text(), speech, reading);
                 if (quality.hard()) {
                     return quality;
@@ -1246,7 +1245,7 @@ public class PerformanceSoundscapeMasteringService {
             int durationMs = (int) Math.round(probe.durationSec() * 1000.0);
             boolean lufsInRange = Math.abs(loudness.integratedLufs() - targetLufs) <= 1.0;
             boolean peakSafe = loudness.truePeakDb() <= -1.0;
-            var quality = verifyDialogue(masteredMp4, segments);
+            var quality = verifyDialogue(masteredMp4, segments, probe.width(), probe.height());
             boolean qcPassed = quality == DeliveryQuality.PASS && probe.hasVideo() && probe.hasAudio() && lufsInRange && peakSafe
                     && HonestDeliveryHardGate.dimensions(probe.width(), probe.height())
                     && Integer.valueOf(48000).equals(probe.sampleRate()) && Integer.valueOf(2).equals(probe.channels());

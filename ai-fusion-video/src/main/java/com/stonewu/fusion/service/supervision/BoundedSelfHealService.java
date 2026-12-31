@@ -411,7 +411,8 @@ public class BoundedSelfHealService {
             SupervisionApproval.requireManager(principals.canForceRelease(project, principal));
             authorization.confirm(project, TargetKinds.SHOT, req.shotId(), principal, permit);
         }
-        governance.requireWritable(project, TargetKinds.SHOT, req.shotId(), true, true, null, false);
+        governance.requireWritable(project, TargetKinds.SHOT, req.shotId(), true, true, null,
+                permit != null && permit.humanAction());
         int promoted = resources.update(null, Wrappers.<MediaResourceEntity>lambdaUpdate()
                 .eq(MediaResourceEntity::getProjectId, project).eq(MediaResourceEntity::getId, review.candidate())
                 .eq(MediaResourceEntity::getPurpose, ArtifactPurpose.SELF_HEAL_CANDIDATE.name())

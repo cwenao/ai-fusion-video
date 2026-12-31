@@ -90,6 +90,20 @@ def disclose(data):
             "TRACK_DURATION")
 
 
+def sources(shot):
+    # 本地运镜只核对真实发生的云端工序。首帧必需，有对白时另需独立配音回执。
+    if shot["renderTrackType"] == CLOUD:
+        return (shot,)
+    roles = ["first_frame"]
+    if shot["dialogue"].strip() or "voice" in shot:
+        roles.append("voice")
+    for role in roles:
+        source = shot.get(role)
+        require(isinstance(source, dict) and source.get("provider_request_id") and source.get("provider_url"),
+                "MISSING_" + role.upper() + "_RECEIPT")
+    return tuple(shot[role] for role in roles)
+
+
 def verify(path, report):
     root = path.resolve().parent
     data = json.loads(path.read_text())
@@ -112,15 +126,18 @@ def verify(path, report):
         hashes.add(item["master_sha256"])
         disclose(item)
         for shot in item["shots"]:
-            require(shot["shot_id"] not in shots and shot["provider_request_id"] not in receipts, "REUSED_REQUEST")
+            require(shot["shot_id"] not in shots, "REUSED_REQUEST")
             shots.add(shot["shot_id"])
-            receipts.add(shot["provider_request_id"])
+            for source in sources(shot):
+                rid = episode["identifier"](source["provider_request_id"])
+                require(rid not in receipts, "REUSED_REQUEST")
+                receipts.add(rid)
         manifests.append(manifest)
     injection(data["evidence"], shots, ids)
     report.update(externalMcpCalls=calls, episodes=[], shots=len(shots))
     for manifest in manifests:
         result = {}
-        episode["verify"](manifest, result)
+        episode["verify"](manifest, result, sources=sources)
         report["episodes"].append(result)
 
 

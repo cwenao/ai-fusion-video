@@ -125,7 +125,7 @@ public class CritiqueRulePromotionService {
                 .map(DeliverySnapshot::getEpisodeId).toList());
     }
 
-    private BlastRadius radius(CritiqueRule rule) {
+    private BlastRadius radius(CritiqueRule rule, String replayDigest) {
         long project = rule.getProjectId();
         var locked = protectedEpisodes(project);
         var protectedIds = new TreeSet<Long>();
@@ -157,7 +157,7 @@ public class CritiqueRulePromotionService {
             units = Math.addExact(units, cost);
             costs.put(shot.getId(), List.of(episode, shot.getVersion(), cost));
         }
-        String digest = json.hash(List.of(project, rule.getId(), rule.getVersion(), rule.getStatus(),
+        String digest = json.hash(List.of(project, rule.getId(), rule.getVersion(), rule.getStatus(), replayDigest,
                 rule.getConstraintText(), costs, protectedIds, maxEpisodes, maxUnits));
         return new BlastRadius(List.copyOf(affected), costs.size(), units, List.copyOf(protectedIds),
                 digest, affected.size() > maxEpisodes || units > maxUnits);
@@ -294,6 +294,16 @@ public class CritiqueRulePromotionService {
                         && Objects.equals(prior.getPriorityWeight(), Objects.requireNonNullElse(input.priorityWeight(), 0))
                         && prior.getPriorityTier().equals(Objects.requireNonNullElse(input.priorityTier(),
                                 CritiqueRuleResolver.Tier.STYLE_PREFERENCE).name())) {
+                    if ("DRAFT_REPLAYED".equals(prior.getStatus())) {
+                        var current = replay(prior);
+                        String digest = json.hash(List.of(prior.getId(), input, current));
+                        if (!digest.equals(replayDigest(project, prior.getId()))) {
+                            replays.update(null, Wrappers.<CritiqueReplay>lambdaUpdate()
+                                    .eq(CritiqueReplay::getProjectId, project).eq(CritiqueReplay::getRuleId, prior.getId())
+                                    .set(CritiqueReplay::getImpactsJson, json.write(current))
+                                    .set(CritiqueReplay::getReplayDigest, digest));
+                        }
+                    }
                     return view(prior);
                 }
             }
@@ -332,7 +342,7 @@ public class CritiqueRulePromotionService {
         check.setCreatedAt(LocalDateTime.now());
         replays.insert(check);
         audit.append(project, rule.getId(), "RULE_DRAFTED", actor, 0);
-        return new View(rule, check.getReplayDigest(), impacts, radius(rule));
+        return new View(rule, check.getReplayDigest(), impacts, radius(rule, check.getReplayDigest()));
     }
 
     public List<CritiqueRule> list(long project, String status) {
@@ -476,7 +486,7 @@ public class CritiqueRulePromotionService {
             if (impacts == null || impacts.contains(null)) {
                 throw SupervisionException.invalid("回放清单不完整，请重新草拟规则");
             }
-            return new View(rule, record.getReplayDigest(), impacts, radius(rule));
+            return new View(rule, record.getReplayDigest(), impacts, radius(rule, record.getReplayDigest()));
         } catch (IllegalStateException | IllegalArgumentException malformed) {
             throw SupervisionException.invalid("回放清单格式错误，请重新草拟规则");
         }
@@ -509,7 +519,7 @@ public class CritiqueRulePromotionService {
             throw ApprovalDependencyDigestService.stale();
         }
         var impact = saved.blastRadius();
-        if (impact.confirmationRequired() && (!confirm.confirmBlastRadius()
+        if ((impact.confirmationRequired() || confirm.confirmBlastRadius()) && (!confirm.confirmBlastRadius()
                 || !impact.blastRadiusDigest().equals(confirm.blastRadiusDigest()))) {
             throw new ConfirmationRequired(json.read(json.write(impact), new TypeReference<Map<String, Object>>() {
                     }));

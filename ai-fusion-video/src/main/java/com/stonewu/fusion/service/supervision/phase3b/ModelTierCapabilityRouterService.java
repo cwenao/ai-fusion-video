@@ -111,6 +111,17 @@ public class ModelTierCapabilityRouterService {
         return track == null || !Set.of("INNER_MONOLOGUE_OS", "OFF_SCREEN_VO").contains(track.getDeliveryMode());
     }
 
+    // 无实发目录时只能按平台同步画像编排。实发仍须通过供应商能力与授权检查。
+    private boolean syncProfile(ModelCapabilityProfileEntity profile) {
+        return !"STATIC_25D_MOTION".equals(profile.getGenerationMode())
+                && (Set.of("H3_FLAGSHIP", "H3_STANDARD", "H3_LITE").contains(profile.getModelCode())
+                || nativeSync(profile.getModelCode()));
+    }
+
+    private boolean nativeSync(String code) {
+        return code.toLowerCase(Locale.ROOT).matches("(sora-2|veo-3|veo3)([-.].*)?");
+    }
+
     public boolean eligible(StoryboardItem shot, AiModel model) {
         if (!health.available(model.getApiConfigId())) {
             return false;
@@ -121,7 +132,7 @@ public class ModelTierCapabilityRouterService {
         var config = model.getConfig() == null || model.getConfig().isBlank()
                 ? json.object(Map.of()) : json.read(model.getConfig(), JsonNode.class);
         return config.path("supportsLipSync").asBoolean() || config.path("supportsAudioSync").asBoolean()
-                || model.getCode().toLowerCase(Locale.ROOT).matches("(sora-2|veo-3|veo3)([-.].*)?");
+                || nativeSync(model.getCode());
     }
 
     private ModelCapabilityProfileEntity distribute(long project, long episode, StoryboardItem shot,
@@ -617,12 +628,16 @@ public class ModelTierCapabilityRouterService {
 
         boolean restricted = policy.hasVideoCatalog(projectId);
         List<ModelCapabilityProfileEntity> activeProfiles = resolveEffectiveProfiles(projectId).stream()
-                .filter(p -> !sync || !"STATIC_25D_MOTION".equals(p.getGenerationMode()))
+                .filter(p -> !sync || (restricted ? !"STATIC_25D_MOTION".equals(p.getGenerationMode())
+                        : syncProfile(p)))
                 .filter(p -> !restricted || "STATIC_25D_MOTION".equals(p.getGenerationMode())
                         || policy.video(projectId, p.getModelCode()).isPresent())
                 .filter(p -> p.getEnabled() != null && p.getEnabled() == 1)
                 .toList();
         if (activeProfiles.isEmpty()) {
+            if (sync) {
+                RenderTracks.requireCloud(shot);
+            }
             throw SupervisionException.invalid("当前项目没有可用的已启用模型画像");
         }
 
@@ -643,7 +658,8 @@ public class ModelTierCapabilityRouterService {
             chosen = distribute(projectId, resolvedEpisodeId, shot, chosen, activeProfiles);
             fallbackChain.remove(chosen.getModelCode());
             fallbackChain.addFirst(chosen.getModelCode());
-        } else if (sync) {
+        } else if (sync && restricted && policy.video(projectId, chosen.getModelCode())
+                .filter(model -> eligible(shot, model)).isEmpty()) {
             RenderTracks.requireCloud(shot);
         }
 
@@ -959,11 +975,14 @@ public class ModelTierCapabilityRouterService {
             plan.setAttemptIndex(nextIndex);
             String nextModelCode = chain.get(nextIndex);
             ModelCapabilityProfileEntity fallbackProfile = findBestProfileByCode(projectId, nextModelCode);
-            if (fallbackProfile != null && (!paid || !"STATIC_25D_MOTION".equals(fallbackProfile.getGenerationMode())
-                    && policy.video(projectId, nextModelCode).isPresent())) {
+            if (fallbackProfile != null) {
                 StoryboardItem shot = requireShot(projectId, plan.getShotId());
-                if ((paid || requiresSync(shot)) && policy.video(projectId, nextModelCode)
-                        .filter(model -> eligible(shot, model)).isEmpty()) {
+                if (requiresSync(shot) && "STATIC_25D_MOTION".equals(fallbackProfile.getGenerationMode())) {
+                    RenderTracks.requireCloud(shot);
+                }
+                if (paid && ("STATIC_25D_MOTION".equals(fallbackProfile.getGenerationMode())
+                        || policy.video(projectId, nextModelCode).filter(model -> eligible(shot, model)).isEmpty())
+                        || !paid && requiresSync(shot) && !syncProfile(fallbackProfile)) {
                     nextIndex++;
                     continue;
                 }

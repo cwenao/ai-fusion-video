@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase5b;
 
+import com.stonewu.fusion.service.supervision.SupervisionRequestContext;
 import com.stonewu.fusion.service.supervision.SupervisionPrincipalResolver;
 import com.stonewu.fusion.service.supervision.RenderAuthorization;
 import org.springframework.context.ApplicationEventPublisher;
@@ -332,8 +333,12 @@ public class AttentionTriageAndCanvasRedlineService {
                     event.put("planId", red.getCompiledL15PlanId());
                     if (red.getLinkedAnnotationId() != null) {
                         var principal = principals.require(project, true);
-                        var permit = authorization.prepare(project, TargetKinds.SHOT, shot.shotId(), principal,
-                                null, null, false);
+                        // 审片操作已消费一次性授权。渲染只继承人类身份和租约，避免把同一令牌再当作渲染授权。
+                        var context = SupervisionRequestContext.current();
+                        var scope = new SupervisionRequestContext.Scope(context.holderId(), context.dispatchId(),
+                                null, humanAction, context.leaseTokens(), false);
+                        var permit = SupervisionRequestContext.runWith(scope, () -> authorization.prepare(
+                                project, TargetKinds.SHOT, shot.shotId(), principal, null, null, humanAction));
                         events.publishEvent(new CanvasRepairWorker.Order(project, episode, shot.shotId(), shot.version(),
                                 shot.durationMs(), red.getLinkedAnnotationId(), red.getCompiledL15PlanId(), actor, principal, permit));
                     }

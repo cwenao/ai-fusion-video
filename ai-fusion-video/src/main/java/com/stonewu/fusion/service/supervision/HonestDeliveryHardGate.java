@@ -93,7 +93,7 @@ public class HonestDeliveryHardGate {
             if (check != null && check.getPassed() != 1) {
                 var quality = DeliveryQuality.assess(Arrays.asList(json.read(check.getDefectCodesJson(), String[].class)));
                 if (quality != DeliveryQuality.SOFT_YELLOW_AESTHETIC) {
-                    throw new Rejected(quality);
+                    throw new Rejected(quality == DeliveryQuality.PASS ? DeliveryQuality.QC_UNVERIFIED_DEGRADED : quality);
                 }
             }
             var audio = source;

@@ -50,7 +50,8 @@ public enum DeliveryQuality {
 
     public static DeliveryQuality dialogue(String expected, Optional<String> speech, SubtitleOcrVerifier.Reading ocr) {
         String target = normalize(expected);
-        if (ocr.confidence() >= 0.85 && !target.equals(normalize(ocr.text()))) {
+        if (ocr.confidence() == 0 && ocr.text().isBlank() && speech.isPresent()
+                || ocr.confidence() >= 0.85 && !target.equals(normalize(ocr.text()))) {
             return HARD_RED_SUBTITLE_DEFECT;
         }
         if (speech.isPresent() && !target.equals(normalize(speech.get()))) {

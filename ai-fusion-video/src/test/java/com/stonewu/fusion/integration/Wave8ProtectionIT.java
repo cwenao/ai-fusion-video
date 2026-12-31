@@ -1,5 +1,10 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.MediaPrecheckService;
+import java.math.BigDecimal;
+import com.stonewu.fusion.service.supervision.phase3b.ModelTierCapabilityRouterService.ReportOutcomeRequest;
+import com.stonewu.fusion.service.supervision.phase3b.ModelTierCapabilityRouterService.ClassifyAndRouteRequest;
+import com.stonewu.fusion.service.supervision.phase3b.ModelTierCapabilityRouterService;
 import java.util.ArrayList;
 import com.stonewu.fusion.service.supervision.TargetKinds;
 import com.stonewu.fusion.mapper.supervision.SelfHealCandidateMapper;
@@ -30,7 +35,6 @@ import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService.Intent;
 import com.stonewu.fusion.service.supervision.phase3a.PerformanceSoundscapeMasteringService.MasterRenderRequest;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -79,12 +83,39 @@ class Wave8ProtectionIT extends SupervisionWave72Support {
         charges.accepted(order.submissionKey());
         assertThatThrownBy(() -> charges.reserve(intent(1), null))
                 .extracting("errorCode").isEqualTo("BURN_RATE_BREAKER_TRIPPED");
+        assertThat(countEvents(f.project(), "BURN_RATE_BREAKER_TRIPPED")).isOne();
         assertThat(RenderAwait.complete(mastering, f.project(), f.episode(), job.id()).qcPassed()).isTrue();
         ledger.update(null, Wrappers.<ChargeReservation>lambdaUpdate()
                 .eq(ChargeReservation::getSubmissionKey, order.submissionKey())
-                .set(ChargeReservation::getCreatedAt, LocalDateTime.now().minusMinutes(61))
-                .set(ChargeReservation::getUpdatedAt, LocalDateTime.now().minusMinutes(61)));
-        assertThat(charges.reserve(intent(1), null).getStatus()).isEqualTo("RESERVED");
+                .set(ChargeReservation::getCreatedAt, ledger.reservationTime().minusHours(3)));
+        var settled = charges.settle(f.project(), order.submissionKey(),
+                new ChargeLedgerService.Bill(UUID.randomUUID().toString(), 50, "CHARGED"));
+        assertThat(settled.getStatus()).isEqualTo("SETTLED");
+        assertThat(settled.getUpdatedAt()).isAfter(settled.getCreatedAt().plusHours(2));
+        assertThat(ledger.hourlyUnits(f.project(), null)).isZero();
+        var fresh = intent(50);
+        assertThat(charges.reserve(fresh, null).getStatus()).isEqualTo("RESERVED");
+        assertThatThrownBy(() -> charges.reserve(intent(1), null))
+                .extracting("errorCode").isEqualTo("BURN_RATE_BREAKER_TRIPPED");
+        charges.releaseUnsent(fresh.submissionKey());
+    }
+
+    @Test
+    void unrestricted() throws Exception {
+        var shot = shot(f, 9, video(3));
+        shot.setShotType("中近景");
+        shot.setDialogue("等一下");
+        storyboardItemMapper.updateById(shot);
+        var router = labelContext.getBean(ModelTierCapabilityRouterService.class);
+        var plan = router.classifyAndRouteShot(f.project(), new ClassifyAndRouteRequest(f.episode(), shot.getId(),
+                "B_TRANSITION", null, 9, 5, true, 1, null, null, List.of(), null, 3.0, true, Map.of()));
+        assertThat(plan.selectedModelCode()).isEqualTo("H3_STANDARD");
+        assertThat(plan.selectedGenerationMode()).isEqualTo("FIRST_FRAME_I2V");
+        var fault = new ReportOutcomeRequest(shot.getId(), "TIMEOUT", "超时", Map.of());
+        assertThat(router.reportRouteOutcomeAndFallback(f.project(), fault, owner.getId()).plan().selectedModelCode())
+                .isEqualTo("H3_LITE");
+        assertThatThrownBy(() -> router.reportRouteOutcomeAndFallback(f.project(), fault, owner.getId()))
+                .extracting("code", "errorCode").containsExactly(409, "LIPSYNC_REQUIRED");
     }
 
     @Test
@@ -157,6 +188,13 @@ class Wave8ProtectionIT extends SupervisionWave72Support {
         var done = RenderAwait.complete(mastering, f.project(), f.episode(), job.id());
         assertThat(done.qcPassed()).isFalse();
         assertThat(done.qcDetail()).containsEntry("dialogueQuality", "QC_UNVERIFIED_DEGRADED");
+        var degraded = labelContext.getBean(MediaPrecheckService.class).runPrecheck(
+                new MediaPrecheckService.PrecheckRequest(f.project(), "shot", shot.getId(), source, null,
+                        3.0, "开门", null, true, actor.userId()), actor);
+        assertThat(degraded.defectCodes()).isEmpty();
+        assertThat(degraded.passed()).isFalse();
+        assertThatThrownBy(() -> delivery.freeze(f.project(), f.episode(), run, null))
+                .extracting("details").isEqualTo(Map.of("quality", "QC_UNVERIFIED_DEGRADED"));
     }
 
     @Test
@@ -222,12 +260,28 @@ class Wave8ProtectionIT extends SupervisionWave72Support {
         approved.setEvidenceGrade("REAL_VLM_AUDIO");
         approved.setMediaId(clip);
         labelContext.getBean(SelfHealCandidateMapper.class).insert(approved);
-        var result = restPost(jwt(owner), promote, Map.of("draft", draftInput)).required("data");
+        var pending = emptyShot(new Fixture(f.project(), ep.getId(), scene.getId(), f.board()));
+        var first = rawPost(jwt(owner), promote, Map.of("draft", draftInput));
+        assertThat(first.statusCode()).isEqualTo(409);
+        var old = mapper.readTree(first.body()).at("/data/details/blastRadiusDigest").asText();
+        assertThat(old).hasSize(64);
+        pending.setDuration(BigDecimal.valueOf(7));
+        pending.setVersion(pending.getVersion() + 1);
+        storyboardItemMapper.updateById(pending);
+        var refreshed = rawPost(jwt(owner), promote, Map.of("draft", draftInput, "confirmBlastRadius", true,
+                "blastRadiusDigest", old));
+        assertThat(refreshed.statusCode()).isEqualTo(409);
+        var details = mapper.readTree(refreshed.body()).at("/data/details");
+        String updated = details.required("blastRadiusDigest").asText();
+        assertThat(updated).isNotEqualTo(old);
+        assertThat(details.required("estimatedIncrementalUnits").asLong()).isEqualTo(42);
+        var result = restPost(jwt(owner), promote, Map.of("draft", draftInput, "confirmBlastRadius", true,
+                "blastRadiusDigest", updated)).required("data");
         assertThat(result.at("/rule/status").asText()).isEqualTo("ACTIVE");
         assertThat(restPost(jwt(owner), promote, Map.of("draft", draftInput)).at("/data/rule/id"))
                 .isEqualTo(result.at("/rule/id"));
         assertThat(rules.constraints(f.project(), next.getId())).containsExactly("暖光");
-        var pending = emptyShot(new Fixture(f.project(), ep.getId(), scene.getId(), f.board()));
+        assertThat(frozen.selectById(frozenTicket.deliverySnapshotId()).getStatus()).isEqualTo("FROZEN");
         assertThat(rules.constraints(f.project(), pending.getId())).contains("保持人物外观");
     }
 

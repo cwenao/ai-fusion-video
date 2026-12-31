@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3a;
 
+import com.stonewu.fusion.service.supervision.BoundedSelfHealService.Region;
 import com.stonewu.fusion.service.media.MediaIoBoundary;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.supervision.phase2a.Phase2aManagedMediaHelper;
@@ -542,6 +543,49 @@ public class Phase3aMediaSignalHelper {
         ImageIO.write(canvas, "png", outPng.toFile());
     }
 
+    private record CaptionLayout(int fontSize, List<String> lines, int x, int y, int width, int height) {
+    }
+
+    private CaptionLayout captionLayout(Graphics2D g, int width, int height, String cleanText) {
+        int padX = Math.max(10, width / 60);
+        int maxWidth = width - 2 * (width / 16 + padX);
+        int fontSize = Math.max(14, Math.min(width, height) / 22);
+        FontMetrics fm;
+        List<String> lines;
+        int boxH;
+        while (true) {
+            g.setFont(new Font("Noto Sans CJK SC", Font.BOLD, fontSize));
+            fm = g.getFontMetrics();
+            lines = wrap(cleanText, fm, maxWidth);
+            boxH = fm.getHeight() * lines.size() + fontSize;
+            if (boxH <= height / 3) {
+                break;
+            }
+            if (--fontSize < 12) {
+                throw SupervisionException.invalid("字幕过长，请拆分为多条时间提示");
+            }
+        }
+        int textW = lines.stream().mapToInt(fm::stringWidth).max().orElse(0);
+        int boxW = Math.max(Math.min(220, width / 2), textW + padX * 2);
+        int boxX = (width - boxW) / 2;
+        int boxY = height - boxH - height / 12;
+        return new CaptionLayout(fontSize, lines, boxX, boxY, boxW, boxH);
+    }
+
+    /** 与烧录共用排版，排除描边及其上方的角色徽标，保留全部折行。 */
+    public Region captionRegion(int width, int height, String text) {
+        var g = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB).createGraphics();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            var box = captionLayout(g, width, height, text.strip());
+            int inset = Math.max(4, box.fontSize() / 4);
+            return new Region((box.x() + inset) / (double) width, (box.y() + inset) / (double) height,
+                    (box.width() - 2 * inset) / (double) width, (box.height() - 2 * inset) / (double) height);
+        } finally {
+            g.dispose();
+        }
+    }
+
     public void renderSubtitleOverlayPng(int width, int height, String speaker, String text,
                                          String theme, int colorIndex, Path outPng) throws IOException {
         MediaIoBoundary.requireOutsideTransaction();
@@ -553,28 +597,14 @@ public class Phase3aMediaSignalHelper {
             String normalizedTheme = theme == null ? "COMIC_CHARACTER_BADGE" : theme.trim().toUpperCase(Locale.ROOT);
             String cleanText = safeText(text, "");
             String cleanSpeaker = safeText(speaker, "");
-            int padX = Math.max(10, width / 60);
-            int maxWidth = width - 2 * (width / 16 + padX);
-            int fontSize = Math.max(14, Math.min(width, height) / 22);
-            FontMetrics fm;
-            List<String> lines;
-            int boxH;
-            while (true) {
-                g.setFont(new Font("Noto Sans CJK SC", Font.BOLD, fontSize));
-                fm = g.getFontMetrics();
-                lines = wrap(cleanText, fm, maxWidth);
-                boxH = fm.getHeight() * lines.size() + fontSize;
-                if (boxH <= height / 3) {
-                    break;
-                }
-                if (--fontSize < 12) {
-                    throw SupervisionException.invalid("字幕过长，请拆分为多条时间提示");
-                }
-            }
-            int textW = lines.stream().mapToInt(fm::stringWidth).max().orElse(0);
-            int boxW = Math.max(Math.min(220, width / 2), textW + padX * 2);
-            int boxX = (width - boxW) / 2;
-            int boxY = height - boxH - height / 12;
+            var layout = captionLayout(g, width, height, cleanText);
+            int fontSize = layout.fontSize();
+            var lines = layout.lines();
+            var fm = g.getFontMetrics();
+            int boxW = layout.width();
+            int boxH = layout.height();
+            int boxX = layout.x();
+            int boxY = layout.y();
 
             if ("VERTICAL_DRAMA_HIGHLIGHT".equals(normalizedTheme)) {
                 g.setColor(new Color(15, 23, 42, 215));

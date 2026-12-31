@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.kernel;
 
+import org.springframework.context.ApplicationEventPublisher;
 import com.stonewu.fusion.mapper.supervision.ChargeReservationMapper;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import java.util.Map;
@@ -25,6 +26,10 @@ public class BurnRateBreaker {
 
     private final ChargeReservationMapper ledger;
     private final Limits limits;
+    private final ApplicationEventPublisher events;
+
+    record Tripped(long project, String scope, long spent, int quote, long limit) {
+    }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void admit(long project, int quote, String exclude) {
@@ -44,6 +49,7 @@ public class BurnRateBreaker {
         long spent = ledger.hourlyUnits(scope, exclude);
         if (limit < spent || quote > limit - spent) {
             String level = scope == null ? "GLOBAL" : "PROJECT";
+            events.publishEvent(new Tripped(project, level, spent, quote, limit));
             log.warn("BURN_RATE_BREAKER_TRIPPED project={} scope={} spent={} quote={} limit={}",
                     project, level, spent, quote, limit);
             throw new SupervisionException(409, "BURN_RATE_BREAKER_TRIPPED", "近一小时用量超限，请稍后再提交",

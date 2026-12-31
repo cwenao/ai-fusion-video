@@ -34,13 +34,26 @@ class SeasonTests(unittest.TestCase):
             bill["provider_request_id"] += "-" + str(i)
             bill["submission_key"] += "-" + str(i)
             bill["external_billing_id"] += "-" + str(i)
-            fields = [bill[k] for k in ("submission_key", "provider_code", "provider_request_id", "raw_usage_json",
-                      "rate_card_version", "currency", "accrued_units", "actual_units", "external_billing_id", "terminal_state")]
-            bill["billing_evidence_hash"] = hashlib.sha256(json.dumps(fields, sort_keys=True,
-                                                                      separators=(",", ":")).encode()).hexdigest()
             data["shots"][0].update(shot_id=i, provider_request_id=bill["provider_request_id"],
                                     renderTrackType=B["LAYERED"] if i == 2 else B["CLOUD"],
                                     asr="PASS", ocr="PASS", vlm="PASS")
+            if i == 2:
+                shot = data["shots"][0]
+                del shot["provider_request_id"], shot["provider_url"]
+                data["bills"] = []
+                for role in ("first_frame", "voice"):
+                    row = copy.deepcopy(bill)
+                    for key in ("provider_request_id", "submission_key", "external_billing_id"):
+                        row[key] += "-" + role
+                    row["provider_code"] = "cloud-" + role
+                    shot[role] = dict(provider_request_id=row["provider_request_id"],
+                                      provider_url="https://api.minimax.io/v1/" + role)
+                    data["bills"].append(row)
+            for bill in data["bills"]:
+                fields = [bill[k] for k in ("submission_key", "provider_code", "provider_request_id", "raw_usage_json",
+                          "rate_card_version", "currency", "accrued_units", "actual_units", "external_billing_id", "terminal_state")]
+                bill["billing_evidence_hash"] = hashlib.sha256(json.dumps(fields, sort_keys=True,
+                                                                          separators=(",", ":")).encode()).hexdigest()
             data.update(episodeId=i, hardRed={key: 0 for key in B["RED"]}, mp4=name + ".mp4",
                         master_sha256=hashlib.sha256((cls.root / (name + ".mp4")).read_bytes()).hexdigest(),
                         cloudVideoRatio=int(i != 2), bTier25dRatio=int(i == 2),
@@ -60,10 +73,10 @@ class SeasonTests(unittest.TestCase):
                              confirmedDigest=digest, frozenBefore={"1": digest}, frozenAfter={"1": digest},
                              ruleVersion=1, distinctRules=1)))
 
-    def check(self, change=None, error=None):
+    def check(self, change=None, error=None, index=0):
         season, episodes = copy.deepcopy((self.season, self.episodes))
         if change:
-            change(season, episodes[0])
+            change(season, episodes[index])
         for row, data in zip(season["episodes"], episodes):
             (self.root / row["manifest"]).write_text(json.dumps(data))
         manifest = self.root / "season.json"
@@ -79,6 +92,17 @@ class SeasonTests(unittest.TestCase):
 
     def test_actual_media(self):
         self.check()
+
+    def test_layered_sources(self):
+        for role in ("first_frame", "voice"):
+            self.check(lambda s, e: e["shots"][0].pop(role), "MISSING_" + role.upper() + "_RECEIPT", 1)
+            self.check(lambda s, e: e["shots"][0][role].update(provider_url="https://localhost/v"),
+                       "INVALID_CLOUD_URL", 1)
+            self.check(lambda s, e: e["shots"][0][role].update(provider_request_id="fake-0001"),
+                       "INVALID_PROVIDER_REQUEST_ID", 1)
+        self.check(lambda s, e: e["bills"].pop(), "MISSING_BILL", 1)
+        self.check(lambda s, e: e["shots"][0].update(voice=e["shots"][0]["first_frame"]), "REUSED_REQUEST", 1)
+        self.check(lambda s, e: e["shots"][0].pop("provider_url"), "KeyError")
 
     def test_scope(self):
         self.check(lambda s, e: s.update(externalMcpCalls=81), "MCP_CALL_LIMIT")

@@ -1,7 +1,7 @@
 {
   "schema": "work-contract.v1",
   "item": "item:244",
-  "revision": "afv-wave8b3-r2",
+  "revision": "afv-wave8b3-r3",
   "domain": "engineering",
   "project": "ai-fusion-video",
   "goal": "4090D 研发在隔离副本验证中文渲染、云端声线、整数帧、计费防重与真人审批，保持合规外发红线，验证母版硬闸、异步续渲、实证防伪与大健康升域，按 PR #55 前移自验器锁定合并树，修复异步回写授权恢复和功效文本直接写入遗漏，确保运镜字幕安全、首版对白可见和同目标里程碑换单防误签，并在隔离库验证十集预算守恒、租约、审批依赖、单次覆写、只读审计和异步听审。4090D 在隔离库验收十集季级自主编排、逐项真人决议与七分面。4090D 在隔离库验证全方言、资金熔断、分轨质检、画框热拼与季级预算确认，离线核验里程碑 B 证据。",
@@ -86,7 +86,11 @@
       "scripts/verify-milestone-b-season.py",
       "ai-fusion-video/src/main/java/com/stonewu/fusion/service/generation/job/GenerationJobRepository.java",
       "ai-fusion-video/src/main/java/com/stonewu/fusion/mapper/execution/ExecutionCoordinationMapper.java",
-      "ai-fusion-video/src/main/resources/mapper/execution/ExecutionCoordinationMapper.xml"
+      "ai-fusion-video/src/main/resources/mapper/execution/ExecutionCoordinationMapper.xml",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/FrameSubtitleOcrVerifier.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/phase2b/Phase2bEventTypes.java",
+      "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/kernel/BurnRateAlerts.java",
+      "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/MasterSubtitleOcrIT.java"
     ],
     "deny": [
       ".github/workflows/docker-publish.yml",
@@ -381,7 +385,7 @@
     {
       "id": "burn-rate",
       "verifier": "scripts/verify-ai-fusion-video run --all",
-      "expect": "同集亲和跨集分流，单镜累计至多两轮、集子钱包、小时滑窗熔断拒绝新单，不停在途终混",
+      "expect": "同集亲和跨集分流，单镜累计至多两轮、集子钱包、小时滑窗熔断拒绝新单，不停在途终混。按数据库创建时刻计量，历史结算不会冲高当小时，超限事件独立持久化。",
       "required": true,
       "read_only_cross_boundary": true
     },
@@ -402,7 +406,7 @@
     {
       "id": "canvas-rules",
       "verifier": "scripts/verify-ai-fusion-video run --all",
-      "expect": "画框限两轮、复检与缓存热拼、去重升季、爆炸半径超限摘要二次确认，保护冻版",
+      "expect": "画框限两轮、复检与缓存热拼、去重升季、爆炸半径超限摘要二次确认，保护冻版。过期草案刷新回放及影响摘要后可重新确认。",
       "required": true,
       "read_only_cross_boundary": true
     },
@@ -419,6 +423,20 @@
       "read_only_cross_boundary": true,
       "verifier": "scripts/verify-ai-fusion-video run --all",
       "expect": "并发实例争抢同一模型许可时不得突破上限，轮询继续占用原许可"
+    },
+    {
+      "id": "sync-unrestricted",
+      "required": true,
+      "read_only_cross_boundary": true,
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "开放项目近景对白可选云视频，禁止静态回退"
+    },
+    {
+      "id": "real-master-ocr",
+      "required": true,
+      "read_only_cross_boundary": true,
+      "verifier": "scripts/verify-ai-fusion-video run --all",
+      "expect": "真实 FFmpeg 编码与 Tesseract 核对徽标和多行对白，错字和缺失均拦截"
     }
   ],
   "delivery": {

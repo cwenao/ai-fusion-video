@@ -1,5 +1,9 @@
 package com.stonewu.fusion.integration;
 
+import java.net.http.HttpClient;
+import java.net.http.HttpResponse;
+import java.net.http.HttpRequest;
+import java.net.URI;
 import java.time.Duration;
 import org.awaitility.Awaitility;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -254,6 +258,19 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
         assertThat(storyboardItemMapper.selectById(red.getId()).getVideoLocked()).isTrue();
         body.put("requestId", "repeat-single-use-redline");
         assertThat(callMcpRpc(token, "tools/call", call).toString()).contains("HUMAN_APPROVAL_REQUIRED");
+        var decisionGrant = governanceService.issueOverrideAuthorization(f.project(), null, TargetKinds.SHOT, red.getId(),
+                "SINGLE_USE", owner.getId(), "授权本次画框返修", 10);
+        var authorize = HttpRequest.newBuilder(URI.create("http://localhost:" + port + f.url("attention-triage/decide")))
+                .header("Authorization", "Bearer " + jwt(owner)).header("Content-Type", "application/json")
+                .header("X-Fusion-Override-Token", decisionGrant.getAuthToken())
+                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(Map.of(
+                        "episodeId", f.episode(), "previewId", refreshed.at("/previews/0/id").asLong(),
+                        "revision", refreshed.path("revision").asText(), "decision", "AUTHORIZE_PAID_L15",
+                        "humanAction", true)))).build();
+        var http = HttpClient.newHttpClient();
+        var accepted = http.send(authorize, HttpResponse.BodyHandlers.ofString());
+        assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(200);
+        assertThat(http.send(authorize, HttpResponse.BodyHandlers.ofString()).statusCode()).isIn(403, 409);
         unlock(f, owner, TargetKinds.SHOT, red.getId());
         var annotation = annotations.selectById(repaired.path("linkedAnnotationId").asLong());
         assertThat(annotation.getRegionWidth()).isEqualByComparingTo("0.3000");
@@ -283,7 +300,7 @@ class SupervisionPhase5bCapabilitiesIT extends SupervisionPhase5IntegrationSuppo
                 "revision", result.path("revision").asText(), "decision", "ADOPT_ZERO_COST_PREVIEW", "humanAction", true));
         assertThat(storyboardItemMapper.selectById(mask.getId()).getVideoUrl())
                 .isEqualTo(MediaReference.of(result.at("/previews/1/previewMediaId").asText()));
-        assertThat(countEvents(f.project(), "ATTENTION_TRIAGE_DECIDED")).isEqualTo(3);
+        assertThat(countEvents(f.project(), "ATTENTION_TRIAGE_DECIDED")).isEqualTo(4);
         assertThat(ledger.selectCount(null)).isEqualTo(before);
     }
 
