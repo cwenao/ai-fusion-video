@@ -457,7 +457,7 @@ public class MediaPrecheckService {
                     defects.addAll(check.violations(req.projectId(), reading.text()));
                 }
                 confidence = Math.min(confidence, reading.confidence());
-                String current = normalizeText(reading.text());
+                String current = DeliveryQuality.normalize(reading.text());
                 if (!current.equals(previous)) {
                     text.append(current);
                 }
@@ -474,7 +474,7 @@ public class MediaPrecheckService {
             subtitleAlignment.put("ocrReadings", readings);
             subtitleAlignment.put("ocrConfidence", confidence);
             subtitleAlignment.put("ocrText", text.toString());
-            if (confidence >= 0.85 && !normalizeText(req.expectedDialogue()).equals(text.toString())) {
+            if (quality == DeliveryQuality.HARD_RED_SUBTITLE_DEFECT) {
                 defects.add("SUBTITLE_OCR_MISMATCH");
             }
         }
@@ -521,7 +521,7 @@ public class MediaPrecheckService {
             missing.add("TRANSCRIPTION");
         }
         if (req.expectedDialogue() != null && !req.expectedDialogue().isBlank()
-                && (!(analysis.subtitleAlignment().get("ocrConfidence") instanceof Number c) || c.doubleValue() < 0.85)) {
+                && (!(analysis.subtitleAlignment().get("ocrConfidence") instanceof Number c) || c.doubleValue() < DeliveryQuality.OCR_CONFIDENCE)) {
             missing.add("SUBTITLE_OCR");
         }
         var grade = new RecheckEvidence.Grade(missing, true);

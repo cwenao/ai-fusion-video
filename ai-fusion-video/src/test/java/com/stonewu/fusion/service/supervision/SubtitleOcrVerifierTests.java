@@ -1,6 +1,7 @@
 package com.stonewu.fusion.service.supervision;
 
 import java.util.List;
+import java.util.Optional;
 import com.stonewu.fusion.service.supervision.BoundedSelfHealService.Region;
 import com.stonewu.fusion.service.supervision.SubtitleOcrVerifier.Verdict;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,17 @@ class SubtitleOcrVerifierTests {
         var caption = FrameSubtitleOcrVerifier.words(List.of("5\t1\t1\t1\t1\t1\t0\t0\t20\t20\t90\t再见"));
         assertThat(caption.text()).isEqualTo("再见");
         assertThat(caption.confidence()).isEqualTo(0.9);
+    }
+
+    @Test
+    void confidenceIsWeightedByCodePointsIncludingZeroScoreWords() {
+        var reading = FrameSubtitleOcrVerifier.words(List.of(
+                "5\t1\t1\t1\t1\t1\t0\t0\t20\t20\t96\t他走进了大门",
+                "5\t1\t1\t1\t1\t2\t0\t0\t20\t20\t0\t𠮷"));
+        assertThat(reading.text()).isEqualTo("他走进了大门𠮷");
+        assertThat(reading.confidence()).isEqualTo(6 * .96 / 7);
+        assertThat(DeliveryQuality.dialogue("她走进了大门𠮷", Optional.of("他走进了大门𠮷"), reading))
+                .isEqualTo(DeliveryQuality.PASS);
     }
 
     @Test

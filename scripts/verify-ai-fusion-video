@@ -79,6 +79,30 @@ def git(*args):
     return os.fsdecode(git_bytes(*args).rstrip(b"\n"))
 
 
+def check_container_ocr(source):
+    """只接受最终运行阶段实际执行、失败即退出的依赖安装和语言检查。"""
+    runtime = re.split(r"(?im)^FROM\s+", source)[-1].replace("\\\n", " ")
+    packages = {"fonts-noto-cjk", "tesseract-ocr", "tesseract-ocr-chi-sim", "tesseract-ocr-eng"}
+    for block in re.findall(r"(?m)^RUN\s+set -eux;([^\n]+)", runtime):
+        commands = [part.strip() for part in block.split(";")]
+        installs = [set(cmd.split()) for cmd in commands if cmd.startswith("apt-get install ")]
+        if not any(packages <= words for words in installs):
+            continue
+        probe = 'langs="$(tesseract --list-langs 2>&1)"'
+        if probe not in commands:
+            continue
+        checks = commands[commands.index(probe) + 1:]
+        if all("printf '%s\\n' \"$langs\" | grep -Fxq '" + lang + "'" in checks for lang in ("chi_sim", "eng")):
+            return
+    raise Stop(10, "运行镜像缺少字体、OCR 引擎、语言包或构建期语言断言")
+
+
+PYTHON_CHECKS = {
+    "DockerOcrContract": "PathMatchingTest.test_container_ocr",
+    "PortableFreezeContract": "PathMatchingTest.test_portable_freeze",
+}
+
+
 def snapshot():
     """与受管工具 core/live.py 一致，索引、状态及磁盘字节均参与摘要。"""
     repo = ROOT
@@ -97,27 +121,33 @@ def snapshot():
     for entry in index.split(b"\0"):
         if entry:
             meta, name = entry.split(b"\t", 1)
-            expected[name] = meta.split()[1].decode()
+            kind, oid, _ = meta.split()
+        expected[name] = kind, oid.decode()
     for raw in sorted(set(files.split(b"\0")) - {b""}):
         p = repo / os.fsdecode(raw)
         require(p.parent.resolve() == p.parent, 30, "拒绝链接目录")
         if p.is_symlink():
             data = os.fsencode(os.readlink(p))
-            mode = "link"
+            mode, kind = "link", b"120000"
         elif not p.exists():
-            data, mode = b"", "missing"
+            data, mode, kind = b"", "missing", None
         else:
             require(p.is_file(), 30, "不支持子模块或特殊文件")
-            data, mode = p.read_bytes(), str(stat.S_IMODE(p.stat().st_mode))
+            data = p.read_bytes()
+            executable = bool(p.stat().st_mode & stat.S_IXUSR)
+            kind = b"100755" if executable else b"100644"
+            mode = str(0o755 if executable else 0o644)
         if not status:
+            expected_kind, oid = expected[raw]
+            require(kind == expected_kind, 30, "磁盘类型或可执行位与索引不一致")
             blob = hashlib.new("sha1" if len(head) == 40 else "sha256")
             blob.update(b"blob %d\0" % len(data))
             blob.update(data)
-            if blob.hexdigest() != expected.get(raw):
+            if blob.hexdigest() != oid:
                 # 仅在比对索引时将同一次读取的字节交给 Git 归一化，实时摘要仍取原始字节。
                 cleaned = git_bytes("hash-object", "--path=" + os.fsdecode(raw),
                                     "--stdin", data=data).decode().strip()
-                require(mode not in ("link", "missing") and cleaned == expected.get(raw),
+                require(mode not in ("link", "missing") and cleaned == oid,
                         30, "磁盘内容与 Git 索引不一致")
         h.update(raw + b"\0" + mode.encode() + b"\0" + hashlib.sha256(data).digest())
     require(head == git("rev-parse", "HEAD")
@@ -397,6 +427,8 @@ def reports(run, state):
     folder = run / "build" / BACK / "target/surefire-reports"
     for entry in state["plan"]["selectors"]:
         key, selector = entry["id"], entry["selector"]
+        if selector in PYTHON_CHECKS:
+            continue
         name, _, method = selector.partition("#")
         files = list(folder.glob("TEST-*." + name + ".xml"))
         require(len(files) == 1, 30, "缺失或重复测试报告 " + name)
@@ -440,9 +472,15 @@ def drive(run, state, options):
                MAVEN_OPTS=jvm, VIDEO_COMPOSE_FFMPEG_PATH=deps["ffmpeg"]["path"],
                VIDEO_COMPOSE_FFPROBE_PATH=deps["ffprobe"]["path"],
                RETAKE_FFMPEG_TEST="true", CI="true")
+    for key, selector in p["tests"].items():
+        if selector in PYTHON_CHECKS:
+            test = PYTHON_CHECKS[selector]
+            outcome = execute(run, state, key, [sys.executable, "-B", "scripts/test-verify-ai-fusion-video.py", test],
+                              build, env)
+            state["results"].append(dict(id=key, command=key, status="FAIL" if outcome else "PASS"))
     cmd = [executable, "-o", "-B", "-ntp", "-Dmaven.repo.local=" + str(build / "repository"),
            "-DargLine=" + jvm, "-DforkCount=3", "-Dtest.minio.image=afv-wave71a-minio:test", "-Dapi.version=1.44", "-Dtest.ffmpeg=true",
-           "-Dtest=" + ",".join(p["tests"].values()), "test"]
+           "-Dtest=" + ",".join(t for t in p["tests"].values() if t not in PYTHON_CHECKS), "test"]
     rc = execute(run, state, "backend", cmd, build / BACK, env)
     if rc:
         state["exit_code"] = 10

@@ -232,7 +232,12 @@
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/FrameSubtitleOcrVerifier.java",
         "ai-fusion-video/src/main/java/com/stonewu/fusion/service/supervision/kernel/BurnRateAlerts.java",
         "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/MasterSubtitleOcrIT.java",
-        "scripts/verify-milestone-a-episode.py"
+        "scripts/verify-milestone-a-episode.py",
+        "ai-fusion-video/Dockerfile",
+        "ai-fusion-video/src/main/resources/application.yaml",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/integration/LocalAsrTranscriptVerifierIT.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/service/supervision/DialogueQualityTests.java",
+        "ai-fusion-video/src/test/java/com/stonewu/fusion/service/supervision/SubtitleOcrVerifierTests.java"
       ],
       "assertions": {
         "all-dialects": "DialectGuardTests",
@@ -243,7 +248,11 @@
         "wave8b3-boundaries": "Wave8ProtectionIT#boundaries",
         "generation-permit": "GenerationJobPersistenceIT",
         "sync-unrestricted": "Wave8ProtectionIT#unrestricted",
-        "real-master-ocr": "MasterSubtitleOcrIT"
+        "real-master-ocr": "MasterSubtitleOcrIT",
+        "container-ocr": "DockerOcrContract",
+        "portable-freeze": "PortableFreezeContract",
+        "asr-transport": "LocalAsrTranscriptVerifierIT",
+        "dialogue-match": "DialogueQualityTests"
       }
     }
   ]

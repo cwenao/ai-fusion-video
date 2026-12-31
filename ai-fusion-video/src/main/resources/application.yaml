@@ -98,6 +98,12 @@ video:
 fusion:
   allow-mock-providers: ${FUSION_ALLOW_MOCK_PROVIDERS:false}
   disable-heuristic-pass: ${FUSION_DISABLE_HEURISTIC_PASS:true}
+  asr:
+    url: ${FUSION_ASR_URL:}
+    model: ${FUSION_ASR_MODEL:whisper-1}
+    language: ${FUSION_ASR_LANGUAGE:zh}
+    timeout-ms: ${FUSION_ASR_TIMEOUT_MS:30000}
+    executable: ${FUSION_ASR_EXECUTABLE:}
   extra-health-terms: ${FUSION_EXTRA_HEALTH_TERMS:}
   local-agent:
     codex:

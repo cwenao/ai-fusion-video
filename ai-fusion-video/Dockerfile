@@ -37,7 +37,11 @@ RUN set -eux; \
     sed -i 's|http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g; s|http://security.ubuntu.com/ubuntu|https://security.ubuntu.com/ubuntu|g' /etc/apt/sources.list; \
   fi; \
   apt-get update -o Acquire::Retries=5; \
-  apt-get install -y --no-install-recommends ffmpeg curl fontconfig fonts-noto-cjk; \
+  apt-get install -y --no-install-recommends ffmpeg curl fontconfig fonts-noto-cjk \
+    tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng; \
+  langs="$(tesseract --list-langs 2>&1)"; \
+  printf '%s\n' "$langs" | grep -Fxq 'chi_sim'; \
+  printf '%s\n' "$langs" | grep -Fxq 'eng'; \
   fc-cache -fv; \
   rm -rf /var/lib/apt/lists/*
 

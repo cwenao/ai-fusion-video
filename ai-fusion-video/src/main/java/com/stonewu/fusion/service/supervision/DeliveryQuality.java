@@ -1,6 +1,8 @@
 package com.stonewu.fusion.service.supervision;
 
+import java.text.Normalizer;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -44,21 +46,67 @@ public enum DeliveryQuality {
         return name().startsWith("HARD_RED_");
     }
 
-    private static String normalize(String text) {
-        return text.replaceAll("[\\p{P}\\p{Z}\\s]+", "").toLowerCase(Locale.ROOT);
+    static final double OCR_CONFIDENCE = 0.70;
+    private static final Pattern DAY = Pattern.compile("前天|昨天|今天|明天|后天");
+
+    static String normalize(String text) {
+        return Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)
+                .replaceAll("[\\p{P}\\p{Z}\\s]+", "");
+    }
+
+    // 逐码点计算编辑距离，滚动保留一行，先排除长度差已超过预算的外部结果。
+    private static boolean matches(String expected, String actual, double threshold) {
+        if (actual.isEmpty() || expected.isEmpty()) {
+            return false;
+        }
+        if (expected.equals(actual)) {
+            return true;
+        }
+        int[] left = expected.codePoints().toArray();
+        int[] right = actual.codePoints().toArray();
+        int size = Math.max(left.length, right.length);
+        if (left.length <= 3 || 1.0 - Math.abs(left.length - right.length) / (double) size < threshold) {
+            return false;
+        }
+        int[] row = new int[right.length + 1];
+        for (int j = 1; j < row.length; j++) {
+            row[j] = j;
+        }
+        for (int i = 1; i <= left.length; i++) {
+            int diagonal = row[0];
+            row[0] = i;
+            for (int j = 1; j <= right.length; j++) {
+                int above = row[j];
+                int substitute = diagonal + (left[i - 1] == right[j - 1] ? 0 : 1);
+                row[j] = Math.min(substitute, 1 + Math.min(above, row[j - 1]));
+                diagonal = above;
+            }
+        }
+        return 1.0 - row[right.length] / (double) size >= threshold;
+    }
+
+    private static boolean subtitleMatches(String target, String observed) {
+        if (!matches(target, observed, .85)) {
+            return false;
+        }
+        // 完整前缀缺尾和明确换日属于实际字幕缺陷，长句整体高相似度不能覆盖。
+        if (observed.length() < target.length() && target.startsWith(observed)) {
+            return false;
+        }
+        return DAY.matcher(target).results().map(m -> m.group()).toList()
+                .equals(DAY.matcher(observed).results().map(m -> m.group()).toList());
     }
 
     public static DeliveryQuality dialogue(String expected, Optional<String> speech, SubtitleOcrVerifier.Reading ocr) {
+        if (speech.isEmpty() || !Double.isFinite(ocr.confidence()) || ocr.confidence() < 0) {
+            return QC_UNVERIFIED_DEGRADED;
+        }
         String target = normalize(expected);
-        if (ocr.confidence() == 0 && ocr.text().isBlank() && speech.isPresent()
-                || ocr.confidence() >= 0.85 && !target.equals(normalize(ocr.text()))) {
+        if (ocr.confidence() < OCR_CONFIDENCE || !subtitleMatches(target, normalize(ocr.text()))) {
             return HARD_RED_SUBTITLE_DEFECT;
         }
-        if (speech.isPresent() && !target.equals(normalize(speech.get()))) {
+        if (!matches(target, normalize(speech.get()), .80)) {
             return HARD_RED_IDENTITY_OR_VOICE_MISMATCH;
-        }
-        if (speech.isEmpty() || !(ocr.confidence() >= 0.85)) {
-            return QC_UNVERIFIED_DEGRADED;
         }
         return PASS;
     }

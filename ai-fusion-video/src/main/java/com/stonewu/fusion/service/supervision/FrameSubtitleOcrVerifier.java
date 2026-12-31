@@ -113,18 +113,22 @@ public class FrameSubtitleOcrVerifier implements SubtitleOcrVerifier {
 
     static Reading words(List<String> lines) {
         var text = new StringBuilder();
-        double confidence = 1;
-        boolean recognized = false;
+        double weighted = 0;
+        long characters = 0;
         for (String line : lines) {
             String[] fields = line.split("\t", 12);
             if (fields.length == 12 && "5".equals(fields[0]) && !fields[11].isBlank()) {
                 double score = Double.parseDouble(fields[10]) / 100;
-                recognized |= score > 0;
-                confidence = Math.min(confidence, score);
+                if (!Double.isFinite(score) || score < 0 || score > 1) {
+                    return new Reading("", -1);
+                }
+                int count = fields[11].codePointCount(0, fields[11].length());
+                weighted += count * score;
+                characters += count;
                 text.append(fields[11]);
             }
         }
         // 空白及整块零置信噪声没有可识别文字，区别于引擎执行失败的负值。
-        return recognized ? new Reading(text.toString(), confidence) : new Reading("", 0);
+        return weighted == 0 ? new Reading("", 0) : new Reading(text.toString(), weighted / characters);
     }
 }
