@@ -42,7 +42,8 @@ public final class OutboundPolicy {
 
     private final DnsResolver resolver;
     private final boolean rejectMocks;
-    private final boolean comfySandbox;
+    private static final String SANDBOX = "172.20.0.1:8188";
+    private final boolean sandboxAllowed;
     private final List<Network> networks = new ArrayList<>();
     private final List<Endpoint> endpoints = new ArrayList<>();
 
@@ -72,12 +73,13 @@ public final class OutboundPolicy {
     }
 
     private OutboundPolicy(String allowlist, DnsResolver resolver, boolean rejectMocks, boolean comfySandbox) {
-        this.comfySandbox = comfySandbox;
         this.rejectMocks = rejectMocks;
         this.resolver = resolver;
         if (allowlist.isBlank()) {
+            sandboxAllowed = false;
             return;
         }
+        boolean exactSandbox = false;
         for (String raw : allowlist.split(",", -1)) {
             String entry = raw.strip();
             if (entry.contains("/")) {
@@ -87,13 +89,21 @@ public final class OutboundPolicy {
                 if (uri.getRawQuery() != null || !uri.getRawPath().isEmpty()) {
                     throw new Denied();
                 }
+                if (comfySandbox && SANDBOX.equals(entry)) {
+                    exactSandbox = true;
+                }
                 endpoints.add(new Endpoint(normalize(uri.getHost()), uri.getPort()));
             }
         }
+        sandboxAllowed = exactSandbox;
     }
 
     public Target resolve(String url) {
-        URI uri = parse(url);
+        return resolve(parse(url), true);
+    }
+
+    private Target resolve(URI uri, boolean direct) {
+        boolean sandbox = direct && sandboxAllowed && SANDBOX.equals(uri.getRawAuthority());
         String host = normalize(uri.getHost());
         int port = uri.getPort() == -1 ? ("https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80) : uri.getPort();
         if (METADATA.contains(host)) {
@@ -116,10 +126,10 @@ public final class OutboundPolicy {
                     throw new Denied();
                 }
                 byte[] bytes = address.getAddress();
-                check(bytes, local, named, host, port);
+                check(bytes, local, named, sandbox, port);
                 boolean mapped = bytes.length == 16 && Arrays.equals(bytes, 0, 12, MAPPED, 0, 12);
                 if (mapped || (!address.isLoopbackAddress() && matches(EMBEDDED, bytes))) {
-                    check(Arrays.copyOfRange(bytes, 12, 16), false, named || matches(networks, bytes), host, port);
+                    check(Arrays.copyOfRange(bytes, 12, 16), false, named || matches(networks, bytes), false, port);
                 }
             }
             return new Target(host, port, addresses);
@@ -136,12 +146,12 @@ public final class OutboundPolicy {
         if (!uri.getRawPath().isEmpty() || uri.getRawQuery() != null || uri.getPort() != port) {
             throw new Denied();
         }
-        return resolve(uri.toString());
+        return resolve(uri, false);
     }
 
-    private void check(byte[] bytes, boolean local, boolean named, String host, int port) {
+    private void check(byte[] bytes, boolean local, boolean named, boolean sandbox, int port) {
         if (port == 8188 && Arrays.equals(bytes, new byte[]{(byte) 172, 20, 0, 1})
-                && !(comfySandbox && "172.20.0.1".equals(host) && endpoints.contains(new Endpoint(host, port)))) {
+                && !sandbox) {
             throw new Denied();
         }
         if (rejectMocks && bytes.length == 4 && bytes[0] == 127) {

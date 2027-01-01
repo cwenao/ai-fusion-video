@@ -4,6 +4,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import com.stonewu.fusion.entity.ai.ApiConfig;
+import com.stonewu.fusion.config.ConfigSecurityConfiguration;
+import com.stonewu.fusion.common.security.crypto.CredentialCipher;
+import com.stonewu.fusion.service.ai.ApiConfigService;
+import com.stonewu.fusion.service.ai.proxy.AiProxySupport;
+import com.stonewu.fusion.service.media.MediaReference;
+import org.springframework.mock.env.MockEnvironment;
+import java.time.Duration;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import com.stonewu.fusion.entity.media.MediaResourceEntity;
 import com.stonewu.fusion.entity.storyboard.StoryboardItem;
 import com.stonewu.fusion.entity.supervision.director.DirectorAudit;
@@ -21,9 +29,79 @@ import static org.assertj.core.api.Assertions.*;
 
 class Wave8CockpitTests {
     @ParameterizedTest
-    @ValueSource(strings = {"藥_食 同 源", "保健 功 效", "醫，療宣稱", "治_癒疾病", "降 血 壓", "違禁詞", "调\u200b理内_分泌"})
+    @ValueSource(strings = {"藥_食 同 源", "保健 功 效", "醫，療宣稱", "治_癒疾病", "降 血 壓", "違禁詞",
+            "調理內分泌", "薬効", "功効", "降血圧", "高血圧", "薬品", "療効", "特効薬", "預防癌癥", "増強免疫力", "调\u200b理内_分泌"})
     void obfuscationCannotRemoveRequiredReview(String value) {
         assertThat(HealthReviewBoundary.matches(value, "")).isTrue();
+    }
+
+    @Test
+    void enterpriseWithoutPackRejectsApprovalEvenWhenNoHealthTermsMatched() {
+        var review = new HealthReviewBoundary.Status(HealthReviewBoundary.Track.ENTERPRISE_COMPLIANCE,
+                false, null, false, "NOT_REQUIRED", 0, "digest", null, null,
+                List.of("SHOWRUNNER", "COMPLIANCE"), "content", null, true);
+        assertThatThrownBy(() -> review.requireApproval(8L))
+                .extracting("code", "errorCode").containsExactly(409, "COMPLIANCE_RULE_PACK_REQUIRED");
+    }
+
+    @Test
+    void longReviewTextPreservesAllConfiguredVariants() {
+        var source = "文".repeat(200000) + "體衛養劑療醫處補壓調氣營護臟腸濕癒復證証廣稱產標準減纖齡鬱脫髮專";
+        assertTimeout(Duration.ofSeconds(1), () -> {
+            assertThat(HealthReviewBoundary.matches(source, "体卫养剂疗医处补压调气营护脏肠湿愈复证证广称产标准减纤龄郁脱发专")).isTrue();
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void sandboxIsExclusiveToNativeComfyRequests(boolean enabled) {
+        var env = new MockEnvironment().withProperty("fusion.comfyui-sandbox", Boolean.toString(enabled))
+                .withProperty("afv.security.ssrf.allowlisted-hosts", "172.20.0.1:8188");
+        var beans = new ConfigSecurityConfiguration();
+        var global = beans.outboundPolicy(env);
+        var service = new ApiConfigService(null, null, new CredentialCipher("", false), global,
+                beans.comfyUiOutbound(env), null, null, null);
+        String url = "http://172.20.0.1:8188";
+        assertThatThrownBy(() -> global.resolve(url)).isInstanceOf(OutboundPolicy.Denied.class);
+        for (String platform : List.of("openai", "sonilo", "openai_compatible")) {
+            var api = ApiConfig.builder().platform(platform).apiUrl(url).build();
+            assertThatThrownBy(() -> service.validateConnection(api)).isInstanceOf(OutboundPolicy.Denied.class);
+            assertThatThrownBy(() -> service.decode(api).getOutboundPolicy().resolve(url))
+                    .isInstanceOf(OutboundPolicy.Denied.class);
+        }
+        var api = ApiConfig.builder().platform("comfyui").apiUrl(url).build();
+        var client = new ComfyUiNativeClient(new ObjectMapper());
+        if (enabled) {
+            service.validateConnection(api);
+            assertThat(client.resolveBaseUrl(service.decode(api))).isEqualTo(url);
+        } else {
+            assertThatThrownBy(() -> service.validateConnection(api)).isInstanceOf(OutboundPolicy.Denied.class);
+            assertThatThrownBy(() -> client.resolveBaseUrl(service.decode(api))).isInstanceOf(OutboundPolicy.Denied.class);
+        }
+        assertThatThrownBy(() -> api.getOutboundPolicy().resolve(url)).isInstanceOf(OutboundPolicy.Denied.class);
+        var proxy = api.toBuilder().proxyType("http").proxyHost("172.20.0.1").proxyPort(8188).build();
+        assertThatThrownBy(() -> service.validateConnection(proxy)).isInstanceOf(OutboundPolicy.Denied.class);
+        assertThatThrownBy(() -> AiProxySupport.javaProxyOrNull(proxy)).isInstanceOf(OutboundPolicy.Denied.class);
+        for (String alias : List.of("[::ffff:172.20.0.1]:8188", "[::ffff:ac14:1]:8188", "172.20.0.1:08188")) {
+            api.setApiUrl("http://" + alias);
+            assertThatThrownBy(() -> service.validateConnection(api)).isInstanceOf(OutboundPolicy.Denied.class);
+            assertThatThrownBy(() -> client.resolveBaseUrl(service.decode(api))).isInstanceOf(OutboundPolicy.Denied.class);
+        }
+    }
+
+    @Test
+    void cloudVideoUsesStableIdOnBothSides() {
+        String id = UUID.randomUUID().toString();
+        var file = new MediaResourceEntity();
+        file.setId(id);
+        file.setMediaKind("VIDEO");
+        for (boolean prefixOnShot : List.of(true, false)) {
+            var shot = StoryboardItem.builder().videoUrl(prefixOnShot ? MediaReference.of(id) : id)
+                    .duration(BigDecimal.ONE).build();
+            var stats = SeasonCockpit.modality(List.of(shot), Map.of(id, file), Set.of(prefixOnShot ? id : MediaReference.of(id)));
+            assertThat(stats.unverifiedShots()).isZero();
+            assertThat(stats.cloudVideoShots()).isOne();
+        }
     }
 
     @Test
@@ -33,11 +111,11 @@ class Wave8CockpitTests {
         assertThat(ProviderBaseUrl.http(api)).isEmpty();
         assertThatThrownBy(() -> client.resolveBaseUrl(api)).isInstanceOf(BusinessException.class);
         api.setApiUrl("http://172.20.0.1:8188");
-        api.setOutboundPolicy(OutboundPolicy.configured("172.20.0.0/16", "172.20.0.1:8188", false));
+        api.setComfyUiPolicy(OutboundPolicy.configured("172.20.0.0/16", "172.20.0.1:8188", false));
         assertThatThrownBy(() -> client.resolveBaseUrl(api)).isInstanceOf(OutboundPolicy.Denied.class);
-        api.setOutboundPolicy(OutboundPolicy.configured("172.20.0.0/16", "", false, true));
+        api.setComfyUiPolicy(OutboundPolicy.configured("172.20.0.0/16", "", false, true));
         assertThatThrownBy(() -> client.resolveBaseUrl(api)).isInstanceOf(OutboundPolicy.Denied.class);
-        api.setOutboundPolicy(OutboundPolicy.configured("", "172.20.0.1:8188", false, true));
+        api.setComfyUiPolicy(OutboundPolicy.configured("", "172.20.0.1:8188", false, true));
         assertThat(client.resolveBaseUrl(api)).isEqualTo("http://172.20.0.1:8188");
     }
 

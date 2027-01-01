@@ -28,10 +28,11 @@ public class SnapshotCompliance {
     private final CanvasJson json;
 
     public void bind(DeliverySnapshot row, List<Map<String, Object>> targets) {
-        bind(row, targets, AuditMode.RECORD);
+        bind(row, targets, AuditMode.RECORD, null);
     }
 
-    void bind(DeliverySnapshot row, List<Map<String, Object>> targets, AuditMode mode) {
+    void bind(DeliverySnapshot row, List<Map<String, Object>> targets, AuditMode mode,
+              HealthReviewBoundary.Binding binding) {
         long project = row.getProjectId();
         var profile = lexicon.profile(project);
         var pack = lexicon.active(project);
@@ -92,6 +93,9 @@ public class SnapshotCompliance {
             evidence.put(item.getId(), readings);
         }
         var body = json.object(json.read(row.getShotTargetsJson(), JsonNode.class));
+        if ("BIOFOOD_CSO".equals(pack.getRoleCode()) && binding != null) {
+            body.set("health", json.object(binding));
+        }
         body.set("evidence", json.object(evidence));
         body.set("policy", json.object(Map.of("roleCode", pack.getRoleCode(), "domainCode", pack.getDomainCode(),
                 "packCode", pack.getPackCode(), "version", pack.getVersion(), "policyTags", tags,

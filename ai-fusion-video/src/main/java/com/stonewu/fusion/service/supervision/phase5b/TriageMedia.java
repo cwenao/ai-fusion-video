@@ -45,15 +45,6 @@ class TriageMedia {
     }
 
     static List<Clip> reelPlan(List<Shot> shots) {
-        long remaining = 90000;
-        for (Shot shot : shots) {
-            if (shot.hero() && "AMBER".equals(shot.color())) {
-                remaining -= shot.durationMs();
-            }
-        }
-        if (remaining < 0) {
-            throw conflict("本集 S 级主戏总长超过 90 秒，请先调整分级或时长");
-        }
         List<Clip> result = new ArrayList<>();
         for (int i = 0; i < shots.size(); i++) {
             Shot shot = shots.get(i);
@@ -66,14 +57,10 @@ class TriageMedia {
             }
             long head = Math.min(1000, shot.durationMs());
             long tail = i == 0 ? 0 : Math.min(1000, shots.get(i - 1).durationMs());
-            if (head + tail > remaining) {
-                continue;
-            }
             if (tail > 0) {
                 result.add(new Clip(i - 1, shots.get(i - 1).durationMs() - tail, tail));
             }
             result.add(new Clip(i, 0, head));
-            remaining -= head + tail;
         }
         return result;
     }
@@ -102,7 +89,7 @@ class TriageMedia {
             if (!clips.isEmpty()) {
                 Path output = temp(paths, ".mp4");
                 concatenate(clips, paths, audio, output);
-                duration = verify(output, 90000);
+                duration = verify(output);
                 reel = media.ingestGuide(project, output, "highlights.mp4", "video/mp4", "amber", actor,
                         ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO).id();
             }
@@ -223,7 +210,7 @@ class TriageMedia {
         }
         args.addAll(List.of("-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", out.toString()));
         media.runFfmpeg(args, 180);
-        verify(out, Integer.MAX_VALUE);
+        verify(out);
         String preview = media.ingestGuide(project, out, "repair.mp4", "video/mp4", "red", actor,
                         ArtifactPurpose.FORMAL_PRINCIPAL_SHOOT, MediaKind.VIDEO).id();
         return RedShotZeroCostPreviewEntity.builder().projectId(project).episodeId(episode).shotId(shot.shotId())
@@ -232,10 +219,10 @@ class TriageMedia {
                 .humanDecision("PENDING").build();
     }
 
-    private int verify(Path file, int max) throws IOException {
+    private int verify(Path file) throws IOException {
         var probe = media.probeFile(file);
         long ms = Math.round(probe.durationSec() * 1000);
-        if (!probe.hasVideo() || ms <= 0 || ms > max) {
+        if (!probe.hasVideo() || ms <= 0 || ms > Integer.MAX_VALUE) {
             throw new IOException("审片片段时长或视频流异常");
         }
         return Math.toIntExact(ms);

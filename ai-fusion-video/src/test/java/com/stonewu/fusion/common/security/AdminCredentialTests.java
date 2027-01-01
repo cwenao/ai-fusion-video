@@ -52,7 +52,7 @@ class AdminCredentialTests {
     void emptyUrlCannotBypassLocalProviderPolicyDuringSavePreparation() throws IOException {
         var catalog = new ProviderCatalogService(new ObjectMapper());
         var service = new ApiConfigService(null, null, new CredentialCipher("", false),
-                new OutboundPolicy(""), null, catalog, null);
+                new OutboundPolicy(""), null, null, catalog, null);
         var config = ApiConfig.builder().name("local").platform("Ollama").apiUrl("").build();
         assertThatThrownBy(() -> service.prepareForInsert(config)).isInstanceOf(OutboundPolicy.Denied.class);
     }

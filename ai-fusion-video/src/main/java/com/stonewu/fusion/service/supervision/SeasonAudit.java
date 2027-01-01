@@ -7,6 +7,8 @@ import com.stonewu.fusion.entity.supervision.director.DirectorAudit;
 import com.stonewu.fusion.entity.supervision.phase3a.MasteredEpisodeJobEntity;
 import com.stonewu.fusion.mapper.media.MediaResourceMapper;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
+import com.stonewu.fusion.mapper.system.UserMapper;
+import org.springframework.transaction.annotation.Isolation;
 import com.stonewu.fusion.mapper.supervision.DeliverySnapshotMapper;
 import com.stonewu.fusion.mapper.supervision.director.DirectorAuditMapper;
 import com.stonewu.fusion.mapper.supervision.phase3a.MasteredEpisodeJobMapper;
@@ -36,6 +38,7 @@ public class SeasonAudit {
     private final CanvasAccessPolicy access;
     private final Phase4bOwnershipHelper boards;
     private final ProjectMapper projects;
+    private final UserMapper users;
 
     public enum Action {
         ACTIVE_START, ACTIVE_STOP, BLIND_START, BLIND_SIGN
@@ -91,11 +94,30 @@ public class SeasonAudit {
         return events.selectList(Wrappers.<DirectorAudit>query().eq("project_id", project).orderByAsc("id"));
     }
 
-    @Transactional
+    private DirectorAudit latestBlindEvent(long actor) {
+        return events.selectOne(Wrappers.<DirectorAudit>lambdaQuery()
+                .eq(DirectorAudit::getActorId, actor).likeRight(DirectorAudit::getOperation, "BLIND_")
+                .orderByDesc(DirectorAudit::getId).last("LIMIT 1"));
+    }
+
+    private boolean stillPending(DirectorAudit prior) {
+        if (prior == null || !prior.getOperation().startsWith("BLIND_START_")) {
+            return false;
+        }
+        var current = review(prior.getProjectId(), prior.getSubjectId(), chain(prior.getProjectId()));
+        return "PENDING".equals(current.status())
+                && prior.getOperation().equals(operation(Action.BLIND_START, current.digest()));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void record(long project, long episode, Event event) {
         CompliancePolicyService.human();
         var actor = actors.current();
         access.requireProjectManager(project, actor);
+        boolean blind = event.action() == Action.BLIND_START || event.action() == Action.BLIND_SIGN;
+        if (blind && users.lockEnabled(actor.userId()) == null) {
+            throw CompliancePolicyService.denied();
+        }
         projects.lockActive(project);
         var ep = boards.requireOwnedStoryboardEpisode(project, episode);
         var history = chain(project);
@@ -117,13 +139,15 @@ public class SeasonAudit {
                 || !Double.valueOf(1).equals(event.playbackRate()) || target.reviewer() != null) {
             throw new DeliverySnapshotService.Stale();
         }
-        if (event.action() == Action.BLIND_SIGN) {
-            var starts = own.stream().filter(e -> e.getSubjectId() == episode
-                    && e.getOperation().equals(operation(Action.BLIND_START, target.digest()))).toList();
-            if (starts.isEmpty() || Duration.between(starts.getLast().getCreatedAt(), LocalDateTime.now()).toMillis()
-                    < target.durationMs()) {
-                throw SupervisionException.invalid("请按原速看完整集后签署");
+        var prior = latestBlindEvent(actor.userId());
+        if (event.action() == Action.BLIND_START) {
+            if (stillPending(prior)) {
+                throw new SupervisionException(409, "BLIND_REVIEW_IN_PROGRESS", "请先签署正在审看的分集", Map.of());
             }
+        } else if (prior == null || prior.getProjectId() != project || prior.getSubjectId() != episode
+                || !prior.getOperation().equals(operation(Action.BLIND_START, target.digest()))
+                || Duration.between(prior.getCreatedAt(), LocalDateTime.now()).toMillis() < target.durationMs()) {
+            throw SupervisionException.invalid("请按原速看完整集后签署");
         }
         log.append(project, episode, operation(event.action(), target.digest()), actor.userId(), ep.getVersion());
     }

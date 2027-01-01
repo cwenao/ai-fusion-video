@@ -280,7 +280,7 @@ public class ComfyUiNativeClient {
         if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
             throw new BusinessException(400, "ComfyUI 地址必须使用 HTTP 或 HTTPS");
         }
-        apiConfig.getOutboundPolicy().resolve(baseUrl);
+        apiConfig.getComfyUiPolicy().resolve(baseUrl);
         return baseUrl.replaceAll("/+$", "");
     }
 
@@ -320,7 +320,7 @@ public class ComfyUiNativeClient {
     }
 
     private OkHttpClient client(ApiConfig apiConfig) {
-        return AiProxySupport.okHttpClient(baseClient, apiConfig);
+        return AiProxySupport.applyToComfyUi(baseClient.newBuilder(), apiConfig).build();
     }
 
     private String readJsonBody(Response response) throws IOException {

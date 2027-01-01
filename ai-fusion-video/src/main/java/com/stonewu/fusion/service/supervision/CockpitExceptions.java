@@ -143,7 +143,11 @@ public class CockpitExceptions {
                 found.add(new Finding(ep.getId(), null, ep.getVersion(), "HARD_RED", HARD_RED_MISSING_SHOT,
                         "OPEN", null, null, null, null));
             }
-            if (review.csoVetoActive() || review.autoEscalated() && !"CLEAR".equals(review.csoStatus())) {
+            if (review.rulePackMissing()) {
+                found.add(new Finding(ep.getId(), null, ep.getVersion(), "HARD_RED", HARD_RED_COMPLIANCE_VIOLATION,
+                        "COMPLIANCE_RULE_PACK_REQUIRED", null, null, null, null));
+            }
+            if (review.officerPending()) {
                 found.add(new Finding(ep.getId(), null, ep.getVersion(), "HARD_RED", HARD_RED_COMPLIANCE_VIOLATION,
                         review.csoStatus(), null, null, null, null));
             }

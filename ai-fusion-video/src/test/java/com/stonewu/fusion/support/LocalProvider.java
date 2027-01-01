@@ -13,7 +13,7 @@ public final class LocalProvider {
     }
 
     public static ApiConfig.ApiConfigBuilder builder() {
-        return ApiConfig.builder().outboundPolicy(LOOPBACK);
+        return ApiConfig.builder().outboundPolicy(LOOPBACK).comfyUiPolicy(LOOPBACK);
     }
 
     public static OkHttpClient client() {

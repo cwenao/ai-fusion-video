@@ -1,11 +1,14 @@
 package com.stonewu.fusion.service.supervision;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.stonewu.fusion.entity.project.Project;
 import com.stonewu.fusion.entity.supervision.ComplianceAuditLog;
 import com.stonewu.fusion.entity.supervision.ComplianceRulePack;
 import com.stonewu.fusion.entity.supervision.ProjectComplianceRole;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
+import com.stonewu.fusion.mapper.project.ProjectMapper.FoodVeto;
+import com.stonewu.fusion.mapper.project.ProjectMapper.ReviewInput;
 import com.stonewu.fusion.mapper.supervision.ComplianceAuditLogMapper;
 import com.stonewu.fusion.mapper.supervision.ProjectComplianceRoleMapper;
 import com.stonewu.fusion.repository.canvas.CanvasAccessRepository;
@@ -66,20 +69,93 @@ public class HealthReviewBoundary {
     public record Decision(Ruling decision, Integer targetVersion, String dependencyDigest) {
     }
 
+    private record SignedDecision(Decision decision, String contentDigest, String vetoKey) {
+    }
+
+    public record Binding(int targetVersion, String contentDigest) {
+    }
+
     public record Escalation(String timestamp, String source, List<String> matchedTerms, String evidenceDigest) {
     }
 
     public record Status(Track complianceTrack, boolean autoEscalated, Escalation escalation,
                          boolean csoVetoActive, String csoStatus, int targetVersion, String dependencyDigest,
-                         Decision boundDecision, Long reviewer, List<String> requiredGates) {
+                         Decision boundDecision, Long reviewer, List<String> requiredGates,
+                         String contentDigest, @JsonIgnore FoodVeto latestVeto, boolean rulePackMissing) {
+        boolean officerPending() {
+            return csoVetoActive || (autoEscalated || latestVeto != null) && !"CLEAR".equals(csoStatus);
+        }
+
+        void requireApproval(Long signer) {
+            if (officerPending() || reviewer != null && reviewer.equals(signer)) {
+                throw blocked();
+            }
+            if (rulePackMissing) {
+                throw new SupervisionException(409, "COMPLIANCE_RULE_PACK_REQUIRED",
+                        "请先为项目配置合规规则包", Map.of());
+            }
+        }
     }
 
     private static String normalize(String text) {
-        return Normalizer.normalize(text, Normalizer.Form.NFKC)
-                .replaceAll("[\\p{Z}\\p{C}\\p{P}\\p{S}\\s]", "")
-                .replace('醫', '医').replace('療', '疗').replace('藥', '药').replace('壓', '压')
-                .replace('癒', '愈').replace('臨', '临').replace('調', '调').replace('補', '补')
-                .replace('預', '预').replace('強', '强').replace('違', '违').replace('詞', '词').replace('無', '无');
+        StringBuilder result = new StringBuilder(text.length());
+        Normalizer.normalize(text, Normalizer.Form.NFKC).codePoints().forEach(cp -> {
+            if (Character.isLetterOrDigit(cp) || Character.getType(cp) == Character.NON_SPACING_MARK
+                    || Character.getType(cp) == Character.COMBINING_SPACING_MARK
+                    || Character.getType(cp) == Character.ENCLOSING_MARK
+                    || Character.getType(cp) == Character.LETTER_NUMBER || Character.getType(cp) == Character.OTHER_NUMBER) {
+                result.appendCodePoint(simplified(cp));
+            }
+        });
+        return result.toString();
+    }
+
+    private static int simplified(int cp) {
+        return switch (cp) {
+            case '醫' -> '医';
+            case '療' -> '疗';
+            case '藥', '薬' -> '药';
+            case '壓', '圧' -> '压';
+            case '癒' -> '愈';
+            case '臨' -> '临';
+            case '調' -> '调';
+            case '補' -> '补';
+            case '預' -> '预';
+            case '強' -> '强';
+            case '違' -> '违';
+            case '詞' -> '词';
+            case '無' -> '无';
+            case '內' -> '内';
+            case '効' -> '效';
+            case '癥' -> '症';
+            case '體' -> '体';
+            case '衛' -> '卫';
+            case '養' -> '养';
+            case '劑', '剤' -> '剂';
+            case '處', '処' -> '处';
+            case '氣', '気' -> '气';
+            case '營', '営' -> '营';
+            case '護' -> '护';
+            case '臟', '臓' -> '脏';
+            case '腸' -> '肠';
+            case '濕' -> '湿';
+            case '復' -> '复';
+            case '證', '証' -> '证';
+            case '廣', '広' -> '广';
+            case '稱' -> '称';
+            case '產', '産' -> '产';
+            case '標' -> '标';
+            case '準' -> '准';
+            case '減' -> '减';
+            case '纖', '繊' -> '纤';
+            case '齡', '齢' -> '龄';
+            case '鬱' -> '郁';
+            case '脫' -> '脱';
+            case '髮', '髪', '發' -> '发';
+            case '専', '專' -> '专';
+            case '増' -> '增';
+            default -> cp;
+        };
     }
 
     static List<String> terms(String text, String extra) {
@@ -170,17 +246,19 @@ public class HealthReviewBoundary {
         if (!officer(project, actor.userId(), lexicon.active(project))) {
             throw denied();
         }
-        if (input.decision() == null || !current.autoEscalated()) {
+        if (input.decision() == null || !current.autoEscalated() && current.latestVeto() == null) {
             throw SupervisionException.invalid("请核对合规事项和裁决");
         }
         if (!Objects.equals(input.targetVersion(), current.targetVersion()) || !current.dependencyDigest().equals(input.dependencyDigest())) {
             throw new DeliverySnapshotService.Stale();
         }
-        if (input.decision() == Ruling.CLEAR && current.csoVetoActive()
-                && (current.boundDecision() == null || input.dependencyDigest().equals(current.boundDecision().dependencyDigest()))) {
+        var veto = current.latestVeto();
+        if (input.decision() == Ruling.CLEAR && veto != null
+                && (veto.contentDigest() == null || current.contentDigest().equals(veto.contentDigest()))) {
             throw blocked();
         }
-        append(project, ROLE, actor.userId(), input, input.decision() == Ruling.VETO);
+        var signed = new SignedDecision(input, current.contentDigest(), veto == null ? null : veto.vetoKey());
+        append(project, ROLE, actor.userId(), signed, input.decision() == Ruling.VETO);
         return inspect(project, true);
     }
 
@@ -199,8 +277,10 @@ public class HealthReviewBoundary {
                 var tx = new TransactionTemplate(transactions);
                 tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
                 tx.executeWithoutResult(result -> {
-                    if (projects.lockActive(project) != null && projects.reviewInputs(project).stream()
-                            .anyMatch(input -> json.hash(input).equals(match.evidenceDigest()))) {
+                    // 外层项目行锁已释放。正文复扫只认已提交数据，交付输入本身即为送审证据。
+                    if (projects.lockActive(project) != null && ("DELIVERY".equals(match.source())
+                            || projects.reviewInputs(project).stream()
+                            .anyMatch(input -> json.hash(input.payload()).equals(match.evidenceDigest())))) {
                         mark(project, match);
                     }
                 });
@@ -213,17 +293,20 @@ public class HealthReviewBoundary {
             throw SupervisionException.notFound("项目不存在");
         }
         var row = projects.selectById(project);
+        if (row == null) {
+            throw SupervisionException.notFound("项目不存在");
+        }
         var inputs = projects.reviewInputs(project);
         var pack = lexicon.active(project);
         var veto = projects.latestFoodVeto(project);
         boolean required = Boolean.TRUE.equals(row.getHealthReviewRequired());
         if (!required) {
             for (var input : inputs) {
-                var hits = terms(input, extra);
+                var hits = terms(input.payload(), extra);
                 if (!hits.isEmpty()) {
                     required = true;
                     if (record) {
-                        persistCommittedMatch(project, new Escalation(Instant.now().toString(), "RECHECK", hits, json.hash(input)));
+                        persistCommittedMatch(project, new Escalation(Instant.now().toString(), "RECHECK", hits, json.hash(input.payload())));
                     }
                     break;
                 }
@@ -233,19 +316,23 @@ public class HealthReviewBoundary {
         required |= evidence != null;
         var explicit = last(project, "TRACK");
         var prior = last(project, ROLE);
-        var bound = prior == null ? null : json.read(prior.getVerbatimText(), Decision.class);
-        var digest = json.hash(Arrays.asList(project, inputs, pack, veto));
-        boolean valid = bound != null && row.getVersion().equals(bound.targetVersion()) && digest.equals(bound.dependencyDigest())
-                && officer(project, prior.getTargetId(), pack);
-        boolean active = bound != null && bound.decision() == Ruling.VETO || veto != null && !valid;
-        boolean enterprise = required || active || pack != null || explicit != null
+        var signed = prior == null ? null : json.read(prior.getVerbatimText(), SignedDecision.class);
+        var bound = signed == null ? null : signed.decision();
+        var contentDigest = json.hash(inputs.stream().map(ReviewInput::payload).toList());
+        var digest = json.hash(Arrays.asList(project, inputs, pack));
+        boolean valid = bound != null && bound.decision() == Ruling.CLEAR && row.getVersion().equals(bound.targetVersion())
+                && digest.equals(bound.dependencyDigest()) && officer(project, prior.getTargetId(), pack);
+        boolean active = veto != null && (signed == null || bound.decision() != Ruling.CLEAR
+                || !veto.vetoKey().equals(signed.vetoKey()) || contentDigest.equals(veto.contentDigest()));
+        boolean enterprise = required || veto != null || pack != null || explicit != null
                 && json.read(explicit.getVerbatimText(), Track.class) == Track.ENTERPRISE_COMPLIANCE;
-        String state = active ? "VETO" : !required ? "NOT_REQUIRED" : valid ? "CLEAR" : bound == null ? "PENDING" : "STALE";
+        boolean reviewNeeded = required || veto != null;
+        String state = active ? "VETO" : !reviewNeeded ? "NOT_REQUIRED" : valid ? "CLEAR" : bound == null ? "PENDING" : "STALE";
         return new Status(enterprise ? Track.ENTERPRISE_COMPLIANCE : Track.SOLO_CREATOR, required,
                 evidence == null ? null : json.read(evidence.getVerbatimText(), Escalation.class), active,
                 state, row.getVersion(), digest, bound, prior == null ? null : prior.getTargetId(),
-                required || active ? List.of("SHOWRUNNER", ROLE) : enterprise ? List.of("SHOWRUNNER", "COMPLIANCE")
-                        : List.of("SHOWRUNNER"));
+                reviewNeeded ? List.of("SHOWRUNNER", ROLE) : enterprise ? List.of("SHOWRUNNER", "COMPLIANCE")
+                        : List.of("SHOWRUNNER"), contentDigest, veto, enterprise && pack == null);
     }
 
     private static SupervisionException blocked() {
@@ -255,28 +342,22 @@ public class HealthReviewBoundary {
 
     @Transactional
     public void requireApproval(long project, Long signer) {
-        enforce(inspect(project, true), signer);
-    }
-
-    private void enforce(Status status, Long signer) {
-        if (status.csoVetoActive() || status.autoEscalated()
-                && (!"CLEAR".equals(status.csoStatus()) || Objects.equals(signer, status.reviewer()))) {
-            throw blocked();
-        }
+        inspect(project, true).requireApproval(signer);
     }
 
     @Transactional
-    public void requireBinding(long project, Object cut, boolean record) {
+    public Binding requireBinding(long project, Object cut, boolean record) {
         var status = inspect(project, record);
-        if (!status.autoEscalated() && matches(json.write(cut), extra)) {
-            if (record) {
-                observe(project, "DELIVERY", cut);
+        if (!status.autoEscalated()) {
+            var hits = terms(json.write(cut), extra);
+            if (!hits.isEmpty()) {
+                if (record) {
+                    persistCommittedMatch(project, new Escalation(Instant.now().toString(), "DELIVERY", hits, json.hash(cut)));
+                }
+                throw blocked();
             }
-            throw blocked();
         }
-        enforce(status, null);
-        if (status.complianceTrack() == Track.ENTERPRISE_COMPLIANCE && lexicon.active(project) == null) {
-            throw ComplianceLexicon.blocked("COMPLIANCE_RULE_PACK_REQUIRED");
-        }
+        status.requireApproval(null);
+        return new Binding(status.targetVersion(), status.contentDigest());
     }
 }

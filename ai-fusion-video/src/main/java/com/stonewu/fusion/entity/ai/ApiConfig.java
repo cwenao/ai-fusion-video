@@ -44,6 +44,14 @@ public class ApiConfig extends BaseEntity {
     @Builder.Default
     private OutboundPolicy outboundPolicy = OutboundPolicy.PUBLIC_ONLY;
 
+    /** 仅供 ComfyUI 原生请求使用，代理和其它协议沿用普通策略。 */
+    @TableField(exist = false)
+    @JsonIgnore
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    @Builder.Default
+    private OutboundPolicy comfyUiPolicy = OutboundPolicy.PUBLIC_ONLY;
+
     /** 内置提供商身份，与接入鉴权类型和模型协议分别维护。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String providerId;

@@ -45,6 +45,7 @@ class McpProjectEndpoint {
     private static final String PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version";
     private final HttpServletStatelessServerTransport transport;
     private final McpStatelessSyncServer server;
+    private final DirectorAuditLog audit;
 
     private static final Map<String, String> PROMPTS = Map.of(
             "fusion_prompt_kickoff", "读取当前批次快照、开拍缺口和账本，列出单集开工顺序、听审及预演待批项。",
@@ -90,6 +91,7 @@ class McpProjectEndpoint {
     }
 
     McpProjectEndpoint(McpProjectTools tools, McpProjectToolSchemas schemas, DirectorAuditLog audit) {
+        this.audit = audit;
         var mapper = McpJsonDefaults.getMapper();
         transport = HttpServletStatelessServerTransport.builder().jsonMapper(mapper)
                 .messageEndpoint(McpProjectSecurity.ENDPOINT)
@@ -127,26 +129,31 @@ class McpProjectEndpoint {
             specification.toolCall(contract,
                     (context, request) -> {
                         var grant = (Grant) context.get(GRANT_KEY);
-                        var result = tools.call(operation, grant, request.arguments(), (McpFacet) context.get("facet"),
+                        var args = request.arguments();
+                        recordCall(grant, args == null ? null : args.getOrDefault("projectId", args.get("project")));
+                        return tools.call(operation, grant, args, (McpFacet) context.get("facet"),
                                 Boolean.TRUE.equals(context.get("compact")));
-                        long project = grant.projectId();
-                        if (project == 0 && !Boolean.TRUE.equals(result.isError()) && request.arguments() != null) {
-                            var args = request.arguments();
-                            String id = String.valueOf(args.getOrDefault("projectId", args.get("project")));
-                            if (id.matches("[1-9][0-9]{0,17}")) {
-                                project = Long.parseLong(id);
-                            }
-                        }
-                        if (project > 0) {
-                            audit.externalCall(project, grant.actor().userId());
-                        }
-                        return result;
                     });
         }
         server = specification.build();
     }
 
+    private void recordCall(Grant grant, Object requested) {
+        long project = grant.projectId();
+        if (project == 0) {
+            String id = String.valueOf(requested);
+            if (!id.matches("[1-9][0-9]{0,18}")
+                    || id.length() == 19 && id.compareTo(Long.toString(Long.MAX_VALUE)) > 0) {
+                return;
+            }
+            project = Long.parseLong(id);
+        }
+        audit.externalCall(project, grant.actor());
+    }
+
     private ReadResourceResult read(McpProjectTools tools, Grant grant, String uri) {
+        String[] path = uri.split("/", 5);
+        recordCall(grant, path.length == 5 && "projects".equals(path[2]) ? path[3] : null);
         try {
             return tools.read(grant, uri);
         } catch (McpProjectFailure failure) {

@@ -1,11 +1,25 @@
 package com.stonewu.fusion.integration;
 
 import com.stonewu.fusion.entity.asset.Asset;
+import com.stonewu.fusion.entity.project.ProjectMember;
+import com.stonewu.fusion.entity.supervision.phase2a.VlmCriticReportEntity;
+import com.stonewu.fusion.entity.supervision.phase3a.MasteredEpisodeJobEntity;
+import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
+import com.stonewu.fusion.mapper.supervision.phase3a.MasteredEpisodeJobMapper;
+import com.stonewu.fusion.mapper.supervision.phase3b.ShotTierRoutingPlanMapper;
+import com.stonewu.fusion.service.supervision.SeasonAudit.Action;
+import org.awaitility.Awaitility;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import com.stonewu.fusion.entity.asset.AssetItem;
 import com.stonewu.fusion.entity.storyboard.StoryboardEpisode;
 import com.stonewu.fusion.entity.storyboard.StoryboardScene;
 import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
+import com.stonewu.fusion.service.canvas.model.CanvasActor;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
 import com.stonewu.fusion.service.resource.model.ResourceCreateCommand;
@@ -55,6 +69,66 @@ class Wave8CockpitIT extends CommercialSignOffSupport {
         assertThat(result.escalation().source()).isEqualTo(source.equals("CREATE") ? "PROJECT" : source);
         assertThat(result.escalation().matchedTerms()).isNotEmpty();
         assertThatThrownBy(() -> health.switchTrack(id, Track.SOLO_CREATOR)).extracting("code").isEqualTo(409);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ASSET", "ASSET_ITEM"})
+    void assetWritesImmediatelyEscalate(String source) {
+        login(owner);
+        var context = ResourceCommandContext.user(actor, null);
+        var fields = mapper.createObjectNode().put("type", "character")
+                .put("name", source.equals("ASSET") ? "降糖特效药专家" : "小林");
+        var parent = commands.execute(new ResourceCreateCommand(UUID.randomUUID().toString(), CanvasValueType.ASSET,
+                f.project(), fields), context).result();
+        if (source.equals("ASSET_ITEM")) {
+            commands.execute(new ResourceCreateCommand(UUID.randomUUID().toString(), CanvasValueType.ASSET_ITEM,
+                    f.project(), mapper.createObjectNode().put("assetId", parent.required("id").longValue())
+                    .put("parentVersion", parent.required("version").intValue()).put("name", "降糖特效药专家")), context);
+        }
+        assertThat(projectMapper.selectById(f.project()).getHealthReviewRequired()).isTrue();
+        assertThat(health.status(f.project()).escalation().source()).isEqualTo(source);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ASSET", "ASSET_ITEM", "DELIVERY"})
+    void committedReviewEvidenceSurvivesRejectedDelivery(String source) {
+        login(owner);
+        var asset = Asset.builder().projectId(f.project()).ownerType(1).ownerId(owner.getId())
+                .userId(owner.getId()).type("character").name(source.equals("ASSET") ? "降糖特效药专家" : "小林").build();
+        assetMapper.insert(asset);
+        if (source.equals("ASSET_ITEM")) {
+            labelContext.getBean(AssetItemMapper.class).insert(AssetItem.builder().assetId(asset.getId())
+                    .name("降糖特效药专家").itemType("variant").build());
+        }
+        String cut = source.equals("DELIVERY") ? "降糖特效药专家" : "山路";
+        assertThatThrownBy(() -> tx.executeWithoutResult(t -> health.requireBinding(f.project(), cut, true)))
+                .extracting("code").isEqualTo(409);
+        assertThat(projectMapper.selectById(f.project()).getHealthReviewRequired()).isTrue();
+        var status = health.status(f.project());
+        assertThat(status.autoEscalated()).isTrue();
+        assertThat(status.escalation().source()).isEqualTo(source.equals("DELIVERY") ? source : "RECHECK");
+        assertThatThrownBy(() -> health.switchTrack(f.project(), Track.SOLO_CREATOR)).extracting("code").isEqualTo(409);
+    }
+
+    @Test
+    void readOnlyBindingForMissingProjectReportsNotFound() {
+        assertThatThrownBy(() -> health.requireBinding(Long.MAX_VALUE, "山路", false))
+                .extracting("code", "errorCode").containsExactly(404, "RESOURCE_NOT_FOUND");
+    }
+
+    @Test
+    void manualEnterpriseRequiresRulePackBeforeBatchAndReportsException() throws Exception {
+        login(owner);
+        var status = health.switchTrack(f.project(), Track.ENTERPRISE_COMPLIANCE);
+        String base = "/api/supervision/projects/" + f.project() + "/cockpit/";
+        var rejected = rawPost(jwt(owner), base + "decisions", Map.of("action", "APPROVE_AND_LOCK",
+                "scopeIds", List.of(Map.of("id", 1, "expectedVersion", 0, "targetVersion", status.targetVersion(),
+                        "dependencyDigest", status.dependencyDigest()))));
+        assertThat(rejected.statusCode()).isEqualTo(409);
+        assertThat(rejected.body()).contains("COMPLIANCE_RULE_PACK_REQUIRED");
+        var list = rawRequest(jwt(owner), "GET", base + "exceptions", Map.of());
+        assertThat(list.statusCode()).isEqualTo(200);
+        assertThat(list.body()).contains("COMPLIANCE_RULE_PACK_REQUIRED", "HARD_RED_COMPLIANCE_VIOLATION");
     }
 
     @Test
@@ -112,6 +186,113 @@ class Wave8CockpitIT extends CommercialSignOffSupport {
     }
 
     @Test
+    void longHeroReelSupportsCockpitRepairWithoutInvalidatingFrozenDelivery() throws Exception {
+        login(owner);
+        String media = video(3);
+        var red = shot(f, 1, media);
+        var hero = shot(f, 2, video(100));
+        var ticket = delivery.freeze(f.project(), f.episode(), run, null);
+        labelContext.getBean(ShotTierRoutingPlanMapper.class).insert(ShotTierRoutingPlanEntity.builder()
+                .projectId(f.project()).episodeId(f.episode()).shotId(hero.getId()).shotTier("S_HERO")
+                .shotArchetype("CLIMAX_ACTION").selectedModelCode("H3").selectedGenerationMode("FIRST_LAST_FRAME_FLF")
+                .dialectFamily("STRUCTURED_8SLOT_H3").budgetPoolTarget("PRODUCTION_POOL").build());
+        critics.insert(VlmCriticReportEntity.builder().projectId(f.project()).targetKind(TargetKinds.SHOT)
+                .targetId(red.getId()).mediaResourceId(media).providerMode("LOCAL_DETERMINISTIC")
+                .overallScore(30).verdict("SELF_HEAL_REQUIRED")
+                .defectFramesJson(mapper.writeValueAsString(List.of(Map.of(
+                        "timestampSec", 2.85, "code", "IDENTITY_BLEED")))).build());
+        String base = "/api/supervision/projects/" + f.project() + "/cockpit/repairs/";
+        var preview = restPost(jwt(owner), base + "preview", Map.of("episodeId", f.episode())).path("data");
+        assertThat(preview.path("amberReelDurationMs").asLong()).isGreaterThan(99000);
+        long id = preview.at("/previews/0/id").asLong();
+        assertThat(id).isPositive();
+        var plan = restPost(jwt(owner), base + "redline", Map.of("episodeId", f.episode(), "previewId", id,
+                "frameTimeMs", 2500, "defect", "IDENTITY_BLEED", "box", List.of(.1, .2, .3, .4)));
+        long planId = plan.at("/data/compiledL15PlanId").asLong();
+        assertThat(planId).isPositive();
+        var response = restPost(jwt(owner), base + "submit", Map.of("episodeId", f.episode(), "previewId", id,
+                "revision", preview.path("revision").asText(), "decision", "AUTHORIZE_PAID_L15", "humanAction", true));
+        assertThat(response.at("/data/previews/0/humanDecision").asText()).isEqualTo("AUTHORIZE_PAID_L15");
+        Awaitility.await().atMost(Duration.ofSeconds(30)).untilAsserted(() ->
+                assertThat(surgeryPlanMapper.selectById(planId).getStatus()).isEqualTo("REVIEW_REQUIRED"));
+        assertThat(frozen.selectById(ticket.deliverySnapshotId()).getStatus()).isEqualTo("FROZEN");
+    }
+
+    private List<SeasonAudit.EpisodeAudit> deliveredEpisodes() throws Exception {
+        login(owner);
+        var ep = StoryboardEpisode.builder().storyboardId(f.board()).episodeNumber(2).title("山路").version(0).build();
+        storyboardEpisodeMapper.insert(ep);
+        var scene = StoryboardScene.builder().storyboardId(f.board()).episodeId(ep.getId())
+                .sceneNumber("S2").sceneHeading("山门").version(0).build();
+        storyboardSceneMapper.insert(scene);
+        String media = video(1);
+        for (var target : List.of(f, new Fixture(f.project(), ep.getId(), scene.getId(), f.board()))) {
+            shot(target, 1, media);
+            var ticket = delivery.freeze(f.project(), target.episode(), run, null);
+            var snapshot = frozen.selectById(ticket.deliverySnapshotId());
+            snapshot.setStatus("DELIVERED");
+            frozen.updateById(snapshot);
+            labelContext.getBean(MasteredEpisodeJobMapper.class).insert(MasteredEpisodeJobEntity.builder()
+                    .projectId(f.project()).episodeId(target.episode()).status("COMPLETED").qcPassed(1)
+                    .durationMs(1000).masteredVideoMediaId(media).createdAt(LocalDateTime.now()).actorId(owner.getId())
+                    .requestJson(mapper.writeValueAsString(Map.of("ticket", ticket))).build());
+        }
+        return audit.export(f.project()).episodes();
+    }
+
+    private void blind(SeasonAudit.EpisodeAudit episode, Action action) {
+        var review = episode.review();
+        audit.record(f.project(), episode.episodeId(), new SeasonAudit.Event(action, review.jobId(), review.digest(), 1.0));
+    }
+
+    @Test
+    void concurrentBlindStartsSerializeAndRequireTheSumOfBothDurations() throws Exception {
+        var episodes = deliveredEpisodes();
+        var start = new CyclicBarrier(2);
+        long before = System.nanoTime();
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var results = episodes.stream().map(ep -> workers.submit(() -> {
+                login(owner);
+                try {
+                    start.await(5, TimeUnit.SECONDS);
+                    blind(ep, Action.BLIND_START);
+                    return true;
+                } catch (SupervisionException failure) {
+                    assertThat(failure.getCode()).isEqualTo(409);
+                    assertThat(failure.getErrorCode()).isEqualTo("BLIND_REVIEW_IN_PROGRESS");
+                    return false;
+                } finally {
+                    logout();
+                }
+            })).toList();
+            boolean first = results.getFirst().get(10, TimeUnit.SECONDS);
+            assertThat(results.getLast().get(10, TimeUnit.SECONDS)).isNotEqualTo(first);
+            var active = first ? episodes.getFirst() : episodes.getLast();
+            var next = first ? episodes.getLast() : episodes.getFirst();
+            assertThatThrownBy(() -> blind(active, Action.BLIND_SIGN)).extracting("code").isEqualTo(400);
+            Awaitility.await().pollInSameThread().atMost(Duration.ofSeconds(5)).ignoreException(SupervisionException.class)
+                    .untilAsserted(() -> blind(active, Action.BLIND_SIGN));
+            blind(next, Action.BLIND_START);
+            Awaitility.await().pollInSameThread().atMost(Duration.ofSeconds(5)).ignoreException(SupervisionException.class)
+                    .untilAsserted(() -> blind(next, Action.BLIND_SIGN));
+        }
+        assertThat(Duration.ofNanos(System.nanoTime() - before)).isGreaterThanOrEqualTo(Duration.ofSeconds(2));
+        assertThat(audit.export(f.project()).reviewed()).isEqualTo(2);
+    }
+
+    @Test
+    void differentReviewersCanStartDifferentEpisodes() throws Exception {
+        var episodes = deliveredEpisodes();
+        var other = user();
+        projectMemberMapper.insert(ProjectMember.builder().projectId(f.project()).userId(other.getId()).role(2).build());
+        blind(episodes.getFirst(), Action.BLIND_START);
+        login(other);
+        blind(episodes.getLast(), Action.BLIND_START);
+        assertThat(audit.export(f.project()).chain()).filteredOn(e -> e.getOperation().startsWith("BLIND_START_"))
+                .extracting("actorId").containsExactly(owner.getId(), other.getId());
+    }
+
+    @Test
     void allTenEpisodesKeepEveryExceptionAndEveryCharacterSample() throws Exception {
         login(owner);
         var cast = Asset.builder().projectId(f.project()).ownerType(1).ownerId(owner.getId())
@@ -146,8 +327,9 @@ class Wave8CockpitIT extends CommercialSignOffSupport {
         assertThat(stream.list(f.project(), f.episode(), "HARD_RED", null, null)).hasSize(4);
         assertThat(stream.wall(f.project()).getFirst().samples()).hasSize(40);
         for (int i = 0; i < 81; i++) {
-            calls.externalCall(f.project(), owner.getId());
+            calls.externalCall(f.project(), actor);
         }
+        calls.externalCall(f.project(), new CanvasActor(user().getId(), null));
         var result = audit.export(f.project());
         assertThat(result.externalMcpCalls()).isEqualTo(81);
         assertThat(result.mcpWithinLimit()).isFalse();

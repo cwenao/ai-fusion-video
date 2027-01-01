@@ -20,12 +20,17 @@ import java.nio.charset.StandardCharsets;
 import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.*;
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema.ReadResourceResult;
+import java.util.List;
 
 class McpProjectEndpointTests {
     private final ObjectMapper mapper = new ObjectMapper();
-    private final McpProjectEndpoint endpoint = new McpProjectEndpoint(mock(McpProjectTools.class),
-            new McpProjectToolSchemas(new CanvasMcpSchemas(), new CanvasJson(mapper)), mock(DirectorAuditLog.class));
+    private final McpProjectTools tools = mock(McpProjectTools.class);
+    private final DirectorAuditLog audit = mock(DirectorAuditLog.class);
+    private final McpProjectEndpoint endpoint = new McpProjectEndpoint(tools,
+            new McpProjectToolSchemas(new CanvasMcpSchemas(), new CanvasJson(mapper)), audit);
 
     @AfterEach
     void closeEndpoint() {
@@ -91,6 +96,35 @@ class McpProjectEndpointTests {
         assertThat(body.path("id").asText()).isEqualTo("resource-probe");
         assertThat(body.path("result").path(method.contains("templates") ? "resourceTemplates" : "resources").size())
                     .isEqualTo(method.contains("templates") ? 6 : 5);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, 11})
+    void countsFailedCallsAndResourceReadsForBothGrantScopes(long scope) throws Exception {
+        long project = scope == 0 ? Long.MAX_VALUE : scope;
+        var grant = new Grant("验收凭证", scope, new CanvasActor(8L, null), McpProjectCredentials.READ);
+        when(tools.call(any(), eq(grant), anyMap(), any(), anyBoolean()))
+                .thenReturn(CallToolResult.builder().isError(true).addTextContent("操作失败").build());
+        when(tools.read(eq(grant), anyString())).thenReturn(new ReadResourceResult(List.of()));
+        var call = request("""
+                {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                 "name":"fusion_workspace_get","arguments":{"projectId":"%d"}}}
+                """.formatted(project));
+        call.setAttribute(McpProjectSecurity.class.getName() + ".grant", grant);
+        assertThat(mapper.readTree(send(call).getContentAsByteArray()).at("/result/isError").asBoolean()).isTrue();
+        var read = request("""
+                {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"fusion://%s/runs/snapshots"}}
+                """.formatted(scope == 0 ? "projects/" + project : "current"));
+        read.setAttribute(McpProjectSecurity.class.getName() + ".grant", grant);
+        assertThat(mapper.readTree(send(read).getContentAsByteArray()).has("result")).isTrue();
+        when(tools.read(eq(grant), anyString())).thenThrow(McpProjectFailure.missing());
+        var failed = request("""
+                {"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"fusion://projects/%d/runs/snapshots"}}
+                """.formatted(project));
+        failed.setAttribute(McpProjectSecurity.class.getName() + ".grant", grant);
+        assertThat(mapper.readTree(send(failed).getContentAsByteArray()).has("error")).isTrue();
+        verify(audit, times(3)).externalCall(project, grant.actor());
+        verifyNoMoreInteractions(audit);
     }
 
     private MockHttpServletRequest request(String body) {

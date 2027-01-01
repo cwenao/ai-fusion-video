@@ -22,11 +22,23 @@ public class ConfigSecurityConfiguration {
 
     @Bean
     public OutboundPolicy outboundPolicy(Environment environment) {
+        return configuredPolicy(environment, false);
+    }
+
+    public record ComfyUiOutbound(OutboundPolicy policy) {
+    }
+
+    @Bean
+    public ComfyUiOutbound comfyUiOutbound(Environment environment) {
+        return new ComfyUiOutbound(configuredPolicy(environment,
+                environment.getProperty("fusion.comfyui-sandbox", Boolean.class, false)));
+    }
+
+    private OutboundPolicy configuredPolicy(Environment environment, boolean sandbox) {
         String legacy = environment.getProperty("afv.security.outbound.allowlist", "");
         String hosts = environment.getProperty("afv.security.ssrf.allowlisted-hosts", "");
         return OutboundPolicy.configured(legacy, hosts,
-                environment.getProperty("fusion.allow-mock-providers", Boolean.class, false),
-                environment.getProperty("fusion.comfyui-sandbox", Boolean.class, false));
+                environment.getProperty("fusion.allow-mock-providers", Boolean.class, false), sandbox);
     }
 
     @Bean

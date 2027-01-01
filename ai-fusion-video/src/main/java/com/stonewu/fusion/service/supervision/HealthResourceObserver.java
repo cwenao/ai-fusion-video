@@ -20,10 +20,12 @@ public class HealthResourceObserver implements ResourceMutationObserver {
     @Override
     public void validateAndApply(ResourceMutation mutation, ResourceCommandContext context) {
         for (var change : mutation.changes()) {
-            if (!change.deleted() && Set.of(PROJECT, SCRIPT, SCRIPT_EPISODE, SCRIPT_SCENE, STORYBOARD,
+            if (!change.deleted() && Set.of(PROJECT, ASSET, ASSET_ITEM, SCRIPT, SCRIPT_EPISODE, SCRIPT_SCENE, STORYBOARD,
                     STORYBOARD_EPISODE, STORYBOARD_SCENE, SHOT).contains(change.resourceType())) {
                 var row = resources.require(change.resourceType(), change.resourceId(), false);
-                health.observe(row.projectId(), change.resourceType().name(), resources.data(row));
+                if (row.projectId() != null) {
+                    health.observe(row.projectId(), change.resourceType().name(), resources.data(row));
+                }
             }
         }
     }

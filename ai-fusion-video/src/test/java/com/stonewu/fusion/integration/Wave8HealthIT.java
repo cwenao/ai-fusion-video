@@ -178,6 +178,44 @@ class Wave8HealthIT extends CommercialSignOffSupport {
         assertThatThrownBy(this::director).extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
     }
 
+    private HealthReviewBoundary.Decision clearCurrent() {
+        var status = boundary.status(f.project());
+        return new HealthReviewBoundary.Decision(Ruling.CLEAR, status.targetVersion(), status.dependencyDigest());
+    }
+
+    @Test
+    void snapshotVetoRequiresSubstantiveRevisionEvenWithoutPreviousProjectDecision() throws Exception {
+        prepare(false);
+        long project = f.project();
+        var signed = director();
+        var original = boundary.status(project);
+        assertThat(original.boundDecision()).isNull();
+        decide(signed, Decision.VETO);
+        login(cso);
+        var vetoed = boundary.status(project);
+        assertThat(vetoed.csoVetoActive()).isTrue();
+        assertThat(vetoed.latestVeto().contentDigest()).isEqualTo(original.contentDigest());
+        assertThat(vetoed.latestVeto().targetVersion()).isEqualTo(original.targetVersion());
+        assertThat(vetoed.dependencyDigest()).isEqualTo(original.dependencyDigest());
+        assertThatThrownBy(() -> boundary.decide(project, clearCurrent())).extracting("code").isEqualTo(409);
+        var row = projects.selectById(project);
+        row.setVersion(row.getVersion() + 1);
+        projects.updateById(row);
+        assertThat(boundary.status(project).targetVersion()).isGreaterThan(original.targetVersion());
+        assertThatThrownBy(() -> boundary.decide(project, clearCurrent())).extracting("code").isEqualTo(409);
+        row.setDescription("删除原宣传语，改为食材加工过程");
+        projects.updateById(row);
+        assertThat(boundary.status(project).csoVetoActive()).isTrue();
+        assertThatThrownBy(() -> boundary.requireApproval(project, owner.getId())).extracting("code").isEqualTo(409);
+        assertThatThrownBy(this::director).extracting("code").isEqualTo(409);
+        login(cso);
+        var approved = boundary.decide(project, clearCurrent());
+        assertThat(approved.csoVetoActive()).isFalse();
+        assertThat(approved.csoStatus()).isEqualTo("CLEAR");
+        assertThat(approved.contentDigest()).isNotEqualTo(original.contentDigest());
+        assertThat(director().deliverySnapshotId()).isNotEqualTo(signed.deliverySnapshotId());
+    }
+
     @Test
     void independentFoodOfficerStillHasVeto() throws Exception {
         prepare(false);
@@ -197,6 +235,9 @@ class Wave8HealthIT extends CommercialSignOffSupport {
         assertThatThrownBy(() -> mastering.renderMasteredEpisode(f.project(), request, actor, true))
                 .extracting("errorCode").isEqualTo("COMPLIANCE_SIGN_OFF_REQUIRED");
         decide(signed, Decision.VETO);
+        login(cso);
+        assertThat(boundary.status(f.project()).dependencyDigest()).isEqualTo(proof.dependencyDigest());
+        assertThatThrownBy(() -> boundary.decide(f.project(), clearCurrent())).extracting("code").isEqualTo(409);
         assertThat(boundary.status(f.project()).csoVetoActive()).isTrue();
         assertThatThrownBy(this::director).extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
         assertThatThrownBy(() -> delivery.release(f.project(), f.episode(), item.getVideoUrl(), signed))

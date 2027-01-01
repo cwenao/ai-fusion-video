@@ -69,7 +69,10 @@ public class SeasonCockpit {
     }
 
     static String source(StoryboardItem shot) {
-        var ref = Phase2aManagedMediaHelper.shotVideoReference(shot);
+        return mediaId(Phase2aManagedMediaHelper.shotVideoReference(shot));
+    }
+
+    private static String mediaId(String ref) {
         return MediaReference.managed(ref) ? MediaReference.id(ref) : ref;
     }
 
@@ -94,6 +97,7 @@ public class SeasonCockpit {
     }
 
     static Modality modality(List<StoryboardItem> shots, Map<String, MediaResourceEntity> files, Set<String> cloudOutputs) {
+        var cloudIds = cloudOutputs.stream().map(SeasonCockpit::mediaId).collect(Collectors.toSet());
         long cloud = 0;
         long local = 0;
         long cloudFrames = 0;
@@ -113,7 +117,7 @@ public class SeasonCockpit {
             if (file.getRequestId() != null && file.getRequestId().startsWith("p3b-25d-")) {
                 local++;
                 localFrames += frames;
-            } else if (cloudOutputs.contains(Phase2aManagedMediaHelper.shotVideoReference(shot))) {
+            } else if (cloudIds.contains(ref)) {
                 cloud++;
                 cloudFrames += frames;
             }

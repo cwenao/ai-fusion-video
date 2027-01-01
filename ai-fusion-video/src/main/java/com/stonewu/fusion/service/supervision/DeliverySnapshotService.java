@@ -294,6 +294,8 @@ public class DeliverySnapshotService {
         if (manifest.isNull()) {
             body.putAll(RenderTracks.summarize(targets));
         }
+        var binding = health.requireBinding(project, List.of(caption, targets, dialogue, timeline, manifest),
+                mode == AuditMode.RECORD);
         row.setShotTargetsJson(json.write(body));
         row.setManifestDigest(manifest.isNull() ? null : json.hash(manifest));
         row.setInputMediaDigestsJson(json.write(digests));
@@ -305,8 +307,7 @@ public class DeliverySnapshotService {
                 "taboos", taboos.selectList(this.<PhysicalTaboo>ordered(project)
                         .and(q -> q.isNull("shot_id").or().in("shot_id", keys))))));
         row.setRequiredSignoffsJson(json.write(List.of("SHOWRUNNER")));
-        health.requireBinding(project, List.of(caption, targets, dialogue, timeline, manifest), mode == AuditMode.RECORD);
-        compliance.bind(row, targets, mode);
+        compliance.bind(row, targets, mode, binding);
         if (manifest.isNull()) {
             hardGate.sources(row, files);
         } else {
