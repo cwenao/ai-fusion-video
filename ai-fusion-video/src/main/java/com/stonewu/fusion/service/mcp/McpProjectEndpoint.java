@@ -130,7 +130,7 @@ class McpProjectEndpoint {
                     (context, request) -> {
                         var grant = (Grant) context.get(GRANT_KEY);
                         var args = request.arguments();
-                        recordCall(grant, args == null ? null : args.getOrDefault("projectId", args.get("project")));
+                        recordCall(grant, requestedProject(args));
                         return tools.call(operation, grant, args, (McpFacet) context.get("facet"),
                                 Boolean.TRUE.equals(context.get("compact")));
                     });
@@ -138,10 +138,21 @@ class McpProjectEndpoint {
         server = specification.build();
     }
 
+    private static Object requestedProject(Map<String, Object> arguments) {
+        if (arguments == null) {
+            return null;
+        }
+        Object id = arguments.get("projectId");
+        return id == null ? arguments.get("project") : id;
+    }
+
     private void recordCall(Grant grant, Object requested) {
         long project = grant.projectId();
         if (project == 0) {
-            String id = String.valueOf(requested);
+            if (requested == null) {
+                return;
+            }
+            String id = requested.toString();
             if (!id.matches("[1-9][0-9]{0,18}")
                     || id.length() == 19 && id.compareTo(Long.toString(Long.MAX_VALUE)) > 0) {
                 return;
@@ -152,9 +163,12 @@ class McpProjectEndpoint {
     }
 
     private ReadResourceResult read(McpProjectTools tools, Grant grant, String uri) {
-        String[] path = uri.split("/", 5);
-        recordCall(grant, path.length == 5 && "projects".equals(path[2]) ? path[3] : null);
         try {
+            if (uri == null || uri.isBlank()) {
+                throw McpProjectFailure.invalid("uri", "请提供资源地址");
+            }
+            String[] path = uri.split("/", 5);
+            recordCall(grant, path.length == 5 && "projects".equals(path[2]) ? path[3] : null);
             return tools.read(grant, uri);
         } catch (McpProjectFailure failure) {
             throw new McpError(new JSONRPCError(failure.getCode(), failure.getErrorCode(),
@@ -181,7 +195,7 @@ class McpProjectEndpoint {
 
         @Override
         public boolean matches(String uri) {
-            return super.matches(uri.split("\\?", 2)[0]);
+            return uri != null && super.matches(uri.split("\\?", 2)[0]);
         }
     }
 

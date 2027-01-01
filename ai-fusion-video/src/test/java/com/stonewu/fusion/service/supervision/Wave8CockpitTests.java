@@ -20,6 +20,7 @@ import com.stonewu.fusion.service.ai.comfyui.client.ComfyUiNativeClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -30,6 +31,7 @@ import static org.assertj.core.api.Assertions.*;
 class Wave8CockpitTests {
     @ParameterizedTest
     @ValueSource(strings = {"藥_食 同 源", "保健 功 效", "醫，療宣稱", "治_癒疾病", "降 血 壓", "違禁詞",
+            "臨牀療効", "中葯", "降血醣", "髙血圧", "增彊免疫力", "功傚",
             "調理內分泌", "薬効", "功効", "降血圧", "高血圧", "薬品", "療効", "特効薬", "預防癌癥", "増強免疫力", "调\u200b理内_分泌"})
     void obfuscationCannotRemoveRequiredReview(String value) {
         assertThat(HealthReviewBoundary.matches(value, "")).isTrue();
@@ -42,6 +44,13 @@ class Wave8CockpitTests {
                 List.of("SHOWRUNNER", "COMPLIANCE"), "content", null, true);
         assertThatThrownBy(() -> review.requireApproval(8L))
                 .extracting("code", "errorCode").containsExactly(409, "COMPLIANCE_RULE_PACK_REQUIRED");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"養顏,养颜", "顔色,颜色", "祛溼,祛湿", "複方,复方", "衞生,卫生", "発育,发育",
+            "縴維,纤维", "髒污,脏污", "躰質,体质"})
+    void variantFormsAlsoMatchConfiguredReviewTerms(String spelling, String configured) {
+        assertThat(HealthReviewBoundary.matches(spelling, configured)).isTrue();
     }
 
     @Test

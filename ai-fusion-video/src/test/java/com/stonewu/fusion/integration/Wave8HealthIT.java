@@ -27,6 +27,9 @@ import com.stonewu.fusion.entity.asset.Asset;
 import com.stonewu.fusion.entity.asset.AssetItem;
 import com.stonewu.fusion.mapper.asset.AssetItemMapper;
 import com.stonewu.fusion.mapper.project.ProjectMapper;
+import com.stonewu.fusion.mapper.supervision.CommercialProfileMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.stonewu.fusion.entity.supervision.CommercialProfile;
 import com.stonewu.fusion.service.canvas.model.CanvasValueType;
 import com.stonewu.fusion.service.resource.ResourceCommandService;
 import com.stonewu.fusion.service.resource.model.ResourceCommandContext;
@@ -194,6 +197,7 @@ class Wave8HealthIT extends CommercialSignOffSupport {
         login(cso);
         var vetoed = boundary.status(project);
         assertThat(vetoed.csoVetoActive()).isTrue();
+        assertThat(vetoed.autoEscalated()).isFalse();
         assertThat(vetoed.latestVeto().contentDigest()).isEqualTo(original.contentDigest());
         assertThat(vetoed.latestVeto().targetVersion()).isEqualTo(original.targetVersion());
         assertThat(vetoed.dependencyDigest()).isEqualTo(original.dependencyDigest());
@@ -214,6 +218,17 @@ class Wave8HealthIT extends CommercialSignOffSupport {
         assertThat(approved.csoStatus()).isEqualTo("CLEAR");
         assertThat(approved.contentDigest()).isNotEqualTo(original.contentDigest());
         assertThat(director().deliverySnapshotId()).isNotEqualTo(signed.deliverySnapshotId());
+
+        // 移除配置后，历史否决本身仍须阻止降级，不能依赖有效规则包或当前活跃否决。
+        var profiles = labelContext.getBean(CommercialProfileMapper.class);
+        assertThat(profiles.delete(Wrappers.<CommercialProfile>lambdaQuery()
+                .eq(CommercialProfile::getProjectId, project))).isOne();
+        var history = boundary.status(project);
+        assertThat(history.autoEscalated()).isFalse();
+        assertThat(history.csoVetoActive()).isFalse();
+        assertThat(history.rulePackMissing()).isTrue();
+        assertThatThrownBy(() -> boundary.switchTrack(project, Track.SOLO_CREATOR))
+                .extracting("code", "errorCode").containsExactly(409, "COMPLIANCE_DOWNGRADE_FORBIDDEN");
     }
 
     @Test

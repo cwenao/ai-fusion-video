@@ -114,32 +114,38 @@ public class HealthReviewBoundary {
         return switch (cp) {
             case '醫' -> '医';
             case '療' -> '疗';
-            case '藥', '薬' -> '药';
+            case '藥', '薬', '葯' -> '药';
+            case '醣' -> '糖';
+            case '牀' -> '床';
+            case '維' -> '维';
+            case '質' -> '质';
+            case '髙' -> '高';
+            case '顏', '顔' -> '颜';
             case '壓', '圧' -> '压';
             case '癒' -> '愈';
             case '臨' -> '临';
             case '調' -> '调';
             case '補' -> '补';
             case '預' -> '预';
-            case '強' -> '强';
+            case '強', '彊' -> '强';
             case '違' -> '违';
             case '詞' -> '词';
             case '無' -> '无';
             case '內' -> '内';
-            case '効' -> '效';
+            case '効', '傚' -> '效';
             case '癥' -> '症';
-            case '體' -> '体';
-            case '衛' -> '卫';
+            case '體', '躰' -> '体';
+            case '衛', '衞' -> '卫';
             case '養' -> '养';
             case '劑', '剤' -> '剂';
             case '處', '処' -> '处';
             case '氣', '気' -> '气';
             case '營', '営' -> '营';
             case '護' -> '护';
-            case '臟', '臓' -> '脏';
+            case '臟', '臓', '髒' -> '脏';
             case '腸' -> '肠';
-            case '濕' -> '湿';
-            case '復' -> '复';
+            case '濕', '溼' -> '湿';
+            case '復', '複' -> '复';
             case '證', '証' -> '证';
             case '廣', '広' -> '广';
             case '稱' -> '称';
@@ -147,11 +153,11 @@ public class HealthReviewBoundary {
             case '標' -> '标';
             case '準' -> '准';
             case '減' -> '减';
-            case '纖', '繊' -> '纤';
+            case '纖', '繊', '縴' -> '纤';
             case '齡', '齢' -> '龄';
             case '鬱' -> '郁';
             case '脫' -> '脱';
-            case '髮', '髪', '發' -> '发';
+            case '髮', '髪', '發', '発' -> '发';
             case '専', '專' -> '专';
             case '増' -> '增';
             default -> cp;
@@ -228,7 +234,9 @@ public class HealthReviewBoundary {
         if (track == null) {
             throw SupervisionException.invalid("请选择合规模式");
         }
-        if (track == Track.SOLO_CREATOR && (current.autoEscalated() || current.csoVetoActive() || lexicon.active(project) != null)) {
+        // CLEAR 只解除本次否决，不能抹去项目已有的复签义务。
+        if (track == Track.SOLO_CREATOR
+                && (current.latestVeto() != null || current.autoEscalated() || lexicon.active(project) != null)) {
             throw new SupervisionException(409, "COMPLIANCE_DOWNGRADE_FORBIDDEN", "该项目须保留企业合规流程", Map.of());
         }
         if (current.complianceTrack() != track) {

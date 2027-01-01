@@ -127,6 +127,27 @@ class McpProjectEndpointTests {
         verifyNoMoreInteractions(audit);
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = {0, 11})
+    void missingArgumentsDoNotInventProjectsOrLoseScopedFailures(long scope) throws Exception {
+        var grant = new Grant("验收凭证", scope, new CanvasActor(8L, null), McpProjectCredentials.READ);
+        when(tools.call(any(), eq(grant), any(), any(), anyBoolean()))
+                .thenReturn(CallToolResult.builder().isError(true).addTextContent("参数错误").build());
+        var cases = List.of("null", "{}", "{\"projectId\":null}", "{\"projectId\":\"\"}",
+                "{\"projectId\":\"9223372036854775808\"}", "{\"projectId\":null,\"project\":\"11\"}");
+        for (var args : cases) {
+            var call = request("""
+                    {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+                     "name":"fusion_workspace_get","arguments":%s}}
+                    """.formatted(args));
+            call.setAttribute(McpProjectSecurity.class.getName() + ".grant", grant);
+            var result = mapper.readTree(send(call).getContentAsByteArray());
+            assertThat(result.at("/result/isError").asBoolean()).as(args).isTrue();
+        }
+        verify(audit, times(scope == 0 ? 1 : cases.size())).externalCall(11L, grant.actor());
+        verifyNoMoreInteractions(audit);
+    }
+
     private MockHttpServletRequest request(String body) {
         var request = new MockHttpServletRequest("POST", McpProjectSecurity.ENDPOINT);
         request.setAttribute(McpProjectSecurity.class.getName() + ".grant",
