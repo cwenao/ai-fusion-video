@@ -1,5 +1,7 @@
 "use client"
 
+import Link from "next/link"
+import { Button } from "@/components/ui/button"
 import { useParams, useSearchParams } from "next/navigation"
 import { useEditorHost } from "@/components/editor-host/editor-host"
 import { Workspace } from "./_components/production-workspace"
@@ -11,7 +13,12 @@ export default function ProductionPage() {
   const scene = query.get("scene")
   const version = query.get("version")
   if (!scene || !version || !/^[1-9]\d*$/.test(scene) || !/^\d+$/.test(version)) {
-    return <p>请从分镜场次进入整场制作</p>
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <p>请从分镜场次进入整场制作</p>
+        <Button variant="outline" render={<Link href={`/projects/${id}/storyboards`} />}>选择场次</Button>
+      </div>
+    )
   }
   if (!host?.policy) {
     return <p>{host?.failure || "正在读取项目权限"}</p>

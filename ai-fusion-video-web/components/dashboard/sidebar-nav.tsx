@@ -1,12 +1,18 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+import { Advanced } from "./project-legacy";
 import { useId } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import {
   LayoutDashboard,
-  FolderKanban,
-  BookOpen,
+  Workflow,
   Film,
+  BookOpen,
+  ShieldCheck,
+  Clapperboard,
+  PanelsTopLeft,
+  FolderKanban,
   Images,
   Users,
   Settings,
@@ -16,8 +22,6 @@ import {
   Cable,
   ImagePlus,
   Video,
-  Workflow,
-  ShieldCheck,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
@@ -46,15 +50,42 @@ const projectListItems: SidebarItem[] = [
 ];
 
 const projectDetailItems: SidebarItem[] = [
-  { key: "", label: "概览", icon: LayoutDashboard, href: "", iconColor: "text-blue-400" },
-  { key: "canvases", label: "画布", icon: Workflow, href: "/canvases", iconColor: "text-primary" },
-  { key: "scripts", label: "剧本", icon: BookOpen, href: "/scripts", iconColor: "text-purple-400" },
-  { key: "storyboards", label: "分镜", icon: Film, href: "/storyboards", iconColor: "text-cyan-400" },
-  { key: "assets", label: "资产", icon: Images, href: "/assets", iconColor: "text-orange-400" },
-  { key: "supervision", label: "监督决策", icon: ShieldCheck, href: "/supervision", iconColor: "text-emerald-400" },
+  { key: "", label: "导演指挥舱", icon: LayoutDashboard, href: "", iconColor: "text-primary" },
   // { key: "members", label: "成员", icon: Users, href: "/members", iconColor: "text-green-400" },
   { key: "settings", label: "设置", icon: Settings, href: "/settings", iconColor: "text-rose-400" },
 ];
+
+export const legacyRoutes = [
+  { href: "/overview", label: "项目概览", icon: PanelsTopLeft },
+  { href: "/canvases", label: "画布", icon: Workflow },
+  { href: "/scripts", label: "剧本", icon: BookOpen },
+  { href: "/storyboards", label: "分镜", icon: Film },
+  { href: "/assets", label: "资产", icon: Images },
+  { href: "/studio", label: "制作工作室", icon: Clapperboard },
+  { href: "/studio/production", label: "单集制作", icon: Video },
+  { href: "/supervision", label: "监督决策", icon: ShieldCheck },
+];
+
+export function LegacyMenu({projectId, pathname, navigate, collapsed}: {
+  projectId: number; pathname: string; navigate: (path: string) => void; collapsed: boolean;
+}) {
+  return (
+    <Advanced collapsed={collapsed}>
+      {legacyRoutes.map(({href, label, icon: Icon}) => {
+        const path = `/projects/${projectId}${href}`;
+        const active = pathname === path || (href !== "/studio" && pathname.startsWith(path + "/"));
+        return (
+          <Button key={path} title={label} aria-label={label} aria-current={active ? "page" : undefined}
+            size={collapsed ? "icon" : "default"} className={collapsed ? "self-center" : "justify-start"}
+            variant={active ? "secondary" : "ghost"} onClick={() => navigate(path)}>
+            <Icon />
+            {!collapsed && label}
+          </Button>
+        );
+      })}
+    </Advanced>
+  );
+}
 
 const assetItems: SidebarItem[] = [
   { key: "list", label: "全部资产", icon: Images, href: "/assets", iconColor: "text-orange-400" },
@@ -196,7 +227,7 @@ export function SidebarNav({
             onBack={backAction}
             onCollapsedChange={onCollapsedChange}
           />
-          <nav id={navigationId} className={cn("flex flex-col gap-0.5", !collapsed && "px-1")}>
+          <nav id={navigationId} className={cn("flex max-h-[calc(100vh-14rem)] flex-col gap-0.5 overflow-y-auto p-1", !collapsed && "px-1")}>
             {items.map((item) => {
               const Icon = item.icon;
               const isActive = getIsActive(item.href);
@@ -209,7 +240,7 @@ export function SidebarNav({
                   aria-label={item.label}
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "flex h-9 w-full items-center rounded-xl text-sm leading-5",
+                    "flex h-9 w-full shrink-0 items-center rounded-xl text-sm leading-5",
                     "relative outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                     collapsed
                       ? "justify-center"
@@ -224,6 +255,8 @@ export function SidebarNav({
                 </button>
               );
             })}
+            {projectId && <LegacyMenu key={pathname} projectId={projectId} pathname={pathname}
+              navigate={handleNav} collapsed={collapsed} />}
           </nav>
         </motion.div>
       </AnimatePresence>
