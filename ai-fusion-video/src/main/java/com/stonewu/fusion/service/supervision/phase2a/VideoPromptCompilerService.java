@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase2a;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -50,6 +51,9 @@ import java.util.regex.Pattern;
  */
 @Service
 public class VideoPromptCompilerService {
+    @Autowired
+    private HealthReviewBoundary health;
+
     @Autowired
     private CritiqueRulePromotionService critiqueRules;
     @Autowired
@@ -591,6 +595,7 @@ public class VideoPromptCompilerService {
         PromptShotSpecEntity existing = specMapper.selectForUpdate(projectId, req.shotId());
         Integer checkedVersion = shot == null ? null : shot.getVersion()
                 + (Boolean.TRUE.equals(req.syncToStoryboard()) && gateReport.passed() ? 1 : 0);
+        health.observe(projectId, "PROMPT", List.of(resolvedSlots, compiledPrompt));
         PromptShotSpecEntity saved;
         if (existing != null) {
             int currentVersion = existing.getVersion() == null ? 0 : existing.getVersion();

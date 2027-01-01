@@ -36,7 +36,8 @@ class DialogueProviderAddressTests {
             "comfyui,http://localhost:8188"
     })
     void platformDefaultSendsOnceAndIdentifiesOnlySameOrigin(String platform, String base) {
-        var api = ApiConfig.builder().platform(platform).build();
+        var api = ApiConfig.builder().platform(platform)
+                .apiUrl("comfyui".equals(platform) ? base : null).build();
         var calls = new AtomicInteger();
         var key = UUID.randomUUID().toString();
         ProviderBilling.submit(api, key, () -> {

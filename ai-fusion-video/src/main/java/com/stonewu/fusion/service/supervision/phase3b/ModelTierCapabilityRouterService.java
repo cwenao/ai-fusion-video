@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.entity.supervision.phase3a.PerformanceDialogueTrackEntity;
 import com.stonewu.fusion.mapper.supervision.phase3a.PerformanceDialogueTrackMapper;
 import com.stonewu.fusion.entity.ai.AiModel;
@@ -84,6 +85,9 @@ import java.util.function.Supplier;
  */
 @Service
 public class ModelTierCapabilityRouterService {
+    @Autowired
+    private HealthReviewBoundary reviewBoundary;
+
     @Autowired
     private ShotExecutionCompiler executionCompiler;
 
@@ -1221,6 +1225,7 @@ public class ModelTierCapabilityRouterService {
                 plan.setSelectedModelCode("PARALLAX_25D_FFMPEG");
                 plan.setSelectedGenerationMode("STATIC_25D_MOTION");
                 plan.setDialectFamily("KEN_BURNS_25D_SPEC");
+                reviewBoundary.observe(projectId, "RENDER_PROMPT", compiledSpec);
                 plan.setCompiledDialectPrompt(compiledSpec);
                 plan.setRenderedMediaId(ingested.id());
                 plan.setStatus("RENDERED_25D");
@@ -1534,6 +1539,7 @@ public class ModelTierCapabilityRouterService {
                 plan.setCompiledDialectPrompt(prompt + "\n导演约束：" + String.join("\n", missing));
             }
         }
+        reviewBoundary.observe(plan.getProjectId(), "RENDER_PROMPT", plan.getCompiledDialectPrompt());
         if (policy.hasVideoCatalog(plan.getProjectId())
                 && !"STATIC_25D_MOTION".equals(model.getGenerationMode())) {
             var selected = policy.video(plan.getProjectId(), plan.getSelectedModelCode())

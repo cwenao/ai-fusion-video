@@ -32,7 +32,6 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class ComfyUiNativeClient {
 
-    public static final String DEFAULT_BASE_URL = "http://localhost:8188";
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
     private static final int MAX_JSON_RESPONSE_BYTES = 16 * 1024 * 1024;
     private static final long MAX_OUTPUT_BYTES = 1024L * 1024L * 1024L;
@@ -274,10 +273,14 @@ public class ComfyUiNativeClient {
         if (apiConfig == null) {
             throw new BusinessException(400, "ComfyUI API 配置不能为空");
         }
-        String baseUrl = StrUtil.blankToDefault(apiConfig.getApiUrl(), DEFAULT_BASE_URL).trim();
+        if (StrUtil.isBlank(apiConfig.getApiUrl())) {
+            throw new BusinessException(400, "请配置 ComfyUI 渠道地址");
+        }
+        String baseUrl = apiConfig.getApiUrl().trim();
         if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
             throw new BusinessException(400, "ComfyUI 地址必须使用 HTTP 或 HTTPS");
         }
+        apiConfig.getOutboundPolicy().resolve(baseUrl);
         return baseUrl.replaceAll("/+$", "");
     }
 

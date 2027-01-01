@@ -7,4 +7,69 @@
     <select id="lockActive" resultType="Long">
         SELECT id FROM afv_project WHERE id = #{id} AND deleted = FALSE FOR UPDATE
     </select>
+    <select id="reviewInputs" resultType="String">
+        SELECT CAST(payload AS CHAR CHARACTER SET utf8mb4) FROM (
+            SELECT 'project' AS source, t.id, JSON_ARRAY('project', t.id, t.version, t.name, t.description, t.properties, t.art_style_description, t.art_style_image_prompt) AS payload
+            FROM afv_project t WHERE t.id = #{id} AND t.deleted = FALSE
+            UNION ALL
+            SELECT 'script' AS source, t.id, JSON_ARRAY('script', t.id, t.version, t.title, t.content, t.raw_content, t.story_synopsis, t.characters_json, t.summary, t.genre, t.target_audience) AS payload
+            FROM afv_script t WHERE t.project_id = #{id} AND t.deleted = FALSE
+            UNION ALL
+            SELECT 'script_episode' AS source, t.id, JSON_ARRAY('script_episode', t.id, t.version, t.title, t.synopsis, t.raw_content) AS payload
+            FROM afv_script_episode t WHERE t.script_id IN (SELECT id FROM afv_script WHERE project_id = #{id} AND deleted = FALSE) AND t.deleted = FALSE
+            UNION ALL
+            SELECT 'script_scene_item' AS source, t.id, JSON_ARRAY('script_scene_item', t.id, t.version, t.scene_heading, t.location, t.characters, t.scene_description, t.dialogues) AS payload
+            FROM afv_script_scene_item t WHERE t.script_id IN (SELECT id FROM afv_script WHERE project_id = #{id} AND deleted = FALSE) AND t.deleted = FALSE
+            UNION ALL
+            SELECT 'storyboard' AS source, t.id, JSON_ARRAY('storyboard', t.id, t.version, t.title, t.description, t.custom_columns) AS payload
+            FROM afv_storyboard t WHERE t.project_id = #{id} AND t.deleted = FALSE
+            UNION ALL
+            SELECT 'storyboard_episode' AS source, t.id, JSON_ARRAY('storyboard_episode', t.id, t.version, t.title, t.synopsis) AS payload
+            FROM afv_storyboard_episode t WHERE t.storyboard_id IN (SELECT id FROM afv_storyboard WHERE project_id = #{id} AND deleted = FALSE) AND t.deleted = FALSE
+            UNION ALL
+            SELECT 'storyboard_scene' AS source, t.id, JSON_ARRAY('storyboard_scene', t.id, t.version, t.scene_heading, t.location) AS payload
+            FROM afv_storyboard_scene t WHERE t.storyboard_id IN (SELECT id FROM afv_storyboard WHERE project_id = #{id} AND deleted = FALSE) AND t.deleted = FALSE
+            UNION ALL
+            SELECT 'storyboard_item' AS source, t.id, JSON_ARRAY('storyboard_item', t.id, t.version, t.first_frame_prompt, t.last_frame_prompt, t.video_prompt, t.content, t.scene_expectation, t.sound, t.dialogue, t.remark, t.custom_data, t.video_url, t.generated_video_url, t.character_ids, t.duration) AS payload
+            FROM afv_storyboard_item t WHERE t.storyboard_id IN (SELECT id FROM afv_storyboard WHERE project_id = #{id} AND deleted = FALSE) AND t.deleted = FALSE
+            UNION ALL
+            SELECT 'episode_script_block' AS source, t.id, JSON_ARRAY('episode_script_block', t.id, t.script_ir_id, t.visual_action_text, t.dialogue_text, t.new_asset_declarations_json) AS payload
+            FROM afv_episode_script_block t WHERE t.project_id = #{id}
+            UNION ALL
+            SELECT 'timeline_manifest' AS source, t.id, JSON_ARRAY('timeline_manifest', t.id, t.version, t.title, t.video_clips_json, t.dialogue_clips_json, t.subtitle_cues_json) AS payload
+            FROM afv_timeline_manifest t WHERE t.project_id = #{id}
+            UNION ALL
+            SELECT 'voice_dialogue_audio' AS source, t.id, JSON_ARRAY('voice_dialogue_audio', t.id, t.version, t.dialogue_text, t.audio_media_id) AS payload
+            FROM afv_voice_dialogue_audio t WHERE t.project_id = #{id}
+            UNION ALL
+            SELECT 'performance_dialogue_track' AS source, t.id, JSON_ARRAY('performance_dialogue_track', t.id, t.version, t.dialogue_text, t.mouth_guard_prompt_clause) AS payload
+            FROM afv_performance_dialogue_track t WHERE t.project_id = #{id}
+            UNION ALL
+            SELECT 'vocal_acting_score' AS source, t.id, JSON_ARRAY('vocal_acting_score', t.id, t.dialogue_text, t.emphasis_tokens_json) AS payload
+            FROM afv_vocal_acting_score t WHERE t.project_id = #{id}
+            UNION ALL
+            SELECT 'prompt_shot_spec' AS source, t.id, JSON_ARRAY('prompt_shot_spec', t.id, t.version, t.compiled_prompt, t.style_and_negative_guards) AS payload
+            FROM afv_prompt_shot_spec t WHERE t.project_id = #{id}
+            UNION ALL
+            SELECT 'shot_tier_routing_plan' AS source, t.id, JSON_ARRAY('shot_tier_routing_plan', t.id, t.plan_version, t.compiled_dialect_prompt, t.rendered_media_id) AS payload
+            FROM afv_shot_tier_routing_plan t WHERE t.project_id = #{id}
+            UNION ALL
+            SELECT 'image_task', t.id, JSON_ARRAY('image_task', t.id, t.prompt)
+            FROM afv_image_task t WHERE t.project_id = #{id} AND t.deleted = FALSE
+            UNION ALL
+            SELECT 'video_task', t.id, JSON_ARRAY('video_task', t.id, t.prompt)
+            FROM afv_video_task t WHERE t.project_id = #{id} AND t.deleted = FALSE
+        ) content_rows ORDER BY source, id
+    </select>
+    <select id="cloudVideos" resultType="String">
+        SELECT DISTINCT i.video_url
+        FROM afv_video_task t JOIN afv_video_item i ON t.id = i.task_id
+        WHERE t.project_id = #{id} AND t.deleted = FALSE AND i.deleted = FALSE
+          AND t.workflow_version_id IS NULL AND i.status = 1 AND i.video_url IS NOT NULL
+    </select>
+    <select id="latestFoodVeto" resultType="Long">
+        SELECT MAX(d.id)
+        FROM afv_compliance_decision d JOIN afv_delivery_snapshot s ON s.id = d.delivery_snapshot_id
+        WHERE s.project_id = #{id} AND d.role_code = 'BIOFOOD_CSO' AND d.decision = 'VETO'
+    </select>
 </mapper>

@@ -109,7 +109,7 @@ public class ExecutableScriptIrAndBudgetGateService {
             ir.setDerivedBeatCount(0);
         }
         ScriptPhysics.verify(lexicon, project, episode.getId(), req.blocks());
-        health.observe(project, req.blocks());
+        health.observe(project, "SCRIPT", req.blocks());
         var report = ScriptPhysics.assess(req, ir, existingAssets(project));
         validateReferences(project, episode.getEpisodeNumber(), req.blocks());
         ir.setScriptVersion(version + 1);

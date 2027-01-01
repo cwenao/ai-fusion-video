@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.DirectorAuditLog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.mapper.project.McpProjectCredentialMapper;
@@ -92,7 +93,7 @@ class McpProjectPhase2aSupervisionTests {
         var tools = new McpProjectTools(credentials, schemas, projects, media, generation, videos,
                 mock(StoryboardRetakes.class), mock(ResourceCommandService.class), json,
                 mock(McpProjectProduction.class), supervision, phase2a);
-        endpoint = new McpProjectEndpoint(tools, schemas);
+        endpoint = new McpProjectEndpoint(tools, schemas, mock(DirectorAuditLog.class));
     }
 
     @AfterEach

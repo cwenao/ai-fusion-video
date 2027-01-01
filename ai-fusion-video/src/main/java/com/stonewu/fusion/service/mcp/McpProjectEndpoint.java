@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.DirectorAuditLog;
 import io.modelcontextprotocol.spec.McpSchema.*;
 import io.modelcontextprotocol.spec.McpStatelessServerTransport;
 import io.modelcontextprotocol.server.McpStatelessServerHandler;
@@ -88,7 +89,7 @@ class McpProjectEndpoint {
         }
     }
 
-    McpProjectEndpoint(McpProjectTools tools, McpProjectToolSchemas schemas) {
+    McpProjectEndpoint(McpProjectTools tools, McpProjectToolSchemas schemas, DirectorAuditLog audit) {
         var mapper = McpJsonDefaults.getMapper();
         transport = HttpServletStatelessServerTransport.builder().jsonMapper(mapper)
                 .messageEndpoint(McpProjectSecurity.ENDPOINT)
@@ -124,8 +125,23 @@ class McpProjectEndpoint {
                     .annotations(new ToolAnnotations(null, !operation.write, operation.canReplaceContent(), true, false, false))
                     .build();
             specification.toolCall(contract,
-                    (context, request) -> tools.call(operation, (Grant) context.get(GRANT_KEY), request.arguments(),
-                            (McpFacet) context.get("facet"), Boolean.TRUE.equals(context.get("compact"))));
+                    (context, request) -> {
+                        var grant = (Grant) context.get(GRANT_KEY);
+                        var result = tools.call(operation, grant, request.arguments(), (McpFacet) context.get("facet"),
+                                Boolean.TRUE.equals(context.get("compact")));
+                        long project = grant.projectId();
+                        if (project == 0 && !Boolean.TRUE.equals(result.isError()) && request.arguments() != null) {
+                            var args = request.arguments();
+                            String id = String.valueOf(args.getOrDefault("projectId", args.get("project")));
+                            if (id.matches("[1-9][0-9]{0,17}")) {
+                                project = Long.parseLong(id);
+                            }
+                        }
+                        if (project > 0) {
+                            audit.externalCall(project, grant.actor().userId());
+                        }
+                        return result;
+                    });
         }
         server = specification.build();
     }

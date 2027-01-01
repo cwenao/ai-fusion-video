@@ -1,5 +1,12 @@
 package com.stonewu.fusion.integration;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary.Ruling;
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary.Track;
+import com.stonewu.fusion.controller.supervision.SeasonCockpitController;
+import com.stonewu.fusion.service.supervision.season.DecisionCommands;
+import com.stonewu.fusion.service.supervision.runtime.PrincipalScope;
+import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import com.stonewu.fusion.service.supervision.StoryboardMutationGateway;
@@ -34,6 +41,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.*;
 
 class Wave8HealthIT extends CommercialSignOffSupport {
+    @Autowired HealthReviewBoundary boundary;
     @Autowired ResourceCommandService commands;
     @Autowired ProjectMapper projects;
     @Autowired AnimaticAndTimelineService cuts;
@@ -84,6 +92,47 @@ class Wave8HealthIT extends CommercialSignOffSupport {
             assertThat(projects.selectById(project).getHealthReviewRequired()).as(entry).isTrue();
             assertThatThrownBy(this::director).extracting("code", "errorCode").containsExactly(409, "DELIVERY_QC_BLOCKED");
         }
+    }
+
+    @Test
+    void producerCannotClearOrDowngradeAndOfficerMustReviewTheChangedContent() throws Exception {
+        prepare(false);
+        long project = f.project();
+        long shot = items.getFirst().getId();
+        amend(shot, "藥_食，功 效");
+        login(owner);
+        var proof = boundary.status(project);
+        assertThat(proof.autoEscalated()).isTrue();
+        assertThat(proof.escalation().matchedTerms()).contains("药食", "功效");
+        var clear = new HealthReviewBoundary.Decision(Ruling.CLEAR, proof.targetVersion(), proof.dependencyDigest());
+        assertThatThrownBy(() -> boundary.decide(project, clear)).extracting("code").isEqualTo(403);
+        assertThatThrownBy(() -> boundary.switchTrack(project, Track.SOLO_CREATOR))
+                .extracting("errorCode").isEqualTo("COMPLIANCE_DOWNGRADE_FORBIDDEN");
+        login(cso);
+        boundary.decide(project, new HealthReviewBoundary.Decision(Ruling.VETO, proof.targetVersion(), proof.dependencyDigest()));
+        assertThatThrownBy(() -> boundary.decide(project, clear)).extracting("code").isEqualTo(409);
+        var agent = new ExecutionPrincipal(cso.getId(), null, "agent");
+        assertThatThrownBy(() -> PrincipalScope.runWith(agent, null, () -> boundary.decide(project, clear)))
+                .extracting("code").isEqualTo(403);
+        login(owner);
+        var controller = labelContext.getBean(SeasonCockpitController.class);
+        for (String action : List.of("APPROVE_AND_LOCK", "freezeDelivery")) {
+            var batch = new DecisionCommands.Batch(action, List.of(new DecisionCommands.Scope(1L, 0,
+                    proof.targetVersion(), proof.dependencyDigest())), null, null, null, null, null);
+            assertThatThrownBy(() -> controller.batch(project, batch)).extracting("code").isEqualTo(409);
+        }
+        assertThatThrownBy(this::director).extracting("code").isEqualTo(409);
+        assertThat(boundary.status(project).csoVetoActive()).isTrue();
+        amend(shot, "雨停了");
+        login(cso);
+        assertThatThrownBy(() -> boundary.decide(project, clear)).extracting("code").isEqualTo(409);
+        var next = boundary.status(project);
+        assertThat(boundary.decide(project, new HealthReviewBoundary.Decision(Ruling.CLEAR,
+                next.targetVersion(), next.dependencyDigest())).csoStatus()).isEqualTo("CLEAR");
+        login(owner);
+        amend(shot, "天晴了");
+        assertThat(boundary.status(project).csoStatus()).isEqualTo("STALE");
+        assertThatThrownBy(this::director).extracting("code").isEqualTo(409);
     }
 
     private void amend(long shot, String line) {
@@ -137,12 +186,21 @@ class Wave8HealthIT extends CommercialSignOffSupport {
         amend(item.getId(), "");
         var refreshed = storyboardItemMapper.selectById(item.getId());
         review(refreshed, refreshed.getVideoUrl().substring("media://".length()));
+        assertThatThrownBy(this::director).extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
+        login(cso);
+        var proof = boundary.status(f.project());
+        boundary.decide(f.project(), new HealthReviewBoundary.Decision(Ruling.CLEAR, proof.targetVersion(),
+                proof.dependencyDigest()));
         var signed = director();
         assertThat(request(signed, Decision.APPROVE).roleCode()).isEqualTo("BIOFOOD_CSO");
         var request = new MasterRenderRequest(f.episode(), null, null, null, null, false, null, null);
         assertThatThrownBy(() -> mastering.renderMasteredEpisode(f.project(), request, actor, true))
                 .extracting("errorCode").isEqualTo("COMPLIANCE_SIGN_OFF_REQUIRED");
         decide(signed, Decision.VETO);
+        assertThat(boundary.status(f.project()).csoVetoActive()).isTrue();
+        assertThatThrownBy(this::director).extracting("errorCode").isEqualTo("DELIVERY_QC_BLOCKED");
+        assertThatThrownBy(() -> delivery.release(f.project(), f.episode(), item.getVideoUrl(), signed))
+                .extracting("code").isEqualTo(409);
         assertThatThrownBy(() -> delivery.publish(f.project(), f.episode(), signed, null, item.getVideoUrl()))
                 .extracting("code", "errorCode").containsExactly(409, "DELIVERY_QC_BLOCKED");
     }

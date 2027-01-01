@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.DirectorAuditLog;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.security.McpProjectSecurity;
 import com.stonewu.fusion.service.canvas.CanvasJson;
@@ -24,7 +25,7 @@ import static org.mockito.Mockito.mock;
 class McpProjectEndpointTests {
     private final ObjectMapper mapper = new ObjectMapper();
     private final McpProjectEndpoint endpoint = new McpProjectEndpoint(mock(McpProjectTools.class),
-            new McpProjectToolSchemas(new CanvasMcpSchemas(), new CanvasJson(mapper)));
+            new McpProjectToolSchemas(new CanvasMcpSchemas(), new CanvasJson(mapper)), mock(DirectorAuditLog.class));
 
     @AfterEach
     void closeEndpoint() {

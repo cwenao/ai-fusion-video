@@ -278,7 +278,7 @@ public class SurgicalRepairRouterService {
                 .updateTime(now)
                 .build();
         if (timelinePatch != null && timelinePatch.get("subtitlePatch") != null) {
-            health.observe(projectId, timelinePatch.get("subtitlePatch"));
+            health.observe(projectId, "SUBTITLE", timelinePatch.get("subtitlePatch"));
         }
         prescriptionMapper.insert(prescription);
 

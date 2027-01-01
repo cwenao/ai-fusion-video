@@ -163,6 +163,11 @@ public class AttentionTriageAndCanvasRedlineService {
                 .eq(EpisodeAttentionTriageEntity::getEpisodeId, episode));
     }
 
+    public Triage latest(long project, long episode, CanvasActor actor) {
+        access.requireProject(project, actor);
+        return read(project, episode);
+    }
+
     Triage read(long project, long episode) {
         var row = find(project, episode);
         if (row == null) {

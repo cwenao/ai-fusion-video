@@ -13,6 +13,11 @@ import java.time.LocalDateTime;
 public class DirectorAuditLog {
     private final DirectorAuditMapper mapper;
 
+    @Transactional
+    public void externalCall(long project, long actor) {
+        append(project, project, "EXTERNAL_MCP", actor, 1);
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public void append(long project, long subject, String operation, long actor, int version) {
         var row = new DirectorAudit();

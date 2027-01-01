@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.supervision.phase3b;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.kernel.ChargeLedgerService;
 import com.stonewu.fusion.service.supervision.BlindLabelCalibrationService;
 import com.stonewu.fusion.service.supervision.runtime.ExecutionPrincipal;
@@ -143,6 +144,7 @@ class Phase3bSupervisionServicesTests {
                 profileMapper, planMapper, providerOf(specMapper), providerOf(null), providerOf(null),
                 inboxService, providerOf(null), providerOf(null), mediaHelper, ownershipHelper, null, json);
 
+        ReflectionTestUtils.setField(router, "reviewBoundary", mock(HealthReviewBoundary.class));
         ReflectionTestUtils.setField(router, "policy", mock(LayeredModelDefaultPolicyService.class));
         // 换模型重编译时仍须带上当前生效的导演约束，并将约束快照纳入报价签名。
         var critique = mock(CritiqueRulePromotionService.class);

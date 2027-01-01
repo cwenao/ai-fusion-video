@@ -556,6 +556,7 @@ public class DeliverySnapshotService {
                 || !expected.snapshotDigest().matches("[0-9a-f]{64}")) {
             throw SupervisionException.invalid("请提供有效的送审快照编号与摘要");
         }
+        health.requireApproval(project, actor);
         var row = verified(project, episode, expected, manifest, false);
         // 项目预算与分集锁串行化同一角色重试，保留首位签署人。
         if (signatures.exists(Wrappers.<DeliverySignoff>query().eq("delivery_snapshot_id", row.getId())
