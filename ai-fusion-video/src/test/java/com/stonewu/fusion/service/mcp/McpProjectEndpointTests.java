@@ -129,6 +129,31 @@ class McpProjectEndpointTests {
 
     @ParameterizedTest
     @ValueSource(longs = {0, 11})
+    void invalidResourceParamsPreserveRequestIdAndCountOnlyScopedFailures(long scope) throws Exception {
+        var grant = new Grant("验收凭证", scope, new CanvasActor(8L, null), McpProjectCredentials.READ);
+        var cases = List.of("", "null", "[]", "123", "{}", "{\"uri\":null}", "{\"uri\":123}",
+                "{\"uri\":\"\"}", "{\"uri\":\"  \"}");
+        for (var params : cases) {
+            var read = request("""
+                    {"jsonrpc":"2.0","id":"read-probe","method":"resources/read"%s}
+                    """.formatted(params.isEmpty() ? "" : ",\"params\":" + params));
+            read.setAttribute(McpProjectSecurity.class.getName() + ".grant", grant);
+            var response = send(read);
+            assertThat(response.getStatus()).as(params).isEqualTo(200);
+            var body = mapper.readTree(response.getContentAsByteArray());
+            assertThat(body.path("jsonrpc").asText()).isEqualTo("2.0");
+            assertThat(body.path("id").asText()).isEqualTo("read-probe");
+            assertThat(body.at("/error/code").asInt()).isEqualTo(-32602);
+            assertThat(body.at("/error/message").asText()).isNotBlank();
+            assertThat(body.toString()).doesNotContain("stackTrace");
+        }
+        verify(tools, never()).read(any(), any());
+        verify(audit, times(scope == 0 ? 0 : cases.size())).externalCall(11L, grant.actor());
+        verifyNoMoreInteractions(audit);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, 11})
     void missingArgumentsDoNotInventProjectsOrLoseScopedFailures(long scope) throws Exception {
         var grant = new Grant("验收凭证", scope, new CanvasActor(8L, null), McpProjectCredentials.READ);
         when(tools.call(any(), eq(grant), any(), any(), anyBoolean()))

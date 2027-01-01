@@ -41,7 +41,7 @@ public class SeasonAudit {
     private final UserMapper users;
 
     public enum Action {
-        ACTIVE_START, ACTIVE_STOP, BLIND_START, BLIND_SIGN
+        ACTIVE_START, ACTIVE_STOP, BLIND_START, BLIND_SIGN, BLIND_ABORT
     }
 
     public record Event(Action action, Long jobId, String digest, Double playbackRate) {
@@ -114,7 +114,8 @@ public class SeasonAudit {
         CompliancePolicyService.human();
         var actor = actors.current();
         access.requireProjectManager(project, actor);
-        boolean blind = event.action() == Action.BLIND_START || event.action() == Action.BLIND_SIGN;
+        boolean blind = event.action() == Action.BLIND_START || event.action() == Action.BLIND_SIGN
+                || event.action() == Action.BLIND_ABORT;
         if (blind && users.lockEnabled(actor.userId()) == null) {
             throw CompliancePolicyService.denied();
         }
@@ -136,17 +137,20 @@ public class SeasonAudit {
         }
         var target = review(project, episode, history);
         if (!target.qcPassed() || !target.jobId().equals(event.jobId()) || !target.digest().equals(event.digest())
-                || !Double.valueOf(1).equals(event.playbackRate()) || target.reviewer() != null) {
+                || event.action() != Action.BLIND_ABORT && !Double.valueOf(1).equals(event.playbackRate())
+                || target.reviewer() != null) {
             throw new DeliverySnapshotService.Stale();
         }
         var prior = latestBlindEvent(actor.userId());
         if (event.action() == Action.BLIND_START) {
             if (stillPending(prior)) {
-                throw new SupervisionException(409, "BLIND_REVIEW_IN_PROGRESS", "请先签署正在审看的分集", Map.of());
+                throw new SupervisionException(409, "BLIND_REVIEW_IN_PROGRESS", "请先签署或放弃正在审看的分集", Map.of());
             }
         } else if (prior == null || prior.getProjectId() != project || prior.getSubjectId() != episode
-                || !prior.getOperation().equals(operation(Action.BLIND_START, target.digest()))
-                || Duration.between(prior.getCreatedAt(), LocalDateTime.now()).toMillis() < target.durationMs()) {
+                || !prior.getOperation().equals(operation(Action.BLIND_START, target.digest()))) {
+            throw new SupervisionException(409, "BLIND_REVIEW_NOT_ACTIVE", "请先开始本集盲审", Map.of());
+        } else if (event.action() == Action.BLIND_SIGN
+                && Duration.between(prior.getCreatedAt(), LocalDateTime.now()).toMillis() < target.durationMs()) {
             throw SupervisionException.invalid("请按原速看完整集后签署");
         }
         log.append(project, episode, operation(event.action(), target.digest()), actor.userId(), ep.getVersion());

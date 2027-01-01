@@ -53,12 +53,18 @@ class McpProjectEndpoint {
             "fusion_prompt_self_heal_review", "汇总原缺陷与邻镜复验、模型分级、跨分支轮数和同码熔断，生成待人工裁决简报。");
 
     // SDK 的工具注册表为进程共享，按请求裁剪发现结果，绝不改写全局注册。
-    private record FilteredTransport(HttpServletStatelessServerTransport delegate) implements McpStatelessServerTransport {
+    private final class FilteredTransport implements McpStatelessServerTransport {
         @Override
         public void setMcpHandler(McpStatelessServerHandler handler) {
-            delegate.setMcpHandler(new McpStatelessServerHandler() {
+            transport.setMcpHandler(new McpStatelessServerHandler() {
                 @Override
                 public Mono<JSONRPCResponse> handleRequest(McpTransportContext context, JSONRPCRequest request) {
+                    if ("resources/read".equals(request.method()) && (!(request.params() instanceof Map<?, ?> params)
+                            || !(params.get("uri") instanceof String uri) || uri.isBlank())) {
+                        recordCall((Grant) context.get(GRANT_KEY), null);
+                        return Mono.just(new JSONRPCResponse(request.jsonrpc(), request.id(), null,
+                                new JSONRPCError(-32602, "Invalid params", null)));
+                    }
                     var result = handler.handleRequest(context, request);
                     if (!"tools/list".equals(request.method())) {
                         return result;
@@ -86,7 +92,7 @@ class McpProjectEndpoint {
 
         @Override
         public Mono<Void> closeGracefully() {
-            return delegate.closeGracefully();
+            return transport.closeGracefully();
         }
     }
 
@@ -102,7 +108,7 @@ class McpProjectEndpoint {
                             "compact", "compact".equals(request.getHeader("X-Fusion-Envelope"))));
                 })
                 .build();
-        var specification = McpServer.sync(new FilteredTransport(transport)).jsonMapper(mapper).serverInfo("fusion-project-mcp", "1.0.0")
+        var specification = McpServer.sync(new FilteredTransport()).jsonMapper(mapper).serverInfo("fusion-project-mcp", "1.0.0")
                 .uriTemplateManagerFactory(QueryTemplate::new)
                 .capabilities(ServerCapabilities.builder().tools(false).resources(false, false).prompts(false).build())
                 .requestTimeout(Duration.ofSeconds(30));
@@ -164,9 +170,6 @@ class McpProjectEndpoint {
 
     private ReadResourceResult read(McpProjectTools tools, Grant grant, String uri) {
         try {
-            if (uri == null || uri.isBlank()) {
-                throw McpProjectFailure.invalid("uri", "请提供资源地址");
-            }
             String[] path = uri.split("/", 5);
             recordCall(grant, path.length == 5 && "projects".equals(path[2]) ? path[3] : null);
             return tools.read(grant, uri);

@@ -31,10 +31,15 @@ import static org.assertj.core.api.Assertions.*;
 class Wave8CockpitTests {
     @ParameterizedTest
     @ValueSource(strings = {"藥_食 同 源", "保健 功 效", "醫，療宣稱", "治_癒疾病", "降 血 壓", "違禁詞",
-            "臨牀療効", "中葯", "降血醣", "髙血圧", "增彊免疫力", "功傚",
+            "臨牀療効", "中葯", "降血醣", "髙血圧", "增彊免疫力", "功傚", "治❤️疗", "治\uFE0F疗", "治\u0301疗",
             "調理內分泌", "薬効", "功効", "降血圧", "高血圧", "薬品", "療効", "特効薬", "預防癌癥", "増強免疫力", "调\u200b理内_分泌"})
     void obfuscationCannotRemoveRequiredReview(String value) {
         assertThat(HealthReviewBoundary.matches(value, "")).isTrue();
+    }
+
+    @Test
+    void ordinaryTextWithMarksDoesNotTriggerReview() {
+        assertThat(HealthReviewBoundary.matches("治水记❤️ 第三集 Café 沿河漫步", "")).isFalse();
     }
 
     @Test

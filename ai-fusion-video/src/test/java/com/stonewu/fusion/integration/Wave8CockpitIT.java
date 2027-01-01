@@ -1,6 +1,9 @@
 package com.stonewu.fusion.integration;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.stonewu.fusion.entity.asset.Asset;
+import com.stonewu.fusion.entity.supervision.DeliverySnapshot;
+import com.stonewu.fusion.entity.supervision.OrphanArtifact;
 import com.stonewu.fusion.entity.project.ProjectMember;
 import com.stonewu.fusion.entity.supervision.phase2a.VlmCriticReportEntity;
 import com.stonewu.fusion.entity.supervision.phase3a.MasteredEpisodeJobEntity;
@@ -108,6 +111,57 @@ class Wave8CockpitIT extends CommercialSignOffSupport {
         assertThat(status.autoEscalated()).isTrue();
         assertThat(status.escalation().source()).isEqualTo(source.equals("DELIVERY") ? source : "RECHECK");
         assertThatThrownBy(() -> health.switchTrack(f.project(), Track.SOLO_CREATOR)).extracting("code").isEqualTo(409);
+    }
+
+    @Test
+    void rejectedFreezeRollsBackBusinessWritesButKeepsDeliveryEscalation() throws Exception {
+        login(owner);
+        var row = shot(f, 1, video(1));
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+            // 音效只随交付快照送审，项目正文复扫不包含此字段。
+            row.setSoundEffect("治疗");
+            storyboardItemMapper.updateById(row);
+            delivery.freeze(f.project(), f.episode(), run, null);
+        })).extracting("code", "errorCode").containsExactly(409, "DELIVERY_QC_BLOCKED");
+        assertThat(storyboardItemMapper.selectById(row.getId()).getSoundEffect()).isNull();
+        assertThat(frozen.exists(Wrappers.<DeliverySnapshot>lambdaQuery()
+                .eq(DeliverySnapshot::getEpisodeId, f.episode()))).isFalse();
+        assertThat(projectMapper.selectById(f.project()).getHealthReviewRequired()).isTrue();
+        var evidence = health.status(f.project()).escalation();
+        assertThat(evidence.source()).isEqualTo("DELIVERY");
+        assertThat(evidence.matchedTerms()).contains("治疗");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"require", "master", "sign", "publish", "release", "validateArtifact"})
+    void rejectedBindingCommitsInvalidationAndQuarantinesArtifacts(String action) throws Exception {
+        login(owner);
+        String media = video(1);
+        var row = shot(f, 1, media);
+        long project = f.project();
+        long episode = f.episode();
+        var ticket = delivery.freeze(project, episode, run, null);
+        row.setVideoPrompt("治疗");
+        storyboardItemMapper.updateById(row);
+        if ("validateArtifact".equals(action)) {
+            assertThat(delivery.validateArtifact(project, episode, ticket, null, media)).isFalse();
+            var orphan = orphans.selectOne(Wrappers.<OrphanArtifact>lambdaQuery()
+                    .eq(OrphanArtifact::getDeliverySnapshotId, ticket.deliverySnapshotId()));
+            assertThat(mapper.readTree(orphan.getMediaJson()).path("media").asText()).isEqualTo(media);
+        } else {
+            assertThatThrownBy(() -> {
+                switch (action) {
+                    case "require" -> delivery.require(project, episode, ticket, null);
+                    case "master" -> delivery.master(project, episode);
+                    case "sign" -> delivery.sign(project, episode, ticket, null, owner.getId());
+                    case "publish" -> delivery.publish(project, episode, ticket, null, media);
+                    case "release" -> delivery.release(project, episode, media, ticket);
+                    default -> throw new AssertionError(action);
+                }
+            }).isInstanceOf(DeliverySnapshotService.Stale.class).extracting("code").isEqualTo(409);
+        }
+        assertThat(frozen.selectById(ticket.deliverySnapshotId()).getStatus()).isEqualTo("INVALIDATED");
+        assertThat(health.status(project).escalation().source()).isEqualTo("RECHECK");
     }
 
     @Test
@@ -219,6 +273,10 @@ class Wave8CockpitIT extends CommercialSignOffSupport {
     }
 
     private List<SeasonAudit.EpisodeAudit> deliveredEpisodes() throws Exception {
+        return deliveredEpisodes(run);
+    }
+
+    private List<SeasonAudit.EpisodeAudit> deliveredEpisodes(Long productionRun) throws Exception {
         login(owner);
         var ep = StoryboardEpisode.builder().storyboardId(f.board()).episodeNumber(2).title("山路").version(0).build();
         storyboardEpisodeMapper.insert(ep);
@@ -228,7 +286,7 @@ class Wave8CockpitIT extends CommercialSignOffSupport {
         String media = video(1);
         for (var target : List.of(f, new Fixture(f.project(), ep.getId(), scene.getId(), f.board()))) {
             shot(target, 1, media);
-            var ticket = delivery.freeze(f.project(), target.episode(), run, null);
+            var ticket = delivery.freeze(f.project(), target.episode(), productionRun, null);
             var snapshot = frozen.selectById(ticket.deliverySnapshotId());
             snapshot.setStatus("DELIVERED");
             frozen.updateById(snapshot);
@@ -243,6 +301,65 @@ class Wave8CockpitIT extends CommercialSignOffSupport {
     private void blind(SeasonAudit.EpisodeAudit episode, Action action) {
         var review = episode.review();
         audit.record(f.project(), episode.episodeId(), new SeasonAudit.Event(action, review.jobId(), review.digest(), 1.0));
+    }
+
+    @Test
+    void blindAbortIsAuditedAndRequiresAFreshFullViewingAcrossProjects() throws Exception {
+        var episodes = deliveredEpisodes();
+        var first = episodes.getFirst();
+        var second = episodes.getLast();
+        var projectA = f;
+        blind(first, Action.BLIND_START);
+        String base = "/api/supervision/projects/" + f.project() + "/cockpit/";
+        var abort = rawPost(jwt(owner), base + "episodes/" + first.episodeId() + "/events",
+                Map.of("action", "BLIND_ABORT", "jobId", first.review().jobId(), "digest", first.review().digest()));
+        assertThat(abort.statusCode()).as(abort.body()).isEqualTo(200);
+        var response = rawRequest(jwt(owner), "GET", base + "audit", Map.of());
+        var exported = mapper.readTree(response.body()).required("data");
+        assertThat(exported.required("reviewed").asInt()).isZero();
+        assertThat(exported.at("/episodes/0/review/status").asText()).isEqualTo("PENDING");
+        var last = exported.required("chain").get(exported.required("chain").size() - 1);
+        assertThat(last.required("operation").asText()).startsWith("BLIND_ABORT_");
+        assertThat(last.required("actorId").asLong()).isEqualTo(owner.getId());
+        assertThat(last.required("subjectId").asLong()).isEqualTo(first.episodeId());
+        assertThatThrownBy(() -> blind(first, Action.BLIND_SIGN)).extracting("code").isEqualTo(409);
+        blind(second, Action.BLIND_START);
+        f = fixture(owner, 1);
+        var projectB = f;
+        var other = deliveredEpisodes(null).getFirst();
+        assertThatThrownBy(() -> blind(other, Action.BLIND_START)).extracting("code").isEqualTo(409);
+        f = projectA;
+        blind(second, Action.BLIND_ABORT);
+        f = projectB;
+        blind(other, Action.BLIND_START);
+        blind(other, Action.BLIND_ABORT);
+        f = projectA;
+        long restarted = System.nanoTime();
+        blind(first, Action.BLIND_START);
+        assertThatThrownBy(() -> blind(first, Action.BLIND_SIGN)).extracting("code").isEqualTo(400);
+        Awaitility.await().pollInSameThread().atMost(Duration.ofSeconds(5)).ignoreException(SupervisionException.class)
+                .untilAsserted(() -> blind(first, Action.BLIND_SIGN));
+        assertThat(Duration.ofNanos(System.nanoTime() - restarted)).isGreaterThanOrEqualTo(Duration.ofSeconds(1));
+        assertThat(audit.export(f.project()).reviewed()).isOne();
+    }
+
+    @Test
+    void blindAbortRejectsMissingWrongEpisodeAndOtherReviewerWithoutUnlocking() throws Exception {
+        var episodes = deliveredEpisodes();
+        var first = episodes.getFirst();
+        var second = episodes.getLast();
+        assertThatThrownBy(() -> blind(first, Action.BLIND_ABORT)).extracting("code").isEqualTo(409);
+        blind(first, Action.BLIND_START);
+        assertThatThrownBy(() -> blind(second, Action.BLIND_ABORT)).extracting("code").isEqualTo(409);
+        var other = user();
+        projectMemberMapper.insert(ProjectMember.builder().projectId(f.project()).userId(other.getId()).role(2).build());
+        login(other);
+        assertThatThrownBy(() -> blind(first, Action.BLIND_ABORT)).extracting("code").isEqualTo(409);
+        login(owner);
+        assertThatThrownBy(() -> blind(second, Action.BLIND_START)).extracting("errorCode")
+                .isEqualTo("BLIND_REVIEW_IN_PROGRESS");
+        blind(first, Action.BLIND_ABORT);
+        assertThatThrownBy(() -> blind(first, Action.BLIND_ABORT)).extracting("code").isEqualTo(409);
     }
 
     @Test

@@ -88,7 +88,7 @@ public class HealthReviewBoundary {
 
         void requireApproval(Long signer) {
             if (officerPending() || reviewer != null && reviewer.equals(signer)) {
-                throw blocked();
+                throw new ReviewRequired();
             }
             if (rulePackMissing) {
                 throw new SupervisionException(409, "COMPLIANCE_RULE_PACK_REQUIRED",
@@ -100,7 +100,7 @@ public class HealthReviewBoundary {
     private static String normalize(String text) {
         StringBuilder result = new StringBuilder(text.length());
         Normalizer.normalize(text, Normalizer.Form.NFKC).codePoints().forEach(cp -> {
-            if (Character.isLetterOrDigit(cp) || Character.getType(cp) == Character.NON_SPACING_MARK
+            if (Character.isLetterOrDigit(cp)
                     || Character.getType(cp) == Character.COMBINING_SPACING_MARK
                     || Character.getType(cp) == Character.ENCLOSING_MARK
                     || Character.getType(cp) == Character.LETTER_NUMBER || Character.getType(cp) == Character.OTHER_NUMBER) {
@@ -263,7 +263,7 @@ public class HealthReviewBoundary {
         var veto = current.latestVeto();
         if (input.decision() == Ruling.CLEAR && veto != null
                 && (veto.contentDigest() == null || current.contentDigest().equals(veto.contentDigest()))) {
-            throw blocked();
+            throw new ReviewRequired();
         }
         var signed = new SignedDecision(input, current.contentDigest(), veto == null ? null : veto.vetoKey());
         append(project, ROLE, actor.userId(), signed, input.decision() == Ruling.VETO);
@@ -343,9 +343,10 @@ public class HealthReviewBoundary {
                         : List.of("SHOWRUNNER"), contentDigest, veto, enterprise && pack == null);
     }
 
-    private static SupervisionException blocked() {
-        return new SupervisionException(409, "DELIVERY_QC_BLOCKED", "请按当前版本完成大健康合规复签",
-                Map.of("requiredRole", ROLE));
+    static final class ReviewRequired extends SupervisionException {
+        ReviewRequired() {
+            super(409, "DELIVERY_QC_BLOCKED", "请按当前版本完成大健康合规复签", Map.of("requiredRole", ROLE));
+        }
     }
 
     @Transactional
@@ -353,7 +354,7 @@ public class HealthReviewBoundary {
         inspect(project, true).requireApproval(signer);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = SupervisionException.class)
     public Binding requireBinding(long project, Object cut, boolean record) {
         var status = inspect(project, record);
         if (!status.autoEscalated()) {
@@ -362,7 +363,7 @@ public class HealthReviewBoundary {
                 if (record) {
                     persistCommittedMatch(project, new Escalation(Instant.now().toString(), "DELIVERY", hits, json.hash(cut)));
                 }
-                throw blocked();
+                throw new ReviewRequired();
             }
         }
         status.requireApproval(null);

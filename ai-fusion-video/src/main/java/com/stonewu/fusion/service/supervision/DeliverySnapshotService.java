@@ -93,6 +93,9 @@ public class DeliverySnapshotService {
         }
     }
 
+    private static final class ReviewInvalidated extends Stale {
+    }
+
     private void project(long project, long episode) {
         resources.require(CanvasValueType.PROJECT, project, true);
         var header = resources.require(CanvasValueType.STORYBOARD_EPISODE, episode, true);
@@ -534,6 +537,9 @@ public class DeliverySnapshotService {
             if ("BLOCKED_MISSING_MEDIA".equals(stale.getErrorCode())) {
                 throw stale;
             }
+            if (stale instanceof HealthReviewBoundary.ReviewRequired) {
+                throw new ReviewInvalidated();
+            }
             throw new Stale();
         }
         if (signed) {
@@ -557,8 +563,8 @@ public class DeliverySnapshotService {
                 || !expected.snapshotDigest().matches("[0-9a-f]{64}")) {
             throw SupervisionException.invalid("请提供有效的送审快照编号与摘要");
         }
-        health.requireApproval(project, actor);
         var row = verified(project, episode, expected, manifest, false);
+        health.requireApproval(project, actor);
         // 项目预算与分集锁串行化同一角色重试，保留首位签署人。
         if (signatures.exists(Wrappers.<DeliverySignoff>query().eq("delivery_snapshot_id", row.getId())
                 .eq("snapshot_digest", row.getSnapshotDigest()).eq("role_code", "SHOWRUNNER"))) {
@@ -580,7 +586,7 @@ public class DeliverySnapshotService {
         return ticket(verified(project, episode, expected, manifest, true));
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = HonestDeliveryHardGate.Rejected.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = {Stale.class, HonestDeliveryHardGate.Rejected.class})
     public boolean publish(long project, long episode, Ticket expected, String manifest, String mediaId) {
         charges.lockForRelease(project);
         if (expected == null || manifest != null) {
@@ -600,7 +606,7 @@ public class DeliverySnapshotService {
             }
             return row;
         } catch (SupervisionException ex) {
-            if ("BLOCKED_MISSING_MEDIA".equals(ex.getErrorCode())) {
+            if (ex instanceof ReviewInvalidated || "BLOCKED_MISSING_MEDIA".equals(ex.getErrorCode())) {
                 throw ex;
             }
             throw HonestDeliveryHardGate.blocked();
