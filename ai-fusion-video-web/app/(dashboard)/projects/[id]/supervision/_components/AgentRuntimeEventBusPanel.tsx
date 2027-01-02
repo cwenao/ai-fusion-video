@@ -1,5 +1,6 @@
 "use client";
 
+import { Advanced } from "@/components/dashboard/project-legacy";
 import { useCallback, useEffect, useState } from "react";
 import {
   Bell,
@@ -344,71 +345,73 @@ export function AgentRuntimeEventBusPanel({ projectId }: Props) {
             <Bell className="size-4 text-primary" />
             <h3 className="text-base font-medium">Webhook 订阅配置（{subscriptions.length}）</h3>
           </div>
-          <div className="space-y-3">
-            <div className="flex min-w-0 flex-col gap-2">
-              <Label htmlFor="sub-name">订阅方名称</Label>
-              <Input
-                id="sub-name"
-                placeholder="例如 orca-director-wakeup"
-                value={subName}
-                onChange={(e) => setSubName(e.target.value)}
-              />
-            </div>
-            <div className="flex min-w-0 flex-col gap-2">
-              <Label htmlFor="sub-url">接收地址（HTTPS / 受信域名）</Label>
-              <Input
-                id="sub-url"
-                placeholder="https://hooks.example.com/fusion"
-                value={subUrl}
-                onChange={(e) => setSubUrl(e.target.value)}
-              />
-            </div>
-            <div className="flex min-w-0 flex-col gap-2">
-              <Label htmlFor="sub-secret">HMAC-SHA256 签名密钥</Label>
-              <Input
-                id="sub-secret"
-                type="password"
-                autoComplete="new-password"
-                disabled={savingSub}
-                placeholder={subscription?.hasSecretKey ? "留空保留" : "请输入签名密钥"}
-                value={subSecret}
-                onChange={(e) => setSubSecret(e.target.value)}
-              />
-              {subscription?.hasSecretKey && (
-                <span className="text-xs text-muted-foreground">{storedCredentialHint(true, false)}</span>
-              )}
-            </div>
-            <Button onClick={handleUpsertSubscription} disabled={savingSub}>
-              保存 Webhook 订阅
-            </Button>
-          </div>
-          <div className="space-y-2 pt-2">
-            {subscriptions.map((sub) => (
-              <div
-                key={sub.id}
-                className="rounded-lg border border-border/20 bg-background/70 p-2.5 text-xs space-y-1"
-              >
-                <div className="flex items-center justify-between">
-                  <Button
-                    variant="link"
-                    disabled={savingSub}
-                    onClick={() => {
-                      setSubName(sub.subscriberName);
-                      setSubUrl(sub.targetUrl);
-                      setSubSecret("");
-                    }}
-                  >
-                    {sub.subscriberName}
-                  </Button>
-                  <Badge variant={sub.active ? "default" : "outline"}>
-                    {sub.active ? "已启用" : "已停用"}
-                  </Badge>
-                </div>
-                <div className="truncate text-muted-foreground">{sub.targetUrl}</div>
-                <div className="text-muted-foreground">{sub.hasSecretKey ? "签名密钥已配置" : "未配置签名密钥"}</div>
+          <Advanced label="高级 / 兼容旧版 · Webhook">
+            <div className="space-y-3">
+              <div className="flex min-w-0 flex-col gap-2">
+                <Label htmlFor="sub-name">订阅方名称</Label>
+                <Input
+                  id="sub-name"
+                  placeholder="例如 orca-director-wakeup"
+                  value={subName}
+                  onChange={(e) => setSubName(e.target.value)}
+                />
               </div>
-            ))}
-          </div>
+              <div className="flex min-w-0 flex-col gap-2">
+                <Label htmlFor="sub-url">接收地址（HTTPS / 受信域名）</Label>
+                <Input
+                  id="sub-url"
+                  placeholder="https://hooks.example.com/fusion"
+                  value={subUrl}
+                  onChange={(e) => setSubUrl(e.target.value)}
+                />
+              </div>
+              <div className="flex min-w-0 flex-col gap-2">
+                <Label htmlFor="sub-secret">HMAC-SHA256 签名密钥</Label>
+                <Input
+                  id="sub-secret"
+                  type="password"
+                  autoComplete="new-password"
+                  disabled={savingSub}
+                  placeholder={subscription?.hasSecretKey ? "留空保留" : "请输入签名密钥"}
+                  value={subSecret}
+                  onChange={(e) => setSubSecret(e.target.value)}
+                />
+                {subscription?.hasSecretKey && (
+                  <span className="text-xs text-muted-foreground">{storedCredentialHint(true, false)}</span>
+                )}
+              </div>
+              <Button onClick={handleUpsertSubscription} disabled={savingSub}>
+                保存 Webhook 订阅
+              </Button>
+            </div>
+            <div className="space-y-2 pt-2">
+              {subscriptions.map((sub) => (
+                <div
+                  key={sub.id}
+                  className="rounded-lg border border-border/20 bg-background/70 p-2.5 text-xs space-y-1"
+                >
+                  <div className="flex items-center justify-between">
+                    <Button
+                      variant="link"
+                      disabled={savingSub}
+                      onClick={() => {
+                        setSubName(sub.subscriberName);
+                        setSubUrl(sub.targetUrl);
+                        setSubSecret("");
+                      }}
+                    >
+                      {sub.subscriberName}
+                    </Button>
+                    <Badge variant={sub.active ? "default" : "outline"}>
+                      {sub.active ? "已启用" : "已停用"}
+                    </Badge>
+                  </div>
+                  <div className="truncate text-muted-foreground">{sub.targetUrl}</div>
+                  <div className="text-muted-foreground">{sub.hasSecretKey ? "签名密钥已配置" : "未配置签名密钥"}</div>
+                </div>
+              ))}
+            </div>
+          </Advanced>
         </div>
 
         <div className="rounded-xl border border-border/30 bg-card/50 p-4 backdrop-blur-sm space-y-3 lg:col-span-7">

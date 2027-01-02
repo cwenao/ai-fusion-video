@@ -1,73 +1,152 @@
 "use client";
 
-import { useParams } from "next/navigation";
-import { Loader2 } from "lucide-react";
-import { motion, useReducedMotion } from "framer-motion";
+import { useEffect, useMemo, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { MainContentFrame } from "@/components/dashboard/main-content-frame";
 import { Button } from "@/components/ui/button";
-import { useProjectResource } from "@/hooks/use-project-resource";
-import { assetApi } from "@/lib/api/asset";
-import { projectApi } from "@/lib/api/project";
-import { ProjectHeader } from "./_components/project-header";
-import { ProjectAssetsOverview } from "./_components/project-assets-overview";
-import { ProjectWorkspace } from "./_components/project-workspace";
+import { cockpitApi, type Target } from "@/lib/api/season-cockpit";
+import { useProject } from "./project-context";
+import { PulseBar } from "./_components/cockpit/pulse";
+import { CastWall, Exceptions } from "./_components/cockpit/exceptions";
+import { AuditPanel, EvidenceExport } from "./_components/cockpit/audit";
+import { CompliancePanel, BatchPanel } from "./_components/cockpit/compliance";
+import { Repair } from "./_components/cockpit/repair";
+import { Promotion } from "./_components/cockpit/promotion";
+import { actions, panel, problem } from "./_components/cockpit/shared";
 
-function recentAssets(projectId: number, signal: AbortSignal) {
-  return assetApi.listAll({ projectId, page: 1, size: 6 }, signal);
+function useRead<T>(load: (signal: AbortSignal) => Promise<T>, revision: number) {
+  const [state, setState] = useState<{ data?: T; error?: string; revision: number }>({ revision: -1 });
+  useEffect(() => {
+    const ctl = new AbortController();
+    load(ctl.signal)
+      .then((data) => {
+        if (!ctl.signal.aborted) {
+          setState({ data, revision });
+        }
+      })
+      .catch((error) => {
+        if (!ctl.signal.aborted) {
+          setState({ error: problem(error), revision });
+        }
+      });
+    return () => ctl.abort();
+  }, [load, revision]);
+  return { ...state, loading: state.revision !== revision };
 }
 
-export default function ProjectOverviewPage() {
-  const projectId = Number(useParams().id);
-  const reduceMotion = useReducedMotion();
-  const workspace = useProjectResource(
-    projectId,
-    ["scripts", "storyboards"],
-    projectApi.getWorkspaceOverview,
-    "加载项目工作区失败",
-  );
-  const assets = useProjectResource(projectId, "assets", recentAssets, "加载资产数据失败");
-
+const tabs = ["跨集异常", "角色对照墙", "合规复核", "批量签署", "盲审与审计", "Orca 取证"] as const;
+function Cockpit({ id, name }: { id: number; name: string }) {
+  const api = useMemo(() => cockpitApi(id), [id]);
+  const [revision, setRevision] = useState(0);
+  const [tab, setTab] = useState<(typeof tabs)[number]>("跨集异常");
+  const [episode, setEpisode] = useState("all");
+  const [target, setTarget] = useState<Target>();
+  const [promotion, setPromotion] = useState(false);
+  const pulse = useRead(api.pulse, revision);
+  const findings = useRead(api.exceptions, revision);
+  const wall = useRead(api.wall, revision);
+  const audit = useRead(api.audit, revision);
+  const compliance = useRead(api.compliance, revision);
+  const decisions = useRead(api.pending, revision);
+  function refresh() {
+    setRevision((n) => n + 1);
+  }
+  const resources = {
+    全季脉冲: pulse,
+    跨集异常: findings,
+    角色对照墙: wall,
+    合规复核: compliance,
+    盲审与审计: audit,
+    批量签署: decisions,
+  };
+  const loading = Object.values(resources).some((s) => s.loading);
+  const episodes = pulse.data?.episodes;
   return (
-    <MainContentFrame>
-      <motion.div
-        initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, ease: [0.25, 0.46, 0.45, 0.94] }}
-      >
-        <div className="mb-8">
-          <ProjectHeader projectId={projectId} />
+    <MainContentFrame contentClassName="flex min-w-0 flex-col gap-4">
+      <header className={actions}>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm text-muted-foreground">{name}</p>
+          <h1 className="text-2xl font-semibold tracking-tight">总导演异常指挥舱</h1>
         </div>
-        {/* 并行取数，先确定上方工作区的高度，避免已显示的资产列表向下跳动。 */}
-        {workspace.loading ? (
-          <div role="status" aria-label="正在加载项目工作区" className="flex justify-center py-20">
-            <Loader2 className="size-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : (
-          <>
-            {workspace.data ? (
-              <ProjectWorkspace
-                projectId={projectId}
-                data={workspace.data}
-                refresh={workspace.refresh}
-                replace={workspace.replace}
-              />
-            ) : (
-              <div role="status" className="flex items-center justify-center gap-2 py-20">
-                项目工作区加载失败
-                <Button variant="outline" onClick={workspace.refresh}>重试</Button>
-              </div>
-            )}
-            <div className="mt-10">
-              <ProjectAssetsOverview
-                projectId={projectId}
-                assets={assets.data}
-                loading={assets.loading}
-                refresh={assets.refresh}
-              />
-            </div>
-          </>
+        <Button variant="outline" onClick={refresh} disabled={loading}>
+          <RefreshCw />
+          刷新
+        </Button>
+      </header>
+      {Object.entries(resources).map(
+        ([label, state]) =>
+          state.error && (
+            <p key={label} role="alert" className="text-sm text-destructive">
+              {label} · {state.error}
+            </p>
+          ),
+      )}
+      {loading && <p role="status">正在同步全季数据…</p>}
+      {compliance.data?.csoVetoActive && (
+        <strong role="alert" className="text-destructive">
+          BioFood-CSO 已否决 · 普通签署无法覆盖，已暂停签署和冻结。
+        </strong>
+      )}
+      {pulse.data && (
+        <PulseBar
+          pulse={pulse.data}
+          findings={findings.data}
+          audit={audit.data}
+          select={(id) => {
+            setEpisode(String(id));
+            setTab("跨集异常");
+          }}
+        />
+      )}
+      <section className={panel} inert={loading}>
+        <nav aria-label="指挥舱视图" className="flex gap-2 overflow-x-auto p-1">
+          {tabs.map((t) => (
+            <Button
+              key={t}
+              variant={tab === t ? "secondary" : "ghost"}
+              aria-pressed={tab === t}
+              onClick={(e) => {
+                setTab(t);
+                e.currentTarget.scrollIntoView({ block: "nearest", inline: "center" });
+              }}
+            >
+              {t}
+            </Button>
+          ))}
+        </nav>
+        {tab === "跨集异常" && findings.data && episodes && (
+          <Exceptions
+            episodes={episodes}
+            findings={findings.data}
+            repair={setTarget}
+            episode={episode}
+            select={setEpisode}
+            promote={() => setPromotion(true)}
+          />
         )}
-      </motion.div>
+        {tab === "角色对照墙" && wall.data && episodes && (
+          <CastWall episodes={episodes} cast={wall.data} repair={setTarget} />
+        )}
+        {tab === "合规复核" && compliance.data && (
+          <CompliancePanel api={api} data={compliance.data} refresh={refresh} />
+        )}
+        {tab === "批量签署" && decisions.data && compliance.data && (
+          <BatchPanel api={api} data={compliance.data} rows={decisions.data} refresh={refresh} />
+        )}
+        {tab === "盲审与审计" && audit.data && episodes && (
+          <AuditPanel audit={audit.data} episodes={episodes} api={api} refresh={refresh} />
+        )}
+        {tab === "Orca 取证" && <EvidenceExport api={api} />}
+      </section>
+      {target && <Repair api={api} target={target} close={() => setTarget(undefined)} refresh={refresh} />}
+      {promotion && episodes && (
+        <Promotion api={api} episodes={episodes} close={() => setPromotion(false)} refresh={refresh} />
+      )}
     </MainContentFrame>
   );
+}
+
+export default function ProjectPage() {
+  const { project } = useProject();
+  return project && <Cockpit key={project.id} id={project.id} name={project.name} />;
 }

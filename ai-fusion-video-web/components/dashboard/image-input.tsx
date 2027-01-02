@@ -123,7 +123,7 @@ export default function ImageInput({
           )}
         >
           <Link className="h-2.5 w-2.5" />
-          链接
+          高级 · 链接
         </button>
       </div>
 

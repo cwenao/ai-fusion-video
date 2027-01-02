@@ -33,6 +33,13 @@ const nextConfig: NextConfig = {
   // Development API rewrites proxy SSE through Next.js. Disable compression
   // there so incremental events are flushed instead of buffered by gzip.
   compress: process.env.NODE_ENV !== "development",
+  async redirects() {
+    return [{
+      source: "/projects/:id(\\d+)/members",
+      destination: "/projects/:id/settings",
+      permanent: false,
+    }];
+  },
   async rewrites() {
     if (process.env.NODE_ENV !== "development") {
       return [];

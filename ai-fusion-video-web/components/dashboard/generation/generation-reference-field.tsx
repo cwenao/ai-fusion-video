@@ -196,7 +196,7 @@ export function GenerationReferenceField({
               onClick={() => setShowUrl(true)}
             >
               <Link2 className="h-3 w-3" />
-              通过 URL 添加
+              高级 · 通过 URL 添加
             </Button>
           </div>
         )

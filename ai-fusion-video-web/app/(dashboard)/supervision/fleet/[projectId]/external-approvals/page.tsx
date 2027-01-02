@@ -1,5 +1,6 @@
 "use client";
 
+import { Advanced } from "@/components/dashboard/project-legacy";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -31,7 +32,9 @@ export default function ApprovalSettings() {
     <h1 className="text-2xl font-semibold">外部审批渠道 · 项目 #{project}</h1>
     {!admin ? <p>仅系统管理员可配置审批渠道。</p> : error ? <p role="alert">配置读取失败，请刷新重试。</p>
       : !data ? <p>正在读取渠道…</p> : <>
-        <ChannelForm data={data} project={project} reload={reload} key={data.targetUrl} />
+        <Advanced label="高级 / 兼容旧版 · Orca 通知">
+          <ChannelForm data={data} project={project} reload={reload} key={data.targetUrl} />
+        </Advanced>
         <Bindings data={data} project={project} reload={reload} />
       </>}
   </MainContentFrame>;
