@@ -356,7 +356,7 @@ public class VocalProsodyAndAcousticService {
                 ownership.requireControlledWriteAllowed(projectId, key.targetKind(), key.targetId(),
                         false, false, req.holderId(), req.overrideToken(), humanAction);
             }
-            health.observe(projectId, List.of(trimmedDialogue, emph));
+            health.observe(projectId, "DIALOGUE", List.of(trimmedDialogue, emph));
             scoreMapper.insertIgnoreIfAbsent(projectId, req.episodeId(), req.shotId(), lineIndex, trimmedDialogue, emotion);
             VocalActingScoreEntity locked = scoreMapper.selectForUpdate(projectId, req.shotId(), lineIndex);
             if (locked == null) {

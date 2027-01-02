@@ -3,7 +3,6 @@ package com.stonewu.fusion.service.ai;
 import cn.hutool.core.util.StrUtil;
 import com.stonewu.fusion.common.BusinessException;
 import com.stonewu.fusion.entity.ai.ApiConfig;
-import com.stonewu.fusion.service.ai.comfyui.client.ComfyUiNativeClient;
 import com.stonewu.fusion.service.ai.sonilo.SoniloAudioClient;
 import okhttp3.HttpUrl;
 
@@ -30,7 +29,6 @@ public final class ProviderBaseUrl {
             case "dashscope" -> "https://dashscope.aliyuncs.com";
             case "anthropic" -> "https://api.anthropic.com";
             case "ollama" -> "http://localhost:11434";
-            case "comfyui" -> ComfyUiNativeClient.DEFAULT_BASE_URL;
             case SoniloAudioClient.PLATFORM -> SoniloAudioClient.DEFAULT_BASE_URL;
             default -> null;
         };

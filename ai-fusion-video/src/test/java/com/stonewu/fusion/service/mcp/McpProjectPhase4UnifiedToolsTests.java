@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.DirectorAuditLog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stonewu.fusion.security.McpProjectSecurity;
@@ -136,7 +137,7 @@ class McpProjectPhase4UnifiedToolsTests {
                 mock(McpProjectPhase2aSupervision.class), mock(McpProjectPhase2bSupervision.class),
                 mock(McpProjectPhase3aSupervision.class), mock(McpProjectPhase3bSupervision.class),
                 phase4a, phase4b, null, null);
-        endpoint = new McpProjectEndpoint(tools, schemas);
+        endpoint = new McpProjectEndpoint(tools, schemas, mock(DirectorAuditLog.class));
     }
 
     @AfterEach

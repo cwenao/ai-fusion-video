@@ -28,6 +28,17 @@ public class BurnRateBreaker {
     private final Limits limits;
     private final ApplicationEventPublisher events;
 
+    public record Watermark(long projectUnits, Long projectLimit, Long globalLimit, boolean tripped) {
+    }
+
+    public Watermark status(long project) {
+        long units = ledger.hourlyUnits(project, null);
+        Long local = limits.projects().get(project);
+        Long global = limits.hourlyUnits();
+        return new Watermark(units, local, global, local != null && units >= local
+                || global != null && ledger.hourlyUnits(null, null) >= global);
+    }
+
     record Tripped(long project, String scope, long spent, int quote, long limit) {
     }
 

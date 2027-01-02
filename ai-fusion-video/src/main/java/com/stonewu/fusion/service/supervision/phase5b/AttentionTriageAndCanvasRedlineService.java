@@ -80,7 +80,10 @@ public class AttentionTriageAndCanvasRedlineService {
     private final CanvasJson json;
     private final ObjectProvider<KinematicActionAndHitStopService> actions;
 
-    private record Summary(String revision, List<Shot> shots, List<Long> previewIds) {
+    // 既有时长列受数据库 CHECK 约束，长片的实测毫秒数仅存于同一行的审片摘要。
+    private static final int DURATION_COLUMN_MAX_MS = 90_000;
+
+    private record Summary(String revision, List<Shot> shots, List<Long> previewIds, Integer longReelDurationMs) {
     }
 
     @CacheEvict(value = "phase2bFlywheelMetrics", key = "#project")
@@ -106,13 +109,15 @@ public class AttentionTriageAndCanvasRedlineService {
             for (var red : result.previews()) {
                 previews.insert(red);
             }
+            boolean longReel = result.duration() != null && result.duration() > DURATION_COLUMN_MAX_MS;
             Summary summary = new Summary(UUID.randomUUID().toString(), result.shots(),
-                    result.previews().stream().map(RedShotZeroCostPreviewEntity::getId).toList());
+                    result.previews().stream().map(RedShotZeroCostPreviewEntity::getId).toList(),
+                    longReel ? result.duration() : null);
             var row = EpisodeAttentionTriageEntity.builder().projectId(project).episodeId(episode)
                     .totalShotCount(inputs.size()).greenShotIdsJson(ids(result, "GREEN"))
                     .amberShotIdsJson(ids(result, "AMBER")).redShotIdsJson(ids(result, "RED"))
                     .greenContactStripMediaId(result.strip()).amberHighlightReelMediaId(result.reel())
-                    .amberReelDurationMs(result.duration()).greenBatchSignedOff(0)
+                    .amberReelDurationMs(longReel ? null : result.duration()).greenBatchSignedOff(0)
                     .triageSummaryJson(json.write(summary)).build();
             if (previous == null) {
                 triages.insert(row);
@@ -121,7 +126,7 @@ public class AttentionTriageAndCanvasRedlineService {
                         .eq(EpisodeAttentionTriageEntity::getId, previous.getId())
                         .set(result.strip() == null, EpisodeAttentionTriageEntity::getGreenContactStripMediaId, null)
                         .set(result.reel() == null, EpisodeAttentionTriageEntity::getAmberHighlightReelMediaId, null)
-                        .set(result.duration() == null, EpisodeAttentionTriageEntity::getAmberReelDurationMs, null));
+                        .set(row.getAmberReelDurationMs() == null, EpisodeAttentionTriageEntity::getAmberReelDurationMs, null));
             }
             return read(project, episode);
         });
@@ -163,6 +168,11 @@ public class AttentionTriageAndCanvasRedlineService {
                 .eq(EpisodeAttentionTriageEntity::getEpisodeId, episode));
     }
 
+    public Triage latest(long project, long episode, CanvasActor actor) {
+        access.requireProject(project, actor);
+        return read(project, episode);
+    }
+
     Triage read(long project, long episode) {
         var row = find(project, episode);
         if (row == null) {
@@ -176,7 +186,8 @@ public class AttentionTriageAndCanvasRedlineService {
                 .in(RedShotZeroCostPreviewEntity::getId, summary.previewIds())
                 .orderByAsc(RedShotZeroCostPreviewEntity::getId));
         return new Triage(episode, summary.revision(), summary.shots(), row.getGreenContactStripMediaId(),
-                row.getGreenBatchSignedOff() == 1, row.getAmberHighlightReelMediaId(), row.getAmberReelDurationMs(), reds);
+                row.getGreenBatchSignedOff() == 1, row.getAmberHighlightReelMediaId(),
+                summary.longReelDurationMs() == null ? row.getAmberReelDurationMs() : summary.longReelDurationMs(), reds);
     }
 
     RedlineProtection protection(long project, long episode, Triage triage) {

@@ -46,13 +46,11 @@ class Phase5bSupervisionServicesTests {
         var regular = new Shot(1, "video", 0, 3200, "AMBER", List.of(), false, "a", "source", "generated", "dependencies");
         var hero = new Shot(2, "video", 0, 89000, "AMBER", List.of(), true, "b", "source", "generated", "dependencies");
         var plan = TriageMedia.reelPlan(List.of(regular, regular, hero));
-        assertThat(plan).containsExactly(new TriageMedia.Clip(0, 0, 1000), new TriageMedia.Clip(2, 0, 89000));
-        var extra = new Shot(3, "video", 0, 1001, "AMBER", List.of(), true, "c", "source", "generated", "dependencies");
-        assertThatThrownBy(() -> TriageMedia.reelPlan(List.of(hero, extra)))
-                .isInstanceOfSatisfying(SupervisionException.class, failure -> {
-                    assertThat(failure.getCode()).isEqualTo(409);
-                    assertThat(failure.getMessage()).contains("主戏总长超过 90 秒");
-                });
+        assertThat(plan).containsExactly(new TriageMedia.Clip(0, 0, 1000), new TriageMedia.Clip(0, 2200, 1000),
+                new TriageMedia.Clip(1, 0, 1000), new TriageMedia.Clip(2, 0, 89000));
+        var extra = new Shot(3, "video", 0, 91000, "AMBER", List.of(), true, "c", "source", "generated", "dependencies");
+        assertThat(TriageMedia.reelPlan(List.of(hero, extra)))
+                .containsExactly(new TriageMedia.Clip(0, 0, 89000), new TriageMedia.Clip(1, 0, 91000));
     }
 
     @Test

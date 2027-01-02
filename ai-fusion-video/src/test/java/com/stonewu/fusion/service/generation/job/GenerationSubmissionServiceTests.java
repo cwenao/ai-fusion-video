@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.ArtifactPurpose;
 import org.springframework.test.util.ReflectionTestUtils;
 import com.stonewu.fusion.service.editor.EditorEditPolicy;
@@ -92,6 +93,7 @@ class GenerationSubmissionServiceTests {
         when(dispatch.video(any(), any(), any())).thenReturn(
                 new PaidDispatchService.Binding(ArtifactPurpose.STANDALONE, snapshot));
         ReflectionTestUtils.setField(service, "dispatch", dispatch);
+        ReflectionTestUtils.setField(service, "reviewBoundary", mock(HealthReviewBoundary.class));
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 GenerationSubmissionEntity.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), AgentRun.class);

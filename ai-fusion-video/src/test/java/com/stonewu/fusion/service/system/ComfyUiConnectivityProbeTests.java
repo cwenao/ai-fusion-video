@@ -12,9 +12,9 @@ import static org.mockito.Mockito.when;
 
 class ComfyUiConnectivityProbeTests {
     @Test
-    void defaultAddressInsideContainerExplainsHostGatewayBeforeNetworkAccess() {
+    void loopbackInsideContainerExplainsHostGatewayBeforeNetworkAccess() {
         var configs = mock(ApiConfigService.class);
-        when(configs.getById(7L)).thenReturn(ApiConfig.builder().platform("comfyui").build());
+        when(configs.getById(7L)).thenReturn(ApiConfig.builder().platform("comfyui").apiUrl("http://localhost:8188").build());
         var probe = new ComfyUiConnectivityProbe(mock(InteractiveAdmin.class), configs, null);
         assertThatThrownBy(() -> probe.probe(7L, () -> true))
                 .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(409))

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.DirectorAuditLog;
 import io.modelcontextprotocol.spec.McpSchema.*;
 import io.modelcontextprotocol.spec.McpStatelessServerTransport;
 import io.modelcontextprotocol.server.McpStatelessServerHandler;
@@ -44,6 +45,7 @@ class McpProjectEndpoint {
     private static final String PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version";
     private final HttpServletStatelessServerTransport transport;
     private final McpStatelessSyncServer server;
+    private final DirectorAuditLog audit;
 
     private static final Map<String, String> PROMPTS = Map.of(
             "fusion_prompt_kickoff", "读取当前批次快照、开拍缺口和账本，列出单集开工顺序、听审及预演待批项。",
@@ -51,12 +53,18 @@ class McpProjectEndpoint {
             "fusion_prompt_self_heal_review", "汇总原缺陷与邻镜复验、模型分级、跨分支轮数和同码熔断，生成待人工裁决简报。");
 
     // SDK 的工具注册表为进程共享，按请求裁剪发现结果，绝不改写全局注册。
-    private record FilteredTransport(HttpServletStatelessServerTransport delegate) implements McpStatelessServerTransport {
+    private final class FilteredTransport implements McpStatelessServerTransport {
         @Override
         public void setMcpHandler(McpStatelessServerHandler handler) {
-            delegate.setMcpHandler(new McpStatelessServerHandler() {
+            transport.setMcpHandler(new McpStatelessServerHandler() {
                 @Override
                 public Mono<JSONRPCResponse> handleRequest(McpTransportContext context, JSONRPCRequest request) {
+                    if ("resources/read".equals(request.method()) && (!(request.params() instanceof Map<?, ?> params)
+                            || !(params.get("uri") instanceof String uri) || uri.isBlank())) {
+                        recordCall((Grant) context.get(GRANT_KEY), null);
+                        return Mono.just(new JSONRPCResponse(request.jsonrpc(), request.id(), null,
+                                new JSONRPCError(-32602, "Invalid params", null)));
+                    }
                     var result = handler.handleRequest(context, request);
                     if (!"tools/list".equals(request.method())) {
                         return result;
@@ -84,11 +92,12 @@ class McpProjectEndpoint {
 
         @Override
         public Mono<Void> closeGracefully() {
-            return delegate.closeGracefully();
+            return transport.closeGracefully();
         }
     }
 
-    McpProjectEndpoint(McpProjectTools tools, McpProjectToolSchemas schemas) {
+    McpProjectEndpoint(McpProjectTools tools, McpProjectToolSchemas schemas, DirectorAuditLog audit) {
+        this.audit = audit;
         var mapper = McpJsonDefaults.getMapper();
         transport = HttpServletStatelessServerTransport.builder().jsonMapper(mapper)
                 .messageEndpoint(McpProjectSecurity.ENDPOINT)
@@ -99,7 +108,7 @@ class McpProjectEndpoint {
                             "compact", "compact".equals(request.getHeader("X-Fusion-Envelope"))));
                 })
                 .build();
-        var specification = McpServer.sync(new FilteredTransport(transport)).jsonMapper(mapper).serverInfo("fusion-project-mcp", "1.0.0")
+        var specification = McpServer.sync(new FilteredTransport()).jsonMapper(mapper).serverInfo("fusion-project-mcp", "1.0.0")
                 .uriTemplateManagerFactory(QueryTemplate::new)
                 .capabilities(ServerCapabilities.builder().tools(false).resources(false, false).prompts(false).build())
                 .requestTimeout(Duration.ofSeconds(30));
@@ -124,14 +133,45 @@ class McpProjectEndpoint {
                     .annotations(new ToolAnnotations(null, !operation.write, operation.canReplaceContent(), true, false, false))
                     .build();
             specification.toolCall(contract,
-                    (context, request) -> tools.call(operation, (Grant) context.get(GRANT_KEY), request.arguments(),
-                            (McpFacet) context.get("facet"), Boolean.TRUE.equals(context.get("compact"))));
+                    (context, request) -> {
+                        var grant = (Grant) context.get(GRANT_KEY);
+                        var args = request.arguments();
+                        recordCall(grant, requestedProject(args));
+                        return tools.call(operation, grant, args, (McpFacet) context.get("facet"),
+                                Boolean.TRUE.equals(context.get("compact")));
+                    });
         }
         server = specification.build();
     }
 
+    private static Object requestedProject(Map<String, Object> arguments) {
+        if (arguments == null) {
+            return null;
+        }
+        Object id = arguments.get("projectId");
+        return id == null ? arguments.get("project") : id;
+    }
+
+    private void recordCall(Grant grant, Object requested) {
+        long project = grant.projectId();
+        if (project == 0) {
+            if (requested == null) {
+                return;
+            }
+            String id = requested.toString();
+            if (!id.matches("[1-9][0-9]{0,18}")
+                    || id.length() == 19 && id.compareTo(Long.toString(Long.MAX_VALUE)) > 0) {
+                return;
+            }
+            project = Long.parseLong(id);
+        }
+        audit.externalCall(project, grant.actor());
+    }
+
     private ReadResourceResult read(McpProjectTools tools, Grant grant, String uri) {
         try {
+            String[] path = uri.split("/", 5);
+            recordCall(grant, path.length == 5 && "projects".equals(path[2]) ? path[3] : null);
             return tools.read(grant, uri);
         } catch (McpProjectFailure failure) {
             throw new McpError(new JSONRPCError(failure.getCode(), failure.getErrorCode(),
@@ -158,7 +198,7 @@ class McpProjectEndpoint {
 
         @Override
         public boolean matches(String uri) {
-            return super.matches(uri.split("\\?", 2)[0]);
+            return uri != null && super.matches(uri.split("\\?", 2)[0]);
         }
     }
 

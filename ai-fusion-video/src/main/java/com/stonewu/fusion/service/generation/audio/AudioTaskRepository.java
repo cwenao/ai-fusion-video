@@ -113,7 +113,7 @@ public class AudioTaskRepository {
         task.setNextPollAt(now);
         task.setDeadlineAt(now.plusMinutes(15));
         if (task.getProjectId() != null) {
-            healthReview.observe(task.getProjectId(), json.read(task.getInputJson(), AudioTaskData.Input.class).text());
+            healthReview.observe(task.getProjectId(), "DIALOGUE", json.read(task.getInputJson(), AudioTaskData.Input.class).text());
         }
         tasks.insert(task);
         snapshots.audio(task, task.getState(), null);

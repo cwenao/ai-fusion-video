@@ -347,7 +347,7 @@ public class ProductionTimelines {
                 db.access.installed(db.access.project(s, true), "fusion.sound", "proposal.create");
             }
             var manifest = build(s, input, captions).manifest();
-            health.observe(s.project(), cues);
+            health.observe(s.project(), "SUBTITLE", cues);
             var row = db.draft(s, "TIMELINE", subject, "PENDING", manifest);
             var ticket = snapshots.freezeEdit(s.project(), input.storyboardEpisode().number(), manifest);
             row.setDeliverySnapshotId(ticket.deliverySnapshotId());

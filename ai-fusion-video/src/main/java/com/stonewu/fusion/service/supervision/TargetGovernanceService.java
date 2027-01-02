@@ -35,6 +35,9 @@ import java.util.UUID;
  */
 @Service
 public class TargetGovernanceService {
+    @Autowired
+    private HealthReviewBoundary health;
+
     static final Set<String> OVERRIDE_ACTIONS = Set.of("CANVAS_REDLINE", "ATTENTION_TRIAGE",
             "GOVERNANCE_TRANSITION", "DECISION_REVIEW", "TARGET_WRITE");
 
@@ -245,6 +248,7 @@ public class TargetGovernanceService {
         entity.setVersion(currentVersion + 1);
         entity.setUpdateTime(now);
         if (nextState == TargetGovernanceState.LOCKED || nextState == TargetGovernanceState.APPROVED) {
+            health.requireApproval(projectId, actorId);
             entity.setLockedBy(actorId);
             entity.setLockedAt(now);
             entity.setLockReason(reason);
@@ -332,6 +336,7 @@ public class TargetGovernanceService {
         entity.setLastReviewNote(note);
         entity.setLastReviewTimecode(timecode);
         if (state == TargetGovernanceState.APPROVED || state == TargetGovernanceState.LOCKED) {
+            health.requireApproval(projectId, actorId);
             entity.setLockedBy(actorId);
             entity.setLockedAt(now);
             entity.setLockReason(note);

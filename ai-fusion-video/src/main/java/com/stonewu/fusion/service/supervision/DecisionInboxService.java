@@ -47,6 +47,9 @@ import java.util.Set;
 @Service
 public class DecisionInboxService {
     @Autowired
+    private HealthReviewBoundary health;
+
+    @Autowired
     private ObjectProvider<DeliverySnapshotService> delivery;
     @Autowired
     private ObjectProvider<SeasonQueue> seasons;
@@ -513,6 +516,10 @@ public class DecisionInboxService {
     private DecisionView resolve(Long projectId, Long decisionId, DecideRequest req, Long actorId, boolean external,
                                  boolean grouped) {
         SupervisionApproval.requireManager(PrincipalScope.current() == null);
+        if ("APPROVE_AND_LOCK".equalsIgnoreCase(req.action() == null ? "" : req.action().strip())
+                || "freezeDelivery".equalsIgnoreCase(req.action() == null ? "" : req.action().strip())) {
+            health.requireApproval(projectId, actorId);
+        }
         DecisionInboxEntity entity = lockDecision(projectId, decisionId);
         if ("SNAPSHOT_SIGNOFF".equals(entity.getDecisionType())) {
             throw SupervisionException.invalid("请在交付快照中按角色签署");

@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.generation.job;
 
+import com.stonewu.fusion.service.supervision.HealthReviewBoundary;
 import com.stonewu.fusion.service.supervision.SupervisionException;
 import com.stonewu.fusion.service.generation.ProjectGenerationScope;
 import com.stonewu.fusion.service.editor.EditorEditPolicy;
@@ -56,6 +57,8 @@ import java.util.stream.Stream;
 public class GenerationSubmissionService {
     @Autowired
     private PaidDispatchService dispatch;
+    @Autowired
+    private HealthReviewBoundary reviewBoundary;
 
     private final GenerationSubmissionMapper submissions;
     private final RemoteGenerationJobMapper remoteJobs;
@@ -202,6 +205,9 @@ public class GenerationSubmissionService {
         task.setSuccessCount(0);
         task.setId(null);
         images.create(task);
+        if (task.getProjectId() != null) {
+            reviewBoundary.observe(task.getProjectId(), "RENDER_PROMPT", task.getPrompt());
+        }
         String submissionId = insert(GenerationKind.IMAGE, task.getId(), task.getTaskId(), task.getProjectId(),
                 requestId, hash, context, nodeRunId, model, criteria, binding, json.object(task));
         var itemIds = new ArrayList<Long>();
@@ -302,6 +308,9 @@ public class GenerationSubmissionService {
         task.setSuccessCount(0);
         task.setId(null);
         videos.create(task);
+        if (task.getProjectId() != null) {
+            reviewBoundary.observe(task.getProjectId(), "RENDER_PROMPT", task.getPrompt());
+        }
         String submissionId = insert(GenerationKind.VIDEO, task.getId(), task.getTaskId(), task.getProjectId(),
                 requestId, hash, context, nodeRunId, model, criteria, binding, json.object(task));
         var itemIds = new ArrayList<Long>();

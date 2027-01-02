@@ -93,6 +93,9 @@ public class DeliverySnapshotService {
         }
     }
 
+    private static final class ReviewInvalidated extends Stale {
+    }
+
     private void project(long project, long episode) {
         resources.require(CanvasValueType.PROJECT, project, true);
         var header = resources.require(CanvasValueType.STORYBOARD_EPISODE, episode, true);
@@ -294,6 +297,8 @@ public class DeliverySnapshotService {
         if (manifest.isNull()) {
             body.putAll(RenderTracks.summarize(targets));
         }
+        var binding = health.requireBinding(project, List.of(caption, targets, dialogue, timeline, manifest),
+                mode == AuditMode.RECORD);
         row.setShotTargetsJson(json.write(body));
         row.setManifestDigest(manifest.isNull() ? null : json.hash(manifest));
         row.setInputMediaDigestsJson(json.write(digests));
@@ -305,8 +310,7 @@ public class DeliverySnapshotService {
                 "taboos", taboos.selectList(this.<PhysicalTaboo>ordered(project)
                         .and(q -> q.isNull("shot_id").or().in("shot_id", keys))))));
         row.setRequiredSignoffsJson(json.write(List.of("SHOWRUNNER")));
-        health.requireBinding(project, List.of(caption, targets, dialogue, timeline, manifest), mode == AuditMode.RECORD);
-        compliance.bind(row, targets, mode);
+        compliance.bind(row, targets, mode, binding);
         if (manifest.isNull()) {
             hardGate.sources(row, files);
         } else {
@@ -533,6 +537,9 @@ public class DeliverySnapshotService {
             if ("BLOCKED_MISSING_MEDIA".equals(stale.getErrorCode())) {
                 throw stale;
             }
+            if (stale instanceof HealthReviewBoundary.ReviewRequired) {
+                throw new ReviewInvalidated();
+            }
             throw new Stale();
         }
         if (signed) {
@@ -557,6 +564,7 @@ public class DeliverySnapshotService {
             throw SupervisionException.invalid("请提供有效的送审快照编号与摘要");
         }
         var row = verified(project, episode, expected, manifest, false);
+        health.requireApproval(project, actor);
         // 项目预算与分集锁串行化同一角色重试，保留首位签署人。
         if (signatures.exists(Wrappers.<DeliverySignoff>query().eq("delivery_snapshot_id", row.getId())
                 .eq("snapshot_digest", row.getSnapshotDigest()).eq("role_code", "SHOWRUNNER"))) {
@@ -578,7 +586,7 @@ public class DeliverySnapshotService {
         return ticket(verified(project, episode, expected, manifest, true));
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = HonestDeliveryHardGate.Rejected.class)
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = {Stale.class, HonestDeliveryHardGate.Rejected.class})
     public boolean publish(long project, long episode, Ticket expected, String manifest, String mediaId) {
         charges.lockForRelease(project);
         if (expected == null || manifest != null) {
@@ -598,7 +606,7 @@ public class DeliverySnapshotService {
             }
             return row;
         } catch (SupervisionException ex) {
-            if ("BLOCKED_MISSING_MEDIA".equals(ex.getErrorCode())) {
+            if (ex instanceof ReviewInvalidated || "BLOCKED_MISSING_MEDIA".equals(ex.getErrorCode())) {
                 throw ex;
             }
             throw HonestDeliveryHardGate.blocked();

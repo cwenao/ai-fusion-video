@@ -48,6 +48,7 @@ public class ComfyUiConnectivityProbe {
                     && container.getAsBoolean()) {
                 throw new BusinessException(409, "容器内 localhost 指向容器自身，请配置 host.docker.internal 并加入出站白名单");
             }
+            api.getComfyUiPolicy().resolve(api.getApiUrl().trim());
             String version = get(api, url, "system_stats").path("system").path("comfyui_version").asText();
             var features = get(api, url, "features");
             if (!features.isObject() || !version.matches("[0-9]{1,6}[.][0-9]{1,6}[.][0-9]{1,6}")) {
@@ -62,8 +63,7 @@ public class ComfyUiConnectivityProbe {
 
     private JsonNode get(ApiConfig api, HttpUrl base, String path) throws IOException {
         var url = base.newBuilder().addPathSegment(path).build();
-        api.getOutboundPolicy().resolve(url.toString());
-        var client = AiProxySupport.applyToOkHttp(GenerationHttpClients.singleRequestBuilder(), api)
+        var client = AiProxySupport.applyToComfyUi(GenerationHttpClients.singleRequestBuilder(), api)
                 .callTimeout(5, TimeUnit.SECONDS).build();
         var request = new Request.Builder().url(url);
         if (api.getApiKey() != null) {

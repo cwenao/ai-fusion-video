@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.DirectorAuditLog;
 import com.stonewu.fusion.service.storyboard.retake.StoryboardRetakes;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -50,7 +51,7 @@ class McpProjectAssetBatchUpdateTests {
         var tools = new McpProjectTools(credentials, schemas, mock(McpProjectResources.class),
                 mock(McpProjectMedia.class), mock(McpProjectGeneration.class), mock(McpProjectVideos.class),
                 mock(StoryboardRetakes.class), commands, json, mock(McpProjectProduction.class));
-        endpoint = new McpProjectEndpoint(tools, schemas);
+        endpoint = new McpProjectEndpoint(tools, schemas, mock(DirectorAuditLog.class));
     }
 
     @AfterEach

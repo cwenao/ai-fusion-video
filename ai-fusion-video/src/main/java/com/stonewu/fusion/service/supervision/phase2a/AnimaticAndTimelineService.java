@@ -615,7 +615,7 @@ public class AnimaticAndTimelineService {
             BigDecimal measured = BigDecimal.valueOf(probe.durationSec()).setScale(3, RoundingMode.HALF_UP);
             LocalDateTime now = LocalDateTime.now();
 
-            health.observe(projectId, req.dialogueText());
+            health.observe(projectId, "DIALOGUE", req.dialogueText());
             VoiceDialogueAudioEntity existing = dialogueAudioMapper.selectForUpdate(projectId, req.shotId());
             VoiceDialogueAudioEntity saved;
             if (existing != null) {
@@ -711,7 +711,7 @@ public class AnimaticAndTimelineService {
                 ? "时间线 " + scopeKey : req.title().trim();
         LocalDateTime now = LocalDateTime.now();
 
-        health.observe(projectId, List.of(title, verifiedVideos, subtitles));
+        health.observe(projectId, "SUBTITLE", List.of(title, verifiedVideos, subtitles));
         TimelineManifestEntity existing = manifestMapper.selectForUpdateByScope(projectId, scopeKey);
         if (existing != null) {
             int currentVersion = existing.getVersion() == null ? 0 : existing.getVersion();
@@ -1230,7 +1230,7 @@ public class AnimaticAndTimelineService {
             updatedCues.addAll(cues);
         }
 
-        health.observe(target.getProjectId(), subtitlePatch);
+        health.observe(target.getProjectId(), "SUBTITLE", subtitlePatch);
         target.setVideoClipsJson(json.write(updatedClips));
         target.setDialogueClipsJson(json.write(updatedDialogues));
         target.setSubtitleCuesJson(json.write(updatedCues));

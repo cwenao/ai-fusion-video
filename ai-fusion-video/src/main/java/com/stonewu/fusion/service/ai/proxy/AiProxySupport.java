@@ -78,7 +78,16 @@ public final class AiProxySupport {
     }
 
     public static OkHttpClient.Builder applyToOkHttp(OkHttpClient.Builder builder, ApiConfig apiConfig) {
-        OutboundHttp.guard(builder, policy(apiConfig));
+        return applyToOkHttp(builder, apiConfig, policy(apiConfig));
+    }
+
+    public static OkHttpClient.Builder applyToComfyUi(OkHttpClient.Builder builder, ApiConfig apiConfig) {
+        return applyToOkHttp(builder, apiConfig, apiConfig.getComfyUiPolicy());
+    }
+
+    private static OkHttpClient.Builder applyToOkHttp(OkHttpClient.Builder builder, ApiConfig apiConfig,
+                                                       OutboundPolicy target) {
+        OutboundHttp.guard(builder, target);
         ProxySettings settings = resolveNullable(apiConfig);
         if (settings != null) {
             builder.proxy(settings.toJavaProxy());

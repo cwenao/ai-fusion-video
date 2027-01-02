@@ -65,7 +65,7 @@ public class StoryboardMutationGateway {
             throw SupervisionException.versionConflict(TargetKinds.SHOT, id, expected, current.getVersion());
         }
         if (columns.containsKey("dialogue") || columns.containsKey("video_prompt") || columns.containsKey("content")) {
-            health.observe(project, columns);
+            health.observe(project, "SHOT", columns);
         }
         var changed = new TreeSet<>(columns.keySet());
         changed.removeAll(REVIEW);

@@ -424,7 +424,7 @@ public class PerformanceSoundscapeMasteringService {
             ownership.requireControlledWriteAllowed(projectId, TargetKinds.SHOT, req.shotId(),
                     false, false, req.holderId(), req.overrideToken(), humanAction);
         }
-        health.observe(projectId, req.dialogueText());
+        health.observe(projectId, "DIALOGUE", req.dialogueText());
         String mouthClause = buildMouthGuardClause(deliveryMode);
         String prosodyJson = req.prosodyMarkers() == null ? "{}" : json.write(req.prosodyMarkers());
         LocalDateTime now = LocalDateTime.now();

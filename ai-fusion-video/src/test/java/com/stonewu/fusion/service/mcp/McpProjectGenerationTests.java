@@ -1,5 +1,6 @@
 package com.stonewu.fusion.service.mcp;
 
+import com.stonewu.fusion.service.supervision.DirectorAuditLog;
 import com.stonewu.fusion.mapper.supervision.ChargeReservationMapper;
 import com.stonewu.fusion.entity.supervision.phase3b.ShotTierRoutingPlanEntity;
 import com.stonewu.fusion.entity.ai.AiModel;
@@ -116,7 +117,7 @@ class McpProjectGenerationTests {
                 videos, retakes, commands, json, mock(McpProjectProduction.class));
         when(idempotencyLedger.executeIdempotent(any(), any(), any(), any(), any(), any()))
                 .thenAnswer(call -> call.<Supplier<IdempotencyLedgerService.LedgerResult>>getArgument(5).get());
-        endpoint = new McpProjectEndpoint(tools, schemas);
+        endpoint = new McpProjectEndpoint(tools, schemas, mock(DirectorAuditLog.class));
     }
 
     @AfterEach

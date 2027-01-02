@@ -10,6 +10,7 @@ import com.stonewu.fusion.common.security.crypto.CredentialCipher;
 import com.stonewu.fusion.service.system.ConfigSecrets;
 import com.stonewu.fusion.common.security.ssrf.OutboundPolicy;
 import com.stonewu.fusion.entity.ai.ApiConfig;
+import com.stonewu.fusion.config.ConfigSecurityConfiguration.ComfyUiOutbound;
 import com.stonewu.fusion.entity.ai.AiModel;
 import com.stonewu.fusion.mapper.ai.AiModelMapper;
 import com.stonewu.fusion.mapper.ai.ApiConfigMapper;
@@ -37,6 +38,7 @@ public class ApiConfigService {
     private final PlatformTransactionManager transactions;
     private final CredentialCipher cipher;
     private final OutboundPolicy outbound;
+    private final ComfyUiOutbound comfyUi;
     private final ObjectProvider<ChatModelFactory> chatModelFactoryProvider;
     private final ProviderCatalogService providerCatalog;
     private final AiModelMapper aiModelMapper;
@@ -212,17 +214,24 @@ public class ApiConfigService {
         if (row == null) {
             return null;
         }
-        var result = row.toBuilder().outboundPolicy(outbound).apiKey(cipher.read(row.getApiKey()))
+        var result = row.toBuilder().apiKey(cipher.read(row.getApiKey()))
                 .appSecret(cipher.read(row.getAppSecret()))
                 .proxyPassword(cipher.read(row.getProxyPassword())).build();
+        attachPolicies(result);
         result.setCreateTime(row.getCreateTime());
         result.setUpdateTime(row.getUpdateTime());
         result.setDeleted(row.getDeleted());
         return result;
     }
 
-    public void validateConnection(ApiConfig config) {
+    private void attachPolicies(ApiConfig config) {
         config.setOutboundPolicy(outbound);
+        config.setComfyUiPolicy("comfyui".equals(ProviderBaseUrl.normalizedPlatform(config.getPlatform()))
+                ? comfyUi.policy() : outbound);
+    }
+
+    public void validateConnection(ApiConfig config) {
+        attachPolicies(config);
         String platform = ProviderBaseUrl.normalizedPlatform(config.getPlatform());
         String url = StrUtil.trim(config.getApiUrl());
         if (StrUtil.isBlank(url)
@@ -236,7 +245,8 @@ public class ApiConfigService {
                 if (url.contains("?")) {
                     throw new BusinessException(400, "API 地址不能包含查询参数");
                 }
-                outbound.resolve(url);
+                var policy = "comfyui".equals(platform) ? config.getComfyUiPolicy() : outbound;
+                policy.resolve(url);
             }
         }
         if (AiProxySupport.isSupportedProxyType(config.getProxyType())) {
